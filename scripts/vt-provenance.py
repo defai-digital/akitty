@@ -4,9 +4,10 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+import tomllib
 
 root = Path(__file__).resolve().parent.parent
-files = [root / name for name in ('Cargo.toml', 'Cargo.lock', 'scripts/build-vt-wasm.sh', 'scripts/rust-toolchain.sh')]
+files = [root / name for name in ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'scripts/build-vt-wasm.sh', 'scripts/rust-toolchain.sh')]
 files += sorted((root / 'crates/akitty-vt').rglob('*.rs'))
 files += [root / 'crates/akitty-vt/Cargo.toml']
 inputs = {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(files)}
@@ -14,7 +15,7 @@ record = {
     'schema': 1,
     'engine': 'akitty-vt',
     'abi': 1,
-    'rust': '1.99.1',
+    'rust': tomllib.loads((root / 'rust-toolchain.toml').read_text())['toolchain']['channel'],
     'artifact': 'akitty-vt.wasm',
     'sha256': hashlib.sha256((root / 'packages/akitty-web/akitty-vt.wasm').read_bytes()).hexdigest(),
     'inputs': inputs,

@@ -114,7 +114,8 @@ export class CanvasRenderer {
       hash = Math.imul(hash ^ cell.bg_g, 16777619);
       hash = Math.imul(hash ^ cell.bg_b, 16777619);
       hash = Math.imul(hash ^ (cell.underline_style ?? 0), 16777619);
-      hash = Math.imul(hash ^ (cell.underline_color ?? 0), 16777619);
+      // Use a value outside RGB so the default foreground and explicit black differ.
+      hash = Math.imul(hash ^ (cell.underline_color ?? 0x1000000), 16777619);
     }
     return hash >>> 0;
   }

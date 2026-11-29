@@ -135,11 +135,11 @@ the shell and connects the PTY. [AkiTTY Web](packages/akitty-web/README.md)
 
 ## Build from source
 
-Requires Apple Silicon, macOS 27.2+, Xcode 27.2, Rust 1.99.1 (pinned in
+Requires Apple Silicon, macOS 27.2+, Xcode 27.2, Rust 1.100.1 (pinned in
 `rust-toolchain.toml`) and Node 22.18+.
 
 ```sh
-rustup toolchain install 1.99.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
+rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
 scripts/build-app.sh debug     # try local changes
 open build/Akitty.app
 ```

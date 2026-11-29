@@ -3,9 +3,11 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+PIN = tomllib.loads((ROOT / 'rust-toolchain.toml').read_text())['toolchain']['channel']
 
 
 class ToolchainTests(unittest.TestCase):
@@ -16,9 +18,9 @@ class ToolchainTests(unittest.TestCase):
                 folder = root / name
                 folder.mkdir()
                 commands = {
-                    'rustc': 'echo "rustc 1.99.1 (test)"',
+                    'rustc': f'echo "rustc {PIN} (test)"',
                     'rustdoc': ':',
-                    'cargo': 'if [[ $1 == --version ]]; then echo "cargo 1.99.1 (test)"; else cargo-clippy; fi',
+                    'cargo': f'if [[ $1 == --version ]]; then echo "cargo {PIN} (test)"; else cargo-clippy; fi',
                     'cargo-clippy': f'echo "{name}-clippy"',
                 }
                 for command, body in commands.items():
@@ -38,7 +40,7 @@ cargo clippy
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.strip(), 'pinned-clippy')
 
-    def run_helper(self, compiler='1.99.1', distribution=False, wrong_cargo=False):
+    def run_helper(self, compiler=PIN, distribution=False, wrong_cargo=False, missing_pin=False):
         with tempfile.TemporaryDirectory(prefix='akitty-toolchain-') as directory:
             binary = Path(directory) / 'rustc'
             binary.write_text(f'#!/bin/bash\necho "rustc {compiler} (test)"\n')
@@ -47,12 +49,12 @@ cargo clippy
             script = f'''
 set -eu
 unset RUSTUP_TOOLCHAIN
-rustup() {{ echo '{binary}'; }}
+rustup() {{ {'return 1' if missing_pin else f"echo '{binary}'"}; }}
 rustc() {{ echo 'rustc {compiler} (test)'; }}
 rustdoc() {{ :; }}
 cargo() {{
-    if [[ ${{RUSTUP_TOOLCHAIN:-}} == 1.99.1 || {'true' if distribution else 'false'} == true ]]; then
-        echo 'cargo {'1.98.0' if wrong_cargo else '1.99.1'} (test)'
+    if [[ ${{RUSTUP_TOOLCHAIN:-}} == {PIN} || {'true' if distribution or missing_pin else 'false'} == true ]]; then
+        echo 'cargo {'1.98.0' if wrong_cargo else PIN} (test)'
     else
         echo 'cargo 1.98.0 (different default)'
     fi
@@ -74,22 +76,27 @@ echo "selected:${AKITTY_RUST_DISTRIBUTION}:${RUSTUP_TOOLCHAIN:-none}"
     def test_rustup_selects_pinned_cargo_even_when_default_differs(self):
         result = self.run_helper()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('selected:false:1.99.1', result.stdout)
+        self.assertIn(f'selected:false:{PIN}', result.stdout)
 
     def test_exact_distribution_compiler_still_works_without_rustup(self):
         result = self.run_helper(distribution=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('selected:true:none', result.stdout)
 
+    def test_exact_distribution_compiler_is_used_when_rustup_lacks_the_pin(self):
+        result = self.run_helper(missing_pin=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('selected:true:none', result.stdout)
+
     def test_wrong_compiler_is_rejected(self):
         result = self.run_helper(compiler='1.98.0')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Rust 1.99.1 is required', result.stderr)
+        self.assertIn(f'Rust {PIN} is required', result.stderr)
 
     def test_wrong_cargo_is_rejected(self):
         result = self.run_helper(wrong_cargo=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('Cargo 1.99.1 is required', result.stderr)
+        self.assertIn(f'Cargo {PIN} is required', result.stderr)
 
 
 if __name__ == '__main__':

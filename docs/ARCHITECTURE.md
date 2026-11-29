@@ -292,7 +292,7 @@ normalized (`/C:/…` to `C:/…`); browsers load the module with `fetch`. There
   native app has no Windows or Linux build. CI type-checks the package and runs Vitest on macOS. Playwright exercises Chromium, Firefox and WebKit on macOS, with Windows/Linux browser jobs also configured.
 - **Scope:** it was migrated from `ax-code-desktop`, which keeps its own copy for now. Neither side syncs automatically.
 - **Distribution:** private source package, never published. Consumers compile its TypeScript.
-- **Build:** pinned Rust 1.99.1 compiles the owned WASM; no Zig or upstream terminal checkout.
+- **Build:** pinned Rust 1.100.1 compiles the owned WASM; no Zig or upstream terminal checkout.
 - **Ownership:** production frontend and engine implementations are AkiTTY-authored.
   `packages/akitty-web/PROVENANCE.md` records historical test provenance and artifact hashes.
   Clipboard, link and mouse behavior still needs host-specific policy qualification.

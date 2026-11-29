@@ -7,6 +7,38 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => 'fixture' in window)
 })
 
+test('dirty rows repaint when the underline changes between default and black', async ({ page }) => {
+  const pixels = await page.evaluate(async () => {
+    const { CanvasRenderer } = await import('/lib/renderer.ts')
+    const { CellFlags } = await import('/lib/types.ts')
+    const canvas = document.createElement('canvas')
+    const renderer = new CanvasRenderer(canvas, { devicePixelRatio: 1 })
+    const cell = {
+      codepoint: 32, flags: CellFlags.UNDERLINE, width: 1,
+      fg_r: 255, fg_g: 255, fg_b: 255, bg_r: 64, bg_g: 64, bg_b: 64,
+      hyperlink_id: 0, grapheme_len: 0, underline_color: undefined as number | undefined,
+    }
+    const buffer = {
+      getLine: () => [cell],
+      getCursor: () => ({ x: 0, y: 0, visible: false }),
+      getDimensions: () => ({ cols: 1, rows: 1 }),
+      isRowDirty: () => true,
+      clearDirty: () => {},
+    }
+    const { height, baseline } = renderer.getMetrics()
+    const underlinePixel = () => canvas.getContext('2d')!.getImageData(0, Math.min(height - 1, baseline + 2), 1, 1).data[0]
+    renderer.render(buffer)
+    const initial = underlinePixel()
+    cell.underline_color = 0
+    renderer.render(buffer)
+    const black = underlinePixel()
+    cell.underline_color = undefined
+    renderer.render(buffer)
+    return [initial, black, underlinePixel()]
+  })
+  expect(pixels).toEqual([255, 0, 255])
+})
+
 test('partial redraws keep the translucent scrollbar at the same opacity', async ({ page }) => {
   const pixels = await page.evaluate(async () => {
     const { CanvasRenderer } = await import('/lib/renderer.ts')

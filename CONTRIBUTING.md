@@ -52,7 +52,7 @@ separate `package-lock.json` files and installations; they are not an npm
 workspace. `pnpm-workspace.yaml` only denies esbuild install scripts for incidental
 pnpm use; it is not an alternative dependency lock or build workflow.
 
-Rust uses the root Cargo workspace and `Cargo.lock`, with Rust 1.99.1 pinned in
+Rust uses the root Cargo workspace and `Cargo.lock`, with Rust 1.100.1 pinned in
 `rust-toolchain.toml`. Swift dependencies are resolved in `macos/Package.resolved`.
 Preserve these locks and use the repository scripts to select the toolchain.
 

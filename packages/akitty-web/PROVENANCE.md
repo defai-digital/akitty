@@ -1,13 +1,13 @@
 # AkiTTY Web provenance
 
-Version 0.6.19 uses the AkiTTY-owned Rust engine in `../../crates/akitty-vt`, compiled
+Version 0.6.20 uses the AkiTTY-owned Rust engine in `../../crates/akitty-vt`, compiled
 into `akitty-vt.wasm`. No Ghostty, Alacritty or VTE implementation is built or
 bundled. `wasm-provenance.json` records the exact artifact SHA-256, pinned compiler
 and source/build input hashes. `scripts/build-wasm.sh` builds those local sources;
 it does not fetch a terminal project or apply an upstream patch.
 
-The native 2.4.3 workspace version rebuilds the artifact with Rust 1.99.1. Its SHA-256 is
-`d867261834d1978fdb5b2b7203d5d669beebc7490f12b74e5453f23ac936c342`;
+The native 2.4.3 workspace version rebuilds the artifact with Rust 1.100.1. Its SHA-256 is
+`cdc750a44c4a8421d981724e632aeaaf17c0b32eb23cf7a6910212575997a60d`;
 the matching workspace and engine input hashes are in `wasm-provenance.json`.
 
 ## Current implementation
@@ -47,7 +47,7 @@ python3 scripts/check-engine-source.py
 node scripts/test-vt-wasm.ts packages/akitty-web/akitty-vt.wasm
 ```
 
-Rust 1.99.1 is pinned. Use its `wasm32-unknown-unknown` target, or matching Rust
+Rust 1.100.1 is pinned. Use its `wasm32-unknown-unknown` target, or matching Rust
 sources plus `wasm-ld` for the distribution-toolchain fallback. Build output can
 differ between standard-library/linker distributions; the manifest identifies
 one exact committed artifact. The required gate verifies that artifact and tests

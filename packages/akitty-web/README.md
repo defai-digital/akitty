@@ -35,14 +35,14 @@ behavior, physical IME or every OS/font combination.
 
 ## Status
 
-- Source version **0.6.19**. The package version moves independently of the native app.
+- Source version **0.6.20**. The package version moves independently of the native app.
 - The package is **private** (`"private": true`) and is **not published** to npm or GitHub Packages. Consume it from
   source, for example through a workspace or Git dependency.
 - It exports TypeScript source (`lib/index.ts`) and `akitty-vt.wasm`; there is no prebuilt bundle. The consuming
   application's build compiles it.
 - It was first developed in `defai-digital/ax-code-desktop` (`desktop/packages/akitty-web`) and migrated here.
   Desktop's copy is not updated automatically, so the two can diverge until Desktop switches to this one.
-- `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.99.1.
+- `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.100.1.
   `wasm-provenance.json` binds the binary hash to its source/build inputs.
 
 ## Migrating to 0.6
@@ -153,7 +153,7 @@ npm test          # Vitest with Happy DOM; older bun:test files run through test
 From the repository root, `scripts/verify.sh` runs the same install, type-check and tests.
 
 `npm run build:wasm` rebuilds `akitty-vt.wasm` from `crates/akitty-vt` using Rust
-1.99.1. Install its `wasm32-unknown-unknown` target, or matching Rust sources and
+1.100.1. Install its `wasm32-unknown-unknown` target, or matching Rust sources and
 `wasm-ld` for the distribution-toolchain fallback. No Zig compiler or upstream
 source checkout is needed. After an intentional rebuild, run
 `python3 scripts/vt-provenance.py --write` from the repository root and commit

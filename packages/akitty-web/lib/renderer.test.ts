@@ -116,7 +116,7 @@ describe('CanvasRenderer row hashing', () => {
       let hash = 2166136261;
       for (const cell of cells) {
         if (cell.codepoint > 127 || cell.grapheme_len || cell.flags & CellFlags.ITALIC) return undefined;
-        for (const value of [cell.codepoint, cell.flags, cell.width, cell.fg_r, cell.fg_g, cell.fg_b, cell.bg_r, cell.bg_g, cell.bg_b, cell.underline_style ?? 0, cell.underline_color ?? 0]) {
+        for (const value of [cell.codepoint, cell.flags, cell.width, cell.fg_r, cell.fg_g, cell.fg_b, cell.bg_r, cell.bg_g, cell.bg_b, cell.underline_style ?? 0, cell.underline_color ?? 0x1000000]) {
           hash = Math.imul(hash ^ value, 16777619);
         }
       }
