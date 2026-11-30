@@ -262,6 +262,14 @@ enum TabTitle {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
+    // AppKit uses the hit view to decide whether a title-bar press starts a window drag or goes to the tab.
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { event == nil || event?.type == .leftMouseDown }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        if closeButton.alphaValue > 0, hit === closeButton || hit.isDescendant(of: closeButton) { return hit }
+        return self
+    }
     override func mouseDown(with event: NSEvent) {
         // The only tab stands in for the window title, so a double-click on it does what a title bar's would.
         if isSole, event.clickCount == 2, let window { endDrag(); TitlebarStrip.performDoubleClick(on: window); return }

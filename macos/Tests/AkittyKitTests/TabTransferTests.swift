@@ -273,6 +273,21 @@ final class TabTransferTests: XCTestCase {
         }
     }
 
+    @MainActor func testDraggingByTheTitleReordersThroughWindowEventDispatch() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab()
+        let window = try XCTUnwrap(source.window)
+        let original = source.tabs.tabViewItems
+        let start = try chipPoint(source.tabChips[0]), end = try chipPoint(source.tabChips[1])
+        window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
+        window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
+        window.sendEvent(try mouse(.leftMouseUp, in: window, at: end))
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[0]])
+        XCTAssertTrue(source.tabs.selectedTabViewItem === original[0])
+    }
+
     @MainActor func testVerticalDragIntoSourceContentDetachesOnRelease() throws {
         _ = NSApplication.shared
         let app = AkittyApplication(); defer { cleanUp(app) }

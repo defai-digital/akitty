@@ -158,10 +158,32 @@ final class CalmChromeTests: XCTestCase {
         if let zoom = window.standardWindowButton(.zoomButton), let superview = zoom.superview {
             XCTAssertGreaterThan(chipFrame.minX, superview.convert(zoom.frame, to: nil).maxX, "tabs clear the window buttons")
         }
-        // The title bar must not swallow clicks meant for the tabs.
+        // The title bar must route every tab surface through the same drag handler.
         let frameView = try XCTUnwrap(window.contentView?.superview)
-        let hit = frameView.hitTest(frameView.convert(NSPoint(x: chipFrame.midX, y: chipFrame.midY), from: nil))
-        XCTAssertTrue(hit === chip || hit?.isDescendant(of: chip) == true, "hit \(String(describing: hit))")
+        func hitAtCenter(of view: NSView) -> NSView? {
+            let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            return frameView.hitTest(frameView.convert(center, from: nil))
+        }
+        chip.activity = .working(pixels: nil, width: 0, height: 0)
+        window.layoutIfNeeded()
+        let labels = chip.subviews.compactMap { $0 as? NSTextField }
+        let title = try XCTUnwrap(labels.first { $0.stringValue == chip.label })
+        let shortcut = try XCTUnwrap(labels.first { $0.stringValue == chip.shortcut })
+        for surface in [title, shortcut, chip.activityMark, chip.closeButton] {
+            XCTAssertFalse(surface.bounds.isEmpty)
+            let hit = try XCTUnwrap(hitAtCenter(of: surface))
+            XCTAssertTrue(hit === chip, "hit \(hit)")
+            XCTAssertFalse(hit.mouseDownCanMoveWindow)
+            XCTAssertTrue(hit.acceptsFirstMouse(for: nil))
+        }
+        let padding = chip.convert(NSPoint(x: chip.bounds.midX, y: chip.bounds.maxY - 2), to: nil)
+        let paddingHit = try XCTUnwrap(frameView.hitTest(frameView.convert(padding, from: nil)))
+        XCTAssertTrue(paddingHit === chip)
+        let firstPress = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: padding, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        XCTAssertTrue(paddingHit.acceptsFirstMouse(for: firstPress))
+        let selected = try XCTUnwrap(controller.tabChips.last)
+        XCTAssertTrue(hitAtCenter(of: selected.closeButton) === selected.closeButton)
         // Terminal content starts below the title bar.
         let tabsFrame = controller.tabs.convert(controller.tabs.bounds, to: nil)
         XCTAssertLessThanOrEqual(tabsFrame.maxY, window.contentLayoutRect.maxY + 0.5)
