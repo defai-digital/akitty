@@ -182,7 +182,38 @@ final class CalmChromeTests: XCTestCase {
         let firstPress = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: padding, modifierFlags: [],
             timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         XCTAssertTrue(paddingHit.acceptsFirstMouse(for: firstPress))
+        // A real drag is claimed by the window server before any hit test: it moves the window everywhere in the title
+        // bar except the rectangles AppKit reports as opaque for moves, which a plain view never reports.
+        // A missing selector fails rather than skipping, so an AppKit change cannot silently retire this check.
+        let opaqueForMove = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
+        XCTAssertTrue(chip.responds(to: opaqueForMove), "AppKit no longer reports title-bar move regions this way")
+        func opaqueRect(_ view: NSView) -> NSRect {
+            guard view.responds(to: opaqueForMove) else { return .zero }
+            typealias OpaqueRect = @convention(c) (AnyObject, Selector) -> NSRect
+            return unsafeBitCast(view.method(for: opaqueForMove), to: OpaqueRect.self)(view, opaqueForMove)
+        }
+        for tab in controller.tabChips {
+            // AppKit reports a control only while both hold; either one off and a real drag moves the window again.
+            XCTAssertTrue(tab.isEnabled); XCTAssertTrue(tab.acceptsFirstResponder)
+            XCTAssertTrue(opaqueRect(tab).contains(tab.bounds), "a drag on the tab must reach it, not move the window: \(opaqueRect(tab))")
+        }
+        // The free title-bar space past the tabs still moves the window.
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        let dragArea = try XCTUnwrap(descendants(frameView).first { $0 is TitlebarDragArea })
+        XCTAssertTrue(opaqueRect(dragArea).isEmpty)
+        XCTAssertFalse(chip.canBecomeKeyView, "Full Keyboard Access must not tab onto a chip")
+        XCTAssertFalse(chip.isAccessibilitySelectorAllowed(#selector(NSView.setAccessibilityFocused(_:))))
+        XCTAssertTrue(chip.isAccessibilitySelectorAllowed(#selector(NSView.accessibilityPerformPress)))
         let selected = try XCTUnwrap(controller.tabChips.last)
+        // Clicking the selected tab leaves keyboard focus in its terminal.
+        let terminal = try XCTUnwrap(controller.selectedPane)
+        window.makeFirstResponder(terminal)
+        let selectedPadding = selected.convert(NSPoint(x: selected.bounds.midX, y: selected.bounds.maxY - 2), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: selectedPadding, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        XCTAssertTrue(window.firstResponder === terminal, "first responder \(String(describing: window.firstResponder))")
         XCTAssertTrue(hitAtCenter(of: selected.closeButton) === selected.closeButton)
         // Terminal content starts below the title bar.
         let tabsFrame = controller.tabs.convert(controller.tabs.bounds, to: nil)

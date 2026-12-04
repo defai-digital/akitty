@@ -252,7 +252,10 @@ The title bar shares space between width-capped tab controls, a new-tab button,
 and a window drag area. Each tab remembers its last focused pane and uses that
 pane's title. Swift strips spinner frames at the title edges and coalesces
 rapid program updates to two displayed changes per second, keeping the latest
-pending title. Close buttons and tab labels are accessible. Shell exit with a
+pending title. Close buttons and tab labels are accessible. Each tab is an
+enabled `NSControl` that accepts first responder: the window server moves a
+window by any title-bar point AppKit does not report as a control, so a plain
+view there would drag the window instead of the tab. Shell exit with a
 reported status closes the pane and any empty tab or window. Failed startup
 remains visible.
 

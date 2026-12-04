@@ -185,7 +185,13 @@ enum TabTitle {
 /// One tab in the bar, laid out like a native macOS tab (Ghostty's): a close button on the left, the centred title,
 /// and the ⌘-number that selects it on the right. The close button shows on the selected tab and on hover; clicking
 /// anywhere else selects the tab, and dragging sideways reorders it.
-@MainActor final class TabChip: NSView {
+///
+/// A control, not a plain view: the window server moves a window by its title bar before the app sees the drag, and
+/// AppKit tells it to leave only controls' rectangles alone. `mouseDownCanMoveWindow` and `hitTest` route the click,
+/// but a plain view under the title bar still lets a real drag move the window instead of the tab. AppKit reports a
+/// control only while it is enabled and accepts first responder, so keep both defaults; a click on a control still
+/// leaves keyboard focus in the terminal, and `canBecomeKeyView` keeps Full Keyboard Access from tabbing onto it.
+@MainActor final class TabChip: NSControl {
     let closeButton = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close tab")!, target: nil, action: nil)
     private let title = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
@@ -262,8 +268,14 @@ enum TabTitle {
     }
     override func mouseEntered(with event: NSEvent) { hovering = true }
     override func mouseExited(with event: NSEvent) { hovering = false }
-    // AppKit uses the hit view to decide whether a title-bar press starts a window drag or goes to the tab.
+    // In-app dispatch of a title-bar press; the window server's own drag is held off by being a control (see above).
     override var mouseDownCanMoveWindow: Bool { false }
+    /// The chip has no keyboard handling or focus ring, so it never joins the key-view loop, and assistive technology
+    /// presses it rather than focusing it, as it could not focus the plain view this used to be.
+    override var canBecomeKeyView: Bool { false }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        selector == #selector(setAccessibilityFocused(_:)) ? false : super.isAccessibilitySelectorAllowed(selector)
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { event == nil || event?.type == .leftMouseDown }
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
