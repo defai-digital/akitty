@@ -178,6 +178,7 @@ extension TerminalPreferences {
         optionAsAlt = try container.decodeIfPresent(Bool.self, forKey: .optionAsAlt) ?? optionAsAlt
         confirmPaste = try container.decodeIfPresent(Bool.self, forKey: .confirmPaste) ?? true
         confirmClipboardWrite = try container.decodeIfPresent(Bool.self, forKey: .confirmClipboardWrite) ?? true
+        // Missing or malformed bell settings stay quiet while the rest of the saved preferences load.
         audibleBell = (try? container.decodeIfPresent(Bool.self, forKey: .audibleBell)) ?? audibleBell
         silentMode = try container.decodeIfPresent(Bool.self, forKey: .silentMode) ?? false
         // Missing on preferences saved before this switch existed. Default on so current sessions keep program chrome.

@@ -280,12 +280,14 @@ final class TabTransferTests: XCTestCase {
         try source.newTab()
         let window = try XCTUnwrap(source.window)
         let original = source.tabs.tabViewItems
-        let start = try chipPoint(source.tabChips[0]), end = try chipPoint(source.tabChips[1])
+        let start = try chipPoint(source.tabChips[0])
+        let end = NSPoint(x: window.frame.maxX - 1, y: start.y)
         window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
         window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
         window.sendEvent(try mouse(.leftMouseUp, in: window, at: end))
         XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[0]])
         XCTAssertTrue(source.tabs.selectedTabViewItem === original[0])
+        XCTAssertEqual(app.windows.count, 1)
     }
 
     @MainActor func testVerticalDragIntoSourceContentDetachesOnRelease() throws {
@@ -295,17 +297,22 @@ final class TabTransferTests: XCTestCase {
         try source.newTab()
         let chip = source.tabChips[0], window = try XCTUnwrap(source.window)
         let item = source.tabs.tabViewItems[0]
+        let terminal = try XCTUnwrap((item.view as? NSSplitView)?.arrangedSubviews.first as? TerminalPane).terminal
         let start = try chipPoint(chip)
         let bar = try XCTUnwrap(chip.superview?.superview as? TitlebarStrip)
         let barFrame = window.convertToScreen(bar.convert(bar.bounds, to: nil))
         let end = NSPoint(x: start.x, y: barFrame.minY - 2)
+        TerminalWindow.windowNumberAtPoint = { _ in window.windowNumber }
         window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
         window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
         XCTAssertEqual(app.windows.count, 1, "passing outside the strip must not detach before the drop")
+        XCTAssertTrue(NSApp.windows.contains { $0 is TabDragPreview && $0.isVisible })
         window.sendEvent(try mouse(.leftMouseUp, in: window, at: end))
+        XCTAssertFalse(NSApp.windows.contains { $0 is TabDragPreview && $0.isVisible })
         XCTAssertEqual(app.windows.count, 2)
         XCTAssertEqual(source.tabs.numberOfTabViewItems, 1)
         XCTAssertTrue(app.windows.last?.tabs.selectedTabViewItem === item)
+        XCTAssertTrue(app.windows.last?.selectedPane === terminal)
     }
 
     @MainActor func testDragJustAboveTheWindowPreviewsTearOffInsteadOfReordering() throws {
