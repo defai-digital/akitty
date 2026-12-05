@@ -108,6 +108,14 @@ final class CalmChromeTests: XCTestCase {
         defer { terminal.shutdown(); window.close() }
         let capsule = PaneStatusCapsule()
         terminal.onPaneStatus = { [weak terminal] in capsule.show($0, label: $0.display, reclaimTarget: terminal) }
+        terminal.poll()
+        for _ in 0..<100 where capsule.shown?.kind != .problem { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(capsule.shown?.kind, .problem)
+        XCTAssertEqual(capsule.label.stringValue, "Software rendering")
+        XCTAssertTrue(capsule.label.toolTip?.hasPrefix("Software rendering:") == true)
+        XCTAssertEqual(capsule.label.accessibilityHelp(), capsule.label.toolTip)
+        XCTAssertTrue(capsule.reclaimButton.isHidden)
+
         _ = try terminal.session.acquireControl(actor: "test")
         terminal.poll()
         for _ in 0..<100 where capsule.shown?.kind != .agent { try await Task.sleep(nanoseconds: 20_000_000) }

@@ -191,7 +191,8 @@ struct PaneTitleSchedule {
         label.textColor = tint == nil && glassBacked ? .secondaryLabelColor : .labelColor
         // Say where the text came from, as Agent Overview does: a program's report is not the host's word.
         label.setAccessibilityLabel(Self.spokenSource(status.kind) + status.display)
-        label.toolTip = status.kind == .agent ? status.text : nil
+        let showsDetails = status.isHostState && (status.kind == .agent || status.display != status.text)
+        label.toolTip = showsDetails ? status.text : nil
         label.setAccessibilityHelp(label.toolTip)
         label.font = status.kind == .geometry ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 11, weight: status.kind == .agent ? .semibold : .medium)
         reclaimButton.isHidden = status.kind != .agent

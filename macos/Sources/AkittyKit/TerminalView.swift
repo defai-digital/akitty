@@ -565,7 +565,7 @@ struct RenderReuse: Equatable {
                 ? PaneStatus(text: "\(message) \(text)", kind: .agent, display: "\(label) · \(display ?? text)")
                 : PaneStatus(text: message, kind: .agent, display: label)
         } else {
-            status = PaneStatus(text: text, kind: kind)
+            status = PaneStatus(text: text, kind: kind, display: display)
         }
         guard onStatus != nil || onPaneStatus != nil, force || status != lastStatus else { return }
         lastStatus = status
