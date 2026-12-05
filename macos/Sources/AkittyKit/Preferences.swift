@@ -441,6 +441,7 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
                 }.formStyle(.grouped)
                     .tabItem { Text("Updates") }.tag(SettingsTab.updates)
             }.padding([.top, .horizontal])
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 Text(error).foregroundStyle(.red).font(.caption).accessibilityIdentifier("settings-error")
                 Spacer()
@@ -455,7 +456,7 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
                     .disabled(!hasChanges)
                     .accessibilityIdentifier("apply-preferences")
             }.padding()
-        }.frame(width: 640, height: 500)
+        }.frame(minWidth: 640, minHeight: 420)
             .onReceive(NotificationCenter.default.publisher(for: .terminalPreferencesChanged)) { _ in
                 let current = TerminalPreferences.load(from: defaults)
                 state.mergePasteConfirmation(current.confirmPaste)
@@ -468,9 +469,14 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
     private let navigation = SettingsNavigation()
     func select(_ tab: SettingsTab) { navigation.tab = tab }
     init(updater: UpdateController, defaults: UserDefaults = .standard) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 500), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Settings"; window.isReleasedWhenClosed = false
-        window.contentViewController = NSHostingController(rootView: PreferencesView(updater: updater, defaults: defaults, navigation: navigation))
+        window.contentMinSize = NSSize(width: 640, height: 420)
+        let host = NSHostingController(rootView: PreferencesView(updater: updater, defaults: defaults, navigation: navigation))
+        // Prefer the window's content size so Forms receive a bounded height and scroll, instead of
+        // growing to their ideal size and clipping in the fixed 640×500 window.
+        host.sizingOptions = [.minSize]
+        window.contentViewController = host
         window.center(); super.init(window: window)
     }
     required init?(coder: NSCoder) { nil }
