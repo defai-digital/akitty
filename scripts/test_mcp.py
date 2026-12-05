@@ -130,12 +130,14 @@ class MCPProtocolTests(unittest.TestCase):
 
     def test_concurrent_responses_remain_complete_json_frames(self):
         self.session.initialize()
+        expected = self.session.request('tools/list')['result']['tools']
         # Fill more than one pipe buffer with tool schemas to exercise partial writes.
         for ident in range(20):
             self.session.send({'jsonrpc': '2.0', 'id': ident, 'method': 'tools/list'})
         received = [self.session.read() for _ in range(20)]
         self.assertEqual({item['id'] for item in received}, set(range(20)))
-        self.assertTrue(all(len(item['result']['tools']) == 3 for item in received))
+        for item in received:
+            self.assertEqual(item['result']['tools'], expected)
 
     def test_eof_can_stop_server_with_backpressured_output(self):
         self.session.initialize()
