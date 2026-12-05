@@ -379,7 +379,7 @@ import AppKit
             guard let self, self.syncTabTitles() else { return }
             self.refreshTabLabels()
         }
-        // A bell in view only beeps; out of view it marks the tab until the user looks, as Ghostty's bell title does.
+        // An out-of-view bell marks the tab until the user looks, independently of the bell sound setting.
         pane.terminal.onBell = { [weak self, weak split] in
             guard let self, let split, !self.inView(split) else { return }
             self.belledTabs.insert(ObjectIdentifier(split)); self.refreshTabs()
@@ -539,14 +539,21 @@ import AppKit
         let local = tabStrip.convert(inWindow, from: nil)
         return tabChips.firstIndex { local.x < $0.frame.midX } ?? tabs.numberOfTabViewItems
     }
-    /// The tabs' visible height plus slack, but only across this window: at strip height over another window
-    /// or the desktop the drag detaches instead of reordering. The strip fills a title bar that can be taller than
-    /// the tabs, so the band is measured from the tab faces rather than the strip.
+    /// The source's title-bar row is the reorder band. Extending it beyond the row swallows tear-offs just
+    /// below the title bar and can reorder tabs even when the pointer is already above the window.
     private func isInReorderBand(_ point: NSPoint) -> Bool {
-        guard let window, point.x >= window.frame.minX, point.x <= window.frame.maxX else { return false }
-        let local = tabStrip.convert(window.convertPoint(fromScreen: point), from: nil)
-        let reach = TabChip.faceHeight / 2 + 1 + 24
-        return abs(local.y - tabStrip.bounds.midY) <= reach
+        guard let window else { return false }
+        let inWindow = window.convertPoint(fromScreen: point)
+        // The quick terminal cannot tear off tabs, so keep its tolerance for a slightly diagonal reorder.
+        if quickDismiss != nil {
+            guard (window.frame.minX...window.frame.maxX).contains(point.x) else { return false }
+            let local = tabStrip.convert(inWindow, from: nil)
+            let reach = TabChip.faceHeight / 2 + 1 + 24
+            return abs(local.y - tabStrip.bounds.midY) <= reach
+        }
+        guard window.frame.contains(point) else { return false }
+        let local = bar.convert(inWindow, from: nil)
+        return local.y >= bar.bounds.minY && local.y < bar.bounds.maxY
     }
     /// Something tried to focus a tab chip (assistive technology or a programmatic call); typing belongs in the
     /// selected tab's terminal, so focus goes back there unless something else took it meanwhile.

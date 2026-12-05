@@ -243,7 +243,7 @@ curated conformance suite.
 ## macOS app surface
 
 Settings covers appearance (font, a separate CJK font, theme and cursor), named
-profiles, sessions (silent mode, paste and OSC 52 confirmation, shell integration,
+profiles, sessions (terminal bell sound, silent mode, paste and OSC 52 confirmation, shell integration,
 zsh command history, shell, starting directory and scrollback), keyboard behavior
 (quick terminal, Option-as-Alt and program status) and update checks. **Agents**
 shows the installed CLIs, configures their integrations, and controls whether
@@ -261,7 +261,10 @@ strip is left to the window server. Shell exit with a
 reported status closes the pane and any empty tab or window. Failed startup
 remains visible.
 
-Drag a tab above or below the strip to detach it. Dropping anywhere along
+Within the source window, reordering is confined to the title-bar row.
+Dragging beyond the row shows a tear-off preview. Releasing over the desktop
+or the source terminal detaches the tab, except that the only tab in a window
+stays put when dropped on its own terminal. Dropping anywhere along
 another regular window's title bar transfers it, with free space after the
 last tab appending the item. The context menu also offers **Move Tab to New
 Window**. Transfers retain the split tree, terminal views, session handles,
@@ -269,8 +272,9 @@ profiles, and agent control state. The destination rebinds callbacks, restores
 divider shares, and focuses the moved tab's remembered pane. An active Find
 target in the moved tab takes precedence. The source window restores focus in
 the tab it reveals or closes when empty. Escape and app deactivation cancel
-the drag. Quick terminals, sheets, modal sessions, and app termination block
-transfers. Custom tabs disable AppKit's native window tab groups.
+the drag. Quick terminals keep vertical slack for reordering and block
+transfers. Sheets, modal sessions, and app termination also block transfers.
+Custom tabs disable AppKit's native window tab groups.
 
 Sparkle owns signed update verification and installation. A gentle titlebar reminder
 keeps scheduled checks out of the user's typing flow. Automatic downloads/installations

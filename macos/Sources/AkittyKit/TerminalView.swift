@@ -720,7 +720,7 @@ struct RenderReuse: Equatable {
     }
     /// One beep per second at most, so a program that rings in a loop cannot make noise continuously.
     private func ringBell() {
-        guard !preferences.silentMode, Date().timeIntervalSince(lastBell) >= 1 else { return }
+        guard preferences.audibleBell, !preferences.silentMode, Date().timeIntervalSince(lastBell) >= 1 else { return }
         lastBell = Date(); playAlertSound()
     }
     /// Reports a failure. The beep is rate-limited like the bell: a snapshot that keeps failing (an oversized

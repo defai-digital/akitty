@@ -49,9 +49,11 @@ receive it. Typing or pasting into the new pane first cancels the pending launch
 - **Move a running shell.** Drag a tab onto another regular AkiTTY window's
   title bar. Drop it between tabs to insert it, or on the empty space after
   them to append it. The moved tab keeps its split panes, processes, scrollback,
-  and last focused pane. Drag above or below the tab bar to detach it into
-  its own window. Drag empty title-bar space to move the window itself, even
-  when it is in the background.
+  and last focused pane. Drag above or below the title-bar row until a preview
+  appears, then release over the desktop to open the tab in a new window. If
+  the source window has multiple tabs, you can also drop it over the source
+  terminal. Drag empty title-bar space to move the window itself, even when
+  it is in the background.
 - **Use project defaults.** In **Settings → Profiles**, click **+** and
   set the desired font, colours, shell, starting directory, and scrollback.
   Click **Apply**, then pick the profile under **Shell → New Window with
@@ -115,9 +117,19 @@ shells, tabs, and scrollback available next time you show it.
 | Default font, CJK font, size, colours, and cursor | **Settings → Appearance**. **Match System** uses AkiTTY Light or Dark to follow macOS. Use **⌘+**, **⌘−**, and **⌘0** for the current pane's zoom. |
 | Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals** |
 | Shell integration and folder-aware command suggestions | **Settings → Sessions → New Terminals**. Shell integration supports bash and zsh. |
-| Terminal bell and clipboard prompts | **Settings → Sessions → Alerts** and **Clipboard** |
+| Terminal bell sound and Silent mode | **Settings → Sessions → Alerts** |
+| Clipboard prompts | **Settings → Sessions → Clipboard** |
 | Option-as-Alt and status messages from programs | **Settings → Keyboard** |
 | Update reminders | **Settings → Updates**, or **AkiTTY → Check for Updates…** for a manual check. |
+
+### Terminal bell
+
+The terminal bell is quiet by default. Tabs that ring while out of view still
+show a bell indicator until you view them. To hear the bell, open
+**Settings → Sessions → Alerts**, turn on **Play terminal bell sound**, and
+click **Apply**. Turn it off to mute the bell again. **Silent mode** mutes both
+the bell and error sounds while preserving visual alerts. These settings apply
+to open terminals and are saved across restarts.
 
 ### Display setup
 
