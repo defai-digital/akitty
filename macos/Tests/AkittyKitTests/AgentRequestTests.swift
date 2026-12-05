@@ -648,7 +648,11 @@ final class AgentRequestTests: XCTestCase {
 
         func send(_ payload: [String: Any]) async throws -> [String: Any] {
             let bytes = try JSONSerialization.data(withJSONObject: payload)
-            let reply = try await Task.detached { try LocalSocket.request(bytes, path: path) }.value
+            // Several of these block until their request resolves. Dedicated GCD threads keep a runner with
+            // few cores from filling the cooperative pool and starving the sockets this test is waiting on.
+            let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                DispatchQueue.global().async { continuation.resume(with: Result { try LocalSocket.request(bytes, path: path) }) }
+            }
             return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
         }
         let list = try await send(["version": 1, "op": "list"])
