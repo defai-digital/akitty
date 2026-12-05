@@ -557,11 +557,13 @@ struct RenderReuse: Equatable {
         // Nothing was delivered before the host installed its callback, so a later identical message must still go out.
         let status: PaneStatus
         if let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
-            let message = "Agent controls input (\(control.owner)). Reclaim returns input while the process keeps running."
+            let label = control.trustedAgentName.map { "Trusted agent · \($0)" } ?? "Agent controls input"
+            let message = (control.trustedAgentName.map { "Auto-approved for \($0). Trusted agent controls input." } ?? "Agent controls input (\(control.owner)).")
+                + " Reclaim returns input while the process keeps running."
             // A terminal problem and its details stay visible alongside the input control action.
             status = kind == .problem
-                ? PaneStatus(text: "\(message) \(text)", kind: .agent, display: "Agent controls input · \(display ?? text)")
-                : PaneStatus(text: message, kind: .agent, display: text)
+                ? PaneStatus(text: "\(message) \(text)", kind: .agent, display: "\(label) · \(display ?? text)")
+                : PaneStatus(text: message, kind: .agent, display: label)
         } else {
             status = PaneStatus(text: text, kind: kind)
         }

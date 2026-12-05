@@ -9,6 +9,7 @@ public enum AgentIPCError: Error, LocalizedError {
 /// A bounded, request-only local transport. Peer credentials identify an OS account/process, not an agent brand.
 public enum LocalSocket {
     public static let frameLimit = 16_384
+    public static let trustTokenEnvironmentKey = "AKITTY_AGENT_TOKEN"
     public static var defaultPath: String {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Akitty/agent/requests.sock").path
     }

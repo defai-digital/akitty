@@ -31,13 +31,14 @@ struct AgentOverviewRow: Equatable {
         return "\(name) · \(session.sessionID.prefix(8))\(session.sessionID.count > 8 ? "…" : "")\(session.ended ? " (ended)" : "")"
     }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil) {
         self.sessionID = sessionID
         self.agentSession = agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
         title = TabTitle.stable(snapshot?.title ?? "")
         agentControlled = snapshot?.control?.agent == true
-        controller = agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human"
+        let trustedOwner = snapshot?.control?.trustedAgentName
+        controller = trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human")
         var reported: [String] = []
         switch snapshot?.chrome?.mark {
         case .idle?: reported.append("idle")
@@ -49,7 +50,8 @@ struct AgentOverviewRow: Equatable {
         if let status = snapshot?.program_status?.presentation { reported.insert(status, at: 0) }
         programStatus = reported.isEmpty ? nil : reported.joined(separator: " · ")
         shellDirectory = snapshot?.shell?.cwd
-        executionEntry = agentControlled ? "Host input lease" : requestsEnabled && snapshot?.shell?.ready == true ? "Request with human approval" : "Observation only"
+        if agentControlled { executionEntry = trustedOwner.map { "Auto-approved · \($0)" } ?? "Host input lease" }
+        else { executionEntry = trustedExecution ?? (requestsEnabled && snapshot?.shell?.ready == true ? "Local command requests" : "Observation only") }
         if let snapshot, snapshot.exited { state = "Exited (\(snapshot.exit_code.map(String.init) ?? "closed"))" }
         else { state = snapshot == nil ? "Starting" : "Running" }
     }
@@ -67,6 +69,7 @@ struct AgentOverviewRow: Equatable {
     private let requestsEnabled: () -> Bool
     private let pending: (UInt64) -> (count: Int, oldestWait: TimeInterval)?
     private let agentSession: (UInt64) -> String?
+    private let trustedExecution: (UInt64) -> String?
     private let resume: (TerminalView) throws -> Void
     private let onShow: (TerminalWindow, TerminalView) -> Void
     private(set) var entries: [Entry] = []
@@ -83,9 +86,10 @@ struct AgentOverviewRow: Equatable {
 
     init(source: @escaping () -> [TerminalWindow], requestsEnabled: @escaping () -> Bool = { false },
          pending: @escaping (UInt64) -> (count: Int, oldestWait: TimeInterval)? = { _ in nil },
-         agentSession: @escaping (UInt64) -> String? = { _ in nil }, resume: @escaping (TerminalView) throws -> Void = { _ in },
+         agentSession: @escaping (UInt64) -> String? = { _ in nil }, trustedExecution: @escaping (UInt64) -> String? = { _ in nil },
+         resume: @escaping (TerminalView) throws -> Void = { _ in },
          onShow: @escaping (TerminalWindow, TerminalView) -> Void) {
-        self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending; self.agentSession = agentSession; self.resume = resume; self.onShow = onShow
+        self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending; self.agentSession = agentSession; self.trustedExecution = trustedExecution; self.resume = resume; self.onShow = onShow
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 340), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Agent Overview"; window.minSize = NSSize(width: 520, height: 200); window.center()
         window.isReleasedWhenClosed = false
@@ -101,7 +105,7 @@ struct AgentOverviewRow: Equatable {
         table.setAccessibilityLabel("Terminal panes and their controllers")
         table.setAccessibilityHelp("Select a terminal with the arrow keys. Show Terminal focuses it and its approval request, if one is waiting. Reclaim Control returns input to you without stopping its running process.")
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
-        let note = NSTextField(wrappingLabelWithString: "Input control is enforced by AkiTTY. Local requests require human approval; ordinary program operations are observation only. Program reports and shell directories are unverified.")
+        let note = NSTextField(wrappingLabelWithString: "AkiTTY enforces input control. Local requests can be approved by you or by trust you grant in Settings. Program reports and shell directories are unverified.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         showButton.target = self; showButton.action = #selector(showSelected(_:))
         reclaimButton.target = self; reclaimButton.action = #selector(reclaimSelected(_:))
@@ -145,7 +149,12 @@ struct AgentOverviewRow: Equatable {
     func refresh() {
         let selected = table.selectedRow >= 0 && table.selectedRow < entries.count ? entries[table.selectedRow].row.sessionID : nil
         let next = source().flatMap { window in
-            window.panes.map { Entry(window: window, terminal: $0.terminal, row: AgentOverviewRow(sessionID: $0.terminal.session.id, snapshot: $0.terminal.snapshot, requestsEnabled: requestsEnabled(), pending: pending($0.terminal.session.id), agentSession: agentSession($0.terminal.session.id))) }
+            window.panes.map { pane in
+                let terminal = pane.terminal, id = terminal.session.id
+                let row = AgentOverviewRow(sessionID: id, snapshot: terminal.snapshot, requestsEnabled: requestsEnabled(),
+                                           pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id))
+                return Entry(window: window, terminal: terminal, row: row)
+            }
         }
         if next.map(\.row.sessionID) != entries.map(\.row.sessionID) {
             entries = next

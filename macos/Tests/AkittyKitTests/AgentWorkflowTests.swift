@@ -45,6 +45,32 @@ final class AgentWorkflowTests: XCTestCase {
         XCTAssertFalse(events.contains { ["authorized", "dispatched", "denied"].contains($0["event"] as? String ?? "") })
     }
 
+    @MainActor func testTrustedFinalCheckAfterApprovalSuspendsReleasesLeaseWithoutDispatch() async throws {
+        let session = try TerminalSession(headless: true)
+        defer { try? session.close() }
+        _ = try session.call("feed", ["text": "\u{1b}]7;file:///tmp\u{7}\u{1b}]133;A\u{7}"])
+        let trust = TrustedAgents()
+        let enrollment = try trust.enroll(name: "client")
+        let host = AgentCommandHost(session: session, dispatch: { _, _, _ in
+            XCTFail("No dispatch after revocation")
+            throw AkittyError.core("Unexpected dispatch")
+        })
+        do {
+            _ = try await host.execute(actor: enrollment.client.leaseOwner, command: "echo hi", beforeAuthorization: {
+                guard trust.contains(enrollment.client) else { throw AkittyError.core("Trust revoked") }
+            }) { _ in
+                await Task.yield()
+                trust.revoke(enrollment.client.id)
+                return true
+            }
+            XCTFail("Expected the final trust check to refuse authorization")
+        } catch { XCTAssertEqual(error.localizedDescription, "Trust revoked") }
+        XCTAssertEqual(try session.shellState().control?.owner, "human")
+        let audit = try XCTUnwrap(JSONSerialization.jsonObject(with: session.controlAudit()) as? [String: Any])
+        let events = try XCTUnwrap(audit["events"] as? [[String: Any]])
+        XCTAssertFalse(events.contains { ["authorized", "dispatched"].contains($0["event"] as? String ?? "") })
+    }
+
     func testPreparingDeferredCloseRevokesAccessBeforeCleanupRuns() throws {
         let session = try TerminalSession(headless:true)
         let cleanup = try XCTUnwrap(session.prepareClose())

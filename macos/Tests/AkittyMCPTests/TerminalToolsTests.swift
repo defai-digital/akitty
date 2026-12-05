@@ -57,6 +57,20 @@ final class TerminalToolsTests: XCTestCase {
         XCTAssertEqual(TerminalTools.tools[2].annotations.readOnlyHint, true)
     }
 
+    func testTrustCredentialComesOnlyFromBridgeConfigurationAndOnlyForCommandRequests() throws {
+        let arguments: [String: Value] = ["pane": "p/1", "command": "pwd"]
+        let data = try TerminalTools.payload(.init(name: "request_command", arguments: arguments), trustToken: "fixture-token")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["trust_token"] as? String, "fixture-token")
+        let injected = arguments.merging(["trust_token": "injected"]) { _, new in new }
+        XCTAssertThrowsError(try TerminalTools.payload(.init(name: "request_command", arguments: injected), trustToken: "fixture-token"))
+        for params in [CallTool.Parameters(name: "new_pane"), .init(name: "list_panes"), .init(name: "request_status", arguments: ["request_id": "test"])] {
+            let data = try TerminalTools.payload(params, trustToken: "fixture-token")
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertNil(object["trust_token"])
+        }
+    }
+
     func testNewPaneReturnsNativeReceiptAndRejectsMissingReadiness() async throws {
         for readiness in [true, false] {
             let root = try socketDirectory(); defer { try? FileManager.default.removeItem(at: root) }

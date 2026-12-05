@@ -2,8 +2,8 @@ import AgentIPC
 import MCP
 
 public enum AkittyMCPServer {
-    public static func run(path: String = LocalSocket.defaultPath) async throws {
-        let tools = TerminalTools(path: path)
+    public static func run(path: String = LocalSocket.defaultPath, trustToken: String? = nil) async throws {
+        let tools = TerminalTools(path: path, trustToken: trustToken)
         defer { tools.stop() }
         let handshake = Handshake()
         let server = Server(name: "akitty", version: "1", instructions: TerminalTools.instructions,

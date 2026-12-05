@@ -199,6 +199,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let controller = AgentOverviewController(source: { [weak self] in self?.windows ?? [] }, requestsEnabled: { [weak self] in self?.agentRequests.enabled == true },
                                                    pending: { [weak self] in self?.agentRequests.pendingSummary(for: $0) },
                                                    agentSession: { [weak self] in self?.agentRequests.describeConversation(for: $0) },
+                                                   trustedExecution: { [weak self] in self?.agentRequests.trustedExecutionSummary(for: $0) },
                                                    resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) }) { [weak self] window, terminal in
             // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
             if window === self?.quickTerminal.terminalWindow, window.window?.isVisible != true {
@@ -443,7 +444,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         menu.addItem(.separator())
         let quick = menu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminalFromDock(_:)), keyEquivalent: "")
         quick.target = self
-        let pending = agentRequests.pendingCount
+        let pending = agentRequests.pendingApprovalCount
         if pending > 0 {
             let approval = menu.addItem(withTitle: "Show Pending Approval", action: #selector(showPendingAgentApproval(_:)), keyEquivalent: "")
             approval.target = self

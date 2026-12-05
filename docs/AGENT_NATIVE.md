@@ -22,7 +22,7 @@ offer to resume a reported conversation when you reopen your workspace.
 | Sheet action | When it appears | What happens after you approve |
 | --- | --- | --- |
 | **Allow Once** | A supported Claude Code or Codex Bash permission prompt | AkiTTY sends the decision to the agent. The agent runs the command using its own sandbox and permissions. |
-| **Run Command** | An explicit request for an AkiTTY pane via MCP, the companion CLI, or Siri and Shortcuts | AkiTTY queues the exact command at the target pane's idle, integrated bash or zsh prompt. The pane stays under agent control until you reclaim input. |
+| **Run Command** | A command request for an AkiTTY pane that requires human approval | AkiTTY queues the exact command at the target pane's idle, integrated bash or zsh prompt. The pane stays under agent control until you reclaim input. |
 
 Review the command and target in the sheet. **Deny** is the default. After
 **Run Command**, check the terminal for the result and click **Reclaim Input**
@@ -104,13 +104,13 @@ The pane reports work for five seconds, then reports completion.
    and may report `busy` while another approval is showing. If the reply is
    lost, check the window list before another creation request.
 4. Copy the opaque `pane` value (`<launch-id>/<number>`) from `list` or
-   `new-pane`, then request the complete shell command for separate approval:
+   `new-pane`, then request the complete shell command:
 
    ```sh
    "$HOME/Applications/Akitty.app/Contents/MacOS/akitty-agent" request '<pane-id>' 'git status'
    ```
 
-5. Review the exact command, target terminal and unverified shell directory in the
+5. With the default approval policy, review the exact command, target terminal and unverified shell directory in the
    native sheet. Deny is default. Long commands have selectable, scrollable text.
    Requests require an integrated, unedited local bash/zsh prompt; a pane occupied
    by a TUI, password prompt or other foreground work is not a supported target.
@@ -124,6 +124,46 @@ core. For example, ask an agent to list AkiTTY panes, select an idle integrated
 shell and submit a command through `akitty-agent request`. This is an adapter
 example, not automatic interception or a claim of vendor-certified integration.
 The same agent's normal subprocesses and file tools remain outside this path.
+
+### Trusted agents
+
+**Settings → Agents → Trusted agents** starts off. To enroll a client such as
+Grok Bot, enter a name, click **Trust Client…**, read the warning, then select
+**Trust and Copy Token**. The copied token lets its holder run commands in any
+eligible AkiTTY pane without a per-command sheet while Local Agent Requests is
+on. The shell runs the command with your account's permissions. AkiTTY clears
+the copied value after one minute if the clipboard still holds that entry.
+
+Pass the token to that client's companion process as `AKITTY_AGENT_TOKEN`.
+For example, after copying the token, run the following from zsh in a dedicated
+test shell. The read hides the token and keeps it out of the command history.
+
+```zsh
+read -rs 'token?Paste the trusted agent token and press Return: '
+AKITTY_AGENT_TOKEN="$token" "$HOME/Applications/Akitty.app/Contents/MacOS/akitty-agent" request '<pane-id>' 'printf trusted-agent-check'
+unset token
+```
+
+A direct socket client can send `trust_token` on `request`. A dedicated MCP
+bridge can receive the same environment variable at launch. New pane creation,
+Siri and Shortcuts, and Claude Code and Codex Bash permission hooks still use
+their existing human approval flows. A missing token uses the default
+human approval flow. A supplied invalid token, including an empty value, returns
+`invalid_trust_token`.
+
+The same one-line command validation, pane readiness and input lease apply.
+Agent Overview shows accepted trust decisions under **Execution entry** and the
+timeline records the client label and auto-approval. The pane displays **Trusted
+agent** with the client name and **Reclaim Input**. Reclaim gives you typing
+control. A running command continues. Trusted clients can have up to four
+requests pending each and can admit up to 12 requests in a rolling minute, in
+addition to the shared queue limits.
+
+Click **Revoke** beside the client to invalidate the token immediately, cancel
+its queued requests with `trust_revoked`, and prevent further dispatch under
+that enrollment. A command already dispatched can still run and retains its
+input lease until you reclaim. To rotate a token, revoke the entry and enroll
+the client again. Trust and tokens expire when AkiTTY quits.
 
 ### Several agents at once
 
@@ -153,7 +193,7 @@ The first visible approval selects its target tab, brings its window forward,
 and focuses the sheet. Later approvals can attach to other visible windows
 without taking focus. The Dock badge shows how many requests are pending. Click
 the Dock icon or choose **Show Pending Approval** from its menu to reach the
-oldest open sheet. **Agent Overview** lists each pane's waiting count and the
+oldest open sheet. **Agent Overview** lists each pane's human approval count and the
 oldest wait in **Approvals (host)**, and **Show Terminal** opens the pane with its
 sheet. The sheet shows the remaining time. Every request expires 120 seconds after it was queued. Waiting does not
 extend that time; when less than 10 seconds would remain for review, the request
@@ -168,8 +208,12 @@ even after the first request finished. `akitty-agent status <request-id>` report
 returns the command or its fingerprint. `dispatched` means input was queued, not that the command succeeded.
 For errors returned by the request service, `error_code` distinguishes a
 person's `denied` decision from `expired`, `cancelled`, `busy`,
-`shell_not_ready`, `duplicate_request`, `failed`, `outcome_unknown`, and
-other rejections. `busy` can mean another approval is being shown or the queue
+`shell_not_ready`, `duplicate_request`, `failed`, `outcome_unknown`,
+`invalid_trust_token`, `trust_revoked`, `rate_limited`, and other rejections.
+Command receipts and status show `approval: "human"` or `"trusted"` and
+`approval_decision: "allowed"` or `"denied"` after an actual decision.
+Authenticated requests include `trusted_client` in status, even while queued.
+`busy` can mean another approval is being shown or the queue
 is full. A command rejected with `shell_not_ready` has status `failed`.
 If the reply is lost, use the command's request ID to check `status`.
 The most recent 256 finished requests are kept in memory only and end with the
@@ -204,7 +248,8 @@ vendor-specific hook or configuration file. [Manual MCP setup](MCP.md#setup)
   **Connected** shows the newest conversation that agent reported from an open pane.
 - **Turn on when AkiTTY starts** (off by default) turns Local Agent Requests on at
   launch, so integrations work without the menu each time. **Turn On** / **Turn
-  Off** changes it for the running app. Each request still needs its own approval.
+  Off** changes it for the running app. The default is a separate human approval
+  for each command.
 - Each installer is idempotent, preserves unrelated settings, recognizes its own
   entries after the app moves, and refuses to replace a conflicting user-owned MCP
   server or AGY hook. Grok, Muse and Kimi lifecycle entries are merged with other
@@ -397,12 +442,24 @@ retry. Pending approval is abandoned when the MCP call is canceled or stdin clos
 the socket and ownership lock are 0600, and the server checks kernel peer UID and
 PID. One server instance holds the ownership lock. No TCP/HTTP listener is created.
 
-Same-user local processes may **ask**, not grant permission. The PID identifies
-the process that opened the connection; it does not attest the current executable,
-Agent brand, or who subsequently holds a passed descriptor. There is no per-client
-enrollment policy. A user approval is required for every command. These controls
-are not an OS sandbox or protection against same-user programs that already have
-Accessibility permission or equivalent control of the app/PTY/filesystem.
+Same-user local processes can ask for commands. Auto-approval requires a token
+issued by a person in Settings. A display name, executable path, PID, or
+program-reported agent label carries no authority. The socket's PID identifies
+the process that opened the connection and describes its origin. AkiTTY uses
+32 random bytes from the system generator for each token and checks a
+fixed-size HMAC with CryptoKit's constant-time verifier. AkiTTY keeps the verifier
+only in the host's memory for this launch.
+
+The token is a bearer credential. A process that reads or receives it can use
+the same authority until revocation or app exit. Pass it only to the intended
+process. Keep it out of shell arguments, history, logs, prompts, shared config
+and broadly inherited environments. Clipboard readers, peer processes with
+access to another process's startup environment or memory, and a compromised agent
+can obtain it. Connect only to the intended AkiTTY socket and protect any custom
+endpoint path. AkiTTY omits the token from
+receipts and event records. These controls assume the operating system and user
+account are trusted. Programs already able to control AkiTTY or its PTY, such
+as through Accessibility, are outside this boundary.
 
 Each connection carries one length-prefixed UTF-8 JSON request and response: a
 4-byte unsigned big-endian length, then 1..16384 bytes. A full incoming frame has
@@ -423,7 +480,7 @@ reported; no request is automatically retried.
 | --- | --- |
 | List | `{"version":1,"op":"list","offset":0}`; offset optional, 0..64 |
 | New pane | `{"version":1,"op":"new_pane"}`; asks for permission to open one default terminal window and returns `{pane, shell_ready}` |
-| Request | `{"version":1,"op":"request","pane":"<opaque-id>","command":"git status","request_id":"job-1"}`; `request_id` optional |
+| Request | `{"version":1,"op":"request","pane":"<opaque-id>","command":"git status","request_id":"job-1"}`; `request_id` and `trust_token` optional |
 | Status | `{"version":1,"op":"status","request_id":"job-1"}` |
 
 Unknown fields/operations and boolean versions are rejected. Commands are at most

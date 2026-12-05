@@ -141,7 +141,7 @@ supported CLI. For a desktop assistant or another shell-capable agent, copy the
 companion path from **Desktop Apps and Other Agents**. Enable **Local Agent
 Requests**. The agent can ask to open one fresh terminal with `akitty-agent
 new-pane` when your existing panes are busy. Approve opening the terminal and
-review any later command in its own approval sheet.
+review later commands in their own approval sheets by default.
 Use **⌥⌘A** to open Agent Overview. Select a row and choose **Show Terminal**
 to see its output. The overview labels agent-reported status and enforced
 input ownership separately.
@@ -153,6 +153,14 @@ empty integrated prompt. Inspect the output and click **Reclaim Input** to type
 in the pane again. A process already running keeps going. For a supported Claude Code or Codex Bash
 prompt, **Allow Once** returns the decision to the agent.
 [Agent setup and approvals](AGENT_NATIVE.md#set-up-an-agent)
+
+To allow a named client to run local requests without a sheet, use **Settings
+→ Agents → Trusted agents**. Confirm the warning and give the copied token to
+that client's companion process through `AKITTY_AGENT_TOKEN`. The pane shows
+the trusted client and **Reclaim Input**. Agent Overview marks the auto-approval.
+**Revoke** cancels the client's queued requests immediately. Commands already
+dispatched can still run. Trust expires when AkiTTY quits.
+[Trusted client setup](AGENT_NATIVE.md#trusted-agents)
 
 ## Keyboard shortcuts
 

@@ -18,6 +18,12 @@ public struct ControlSummary: Codable, Sendable {
     public let audit_seq: UInt64
     /// True once the current prompt line was typed into (or a command was sent) since the shell last drew a prompt.
     public var prompt_edited: Bool? = nil
+
+    var trustedAgentName: String? {
+        let prefix = TrustedAgents.Client.leasePrefix
+        guard agent, owner.hasPrefix(prefix) else { return nil }
+        return String(owner.dropFirst(prefix.count))
+    }
 }
 
 extension ShellState {
@@ -71,13 +77,20 @@ extension TerminalSession {
         self.session = session; self.dispatch = dispatch
         self.release = release ?? { try session.releaseControl($0) }
     }
+    nonisolated static func invalidLineScalar(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) || scalar.properties.generalCategory == .format
+    }
+    static func validateCommand(_ command: String) throws {
+        guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, command.utf8.count <= 4096,
+              !command.unicodeScalars.contains(where: invalidLineScalar) else { throw AkittyError.core("Command must be one line of at most 4096 bytes without controls or invisible formatting characters.") }
+    }
     /// Control remains leased after dispatch. Release or reclaim explicitly after reviewing the result;
     /// an untrusted shell completion never authorizes another command or returns control automatically.
-    static func validateCommand(_ command: String) throws {
-        guard !command.trimmingCharacters(in: .whitespaces).isEmpty, command.utf8.count <= 4096,
-              !command.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format }) else { throw AkittyError.core("Command must be one line of at most 4096 bytes without controls or invisible formatting characters.") }
-    }
     public func execute(actor: String, command: String, approve: (AgentCommandRequest) async throws -> Bool) async throws -> (lease: UInt64, dispatch: AgentDispatch) {
+        try await execute(actor: actor, command: command, beforeAuthorization: {}, approve: approve)
+    }
+    func execute(actor: String, command: String, beforeAuthorization: @MainActor () throws -> Void,
+                 approve: (AgentCommandRequest) async throws -> Bool) async throws -> (lease: UInt64, dispatch: AgentDispatch) {
         try Task.checkCancellation()
         try Self.validateCommand(command)
         let lease = try session.acquireControl(actor: actor)
@@ -91,6 +104,7 @@ extension TerminalSession {
             // Check before recording denial or acquiring dispatch authorization.
             try Task.checkCancellation()
             guard approved else { try session.denyCommand(lease: lease); throw Denied() }
+            try beforeAuthorization()
             let authorization = try session.authorizeCommand(lease: lease, command: command, expectedDirectory: request.cwd)
             dispatchAttempted = true
             return (lease, try dispatch(lease, authorization, command))
