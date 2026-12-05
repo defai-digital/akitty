@@ -295,14 +295,46 @@ final class TabTransferTests: XCTestCase {
         try source.newTab()
         let chip = source.tabChips[0], window = try XCTUnwrap(source.window)
         let item = source.tabs.tabViewItems[0]
-        let start = try chipPoint(chip), end = NSPoint(x: start.x, y: start.y - 120)
-        chip.mouseDown(with: try mouse(.leftMouseDown, in: window, at: start))
-        chip.mouseDragged(with: try mouse(.leftMouseDragged, in: window, at: end))
+        let start = try chipPoint(chip)
+        let bar = try XCTUnwrap(chip.superview?.superview as? TitlebarStrip)
+        let barFrame = window.convertToScreen(bar.convert(bar.bounds, to: nil))
+        let end = NSPoint(x: start.x, y: barFrame.minY - 2)
+        window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
+        window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
         XCTAssertEqual(app.windows.count, 1, "passing outside the strip must not detach before the drop")
-        chip.mouseUp(with: try mouse(.leftMouseUp, in: window, at: end))
+        window.sendEvent(try mouse(.leftMouseUp, in: window, at: end))
         XCTAssertEqual(app.windows.count, 2)
         XCTAssertEqual(source.tabs.numberOfTabViewItems, 1)
         XCTAssertTrue(app.windows.last?.tabs.selectedTabViewItem === item)
+    }
+
+    @MainActor func testDragJustAboveTheWindowPreviewsTearOffInsteadOfReordering() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab()
+        let window = try XCTUnwrap(source.window)
+        let original = source.tabs.tabViewItems
+        let start = try chipPoint(source.tabChips[0]), nextTab = try chipPoint(source.tabChips[1])
+        let end = NSPoint(x: nextTab.x, y: window.frame.maxY + 1)
+        let terminal = try XCTUnwrap((original[0].view as? NSSplitView)?.arrangedSubviews.first as? TerminalPane).terminal
+        let session = terminal.session.id
+        TerminalWindow.windowNumberAtPoint = { _ in 0 }
+
+        window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
+        window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+        XCTAssertTrue(NSApp.windows.contains { $0 is TabDragPreview && $0.isVisible })
+        XCTAssertEqual(app.windows.count, 1)
+        window.sendEvent(try mouse(.leftMouseUp, in: window, at: end))
+        XCTAssertFalse(NSApp.windows.contains { $0 is TabDragPreview && $0.isVisible })
+
+        XCTAssertEqual(app.windows.count, 2)
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1]])
+        let detached = try XCTUnwrap(app.windows.last)
+        XCTAssertTrue(detached.tabs.selectedTabViewItem === original[0])
+        XCTAssertTrue(detached.selectedPane === terminal)
+        XCTAssertEqual(detached.selectedPane?.session.id, session)
     }
 
     @MainActor func testDragIntoAnotherWindowKeepsTheSameTabAndCancelRestoresOrder() throws {

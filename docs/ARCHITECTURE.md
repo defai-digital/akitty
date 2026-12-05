@@ -261,7 +261,10 @@ strip is left to the window server. Shell exit with a
 reported status closes the pane and any empty tab or window. Failed startup
 remains visible.
 
-Drag a tab above or below the strip to detach it. Dropping anywhere along
+Within the source window, reordering is confined to the title-bar row.
+Dragging beyond the row shows a tear-off preview. Releasing over the desktop
+or the source terminal detaches the tab, except that the only tab in a window
+stays put when dropped on its own terminal. Dropping anywhere along
 another regular window's title bar transfers it, with free space after the
 last tab appending the item. The context menu also offers **Move Tab to New
 Window**. Transfers retain the split tree, terminal views, session handles,

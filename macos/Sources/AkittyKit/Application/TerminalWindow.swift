@@ -539,14 +539,12 @@ import AppKit
         let local = tabStrip.convert(inWindow, from: nil)
         return tabChips.firstIndex { local.x < $0.frame.midX } ?? tabs.numberOfTabViewItems
     }
-    /// The tabs' visible height plus slack, but only across this window: at strip height over another window
-    /// or the desktop the drag detaches instead of reordering. The strip fills a title bar that can be taller than
-    /// the tabs, so the band is measured from the tab faces rather than the strip.
+    /// The source's title-bar row is the reorder band. Extending it beyond the row swallows tear-offs just
+    /// below the title bar and can reorder tabs even when the pointer is already above the window.
     private func isInReorderBand(_ point: NSPoint) -> Bool {
-        guard let window, point.x >= window.frame.minX, point.x <= window.frame.maxX else { return false }
-        let local = tabStrip.convert(window.convertPoint(fromScreen: point), from: nil)
-        let reach = TabChip.faceHeight / 2 + 1 + 24
-        return abs(local.y - tabStrip.bounds.midY) <= reach
+        guard let window, window.frame.contains(point) else { return false }
+        let local = bar.convert(window.convertPoint(fromScreen: point), from: nil)
+        return local.y >= bar.bounds.minY && local.y < bar.bounds.maxY
     }
     /// Something tried to focus a tab chip (assistive technology or a programmatic call); typing belongs in the
     /// selected tab's terminal, so focus goes back there unless something else took it meanwhile.
