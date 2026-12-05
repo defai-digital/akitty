@@ -379,7 +379,7 @@ import AppKit
             guard let self, self.syncTabTitles() else { return }
             self.refreshTabLabels()
         }
-        // A bell in view only beeps; out of view it marks the tab until the user looks, as Ghostty's bell title does.
+        // An out-of-view bell marks the tab until the user looks, independently of the bell sound setting.
         pane.terminal.onBell = { [weak self, weak split] in
             guard let self, let split, !self.inView(split) else { return }
             self.belledTabs.insert(ObjectIdentifier(split)); self.refreshTabs()

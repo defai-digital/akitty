@@ -14,6 +14,7 @@ struct TerminalPreferences: Codable, Equatable {
     var confirmPaste = true
     /// Ask before a program replaces the clipboard with OSC 52; Always Allow in that prompt turns it off.
     var confirmClipboardWrite = true
+    var audibleBell = false
     /// Mute terminal bells and explicit error sounds while retaining visual notifications.
     var silentMode = false
     /// Programs may update chrome only when this preference is enabled.
@@ -161,7 +162,7 @@ extension Notification.Name { static let terminalPreferencesChanged = Notificati
 
 extension TerminalPreferences {
     private enum CodingKeys: String, CodingKey {
-        case fontName, cjkFont, fontSize, shell, directory, scrollback, optionAsAlt, confirmPaste, confirmClipboardWrite, silentMode, programChrome, shellIntegration, folderHistory, quickTerminal, quickShortcut, theme, cursorStyle, profiles
+        case fontName, cjkFont, fontSize, shell, directory, scrollback, optionAsAlt, confirmPaste, confirmClipboardWrite, audibleBell, silentMode, programChrome, shellIntegration, folderHistory, quickTerminal, quickShortcut, theme, cursorStyle, profiles
         /// Present once shell integration defaulted on; earlier saves stored the old default (off), not a user choice.
         case shellIntegrationDefaultOn
     }
@@ -177,6 +178,7 @@ extension TerminalPreferences {
         optionAsAlt = try container.decodeIfPresent(Bool.self, forKey: .optionAsAlt) ?? optionAsAlt
         confirmPaste = try container.decodeIfPresent(Bool.self, forKey: .confirmPaste) ?? true
         confirmClipboardWrite = try container.decodeIfPresent(Bool.self, forKey: .confirmClipboardWrite) ?? true
+        audibleBell = (try? container.decodeIfPresent(Bool.self, forKey: .audibleBell)) ?? audibleBell
         silentMode = try container.decodeIfPresent(Bool.self, forKey: .silentMode) ?? false
         // Missing on preferences saved before this switch existed. Default on so current sessions keep program chrome.
         quickTerminal = try container.decodeIfPresent(Bool.self, forKey: .quickTerminal) ?? false
@@ -202,6 +204,7 @@ extension TerminalPreferences {
         try container.encode(optionAsAlt, forKey: .optionAsAlt)
         try container.encode(confirmPaste, forKey: .confirmPaste)
         try container.encode(confirmClipboardWrite, forKey: .confirmClipboardWrite)
+        try container.encode(audibleBell, forKey: .audibleBell)
         try container.encode(silentMode, forKey: .silentMode)
         try container.encode(programChrome, forKey: .programChrome)
         try container.encode(shellIntegration, forKey: .shellIntegration)
@@ -362,9 +365,12 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
                     .tabItem { Text("Profiles") }.tag(SettingsTab.profiles)
                 Form {
                     Section("Alerts") {
+                        Toggle("Play terminal bell sound", isOn: $state.draft.audibleBell)
+                            .accessibilityIdentifier("audible-bell")
+                        Text("Background tabs still show a bell indicator. Applies to open terminals.").font(.caption).foregroundStyle(.secondary)
                         Toggle("Silent mode", isOn: $state.draft.silentMode)
                             .accessibilityIdentifier("silent-mode")
-                        Text("Mute terminal bells and error sounds. Visual alerts and messages remain. Applies to open terminals.").font(.caption).foregroundStyle(.secondary)
+                        Text("Mute all terminal alert sounds, including the bell when enabled. Visual alerts and messages remain. Applies to open terminals.").font(.caption).foregroundStyle(.secondary)
                     }
                     Section("Clipboard") {
                         Toggle("Confirm multiline and control-character pastes", isOn: $state.draft.confirmPaste)

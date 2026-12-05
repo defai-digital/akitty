@@ -114,9 +114,19 @@ shells, tabs, and scrollback available next time you show it.
 | Default font, CJK font, size, colours, and cursor | **Settings → Appearance**. **Match System** uses AkiTTY Light or Dark to follow macOS. Use **⌘+**, **⌘−**, and **⌘0** for the current pane's zoom. |
 | Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals** |
 | Shell integration and folder-aware command suggestions | **Settings → Sessions → New Terminals**. Shell integration supports bash and zsh. |
-| Terminal bell and clipboard prompts | **Settings → Sessions → Alerts** and **Clipboard** |
+| Terminal bell sound and Silent mode | **Settings → Sessions → Alerts** |
+| Clipboard prompts | **Settings → Sessions → Clipboard** |
 | Option-as-Alt and status messages from programs | **Settings → Keyboard** |
 | Update reminders | **Settings → Updates**, or **AkiTTY → Check for Updates…** for a manual check. |
+
+### Terminal bell
+
+The terminal bell is quiet by default. Tabs that ring while out of view still
+show a bell indicator until you view them. To hear the bell, open
+**Settings → Sessions → Alerts**, turn on **Play terminal bell sound**, and
+click **Apply**. Turn it off to mute the bell again. **Silent mode** mutes both
+the bell and error sounds while preserving visual alerts. These settings apply
+to open terminals and are saved across restarts.
 
 ### Display setup
 
