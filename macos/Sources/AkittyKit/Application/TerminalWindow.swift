@@ -859,7 +859,12 @@ import AppKit
             refreshActivity(of: split)
         }
         refreshTabs()
-        if tabs.numberOfTabViewItems == 0 { window?.close() } else { window?.makeFirstResponder(active) }
+        if tabs.numberOfTabViewItems == 0 { window?.close() }
+        else if let window, window.firstResponder == nil || window.firstResponder === window || window.firstResponder === terminal {
+            // A background shell can exit while the user is typing in the Find field.
+            let selected = (tabs.selectedTabViewItem?.view as? NSSplitView).flatMap(rememberedPane(in:))
+            window.makeFirstResponder(selected?.terminal)
+        }
     }
     private var editingFind: Bool { window?.firstResponder is NSTextView && findBar.window != nil && !findBar.isHidden }
     var findQuery: String { get { findBar.query } set { findBar.field.stringValue = newValue } }

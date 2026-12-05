@@ -45,6 +45,28 @@ final class TerminalExitTests: XCTestCase {
         }
     }
 
+    @MainActor func testBackgroundShellExitKeepsTheFindFieldFocused() async throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication()
+        let controller = try app.createTerminalWindow()
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let background = try XCTUnwrap(controller.active)
+        try controller.newTab()
+        let selected = try XCTUnwrap(controller.tabs.selectedTabViewItem)
+        controller.showFind()
+        let editor = try XCTUnwrap(controller.findBar.field.currentEditor())
+        XCTAssertTrue(window.firstResponder === editor)
+
+        try background.session.input("exit 0\r")
+        for _ in 0..<250 where !background.isShutdown { try await Task.sleep(nanoseconds: 20_000_000) }
+
+        XCTAssertTrue(background.isShutdown)
+        XCTAssertEqual(controller.tabs.numberOfTabViewItems, 1)
+        XCTAssertTrue(controller.tabs.selectedTabViewItem === selected)
+        XCTAssertTrue(window.firstResponder === editor, "typing should stay in Find when a background shell exits")
+    }
+
     @MainActor func testFailuresAndUnknownExitStatusRemainAvailableForRestart() async throws {
         _ = NSApplication.shared
         let cases: [(Int?, String?)] = [
