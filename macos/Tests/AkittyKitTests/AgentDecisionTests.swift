@@ -203,7 +203,7 @@ final class AgentDecisionTests: XCTestCase {
         }
         // AkiTTY's own dismissals (timeout, a caller that went away) are never a Deny.
         let timed = await AgentRequests.answer(AgentRequests.decisionAlert(Self.bash, pane: 1), in: window, timeout: 0.05)
-        XCTAssertEqual(timed, .unanswered)
+        XCTAssertEqual(timed, .expired)
         try await waitUntil { window.attachedSheet == nil }
         var alive = true
         let dropped = Task { await AgentRequests.answer(AgentRequests.decisionAlert(Self.bash, pane: 1), in: window, timeout: 30, valid: { alive }) }

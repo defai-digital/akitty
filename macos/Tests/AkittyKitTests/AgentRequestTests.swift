@@ -58,6 +58,9 @@ final class AgentRequestTests: XCTestCase {
         }
         let stale = try await send(["version": 1, "op": "request", "pane": "old/1", "command": "echo bad"])
         XCTAssertTrue((stale["error"] as? String)?.contains("Run list again") == true)
+        let unready = try await send(["version": 1, "op": "request", "pane": pane, "command": "pwd"])
+        XCTAssertEqual(unready["error_code"] as? String, "shell_not_ready")
+        XCTAssertNil(window.attachedSheet)
         _ = try terminal.session.call("feed", ["text": "\u{1b}]7;file:///tmp\u{7}\u{1b}]133;A\u{7}"])
         // A hand-copied escaped ID with stray whitespace still reaches the approval sheet.
         let copied = " " + pane.replacingOccurrences(of: "/", with: "\\/") + "\n"
@@ -119,6 +122,15 @@ final class AgentRequestTests: XCTestCase {
             XCTAssertTrue(panes.isEmpty)
             XCTAssertEqual(service.pendingCount, 0)
         }
+        service.requestTimeout = 0.8
+        service.minimumReviewTime = 0.1
+        let expiring = Task { try await send(request) }
+        try await waitUntil { window.attachedSheet != nil }
+        let expired = try await expiring.value
+        XCTAssertEqual(expired["error_code"] as? String, "expired")
+        XCTAssertTrue(panes.isEmpty)
+        XCTAssertNil(window.attachedSheet)
+        service.requestTimeout = 120
 
         let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
         let cli = Task.detached { () throws -> (Data, Int32) in

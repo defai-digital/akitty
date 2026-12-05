@@ -38,11 +38,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         requests.onPendingChange = { count in Self.showPendingApprovals(count, on: NSApp.dockTile) }
         requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }
         requests.paneApprovalWindow = { [weak self] in
-            self?.showAgentOverview(nil)
-            return self?.agentOverview?.window
+            guard let self, case .idle = self.terminationState else { return nil }
+            return self.agentOverviewController().window
         }
         requests.openDefaultPane = { [weak self] in
-            guard let self, self.allowsTabTransfer, let pane = try self.createTerminalWindow().selectedPane else {
+            guard let self, case .idle = self.terminationState, let pane = try self.createTerminalWindow().selectedPane else {
                 throw AkittyError.core("AkiTTY could not open a new terminal.")
             }
             return pane
@@ -194,20 +194,24 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         } catch { NSAlert(error: error).runModal() }
     }
     private(set) var agentOverview: AgentOverviewController?
-    @objc func showAgentOverview(_ sender: Any?) {
-        if agentOverview == nil {
-            agentOverview = AgentOverviewController(source: { [weak self] in self?.windows ?? [] }, requestsEnabled: { [weak self] in self?.agentRequests.enabled == true },
+    private func agentOverviewController() -> AgentOverviewController {
+        if let agentOverview { return agentOverview }
+        let controller = AgentOverviewController(source: { [weak self] in self?.windows ?? [] }, requestsEnabled: { [weak self] in self?.agentRequests.enabled == true },
                                                    pending: { [weak self] in self?.agentRequests.pendingSummary(for: $0) },
                                                    agentSession: { [weak self] in self?.agentRequests.describeConversation(for: $0) },
                                                    resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) }) { [weak self] window, terminal in
-                // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
-                if window === self?.quickTerminal.terminalWindow, window.window?.isVisible != true {
-                    do { try self?.quickTerminal.toggle() } catch { NSAlert(error: error).runModal() }
-                }
-                window.focus(terminal)
+            // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
+            if window === self?.quickTerminal.terminalWindow, window.window?.isVisible != true {
+                do { try self?.quickTerminal.toggle() } catch { NSAlert(error: error).runModal() }
             }
+            window.focus(terminal)
         }
-        agentOverview?.showWindow(nil); agentOverview?.window?.makeKeyAndOrderFront(nil)
+        agentOverview = controller
+        return controller
+    }
+    @objc func showAgentOverview(_ sender: Any?) {
+        let controller = agentOverviewController()
+        controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
     }
     private(set) var globalFind: GlobalFindController?
     func showGlobalFind(anchor: TerminalWindow?) {

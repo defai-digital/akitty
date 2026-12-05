@@ -67,12 +67,15 @@ assert status==1 and report['effect']!='expected_marker_observed',report
         self.assertEqual(report['effect'], 'not_observed')
 
     def test_denial_is_distinct_from_an_uncertain_dispatch(self):
-        response = dict(version=1, ok=False, error='Command execution denied.')
-        report, status = demo.run_demo('companion', 'pane', expect='denied',
-            invoke=lambda args, **kwargs: subprocess.CompletedProcess(args, 1, json.dumps(response)))
-        self.assertEqual(status, 0)
-        self.assertEqual(report['dispatch'], 'denied')
-        self.assertFalse(report['reclaim_required'])
+        for response in [
+            dict(version=1, ok=False, error='Command execution denied.'),
+            dict(version=1, ok=False, error_code='denied', error='Denied by the reviewer.'),
+        ]:
+            report, status = demo.run_demo('companion', 'pane', expect='denied',
+                invoke=lambda args, **kwargs: subprocess.CompletedProcess(args, 1, json.dumps(response)))
+            self.assertEqual(status, 0)
+            self.assertEqual(report['dispatch'], 'denied')
+            self.assertFalse(report['reclaim_required'])
 
     def test_unknown_or_malformed_results_are_never_retried(self):
         for response in ['not json', json.dumps(dict(version=True, ok=True)),

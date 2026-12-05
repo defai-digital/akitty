@@ -167,9 +167,11 @@ even after the first request finished. `akitty-agent status <request-id>` report
 `failed` or `outcome_unknown` (a permission decision ends as `allowed` or `denied`), with the pane and queue position; it never
 returns the command or its fingerprint. `dispatched` means input was queued, not that the command succeeded.
 For errors returned by the request service, `error_code` distinguishes a
-person's `denied` decision from `expired`, `cancelled`,
+person's `denied` decision from `expired`, `cancelled`, `busy`,
 `shell_not_ready`, `duplicate_request`, `failed`, `outcome_unknown`, and
-other rejections. If the reply is lost, use the request ID to check `status`.
+other rejections. `busy` can mean another approval is being shown or the queue
+is full. A command rejected with `shell_not_ready` has status `failed`.
+If the reply is lost, use the command's request ID to check `status`.
 The most recent 256 finished requests are kept in memory only and end with the
 app; caller-chosen IDs stay reserved for the whole launch even after their status
 is gone. IDs are not secrets: any same-user process can query or reuse a

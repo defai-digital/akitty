@@ -52,8 +52,9 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         let service = AgentRequests(source: { [pane] }, store: AgentEventStore(directory: root.appendingPathComponent("events")), path: root.appendingPathComponent("s.sock").path)
         service.cooldownInterval = 0
         defer { service.stop(); pane.shutdown(); window.close() }
+        let command = "echo spoken-" + String(repeating: "x", count: 350) + "-complete"
         let task = Task { @MainActor () -> Error? in
-            do { _ = try await service.request("echo spoken", in: pane, origin: .siri, requestID: "a11y", source: .pane(99)); return nil } catch { return error }
+            do { _ = try await service.request(command, in: pane, origin: .siri, requestID: "a11y", source: .pane(99)); return nil } catch { return error }
         }
         for _ in 0..<300 where window.attachedSheet == nil { try await Task.sleep(nanoseconds: 10_000_000) }
         let sheet = try XCTUnwrap(window.attachedSheet)
@@ -62,8 +63,15 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         Self.assertEveryControlIsNamed(elements)
         XCTAssertTrue(spoken.contains("Requested by a program started in another pane, Terminal 99"), spoken)
         XCTAssertTrue(spoken.contains("Terminal \(pane.session.id)"), spoken)
-        XCTAssertTrue(spoken.contains("echo spoken"), "the exact command is readable: \(spoken)")
+        XCTAssertTrue(spoken.contains(command), "the exact command is readable: \(spoken)")
         XCTAssertTrue(spoken.contains("Time to respond:"), "the deadline is readable: \(spoken)")
+        func scrollView(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.documentView is NSTextView { return scroll }
+            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        sheet.contentView?.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(sheet.contentView.flatMap { scrollView(in: $0) })
+        XCTAssertGreaterThanOrEqual(scroll.visibleRect.height, 100, "the countdown must leave the command viewport visible")
         XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
         window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         _ = await task.value

@@ -52,7 +52,7 @@ import AgentIPC
     /// Requests between enqueue and the end of their unwinding, including audit writes after leaving the queue.
     private var inFlight = 0
     /// Whether any request is queued, presented, or still unwinding.
-    var hasActiveRequest: Bool { inFlight > 0 || openingPaneID != nil }
+    var hasActiveRequest: Bool { inFlight > 0 }
     private var stopped = false
     private var timeline: NSWindowController?
     var cooldownInterval: TimeInterval = 3
@@ -340,15 +340,16 @@ import AgentIPC
     private func release(_ id: String, reserved: ObjectIdentifier?, prompted: Bool, outcome: String) {
         if let reserved {
             reservedWindows.remove(reserved)
-            if prompted {
-                let now = ProcessInfo.processInfo.systemUptime
-                windowReadyTime = windowReadyTime.filter { $0.value > now }
-                windowReadyTime[reserved] = now + cooldownInterval
-            }
+            if prompted { coolDown(window: reserved) }
         }
         presented.removeValue(forKey: id)
         finish(id, state: outcome)
         inFlight -= 1
+    }
+    private func coolDown(window: ObjectIdentifier) {
+        let now = ProcessInfo.processInfo.systemUptime
+        windowReadyTime = windowReadyTime.filter { $0.value > now }
+        windowReadyTime[window] = now + cooldownInterval
     }
     /// Shows one approval sheet for the request at its pane's head. Throws, rather than returning a denial, when
     /// no sheet could be shown. A dismissal or expiry never becomes a human answer.
@@ -357,10 +358,10 @@ import AgentIPC
         if Task.isCancelled { throw CancellationError() }
         guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
               terminal.window === window, window.attachedSheet == nil else {
-            throw Self.unanswered(deadline: deadline)
+            throw Self.cancelledApproval
         }
         guard deadline - ProcessInfo.processInfo.systemUptime >= minimumReviewTime else {
-            throw QueueEnd(message: "Approval request expired before there was enough time to review it.", state: "expired")
+            throw Self.expiredApproval
         }
         // Only the first visible approval takes focus; later ones attach quietly and wait for the human.
         // Decided here, from live state, so two windows reaching this point together cannot both activate.
@@ -384,18 +385,19 @@ import AgentIPC
         })
         // The sheet ended from a hidden window or cancelled intent; never let that read as approval.
         if Task.isCancelled { throw CancellationError() }
-        guard answer != .unanswered else { throw Self.unanswered(deadline: deadline) }
+        if answer == .expired { throw Self.expiredApproval }
+        if answer == .unanswered { throw Self.cancelledApproval }
         guard answer != .allow || (!stopped && origin.isValid(enabled: enabled) && !terminal.isShutdown && terminal.window === window) else {
-            throw Self.unanswered(deadline: deadline)
+            throw Self.cancelledApproval
         }
         if quiet, answer == .allow { revealApprovalPane?(terminal) }
         return answer
     }
-    private static func unanswered(deadline: TimeInterval) -> QueueEnd {
-        if ProcessInfo.processInfo.systemUptime >= deadline {
-            return QueueEnd(message: "Approval expired without an answer. Nothing was dispatched.", state: "expired")
-        }
-        return QueueEnd(message: "Approval was cancelled before an answer. The service, caller, pane, or window may no longer be available. Nothing was dispatched.", state: "cancelled")
+    private static var expiredApproval: QueueEnd {
+        QueueEnd(message: "Approval expired without an answer. Nothing was dispatched.", state: "expired")
+    }
+    private static var cancelledApproval: QueueEnd {
+        QueueEnd(message: "Approval was cancelled before an answer. The service, caller, pane, or window may no longer be available. Nothing was dispatched.", state: "cancelled")
     }
     /// Records how a request ended and converts the error for its caller.
     private func conclude(_ error: Error, id: String, eventSession: String, outcome: inout String) async -> Error {
@@ -411,6 +413,7 @@ import AgentIPC
             // The intent was cancelled (not denied by a human); record who ended the wait before rethrowing.
             do { try await store.appendDurably(event: "request_cancelled", session: eventSession, provenance: "host", fields: ["request_id": id]) }
             catch { failure = error.localizedDescription }
+            return error
         } else if error is AgentCommandHost.DispatchUnknown {
             outcome = "outcome_unknown"
             dequeue(id, state: outcome)
@@ -496,7 +499,7 @@ import AgentIPC
                 }
                 return ["accepted": receipt.dispatch.accepted, "after_command_id": receipt.dispatch.after_command_id, "event_session": eventSession,
                     "request_id": id, "completion_untrusted": true, "input_remains_leased": true,
-                    "next_step": "Review the terminal, then use Reclaim Terminal Control. It does not stop the process."]
+                    "next_step": "Review the terminal, then click Reclaim Input. The process keeps running."]
             } onCancel: {
                 Task { @MainActor [weak self] in self?.endSheet(id) }
             }
@@ -781,71 +784,93 @@ import AgentIPC
             throw AkittyError.core("Opening panes is unavailable in this AkiTTY instance.")
         }
         guard failure == nil else { throw AkittyError.core("Event recording failed; restart AkiTTY after restoring event storage.") }
-        guard openingPaneID == nil, pendingCount < Self.appLimit, presented.isEmpty else {
-            throw RequestFailure(message: "AkiTTY is already showing an approval or its queue is full. No pane was opened.", requestID: nil, code: "busy")
-        }
+        let busy = RequestFailure(message: "Another approval is being presented or the approval queue is full. No pane was opened.",
+                                  requestID: nil, code: "busy")
+        guard openingPaneID == nil, pendingCount < Self.appLimit, presented.isEmpty, reservedWindows.isEmpty else { throw busy }
         let id = UUID().uuidString, deadline = ProcessInfo.processInfo.systemUptime + requestTimeout
         let origin = Origin.localProcess(peer)
         let fields = origin.fields.merging(["request_id": id]) { _, value in value }
         openingPaneID = id
+        inFlight += 1
         defer {
             if openingPaneID == id { openingPaneID = nil }
             presented.removeValue(forKey: id)
+            inFlight -= 1
         }
-        try await store.appendDurably(event: "pane_open_requested", session: "app", provenance: "host", fields: fields)
-        try Task.checkCancellation()
-        guard origin.isValid(enabled: enabled), !stopped else { throw Self.unanswered(deadline: deadline) }
-        guard presented.isEmpty, let window = paneApprovalWindow(), window.attachedSheet == nil,
-              ProcessInfo.processInfo.systemUptime >= windowReadyTime[ObjectIdentifier(window)] ?? 0 else {
-            throw RequestFailure(message: "An approval is already visible. No pane was opened.", requestID: nil, code: "busy")
+        func checkCaller() throws {
+            guard !Task.isCancelled, origin.isValid(enabled: enabled), !stopped else { throw CancellationError() }
         }
-        guard deadline - ProcessInfo.processInfo.systemUptime >= minimumReviewTime else { throw Self.unanswered(deadline: deadline) }
-        let alert = NSAlert()
-        alert.messageText = "Open a terminal for a local request?"
-        alert.informativeText = "Local process \(peer.pid) asked to open a new AkiTTY window with your default shell and starting folder. The shell runs its usual startup. Any command request needs its own approval."
-        alert.addButton(withTitle: "Open Terminal"); alert.addButton(withTitle: "Deny")
-        alert.buttons[0].keyEquivalent = ""
-        alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell
-        alert.window.initialFirstResponder = alert.buttons[1]
-        presented[id] = Presented(window: window, sheet: alert.window, local: true)
-        Self.raise(window)
-        let answer = await withTaskCancellationHandler {
-            await Self.answer(alert, in: window, deadline: deadline, raisesSheet: true, showsCountdown: true) { [weak self] in
-                guard let self else { return false }
-                return !self.stopped && origin.isValid(enabled: self.enabled) && window.isVisible
+        var opened = false
+        do {
+            try await store.appendDurably(event: "pane_open_requested", session: "app", provenance: "host", fields: fields)
+            try checkCaller()
+            guard deadline - ProcessInfo.processInfo.systemUptime >= minimumReviewTime else { throw Self.expiredApproval }
+            guard presented.isEmpty, reservedWindows.isEmpty else { throw busy }
+            guard let window = paneApprovalWindow() else { throw AkittyError.core("The approval window is unavailable.") }
+            let key = ObjectIdentifier(window)
+            guard window.attachedSheet == nil, ProcessInfo.processInfo.systemUptime >= windowReadyTime[key] ?? 0 else { throw busy }
+
+            let alert = NSAlert()
+            alert.messageText = "Open a terminal for a local request?"
+            alert.informativeText = "Local process \(peer.pid) asked to open a new AkiTTY window with your default shell and starting folder. The shell runs its usual startup. Any command request needs its own approval."
+            alert.addButton(withTitle: "Open Terminal"); alert.addButton(withTitle: "Deny")
+            alert.buttons[0].keyEquivalent = ""
+            alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell
+            alert.window.initialFirstResponder = alert.buttons[1]
+            presented[id] = Presented(window: window, sheet: alert.window, local: true)
+            window.windowController?.showWindow(nil)
+            Self.raise(window)
+            let answer = await withTaskCancellationHandler {
+                await Self.answer(alert, in: window, deadline: deadline, raisesSheet: true, showsCountdown: true) { [weak self] in
+                    guard let self else { return false }
+                    return !self.stopped && origin.isValid(enabled: self.enabled) && window.isVisible
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.endSheet(id) }
             }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.endSheet(id) }
-        }
-        let now = ProcessInfo.processInfo.systemUptime
-        windowReadyTime = windowReadyTime.filter { $0.value > now }
-        windowReadyTime[ObjectIdentifier(window)] = now + cooldownInterval
-        if answer == .deny {
-            later("pane_open_denied", session: "app", provenance: "host", fields: fields)
-            throw RequestFailure(message: "Terminal creation denied by the person reviewing it.", requestID: nil, code: "denied")
-        }
-        guard answer == .allow else {
-            let end = Self.unanswered(deadline: deadline)
-            later(end.state == "expired" ? "pane_open_expired" : "pane_open_cancelled", session: "app", provenance: "host", fields: fields)
-            throw end
-        }
-        try await store.appendDurably(event: "pane_open_allowed", session: "app", provenance: "host", fields: fields)
-        try Task.checkCancellation()
-        guard origin.isValid(enabled: enabled), !stopped, failure == nil else { throw Self.unanswered(deadline: deadline) }
-        let terminal = try openDefaultPane()
-        openingPaneID = nil
-        presented.removeValue(forKey: id)
-        let readyDeadline = ProcessInfo.processInfo.systemUptime + 5
-        var shellReady = false
-        repeat {
-            guard !terminal.isShutdown, source().contains(where: { $0 === terminal }) else {
-                throw AkittyError.core("The new terminal closed before its pane ID could be returned.")
+            coolDown(window: key)
+            presented.removeValue(forKey: id)
+            switch answer {
+            case .deny:
+                throw RequestFailure(message: "Terminal creation denied by the person reviewing it.", requestID: nil, code: "denied")
+            case .expired: throw Self.expiredApproval
+            case .unanswered: throw Self.cancelledApproval
+            case .allow: break
             }
-            shellReady = (try? terminal.session.shellState())?.readyForAgentCommand == true
-            if shellReady || !terminal.shellIntegrated || ProcessInfo.processInfo.systemUptime >= readyDeadline { break }
-            try await Task.sleep(nanoseconds: 100_000_000)
-        } while origin.isValid(enabled: enabled)
-        return ["pane": paneID(terminal), "shell_ready": shellReady]
+
+            try checkCaller()
+            try await store.appendDurably(event: "pane_open_allowed", session: "app", provenance: "host", fields: fields)
+            try checkCaller()
+            guard failure == nil else { throw AkittyError.core("Event recording failed before opening the terminal.") }
+            let terminal = try openDefaultPane()
+            opened = true
+            openingPaneID = nil
+            let readyDeadline = ProcessInfo.processInfo.systemUptime + 5
+            while true {
+                try checkCaller()
+                guard !terminal.isShutdown, source().contains(where: { $0 === terminal }) else {
+                    throw AkittyError.core("The new terminal closed before its pane ID could be returned.")
+                }
+                let ready = (try? terminal.session.shellState())?.readyForAgentCommand == true
+                if ready || !terminal.shellIntegrated || ProcessInfo.processInfo.systemUptime >= readyDeadline {
+                    return ["pane": paneID(terminal), "shell_ready": ready]
+                }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+        } catch {
+            let code: String, message: String
+            if error is CancellationError {
+                code = "cancelled"
+                message = opened
+                    ? "The reply was cancelled after a terminal opened. Check list before requesting another."
+                    : "The request was cancelled before a terminal opened."
+            } else {
+                code = (error as? RequestFailure)?.code ?? (error as? QueueEnd)?.state ?? "failed"
+                message = error.localizedDescription
+            }
+            later("pane_open_\(code)", session: "app", provenance: "host", fields: fields)
+            throw RequestFailure(message: message, requestID: nil, code: code)
+        }
     }
     func handle(_ data: Data, peer: LocalPeer) async -> Data {
         var suppliedID: String?
@@ -935,14 +960,16 @@ import AgentIPC
             return try JSONSerialization.data(withJSONObject: ["version": 1, "ok": true, "data": result], options: [.sortedKeys, .withoutEscapingSlashes])
         } catch {
             collectAll(drain: true)
-            let code = (error as? RequestFailure)?.code ?? (error as? QueueEnd)?.state ?? "rejected"
-            var envelope: [String: Any] = ["version": 1, "ok": false, "error": error.localizedDescription, "error_code": code]
+            let cancelled = error is CancellationError
+            let code = (error as? RequestFailure)?.code ?? (error as? QueueEnd)?.state ?? (cancelled ? "cancelled" : "rejected")
+            let message = cancelled ? "Request was cancelled before completion." : error.localizedDescription
+            var envelope: [String: Any] = ["version": 1, "ok": false, "error": message, "error_code": code]
             if let id = (error as? RequestFailure)?.requestID ?? suppliedID { envelope["request_id"] = id }
             return (try? JSONSerialization.data(withJSONObject: envelope, options: [.withoutEscapingSlashes])) ?? Data()
         }
     }
     /// How an approval sheet ended. Only a click on a button is an answer; AkiTTY's own dismissals end it as `.abort`.
-    enum Answer: Equatable { case allow, deny, unanswered }
+    enum Answer: Equatable { case allow, deny, expired, unanswered }
     // The injected monotonic clock lets tests cross the deadline without racing AppKit's timer.
     static func present(_ alert: NSAlert, in window: NSWindow, timeout: TimeInterval = 120, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, valid: @escaping () -> Bool = { true }) async -> Bool {
         await answer(alert, in: window, timeout: timeout, now: now, valid: valid) == .allow
@@ -960,10 +987,12 @@ import AgentIPC
         if let countdown {
             countdown.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
             countdown.textColor = .secondaryLabelColor
+            (alert.accessoryView as? NSTextField)?.preferredMaxLayoutWidth = 480
             let contents = [alert.accessoryView, countdown].compactMap { $0 }
             let stack = NSStackView(views: contents); stack.orientation = .vertical; stack.alignment = .leading
-            alert.accessoryView = stack
             updateCountdown()
+            stack.setFrameSize(stack.fittingSize)
+            alert.accessoryView = stack
         }
         return await withCheckedContinuation { continuation in
             // The continuation must resume exactly once. If the window closes underneath the sheet (a shell
@@ -971,11 +1000,13 @@ import AgentIPC
             // fallback below the request would hang and the server would answer "busy" until restarted.
             let once = ResumeOnce(continuation)
             var timers: [Timer] = []
+            var timedOut = false
             let finish: (Answer) -> Void = { answer in timers.forEach { $0.invalidate() }; once.resume(answer) }
             timers.append(Timer(timeInterval: max(0, deadline - now()), repeats: false) { [weak window, weak alert] _ in
                 MainActor.assumeIsolated {
+                    timedOut = true
                     if let alert, window?.attachedSheet === alert.window { window?.endSheet(alert.window, returnCode: .abort) }
-                    else { finish(.unanswered) }
+                    else { finish(.expired) }
                 }
             })
             timers.append(Timer(timeInterval: 0.25, repeats: true) { [weak window, weak alert] _ in
@@ -987,7 +1018,8 @@ import AgentIPC
             })
             alert.beginSheetModal(for: window) { code in
                 // A click after the deadline, or once its caller or pane is gone, reaches no one: it is not an answer.
-                guard now() < deadline, valid() else { finish(.unanswered); return }
+                guard !timedOut, now() < deadline else { finish(.expired); return }
+                guard valid() else { finish(.unanswered); return }
                 finish(code == .alertFirstButtonReturn ? .allow : code == .alertSecondButtonReturn ? .deny : .unanswered)
             }
             alert.window.makeFirstResponder(alert.buttons[1])

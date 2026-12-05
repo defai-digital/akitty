@@ -179,8 +179,6 @@ enum AgentRequestsLaunchSetting {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(companion, forType: .string)
                     }
-                } else {
-                    Text("The bundled akitty-agent companion is unavailable.").foregroundStyle(.secondary)
                 }
             }
             if companion == nil {

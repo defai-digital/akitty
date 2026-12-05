@@ -516,14 +516,12 @@ struct RenderReuse: Equatable {
                     exitHandled = true
                     DispatchQueue.main.async { [weak self] in self?.onExit?() }
                 }
-                // Reclaim stays available during renderer fallback.
-                if !publishAgentControl(next.control) {
-                    if let error = next.error { publishStatus(error, kind: .problem) }
-                    else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem) }
-                    else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
-                    else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
-                    else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
-                }
+                if let error = next.error { publishStatus(error, kind: .problem, display: "Terminal error") }
+                else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
+                else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem, display: "Software rendering") }
+                else if next.control?.agent == true { publishStatus("Agent controls input", kind: .agent) }
+                else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
+                else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
                 // A busy frame arrives at up to 60 Hz and usually repeats the same title and activity; only
                 // changes reach the tab strip, which rebuilds chips and the window title on every call.
                 if previous?.title != next.title { onTitle?(next.title) }
@@ -546,29 +544,30 @@ struct RenderReuse: Equatable {
         // shared reference so no image is made of a context another queue is mutating.
         bitmap = nil
         pendingDamage = nil
-        if !publishAgentControl(snapshot?.control) {
-            publishStatus("Software rendering: \(message)", kind: .problem, force: true)
-        }
+        publishStatus("Software rendering: \(message)", kind: .problem, display: "Software rendering", force: true)
         Logger(subsystem: "com.defai.akitty", category: "renderer").error("Metal disabled: \(message, privacy: .public)")
         needsDisplay = true
         // Ask for one full, non-reused software frame. A failure already on the software path must not
         // re-enter here, or a size the rasterizer rejects would redraw forever.
         if replacingPresenter { redraw() }
     }
-    @discardableResult private func publishAgentControl(_ control: ControlSummary?) -> Bool {
-        guard let control, control.agent else { return false }
-        publishStatus("Agent controls input (\(control.owner)). Reclaim returns input while the process keeps running.",
-                      kind: .agent, display: "Agent controls input")
-        return true
-    }
     /// Publishing is skipped when the text repeats: the status line is part of the per-frame hot path.
     /// `display` is the shorter text the pane's status capsule shows when it differs from the full message.
     private func publishStatus(_ text: String, kind: PaneStatus.Kind, display: String? = nil, force: Bool = false) {
         // Nothing was delivered before the host installed its callback, so a later identical message must still go out.
-        let status = PaneStatus(text: text, kind: kind, display: display ?? text)
+        let status: PaneStatus
+        if let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
+            let message = "Agent controls input (\(control.owner)). Reclaim returns input while the process keeps running."
+            // A terminal problem and its details stay visible alongside the input control action.
+            status = kind == .problem
+                ? PaneStatus(text: "\(message) \(text)", kind: .agent, display: "Agent controls input · \(display ?? text)")
+                : PaneStatus(text: message, kind: .agent, display: text)
+        } else {
+            status = PaneStatus(text: text, kind: kind)
+        }
         guard onStatus != nil || onPaneStatus != nil, force || status != lastStatus else { return }
         lastStatus = status
-        onStatus?(text)
+        onStatus?(status.text)
         onPaneStatus?(status)
     }
     /// A partial snapshot with no dirty rows and an identical cursor carries only image changes (a generation

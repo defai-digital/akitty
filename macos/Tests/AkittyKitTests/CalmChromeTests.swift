@@ -89,6 +89,7 @@ final class CalmChromeTests: XCTestCase {
         pane.capsule.reclaimButton.performClick(nil)
         try await waitUntil(controller) { pane.capsule.shown?.kind == .program }
         XCTAssertEqual(try pane.terminal.session.shellState().control?.agent, false)
+        XCTAssertTrue(controller.window?.firstResponder === pane.terminal)
     }
 
     func testReducedTransparencyAndContrastUseAnOpaqueCapsule() {
@@ -97,6 +98,23 @@ final class CalmChromeTests: XCTestCase {
         XCTAssertFalse(PaneStatusCapsule.usesGlass(reduceTransparency: false, increaseContrast: true))
         XCTAssertEqual(PaneFocusVeil.veilOpacity(increaseContrast: true), 0, "Increase Contrast never lowers text contrast")
         XCTAssertGreaterThan(PaneFocusVeil.outlineOpacity(increaseContrast: true), PaneFocusVeil.outlineOpacity(increaseContrast: false))
+    }
+
+    @MainActor func testRendererFallbackKeepsItsWarningAndTheReclaimAction() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let window = NSWindow(contentRect: terminal.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = terminal; window.orderFront(nil)
+        defer { terminal.shutdown(); window.close() }
+        let capsule = PaneStatusCapsule()
+        terminal.onPaneStatus = { [weak terminal] in capsule.show($0, label: $0.display, reclaimTarget: terminal) }
+        _ = try terminal.session.acquireControl(actor: "test")
+        terminal.poll()
+        for _ in 0..<100 where capsule.shown?.kind != .agent { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(capsule.shown?.kind, .agent)
+        XCTAssertEqual(capsule.label.stringValue, "Agent controls input · Software rendering")
+        XCTAssertTrue(capsule.label.toolTip?.contains("Software rendering:") == true)
+        XCTAssertFalse(capsule.reclaimButton.isHidden)
     }
 
     @MainActor func testFocusedPaneIsOutlinedAndOthersDimmedOnlyInSplitTabs() async throws {
