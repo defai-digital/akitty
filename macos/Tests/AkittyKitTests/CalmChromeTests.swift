@@ -69,13 +69,15 @@ final class CalmChromeTests: XCTestCase {
         XCTAssertEqual(pane.status.accessibilityLabel()?.hasPrefix("Program reports, unverified: "), true)
         XCTAssertEqual(pane.terminal.frame, pane.bounds, "a status appearing does not resize the terminal")
         // The host's own lease is the only source of the agent style.
-        pane.receive(PaneStatus(text: "Controlled by codex · Edit → Reclaim Terminal Control", kind: .agent, display: "Controlled by codex"))
+        _ = try pane.terminal.session.acquireControl(actor: "codex")
+        try await waitUntil(controller) { pane.capsule.shown?.kind == .agent }
         XCTAssertEqual(pane.capsule.shown?.kind, .agent)
         XCTAssertFalse(pane.capsule.reclaimButton.isHidden)
         XCTAssertTrue(pane.capsule.reclaimButton.target === pane.terminal)
         XCTAssertEqual(pane.capsule.reclaimButton.action, #selector(TerminalView.reclaimAgentControl(_:)))
-        XCTAssertEqual(pane.status.stringValue, "Controlled by codex")
-        XCTAssertEqual(pane.status.accessibilityLabel(), "AkiTTY: Controlled by codex")
+        XCTAssertEqual(pane.status.stringValue, "Agent controls input")
+        XCTAssertEqual(pane.status.accessibilityLabel(), "AkiTTY: Agent controls input")
+        XCTAssertFalse(pane.capsule.glassBacked)
         // The capsule sizes to its content: wide enough for the text and Reclaim, never the whole pane.
         pane.layoutSubtreeIfNeeded()
         let button = pane.capsule.reclaimButton.convert(pane.capsule.reclaimButton.bounds, to: pane.capsule)
@@ -84,6 +86,9 @@ final class CalmChromeTests: XCTestCase {
         XCTAssertLessThan(pane.capsule.frame.width, pane.bounds.width - 16)
         XCTAssertTrue(pane.capsule.bounds.insetBy(dx: -0.5, dy: -0.5).contains(button), "Reclaim \(button) inside \(pane.capsule.bounds)")
         XCTAssertGreaterThan(button.width, 0)
+        pane.capsule.reclaimButton.performClick(nil)
+        try await waitUntil(controller) { pane.capsule.shown?.kind == .program }
+        XCTAssertEqual(try pane.terminal.session.shellState().control?.agent, false)
     }
 
     func testReducedTransparencyAndContrastUseAnOpaqueCapsule() {

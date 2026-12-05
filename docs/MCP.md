@@ -81,7 +81,7 @@ its approval queue, request IDs and request status.
    > do not claim success, read output, or retry the command.
 
 Review the command and pane in the native sheet. Deny is the default. After an
-approved request, inspect the terminal and use **Reclaim Terminal Control** to
+approved request, inspect the terminal and click **Reclaim Input** in its pane to
 resume typing. Reclaim does not interrupt the process.
 
 ## Tools and results
@@ -91,6 +91,7 @@ resume typing. Reclaim does not interrupt the process.
 | `list_panes` | Optional integer `offset`, 0–64 | Returns the native list page (up to 16 panes), opaque pane IDs, untrusted titles/directories, shell readiness, input ownership, the caller's `source_pane` when known, and `next_offset`. |
 | `request_command` | `pane`, `command`, optional `request_id` | Requests native approval of one exact shell command in an idle integrated bash/zsh prompt. Reusing a `request_id` never queues or dispatches again. |
 | `request_status` | `request_id` | Read-only. Returns the request's state in this launch: `queued`, `awaiting_approval`, `dispatched`, `denied`, `expired`, `cancelled`, `failed` or `outcome_unknown`. |
+| `new_pane` | None | Asks the person to open one window with their default shell and folder. Returns the pane ID and observed readiness. A later command needs its own approval. |
 
 Follow `next_offset` to fetch another page. Pane IDs expire when a pane closes or
 AkiTTY restarts. When the user means the current pane, use a non-null
@@ -107,8 +108,9 @@ IPC: the bridge does not interpolate the command into another shell, strip
 characters, or execute it itself. Shell syntax remains permitted for the human
 to review. Unknown tools, extra arguments, and invalid argument types are rejected.
 
-All three tools return MCP text content and structured content. For `list_panes`, the
-result is the existing `{version, ok, data/error}` local envelope. For
+All tools return MCP text content and structured content. For `list_panes`,
+`request_status`, and `new_pane`, the result is the `{version, ok, data/error}`
+local envelope. For
 `request_command`, it is wrapped as:
 
 ```json
@@ -134,10 +136,11 @@ receipt must explicitly confirm accepted input, unverified completion, and retai
 input ownership; missing, mistyped, or contradictory fields are errors. Transport failures
 may have an unknown dispatch outcome; inspect the terminal before another
 request. Never retry automatically. Invalid tool arguments return a protocol
-error before any socket request.
+error before any socket request. If a pane creation reply is lost, check
+`list_panes` before requesting another window.
 
 The bridge exposes no screen/output/history reads, raw input, approval grants,
-reclaim operation, or new terminal creation. An agent cannot use it to observe a
+or reclaim operation. An agent cannot use it to observe a
 result and automatically chain another command. Local requests do not intercept
 the agent's ordinary subprocesses or file operations.
 

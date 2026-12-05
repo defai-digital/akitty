@@ -454,7 +454,11 @@ struct RenderReuse: Equatable {
         return try await host.execute(actor: actor, command: command) { await AgentCommandHost.confirm($0, in: window) }
     }
     @objc public func reclaimAgentControl(_ sender: Any?) {
-        do { try session.reclaimControl(); poll() } catch { show(error) }
+        do {
+            try session.reclaimControl()
+            if sender is NSButton { window?.makeFirstResponder(self) }
+            poll()
+        } catch { show(error) }
     }
     public func poll() {
         guard !stopped else { return }
@@ -512,12 +516,14 @@ struct RenderReuse: Equatable {
                     exitHandled = true
                     DispatchQueue.main.async { [weak self] in self?.onExit?() }
                 }
-                if let error = next.error { publishStatus(error, kind: .problem) }
-                else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem) }
-                else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
-                else if next.control?.agent == true { publishStatus("Controlled by \(next.control?.owner ?? "agent") · Edit → Reclaim Terminal Control", kind: .agent, display: "Controlled by \(next.control?.owner ?? "agent")") }
-                else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
-                else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
+                // Reclaim stays available during renderer fallback.
+                if !publishAgentControl(next.control) {
+                    if let error = next.error { publishStatus(error, kind: .problem) }
+                    else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem) }
+                    else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
+                    else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
+                    else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
+                }
                 // A busy frame arrives at up to 60 Hz and usually repeats the same title and activity; only
                 // changes reach the tab strip, which rebuilds chips and the window title on every call.
                 if previous?.title != next.title { onTitle?(next.title) }
@@ -540,12 +546,20 @@ struct RenderReuse: Equatable {
         // shared reference so no image is made of a context another queue is mutating.
         bitmap = nil
         pendingDamage = nil
-        publishStatus("Software rendering: \(message)", kind: .problem, force: true)
+        if !publishAgentControl(snapshot?.control) {
+            publishStatus("Software rendering: \(message)", kind: .problem, force: true)
+        }
         Logger(subsystem: "com.defai.akitty", category: "renderer").error("Metal disabled: \(message, privacy: .public)")
         needsDisplay = true
         // Ask for one full, non-reused software frame. A failure already on the software path must not
         // re-enter here, or a size the rasterizer rejects would redraw forever.
         if replacingPresenter { redraw() }
+    }
+    @discardableResult private func publishAgentControl(_ control: ControlSummary?) -> Bool {
+        guard let control, control.agent else { return false }
+        publishStatus("Agent controls input (\(control.owner)). Reclaim returns input while the process keeps running.",
+                      kind: .agent, display: "Agent controls input")
+        return true
     }
     /// Publishing is skipped when the text repeats: the status line is part of the per-frame hot path.
     /// `display` is the shorter text the pane's status capsule shows when it differs from the full message.

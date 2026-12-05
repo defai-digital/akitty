@@ -36,6 +36,17 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let requests = AgentRequests(source: { [weak self] in self?.windows.flatMap(\.panes).map(\.terminal) ?? [] })
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
         requests.onPendingChange = { count in Self.showPendingApprovals(count, on: NSApp.dockTile) }
+        requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }
+        requests.paneApprovalWindow = { [weak self] in
+            self?.showAgentOverview(nil)
+            return self?.agentOverview?.window
+        }
+        requests.openDefaultPane = { [weak self] in
+            guard let self, self.allowsTabTransfer, let pane = try self.createTerminalWindow().selectedPane else {
+                throw AkittyError.core("AkiTTY could not open a new terminal.")
+            }
+            return pane
+        }
         return requests
     }()
     /// The Dock icon counts requests awaiting a human decision. It never offers to decide them.
@@ -429,6 +440,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let quick = menu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminalFromDock(_:)), keyEquivalent: "")
         quick.target = self
         let pending = agentRequests.pendingCount
+        if pending > 0 {
+            let approval = menu.addItem(withTitle: "Show Pending Approval", action: #selector(showPendingAgentApproval(_:)), keyEquivalent: "")
+            approval.target = self
+        }
         let overview = menu.addItem(withTitle: Self.dockOverviewTitle(pending: pending), action: #selector(showAgentOverviewFromDock(_:)), keyEquivalent: "")
         overview.target = self
         if pending > 0 { overview.image = NSImage(systemSymbolName: "exclamationmark.bubble.fill", accessibilityDescription: nil) }
@@ -440,6 +455,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     @objc func toggleQuickTerminalFromDock(_ sender: Any?) { toggleQuickTerminal(sender) }
     @objc func showAgentOverviewFromDock(_ sender: Any?) { NSApp.activate(ignoringOtherApps: true); showAgentOverview(sender) }
+    @objc private func showPendingAgentApproval(_ sender: Any?) {
+        if !agentRequests.showPendingApproval() { showAgentOverviewFromDock(sender) }
+    }
     @objc func newWindowFromDock(_ sender: Any?) { newWindow(nil); NSApp.activate(ignoringOtherApps: true) }
     /// A tab in the frontmost terminal. Settings and Agent Overview are skipped. A hidden quick terminal is not revealed.
     /// With none open, this is a new window.
@@ -538,7 +556,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         }
         return .terminateLater
     }
-    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { if !flag { newWindow(nil) }; return true }
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if agentRequests.showPendingApproval() { return false }
+        if !flag { newWindow(nil) }
+        return true
+    }
     @objc private func command(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let command = NativeCommand(rawValue: id) else { return }
         perform(command, in: NSApp.keyWindow, sender: sender)

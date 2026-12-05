@@ -78,7 +78,7 @@ class MCPProtocolTests(unittest.TestCase):
         init = self.session.initialize()
         self.assertEqual(set(init['result']['capabilities']), {'tools'})
         tools = self.session.request('tools/list')['result']['tools']
-        self.assertEqual([tool['name'] for tool in tools], ['list_panes', 'request_command', 'request_status'])
+        self.assertEqual([tool['name'] for tool in tools], ['list_panes', 'request_command', 'request_status', 'new_pane'])
         self.assertTrue(tools[0]['annotations']['readOnlyHint'])
         self.assertFalse(tools[1]['annotations']['idempotentHint'])
         self.assertTrue(tools[1]['annotations']['destructiveHint'])
@@ -92,7 +92,7 @@ class MCPProtocolTests(unittest.TestCase):
                    ('request_command', {'pane': 'x', 'command': '中' * 1366}),
                    ('request_command', {'pane': 'x'}), ('list_panes', {'offset': True}),
                    ('list_panes', {'offset': 65}), ('list_panes', {'offset': '16'}),
-                   ('list_panes', {'anything': 'else'})]
+                   ('list_panes', {'anything': 'else'}), ('new_pane', {'directory': '/tmp'})]
         for name, arguments in invalid:
             with self.subTest(name=name, arguments=repr(arguments)[:90]):
                 reply = self.session.request('tools/call', {'name': name, 'arguments': arguments})

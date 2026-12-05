@@ -88,6 +88,7 @@ do {
     }
     var request: [String: Any] = ["version": 1]
     if args == ["list"] { request["op"] = "list" }
+    else if args == ["new-pane"] { request["op"] = "new_pane" }
     else if args.count == 2, args[0] == "list", let offset = Int(args[1]) { request["op"] = "list"; request["offset"] = offset }
     else if args.count == 3, args[0] == "request" {
         request["op"] = "request"; request["pane"] = args[1]; request["command"] = args[2]
@@ -96,7 +97,7 @@ do {
     } else if args.count == 2, args[0] == "status" {
         request["op"] = "status"; request["request_id"] = args[1]
     } else {
-        throw AgentIPCError.failure("Usage: akitty-agent [--socket path] list [offset] | request [--id <request-id>] <pane-id> '<exact shell command>' | status <request-id> | mcp | claude-hook | codex-hook | grok-hook | muse-hook | kimi-hook | agy-hook | claude-hooks | codex-hooks install|uninstall|status [--settings path] | ax-code-mcp | grok-mcp | muse-mcp | kimi-mcp | agy-mcp install|uninstall|status [--config path] [--hooks path] | ax-code-report start|end <conversation-id>\nEvery request needs human approval. Reusing a request ID never runs a command again. Normal agent subprocesses are not intercepted.")
+        throw AgentIPCError.failure("Usage: akitty-agent [--socket path] list [offset] | new-pane | request [--id <request-id>] <pane-id> '<exact shell command>' | status <request-id> | mcp | claude-hook | codex-hook | grok-hook | muse-hook | kimi-hook | agy-hook | claude-hooks | codex-hooks install|uninstall|status [--settings path] | ax-code-mcp | grok-mcp | muse-mcp | kimi-mcp | agy-mcp install|uninstall|status [--config path] [--hooks path] | ax-code-report start|end <conversation-id>\nOpening a pane or running a command requires human approval. Reusing a request ID never runs a command again. Normal agent subprocesses are not intercepted.")
     }
     let reply = try LocalSocket.request(JSONSerialization.data(withJSONObject: request), path: path)
     FileHandle.standardOutput.write(reply); FileHandle.standardOutput.write(Data("\n".utf8))

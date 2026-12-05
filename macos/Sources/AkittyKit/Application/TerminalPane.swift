@@ -113,13 +113,17 @@ struct PaneTitleSchedule {
     }
 }
 
-/// A small glass capsule at the pane's top-right corner. It floats over the terminal instead of taking a row from
+@MainActor private final class PaneReclaimButton: NSButton {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// A small status capsule at the pane's top-right corner. It floats over the terminal instead of taking a row from
 /// it, so a status appearing or clearing never resizes the PTY. Program reports and notes are click-through and
 /// fade while the pointer is over them, so the text beneath stays reachable; host state keeps its tint and stays
 /// put, and an agent's input lease offers Reclaim directly.
 @MainActor final class PaneStatusCapsule: NSView {
     let label = NSTextField(labelWithString: "")
-    let reclaimButton = NSButton(title: "Reclaim", target: nil, action: #selector(TerminalView.reclaimAgentControl(_:)))
+    let reclaimButton: NSButton = PaneReclaimButton(title: "Reclaim Input", target: nil, action: #selector(TerminalView.reclaimAgentControl(_:)))
     private let glass = NSGlassEffectView()
     /// Replaces the glass when Reduce Transparency or Increase Contrast is on, so text never shows through.
     private let solid = SolidChromeView(cornerRadius: 12)
@@ -157,9 +161,9 @@ struct PaneTitleSchedule {
     private var backgroundChosen = false
     /// Moves the content only when the background kind changes, so a status update never pulls keyboard or
     /// VoiceOver focus off the Reclaim button; tint changes are applied in place.
-    private func chooseBackground(tint: NSColor?) {
+    private func chooseBackground(tint: NSColor?, agentControlled: Bool) {
         let workspace = NSWorkspace.shared
-        let glassy = Self.usesGlass(reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency, increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
+        let glassy = !agentControlled && Self.usesGlass(reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency, increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
         if !backgroundChosen || glassy != glassBacked {
             backgroundChosen = true; glassBacked = glassy
             stack.removeFromSuperview(); glass.contentView = nil
@@ -183,11 +187,11 @@ struct PaneTitleSchedule {
         }
         icon.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
         icon.contentTintColor = tint; icon.isHidden = symbol == nil
-        chooseBackground(tint: tint)
+        chooseBackground(tint: tint, agentControlled: status.kind == .agent)
         label.textColor = tint == nil && glassBacked ? .secondaryLabelColor : .labelColor
         // Say where the text came from, as Agent Overview does: a program's report is not the host's word.
         label.setAccessibilityLabel(Self.spokenSource(status.kind) + status.display)
-        label.font = status.kind == .geometry ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 11, weight: .medium)
+        label.font = status.kind == .geometry ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 11, weight: status.kind == .agent ? .semibold : .medium)
         reclaimButton.isHidden = status.kind != .agent
         reclaimButton.target = status.kind == .agent ? reclaimTarget : nil
         isHidden = false

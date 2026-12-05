@@ -169,6 +169,20 @@ enum AgentRequestsLaunchSetting {
                 Text("Integrations answer an agent's prompts and record its conversation only while requests are on. Every command still needs your approval.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Desktop Apps and Other Agents") {
+                Text("Apps with a shell tool can use the bundled companion to list panes, request a new pane, and ask to run a command. Clients with stdio MCP support can configure the companion with the mcp argument.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let companion {
+                    Text(companion).font(.caption.monospaced()).textSelection(.enabled)
+                        .accessibilityLabel("Companion path: \(companion)")
+                    Button("Copy Companion Path") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(companion, forType: .string)
+                    }
+                } else {
+                    Text("The bundled akitty-agent companion is unavailable.").foregroundStyle(.secondary)
+                }
+            }
             if companion == nil {
                 Text("Install is unavailable: the akitty-agent companion was not found next to AkiTTY. Reinstall AkiTTY, or use its claude-hooks, codex-hooks, or client-specific MCP install command from a copy that has it.")
                     .font(.caption).foregroundStyle(.secondary)

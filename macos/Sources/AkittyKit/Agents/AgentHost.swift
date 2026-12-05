@@ -20,6 +20,10 @@ public struct ControlSummary: Codable, Sendable {
     public var prompt_edited: Bool? = nil
 }
 
+extension ShellState {
+    var readyForAgentCommand: Bool { shell?.ready == true && control?.prompt_edited != true && exited != true }
+}
+
 extension TerminalSession {
     private struct Lease: Decodable { let lease: UInt64 }
     private struct Authorization: Decodable { let authorization: UInt64 }
@@ -46,6 +50,16 @@ extension TerminalSession {
 
 /// Host policy and PTY authority remain separate from program status and terminal text.
 @MainActor public final class AgentCommandHost {
+    struct Denied: LocalizedError {
+        var errorDescription: String? { "Command execution denied by the person reviewing it." }
+    }
+    struct ShellNotReady: LocalizedError {
+        var errorDescription: String? { "The target needs an empty, idle integrated shell prompt (bash or zsh)." }
+    }
+    struct DispatchUnknown: LocalizedError {
+        let cause: Error
+        var errorDescription: String? { "Dispatch outcome is unknown; inspect the terminal and reclaim control. Do not retry automatically. \(cause.localizedDescription)" }
+    }
     private let session: TerminalSession
     private let dispatch: (UInt64, UInt64, String) throws -> AgentDispatch
     private let release: (UInt64) throws -> Void
@@ -69,13 +83,14 @@ extension TerminalSession {
         let lease = try session.acquireControl(actor: actor)
         var dispatchAttempted = false
         do {
-            guard let shell = try session.shellState().shell, shell.ready else { throw AkittyError.core("An integrated shell prompt is required.") }
-            let request = AgentCommandRequest(sessionID: session.id, actor: actor, command: command, cwd: shell.cwd)
+            let shell = try session.shellState()
+            guard shell.readyForAgentCommand else { throw ShellNotReady() }
+            let request = AgentCommandRequest(sessionID: session.id, actor: actor, command: command, cwd: shell.shell?.cwd)
             let approved = try await approve(request)
             // Approval callbacks may return normally after their caller was cancelled.
             // Check before recording denial or acquiring dispatch authorization.
             try Task.checkCancellation()
-            guard approved else { try session.denyCommand(lease: lease); throw AkittyError.core("Command execution denied.") }
+            guard approved else { try session.denyCommand(lease: lease); throw Denied() }
             let authorization = try session.authorizeCommand(lease: lease, command: command, expectedDirectory: request.cwd)
             dispatchAttempted = true
             return (lease, try dispatch(lease, authorization, command))
@@ -83,7 +98,7 @@ extension TerminalSession {
             let failure = error
             if dispatchAttempted {
                 // Without a valid receipt we cannot assume no write happened. Preserve ownership for human review.
-                throw AkittyError.core("Dispatch outcome is unknown; inspect the terminal and reclaim control. Do not retry automatically. \(failure.localizedDescription)")
+                throw DispatchUnknown(cause: failure)
             }
             // A concurrent human reclaim makes this lease stale; never reclaim a replacement controller.
             do { try release(lease) }
@@ -105,7 +120,11 @@ extension TerminalSession {
     }
     static func approvalAlert(_ request: AgentCommandRequest, callerDescription: String? = nil) -> NSAlert {
         let alert = NSAlert(); alert.messageText = "Allow \(request.actor) to run this command?"
-        alert.informativeText = "Terminal \(request.sessionID)\nDirectory reported by shell: \(request.cwd ?? "unknown")\n\n\(request.command.count <= 256 ? request.command : "Review the complete command in the scrollable text below.")"
+        let directory = request.cwd.map { value in
+            let visible = AgentRequests.boundedField(ProgramStatusRecord.displayText(value), escapedLimit: 512)
+            return visible == value ? visible : visible + " [display shortened or sanitized]"
+        } ?? "unknown"
+        alert.informativeText = "Terminal \(request.sessionID)\nDirectory reported by shell: \(directory)\n\n\(request.command.count <= 256 ? request.command : "Review the complete command in the scrollable text below.")"
         alert.addButton(withTitle: "Run Command"); alert.addButton(withTitle: "Deny")
         alert.buttons[0].keyEquivalent = ""
         alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell

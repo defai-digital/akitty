@@ -25,9 +25,9 @@ offer to resume a reported conversation when you reopen your workspace.
 | **Run Command** | An explicit request for an AkiTTY pane via MCP, the companion CLI, or Siri and Shortcuts | AkiTTY queues the exact command at the target pane's idle, integrated bash or zsh prompt. The pane stays under agent control until you reclaim input. |
 
 Review the command and target in the sheet. **Deny** is the default. After
-**Run Command**, check the terminal for the result and choose **Edit →
-Reclaim Terminal Control** to return input to yourself. A command already
-running keeps going. Ordinary agent subprocesses and file tools use the
+**Run Command**, check the terminal for the result and click **Reclaim Input**
+in the pane's **Agent controls input** capsule. **Edit → Reclaim Terminal
+Control** does the same. A command already running keeps going. Ordinary agent subprocesses and file tools use the
 agent's existing permissions. [Client-specific setup](#agent-integrations) ·
 [Local request scope](#local-request-protocol-and-trust-boundary)
 
@@ -55,7 +55,8 @@ a record subtree. Reports are not authenticated identities or verified results.
 
 The pane status capsule prioritizes OSC 7501 reports, then falls back to OSC 771 text.
 Program reports always use the capsule's neutral style; only the host's own input
-lease shows the orange agent style with a **Reclaim** button.
+lease shows the orange, opaque **Agent controls input** capsule with a
+**Reclaim Input** button. It stays available when the pane uses software rendering.
 Tabs show reported waiting, failure, completion or work. OSC 771 sprites remain
 available while work is reported. Agent Overview separates program reports,
 host input ownership, the execution-request entry and the shell's state. Its
@@ -88,19 +89,33 @@ The pane reports work for five seconds, then reports completion.
    "$HOME/Applications/Akitty.app/Contents/MacOS/akitty-agent" list
    ```
 
-3. Choose the opaque `pane` value (`<launch-id>/<number>`, copied exactly as
-   printed), then request the complete shell command:
+3. Choose an idle pane with `shell_ready: true` and `input_agent_controlled: false`.
+   If you need a fresh shell, ask AkiTTY to open one:
+
+   ```sh
+   "$HOME/Applications/Akitty.app/Contents/MacOS/akitty-agent" new-pane
+   ```
+
+   Approve **Open Terminal** in Agent Overview. AkiTTY opens one window using
+   your default shell and starting folder, waits up to five seconds for an
+   integrated prompt, and returns its `pane` and `shell_ready`. If the shell is
+   still starting, check `list` before submitting a command. A shell without
+   bash/zsh integration may remain unready. Pane creation accepts no arguments
+   and may report `busy` while another approval is showing. If the reply is
+   lost, check the window list before another creation request.
+4. Copy the opaque `pane` value (`<launch-id>/<number>`) from `list` or
+   `new-pane`, then request the complete shell command for separate approval:
 
    ```sh
    "$HOME/Applications/Akitty.app/Contents/MacOS/akitty-agent" request '<pane-id>' 'git status'
    ```
 
-4. Review the exact command, target terminal and unverified shell directory in the
+5. Review the exact command, target terminal and unverified shell directory in the
    native sheet. Deny is default. Long commands have selectable, scrollable text.
    Requests require an integrated, unedited local bash/zsh prompt; a pane occupied
    by a TUI, password prompt or other foreground work is not a supported target.
-5. An accepted receipt means the bytes were queued once, not that the command
-   succeeded. Review the terminal, then **Reclaim Terminal Control**. Input remains
+6. An accepted receipt confirms that AkiTTY queued the input once. Review the
+   terminal, then click **Reclaim Input**. Input remains
    leased until human reclaim or an explicit trusted-host release. Reclaim does
    not stop the command; interrupt or close the pane separately when necessary.
 
@@ -134,11 +149,13 @@ terminal (up to 16 levels), uses, as for hooks, never what the request says, so
 a server an agent started counts as that agent's pane. The event timeline records
 `source_pane_session_id`, or `source: outside_panes`.
 
-The first visible approval brings its window forward. While one approval is on
-screen, later ones attach to their own windows without taking focus; the app asks
-for attention instead. **Agent Overview** lists each pane's waiting count and the
+The first visible approval selects its target tab, brings its window forward,
+and focuses the sheet. Later approvals can attach to other visible windows
+without taking focus. The Dock badge shows how many requests are pending. Click
+the Dock icon or choose **Show Pending Approval** from its menu to reach the
+oldest open sheet. **Agent Overview** lists each pane's waiting count and the
 oldest wait in **Approvals (host)**, and **Show Terminal** opens the pane with its
-sheet. Every request expires 120 seconds after it was queued. Waiting does not
+sheet. The sheet shows the remaining time. Every request expires 120 seconds after it was queued. Waiting does not
 extend that time; when less than 10 seconds would remain for review, the request
 expires as `expired` instead of showing a sheet.
 
@@ -149,6 +166,10 @@ even after the first request finished. `akitty-agent status <request-id>` report
 `queued`, `awaiting_approval`, `dispatched`, `denied`, `expired`, `cancelled`,
 `failed` or `outcome_unknown` (a permission decision ends as `allowed` or `denied`), with the pane and queue position; it never
 returns the command or its fingerprint. `dispatched` means input was queued, not that the command succeeded.
+For errors returned by the request service, `error_code` distinguishes a
+person's `denied` decision from `expired`, `cancelled`,
+`shell_not_ready`, `duplicate_request`, `failed`, `outcome_unknown`, and
+other rejections. If the reply is lost, use the request ID to check `status`.
 The most recent 256 finished requests are kept in memory only and end with the
 app; caller-chosen IDs stay reserved for the whole launch even after their status
 is gone. IDs are not secrets: any same-user process can query or reuse a
@@ -169,6 +190,13 @@ AX Code, Grok, Muse Code, Kimi Code and AGY. For each it shows where the CLI was
 the usual install folders such as `~/.local/bin` and `/opt/homebrew/bin`), the
 version `--version` prints, and the workflows available for that agent. A missing
 CLI links to its install instructions.
+
+**Desktop Apps and Other Agents** shows the bundled companion's absolute path.
+Desktop assistants with shell access, such as Grok Bot, can use that path for
+`list`, `new-pane`, `request`, and `status` from outside AkiTTY. For agents
+with stdio MCP support, use the companion as the server command and pass
+`mcp` as its sole argument. This route works without registering a
+vendor-specific hook or configuration file. [Manual MCP setup](MCP.md#setup)
 
 - **Install**, **Reinstall** and **Remove** change AkiTTY's entries and apply at once.
   **Connected** shows the newest conversation that agent reported from an open pane.
@@ -392,6 +420,7 @@ reported; no request is automatically retried.
 | Request | Fields |
 | --- | --- |
 | List | `{"version":1,"op":"list","offset":0}`; offset optional, 0..64 |
+| New pane | `{"version":1,"op":"new_pane"}`; asks for permission to open one default terminal window and returns `{pane, shell_ready}` |
 | Request | `{"version":1,"op":"request","pane":"<opaque-id>","command":"git status","request_id":"job-1"}`; `request_id` optional |
 | Status | `{"version":1,"op":"status","request_id":"job-1"}` |
 
@@ -399,7 +428,8 @@ Unknown fields/operations and boolean versions are rejected. Commands are at mos
 4096 UTF-8 bytes, one nonempty line without control or Unicode format characters.
 Shell syntax is permitted: approval concerns the entire string, not a command-name
 allowlist. A response is `{version:1,ok:true,data:...}` or
-`{version:1,ok:false,error:...}`. No core lease/grant, raw input, reclaim, screen,
+`{version:1,ok:false,error:...}`. Native request failures can include
+`error_code` and, for command and permission requests, `request_id`. No core lease/grant, raw input, reclaim, screen,
 history or audit-read endpoint is exposed. The CLI exits zero only for `ok:true`.
 
 The host uses existing exact-command/lease/directory binding and issues the

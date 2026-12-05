@@ -68,10 +68,84 @@ final class AgentRequestTests: XCTestCase {
         window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         let denied = try await request.value
         XCTAssertEqual(denied["ok"] as? Bool, false)
+        XCTAssertEqual(denied["error_code"] as? String, "denied")
         XCTAssertEqual(try terminal.session.snapshot()?.control?.owner, "human")
         let events = String(decoding: try service.store.export(), as: UTF8.self)
         XCTAssertFalse(events.contains("secret-value")); XCTAssertTrue(events.contains("command_sha256"))
         XCTAssertTrue(events.contains("denied")); XCTAssertFalse(events.contains("\"event\":\"dispatched\""))
+    }
+
+    @MainActor func testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget() async throws {
+        _ = NSApplication.shared
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let window = host([])
+        let path = root.appendingPathComponent("requests.sock").path
+        var panes: [TerminalView] = []
+        let service = AgentRequests(source: { panes }, store: AgentEventStore(directory: root.appendingPathComponent("events")), path: path)
+        service.cooldownInterval = 0
+        service.paneApprovalWindow = { window }
+        service.openDefaultPane = {
+            let pane = try self.readyPane()
+            window.contentView?.addSubview(pane)
+            panes.append(pane)
+            return pane
+        }
+        try service.setEnabled(true)
+        defer { service.stop(); panes.forEach { $0.shutdown() }; window.close() }
+        func send(_ data: Data) async throws -> [String: Any] {
+            let reply = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        }
+        let request = Data(#"{"version":1,"op":"new_pane"}"#.utf8)
+        let injected = try await send(Data(#"{"version":1,"op":"new_pane","command":"pwd"}"#.utf8))
+        XCTAssertEqual(injected["ok"] as? Bool, false)
+        XCTAssertNil(window.attachedSheet)
+
+        for (response, code) in [(NSApplication.ModalResponse.alertSecondButtonReturn, "denied"), (.abort, "cancelled")] {
+            let pending = Task { try await send(request) }
+            try await waitUntil { window.attachedSheet != nil }
+            XCTAssertTrue(panes.isEmpty)
+            XCTAssertEqual(service.pendingCount, 1)
+            if response == .alertSecondButtonReturn {
+                let duplicate = try await send(request)
+                XCTAssertEqual(duplicate["error_code"] as? String, "busy")
+            }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
+            XCTAssertTrue(service.showPendingApproval())
+            window.endSheet(sheet, returnCode: response)
+            let result = try await pending.value
+            XCTAssertEqual(result["error_code"] as? String, code)
+            XCTAssertTrue(panes.isEmpty)
+            XCTAssertEqual(service.pendingCount, 0)
+        }
+
+        let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
+        let cli = Task.detached { () throws -> (Data, Int32) in
+            let process = Process(), output = Pipe()
+            process.executableURL = executable; process.arguments = ["--socket", path, "new-pane"]
+            process.standardOutput = output; process.standardError = Pipe()
+            try process.run(); let data = output.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            return (data, process.terminationStatus)
+        }
+        try await waitUntil { window.attachedSheet != nil }
+        XCTAssertTrue(panes.isEmpty)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        let (data, status) = try await cli.value
+        XCTAssertEqual(status, 0)
+        let response = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let receipt = try XCTUnwrap(response["data"] as? [String: Any])
+        XCTAssertEqual(Set(receipt.keys), ["pane", "shell_ready"])
+        XCTAssertEqual(receipt["shell_ready"] as? Bool, true)
+        XCTAssertEqual(panes.count, 1)
+        let pane = try XCTUnwrap(receipt["pane"] as? String)
+        let run = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "request", "pane": pane, "command": "pwd"])
+        let pending = Task { try await send(run) }
+        try await waitUntil { window.attachedSheet != nil }
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+        let attempted = try await pending.value
+        XCTAssertEqual(attempted["error_code"] as? String, "denied")
+        XCTAssertEqual(try panes[0].session.snapshot()?.control?.agent, false)
     }
 
     @MainActor func testActualPTYApprovedCommandDispatchesOnceAndReclaimDoesNotStopProcess() async throws {
@@ -346,7 +420,7 @@ final class AgentRequestTests: XCTestCase {
         window.orderOut(nil)
         try await waitUntil { settled }
         let settledError = await pending.value
-        XCTAssertNotNil(settledError)
+        XCTAssertEqual((settledError as? AgentRequests.RequestFailure)?.code, "cancelled")
         XCTAssertNil(window.attachedSheet)
         XCTAssertEqual(try terminal.session.snapshot()?.control?.owner, "human")
     }
@@ -619,7 +693,8 @@ final class AgentRequestTests: XCTestCase {
         try await waitUntil { window2.attachedSheet != nil }
         // Nobody answers the head; its sheet times out, and the tail's lifetime has already run out while queued.
         let headError = await head.value, tailError = await tail.value
-        XCTAssertNotNil(headError)
+        XCTAssertEqual((headError as? AgentRequests.RequestFailure)?.code, "expired")
+        XCTAssertEqual(state(short, "head"), "expired")
         XCTAssertTrue(tailError?.localizedDescription.contains("expired while queued") == true, "\(String(describing: tailError))")
         XCTAssertEqual(state(short, "tail"), "expired")
         XCTAssertEqual(try pane2.session.snapshot()?.control?.owner, "human")

@@ -63,6 +63,7 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(spoken.contains("Requested by a program started in another pane, Terminal 99"), spoken)
         XCTAssertTrue(spoken.contains("Terminal \(pane.session.id)"), spoken)
         XCTAssertTrue(spoken.contains("echo spoken"), "the exact command is readable: \(spoken)")
+        XCTAssertTrue(spoken.contains("Time to respond:"), "the deadline is readable: \(spoken)")
         XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
         window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         _ = await task.value
