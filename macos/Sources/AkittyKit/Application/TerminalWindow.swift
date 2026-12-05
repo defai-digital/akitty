@@ -104,7 +104,9 @@ import AppKit
         bar.orientation = .horizontal; bar.spacing = 6; bar.distribution = .fill
         // Every tab gets an equal share of the bar up to `TabChip.maximumWidth`, and Auto Layout keeps it so as the
         // window resizes.
-        tabStrip.orientation = .horizontal; tabStrip.spacing = 2; tabStrip.distribution = .fillEqually
+        // Chips touch and fill the bar's height, so no strip point between or around them is plain title bar that the
+        // window server would drag the window by; each chip draws its face inset (`TabChip.faceRect`).
+        tabStrip.orientation = .horizontal; tabStrip.spacing = 0; tabStrip.distribution = .fillEqually
         tabStrip.setHuggingPriority(.defaultLow, for: .horizontal)
         tabStrip.setAccessibilityElement(true); tabStrip.setAccessibilityRole(.tabGroup); tabStrip.setAccessibilityLabel("Terminal tabs")
         let plus = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "New terminal tab")!, target: self, action: #selector(addTab(_:)))
@@ -136,7 +138,7 @@ import AppKit
         barHeight = bar.heightAnchor.constraint(equalToConstant: 28)
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: content.topAnchor), barLeading, barTrailing, barHeight,
-            plus.widthAnchor.constraint(equalToConstant: 28), tabStrip.heightAnchor.constraint(equalToConstant: 26),
+            plus.widthAnchor.constraint(equalToConstant: 28), tabStrip.heightAnchor.constraint(equalTo: bar.heightAnchor),
             findBar.topAnchor.constraint(equalTo: bar.bottomAnchor), findBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             findBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8), findBarHeight, findBarGap,
             tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -465,12 +467,12 @@ import AppKit
         while tabChips.count > tabs.numberOfTabViewItems { tabChips.removeLast().removeFromSuperview() }
         while tabChips.count < tabs.numberOfTabViewItems {
             let chip = TabChip(); chip.translatesAutoresizingMaskIntoConstraints = false
-            chip.heightAnchor.constraint(equalToConstant: 26).isActive = true
             // Soft, so many tabs truncate their titles instead of forcing the window wider.
             let minimum = chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 64); minimum.priority = .defaultHigh; minimum.isActive = true
             chip.widthAnchor.constraint(lessThanOrEqualToConstant: TabChip.maximumWidth).isActive = true
             let preferred = chip.widthAnchor.constraint(equalToConstant: TabChip.maximumWidth); preferred.priority = .init(260); preferred.isActive = true
             tabStrip.addArrangedSubview(chip); tabChips.append(chip)
+            chip.heightAnchor.constraint(equalTo: tabStrip.heightAnchor).isActive = true
         }
         let sole = tabs.numberOfTabViewItems == 1
         for (index, (chip, item)) in zip(tabChips, tabs.tabViewItems).enumerated() {
@@ -486,6 +488,7 @@ import AppKit
             chip.onDrag = { [weak self] point in self?.dragTab(to: point) }
             chip.onDrop = { [weak self] point in self?.dropTab(at: point) }
             chip.onCancelDrag = { [weak self] in self?.cancelTabDrag() }
+            chip.onRefuseFocus = { [weak self] in self?.restoreTerminalFocus() }
             chip.onClose = { [weak self, weak item] in if let item { self?.closeTab(item) } }
             chip.contextMenu = { [weak self, weak item] in self.flatMap { owner in item.map(owner.tabMenu) } ?? NSMenu() }
         }
@@ -536,12 +539,21 @@ import AppKit
         let local = tabStrip.convert(inWindow, from: nil)
         return tabChips.firstIndex { local.x < $0.frame.midX } ?? tabs.numberOfTabViewItems
     }
-    /// The strip's height plus slack, but only across this window: at strip height over another window
-    /// or the desktop the drag detaches instead of reordering.
+    /// The tabs' visible height plus slack, but only across this window: at strip height over another window
+    /// or the desktop the drag detaches instead of reordering. The strip fills a title bar that can be taller than
+    /// the tabs, so the band is measured from the tab faces rather than the strip.
     private func isInReorderBand(_ point: NSPoint) -> Bool {
         guard let window, point.x >= window.frame.minX, point.x <= window.frame.maxX else { return false }
         let local = tabStrip.convert(window.convertPoint(fromScreen: point), from: nil)
-        return local.y >= tabStrip.bounds.minY - 24 && local.y <= tabStrip.bounds.maxY + 24
+        let reach = TabChip.faceHeight / 2 + 1 + 24
+        return abs(local.y - tabStrip.bounds.midY) <= reach
+    }
+    /// Something tried to focus a tab chip (assistive technology or a programmatic call); typing belongs in the
+    /// selected tab's terminal, so focus goes back there unless something else took it meanwhile.
+    private func restoreTerminalFocus() {
+        guard let window, window.firstResponder === window || window.firstResponder == nil,
+              let pane = (tabs.selectedTabViewItem?.view as? NSSplitView).flatMap(rememberedPane(in:)) else { return }
+        window.makeFirstResponder(pane.terminal)
     }
     /// The topmost window at `point` across every app on the active Space. Nil when another app's
     /// window, or nothing of ours, is there, so a covered or off-Space window never takes the drop.

@@ -176,7 +176,8 @@ final class CalmChromeTests: XCTestCase {
             XCTAssertFalse(hit.mouseDownCanMoveWindow)
             XCTAssertTrue(hit.acceptsFirstMouse(for: nil))
         }
-        let padding = chip.convert(NSPoint(x: chip.bounds.midX, y: chip.bounds.maxY - 2), to: nil)
+        // The top of the tab face, clear of its labels; the chip's top rows above it are the window's resize edge.
+        let padding = chip.convert(NSPoint(x: chip.bounds.midX, y: chip.bounds.midY + TabChip.faceHeight / 2 - 1), to: nil)
         let paddingHit = try XCTUnwrap(frameView.hitTest(frameView.convert(padding, from: nil)))
         XCTAssertTrue(paddingHit === chip)
         let firstPress = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: padding, modifierFlags: [],
@@ -186,33 +187,54 @@ final class CalmChromeTests: XCTestCase {
         // bar except the rectangles AppKit reports as opaque for moves, which a plain view never reports.
         // A missing selector fails rather than skipping, so an AppKit change cannot silently retire this check.
         let opaqueForMove = NSSelectorFromString("_opaqueRectForWindowMoveWhenInTitlebar")
-        XCTAssertTrue(chip.responds(to: opaqueForMove), "AppKit no longer reports title-bar move regions this way")
+        XCTAssertTrue(chip.responds(to: opaqueForMove), """
+            AppKit no longer has -_opaqueRectForWindowMoveWhenInTitlebar. Probe how it now tells the window server which \
+            title-bar views to leave alone, and check that a real pointer drag still reorders tabs.
+            """)
         func opaqueRect(_ view: NSView) -> NSRect {
             guard view.responds(to: opaqueForMove) else { return .zero }
             typealias OpaqueRect = @convention(c) (AnyObject, Selector) -> NSRect
             return unsafeBitCast(view.method(for: opaqueForMove), to: OpaqueRect.self)(view, opaqueForMove)
         }
+        let bar = try XCTUnwrap(chip.superview?.superview)
         for tab in controller.tabChips {
             // AppKit reports a control only while both hold; either one off and a real drag moves the window again.
             XCTAssertTrue(tab.isEnabled); XCTAssertTrue(tab.acceptsFirstResponder)
             XCTAssertTrue(opaqueRect(tab).contains(tab.bounds), "a drag on the tab must reach it, not move the window: \(opaqueRect(tab))")
+            // The chip fills the title-bar row, so no strip point above or below a tab is left to move the window.
+            XCTAssertEqual(tab.frame.height, bar.bounds.height, accuracy: 0.5)
         }
-        // The free title-bar space past the tabs still moves the window.
+        let first = controller.tabChips[0], second = controller.tabChips[1]
+        XCTAssertEqual(first.frame.maxX, second.frame.minX, accuracy: 0.5, "neighbouring tabs leave no gap that moves the window")
+        // The window's whole region, as AppKit sends it to the window server, covers every tab and not the free space.
+        window.orderFront(nil); defer { window.orderOut(nil) }
+        window.displayIfNeeded()
         func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let dragArea = try XCTUnwrap(descendants(frameView).first { $0 is TitlebarDragArea })
+        let covered = try TitlebarRegion(window)
+        for tab in controller.tabChips { XCTAssertTrue(covered.contains(tab), "the window server would move the window from \(tab.label)") }
+        XCTAssertFalse(covered.contains(dragArea), "the free title bar must still move the window")
         XCTAssertTrue(opaqueRect(dragArea).isEmpty)
         XCTAssertFalse(chip.canBecomeKeyView, "Full Keyboard Access must not tab onto a chip")
         XCTAssertFalse(chip.isAccessibilitySelectorAllowed(#selector(NSView.setAccessibilityFocused(_:))))
         XCTAssertTrue(chip.isAccessibilitySelectorAllowed(#selector(NSView.accessibilityPerformPress)))
         let selected = try XCTUnwrap(controller.tabChips.last)
-        // Clicking the selected tab leaves keyboard focus in its terminal.
+        // Pressing, nudging and releasing the selected tab leaves keyboard focus in its terminal, in the key window.
+        window.makeKeyAndOrderFront(nil)
         let terminal = try XCTUnwrap(controller.selectedPane)
         window.makeFirstResponder(terminal)
-        let selectedPadding = selected.convert(NSPoint(x: selected.bounds.midX, y: selected.bounds.maxY - 2), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: selectedPadding, modifierFlags: [],
+        let selectedPadding = selected.convert(NSPoint(x: selected.bounds.midX, y: selected.bounds.midY + TabChip.faceHeight / 2 - 1), to: nil)
+        for (type, dx) in [(NSEvent.EventType.leftMouseDown, 0.0), (.leftMouseDragged, 2), (.leftMouseUp, 2)] {
+            let location = NSPoint(x: selectedPadding.x + dx, y: selectedPadding.y)
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
         }
+        XCTAssertFalse(window.firstResponder === selected)
+        XCTAssertTrue(window.firstResponder === terminal, "first responder \(String(describing: window.firstResponder))")
+        // Anything that still tries to focus a chip leaves typing with the terminal once the call returns.
+        window.makeFirstResponder(selected)
+        XCTAssertFalse(window.firstResponder === selected)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertTrue(window.firstResponder === terminal, "first responder \(String(describing: window.firstResponder))")
         XCTAssertTrue(hitAtCenter(of: selected.closeButton) === selected.closeButton)
         // Terminal content starts below the title bar.
@@ -403,5 +425,44 @@ final class CalmChromeTests: XCTestCase {
         var preferences = TerminalPreferences()
         preferences.theme = TerminalTheme.systemID
         XCTAssertNoThrow(try preferences.validated())
+    }
+}
+
+/// The title-bar region AppKit hands the window server as not for moving the window, read through the private calls
+/// AppKit and SkyLight use for it. A real drag anywhere outside it moves the window before the app sees the event, so
+/// a tab outside it cannot be dragged. Missing calls throw, so an OS change fails the test instead of skipping it.
+@MainActor private struct TitlebarRegion {
+    private typealias Blocking = @convention(c) (AnyObject, Selector, NSRect) -> Unmanaged<AnyObject>?
+    private typealias NewRegion = @convention(c) (UnsafePointer<CGRect>, UnsafeMutablePointer<OpaquePointer?>) -> Int32
+    private typealias DiffRegion = @convention(c) (OpaquePointer, OpaquePointer, UnsafeMutablePointer<OpaquePointer?>) -> Int32
+    private typealias IsEmpty = @convention(c) (OpaquePointer) -> Bool
+    private typealias Release = @convention(c) (OpaquePointer) -> Int32
+    private let region: AnyObject
+    private let newRegion: NewRegion, diff: DiffRegion, isEmpty: IsEmpty, release: Release
+    init(_ window: NSWindow) throws {
+        let skyLight = try XCTUnwrap(dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW))
+        func symbol<T>(_ name: String, _ type: T.Type) throws -> T {
+            unsafeBitCast(try XCTUnwrap(dlsym(skyLight, name), "SkyLight no longer exports \(name)"), to: type)
+        }
+        newRegion = try symbol("CGSNewRegionWithRect", NewRegion.self)
+        diff = try symbol("CGSDiffRegion", DiffRegion.self)
+        isEmpty = try symbol("CGSRegionIsEmpty", IsEmpty.self)
+        release = try symbol("CGSReleaseRegion", Release.self)
+        let blocking = NSSelectorFromString("_regionForOpaqueViewsBlockingDraggableFrame:")
+        XCTAssertTrue(window.responds(to: blocking), "AppKit no longer has -\(NSStringFromSelector(blocking))")
+        let draggable = try XCTUnwrap(window.value(forKey: "_draggableFrame") as? NSRect)
+        let call = unsafeBitCast(window.method(for: blocking), to: Blocking.self)
+        region = try XCTUnwrap(call(window, blocking, draggable)?.takeUnretainedValue())
+    }
+    /// True when the view's whole frame lies inside the region.
+    func contains(_ view: NSView) -> Bool {
+        var rect = view.convert(view.bounds, to: nil), piece: OpaquePointer?, rest: OpaquePointer?
+        guard newRegion(&rect, &piece) == 0, let piece else { return false }
+        defer { _ = release(piece) }
+        return withExtendedLifetime(region) {
+            guard diff(piece, OpaquePointer(Unmanaged.passUnretained(region).toOpaque()), &rest) == 0, let rest else { return false }
+            defer { _ = release(rest) }
+            return isEmpty(rest)
+        }
     }
 }

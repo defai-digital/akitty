@@ -201,6 +201,8 @@ enum TabTitle {
     var onSelect: (() -> Void)?, onClose: (() -> Void)?, contextMenu: (() -> NSMenu)?
     /// Screen coordinates keep a drag attached to its source even over another window.
     var onDrag: ((NSPoint) -> Void)?, onDrop: ((NSPoint) -> Void)?, onCancelDrag: (() -> Void)?
+    /// Called after the chip turns down keyboard focus, so the window can give it back to a terminal.
+    var onRefuseFocus: (() -> Void)?
     private var dragStart: NSPoint?, dragging = false
     private var dragKeyMonitor: Any?
     private var dragDeactivateObserver: NSObjectProtocol?
@@ -218,6 +220,12 @@ enum TabTitle {
     var isSole = false { didSet { if isSole != oldValue { refresh() } } }
     /// Tabs share the bar up to this width; past it the bar's empty space stays free for moving the window.
     static let maximumWidth: CGFloat = 240
+    /// The chip fills the title bar's height and its neighbours' gaps; it draws a face of this height, inset from
+    /// each side, so tabs look the same whatever the title-bar height.
+    static let faceHeight: CGFloat = 24
+    var faceRect: NSRect {
+        NSRect(x: bounds.minX + 2, y: bounds.midY - Self.faceHeight / 2, width: max(0, bounds.width - 4), height: Self.faceHeight)
+    }
     private var hovering = false { didSet { refresh() } }
     init() {
         super.init(frame: .zero)
@@ -258,7 +266,7 @@ enum TabTitle {
     override func draw(_ dirtyRect: NSRect) {
         guard (isSelected && !isSole) || hovering else { return }
         (isSelected && !isSole ? NSColor.quaternaryLabelColor : NSColor.quaternaryLabelColor.withAlphaComponent(0.06)).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+        NSBezierPath(roundedRect: faceRect, xRadius: 6, yRadius: 6).fill()
     }
     override func layout() { super.layout(); refresh() }
     override func updateTrackingAreas() {
@@ -275,6 +283,12 @@ enum TabTitle {
     override var canBecomeKeyView: Bool { false }
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         selector == #selector(setAccessibilityFocused(_:)) ? false : super.isAccessibilitySelectorAllowed(selector)
+    }
+    /// `acceptsFirstResponder` stays true for the window server (see above), so a call that still tries to focus the
+    /// chip is turned down here and the window returns focus to the terminal once the call has finished.
+    override func becomeFirstResponder() -> Bool {
+        DispatchQueue.main.async { [weak self] in self?.onRefuseFocus?() }
+        return false
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { event == nil || event?.type == .leftMouseDown }
     override func hitTest(_ point: NSPoint) -> NSView? {

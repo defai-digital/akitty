@@ -255,7 +255,9 @@ rapid program updates to two displayed changes per second, keeping the latest
 pending title. Close buttons and tab labels are accessible. Each tab is an
 enabled `NSControl` that accepts first responder: the window server moves a
 window by any title-bar point AppKit does not report as a control, so a plain
-view there would drag the window instead of the tab. Shell exit with a
+view there would drag the window instead of the tab. Tabs fill the row's
+height and touch their neighbours, drawing an inset face, so no point of the
+strip is left to the window server. Shell exit with a
 reported status closes the pane and any empty tab or window. Failed startup
 remains visible.
 
