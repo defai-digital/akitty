@@ -6,7 +6,7 @@ bundled. `wasm-provenance.json` records the exact artifact SHA-256, pinned compi
 and source/build input hashes. `scripts/build-wasm.sh` builds those local sources;
 it does not fetch a terminal project or apply an upstream patch.
 
-The artifact from the native 2.4.4 workspace is built with Rust 1.100.1. Its SHA-256 is
+The artifact from the native 2.4.5 workspace is built with Rust 1.100.1. Its SHA-256 is
 `a5ca32bc98a6d0e0a3f652b9aa8a4d62fb19b99fb3c0f25b5e63e83b6bd58385`;
 the matching workspace and engine input hashes are in `wasm-provenance.json`.
 
