@@ -454,7 +454,11 @@ struct RenderReuse: Equatable {
         return try await host.execute(actor: actor, command: command) { await AgentCommandHost.confirm($0, in: window) }
     }
     @objc public func reclaimAgentControl(_ sender: Any?) {
-        do { try session.reclaimControl(); poll() } catch { show(error) }
+        do {
+            try session.reclaimControl()
+            if sender is NSButton { window?.makeFirstResponder(self) }
+            poll()
+        } catch { show(error) }
     }
     public func poll() {
         guard !stopped else { return }
@@ -512,10 +516,10 @@ struct RenderReuse: Equatable {
                     exitHandled = true
                     DispatchQueue.main.async { [weak self] in self?.onExit?() }
                 }
-                if let error = next.error { publishStatus(error, kind: .problem) }
-                else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem) }
+                if let error = next.error { publishStatus(error, kind: .problem, display: "Terminal error") }
                 else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
-                else if next.control?.agent == true { publishStatus("Controlled by \(next.control?.owner ?? "agent") · Edit → Reclaim Terminal Control", kind: .agent, display: "Controlled by \(next.control?.owner ?? "agent")") }
+                else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem, display: "Software rendering") }
+                else if next.control?.agent == true { publishStatus("Agent controls input", kind: .agent) }
                 else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
                 else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
                 // A busy frame arrives at up to 60 Hz and usually repeats the same title and activity; only
@@ -540,7 +544,7 @@ struct RenderReuse: Equatable {
         // shared reference so no image is made of a context another queue is mutating.
         bitmap = nil
         pendingDamage = nil
-        publishStatus("Software rendering: \(message)", kind: .problem, force: true)
+        publishStatus("Software rendering: \(message)", kind: .problem, display: "Software rendering", force: true)
         Logger(subsystem: "com.defai.akitty", category: "renderer").error("Metal disabled: \(message, privacy: .public)")
         needsDisplay = true
         // Ask for one full, non-reused software frame. A failure already on the software path must not
@@ -551,10 +555,21 @@ struct RenderReuse: Equatable {
     /// `display` is the shorter text the pane's status capsule shows when it differs from the full message.
     private func publishStatus(_ text: String, kind: PaneStatus.Kind, display: String? = nil, force: Bool = false) {
         // Nothing was delivered before the host installed its callback, so a later identical message must still go out.
-        let status = PaneStatus(text: text, kind: kind, display: display ?? text)
+        let status: PaneStatus
+        if let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
+            let label = control.trustedAgentName.map { "Trusted agent · \($0)" } ?? "Agent controls input"
+            let message = (control.trustedAgentName.map { "Auto-approved for \($0). Trusted agent controls input." } ?? "Agent controls input (\(control.owner)).")
+                + " Reclaim returns input while the process keeps running."
+            // A terminal problem and its details stay visible alongside the input control action.
+            status = kind == .problem
+                ? PaneStatus(text: "\(message) \(text)", kind: .agent, display: "\(label) · \(display ?? text)")
+                : PaneStatus(text: message, kind: .agent, display: label)
+        } else {
+            status = PaneStatus(text: text, kind: kind)
+        }
         guard onStatus != nil || onPaneStatus != nil, force || status != lastStatus else { return }
         lastStatus = status
-        onStatus?(text)
+        onStatus?(status.text)
         onPaneStatus?(status)
     }
     /// A partial snapshot with no dirty rows and an identical cursor carries only image changes (a generation

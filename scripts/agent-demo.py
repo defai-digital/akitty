@@ -44,7 +44,8 @@ def run_demo(cli, pane, socket=None, expect='approved', effect_timeout=5, invoke
             response = json.loads(result.stdout)
             if not isinstance(response, dict) or type(response.get('version')) is not int or response['version'] != 1:
                 raise ValueError('invalid response version')
-            if response.get('ok') is False and response.get('error') == 'Command execution denied.' and result.returncode != 0:
+            legacy_denial = 'error_code' not in response and response.get('error') == 'Command execution denied.'
+            if response.get('ok') is False and result.returncode != 0 and (response.get('error_code') == 'denied' or legacy_denial):
                 report.update(dispatch='denied', reclaim_required=False)
                 report['effect'] = 'unexpected_marker' if marker.exists() else 'not_observed'
                 return report, 0 if expect == 'denied' and not marker.exists() else 1

@@ -20,7 +20,8 @@ for a split, and **⌘,** for Settings. [Install AkiTTY](../README.md#quick-star
   **Agent Overview**. **New Tab** opens in the frontmost terminal window and leaves
   a hidden Quick Terminal hidden. With no terminal open, it opens a window. While
   agent requests wait for your approval, the Dock icon shows how many, and the
-  Agent Overview item says so. Approve or deny them in AkiTTY itself.
+  Agent Overview item says so. Click the Dock icon or choose **Show Pending
+  Approval** to reach the oldest open approval sheet.
 
 AkiTTY accepts up to eight folders and programs in one open request. **Run**
 supports sh, bash, zsh, dash, ksh, and fish. Integrated bash and zsh sessions
@@ -44,7 +45,7 @@ receive it. Typing or pasting into the new pane first cancels the pending launch
   something to say: a program's progress, a copy or paste note, the new size
   while you resize, or an error. Programs' reports are neutral and fade while
   the pointer is over them so you can read the text beneath. When an agent holds
-  the pane's input, the capsule turns orange and offers **Reclaim**.
+  the pane's input, the orange **Agent controls input** capsule offers **Reclaim Input**.
 - **Move a running shell.** Drag a tab onto another regular AkiTTY window's
   title bar. Drop it between tabs to insert it, or on the empty space after
   them to append it. The moved tab keeps its split panes, processes, scrollback,
@@ -148,17 +149,30 @@ a command and press **Tab**. Matches from this folder come first. Use
 ## Work with an agent
 
 Open **AkiTTY → Agent Integrations…** to install hooks or MCP setup for a
-supported CLI. Enable **Local Agent Requests**, then start the agent in a pane.
+supported CLI. For a desktop assistant or another shell-capable agent, copy the
+companion path from **Desktop Apps and Other Agents**. Enable **Local Agent
+Requests**. The agent can ask to open one fresh terminal with `akitty-agent
+new-pane` when your existing panes are busy. Approve opening the terminal and
+review later commands in their own approval sheets by default.
 Use **⌥⌘A** to open Agent Overview. Select a row and choose **Show Terminal**
 to see its output. The overview labels agent-reported status and enforced
 input ownership separately.
 
-When the approval sheet appears, review the command and pane. For a local
+When the approval sheet appears, review the command and pane. The sheet shows
+how much time remains within the two-minute request lifetime. For a local
 command request, **Run Command** queues the command at the target shell's
-empty integrated prompt. Inspect the output and use **Edit → Reclaim Terminal
-Control** to type in the pane again. For a supported Claude Code or Codex Bash
+empty integrated prompt. Inspect the output and click **Reclaim Input** to type
+in the pane again. A process already running keeps going. For a supported Claude Code or Codex Bash
 prompt, **Allow Once** returns the decision to the agent.
 [Agent setup and approvals](AGENT_NATIVE.md#set-up-an-agent)
+
+To allow a named client to run local requests without a sheet, use **Settings
+→ Agents → Trusted agents**. Confirm the warning and give the copied token to
+that client's companion process through `AKITTY_AGENT_TOKEN`. The pane shows
+the trusted client and **Reclaim Input**. Agent Overview marks the auto-approval.
+**Revoke** cancels the client's queued requests immediately. Commands already
+dispatched can still run. Trust expires when AkiTTY quits.
+[Trusted client setup](AGENT_NATIVE.md#trusted-agents)
 
 ## Keyboard shortcuts
 

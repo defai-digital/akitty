@@ -18,6 +18,16 @@ public struct ControlSummary: Codable, Sendable {
     public let audit_seq: UInt64
     /// True once the current prompt line was typed into (or a command was sent) since the shell last drew a prompt.
     public var prompt_edited: Bool? = nil
+
+    var trustedAgentName: String? {
+        let prefix = TrustedAgents.Client.leasePrefix
+        guard agent, owner.hasPrefix(prefix) else { return nil }
+        return String(owner.dropFirst(prefix.count))
+    }
+}
+
+extension ShellState {
+    var readyForAgentCommand: Bool { shell?.ready == true && control?.prompt_edited != true && exited != true }
 }
 
 extension TerminalSession {
@@ -46,6 +56,16 @@ extension TerminalSession {
 
 /// Host policy and PTY authority remain separate from program status and terminal text.
 @MainActor public final class AgentCommandHost {
+    struct Denied: LocalizedError {
+        var errorDescription: String? { "Command execution denied by the person reviewing it." }
+    }
+    struct ShellNotReady: LocalizedError {
+        var errorDescription: String? { "The target needs an empty, idle integrated shell prompt (bash or zsh)." }
+    }
+    struct DispatchUnknown: LocalizedError {
+        let cause: Error
+        var errorDescription: String? { "Dispatch outcome is unknown; inspect the terminal and reclaim control. Do not retry automatically. \(cause.localizedDescription)" }
+    }
     private let session: TerminalSession
     private let dispatch: (UInt64, UInt64, String) throws -> AgentDispatch
     private let release: (UInt64) throws -> Void
@@ -57,25 +77,34 @@ extension TerminalSession {
         self.session = session; self.dispatch = dispatch
         self.release = release ?? { try session.releaseControl($0) }
     }
+    nonisolated static func invalidLineScalar(_ scalar: Unicode.Scalar) -> Bool {
+        CharacterSet.controlCharacters.contains(scalar) || CharacterSet.newlines.contains(scalar) || scalar.properties.generalCategory == .format
+    }
+    static func validateCommand(_ command: String) throws {
+        guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, command.utf8.count <= 4096,
+              !command.unicodeScalars.contains(where: invalidLineScalar) else { throw AkittyError.core("Command must be one line of at most 4096 bytes without controls or invisible formatting characters.") }
+    }
     /// Control remains leased after dispatch. Release or reclaim explicitly after reviewing the result;
     /// an untrusted shell completion never authorizes another command or returns control automatically.
-    static func validateCommand(_ command: String) throws {
-        guard !command.trimmingCharacters(in: .whitespaces).isEmpty, command.utf8.count <= 4096,
-              !command.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format }) else { throw AkittyError.core("Command must be one line of at most 4096 bytes without controls or invisible formatting characters.") }
-    }
     public func execute(actor: String, command: String, approve: (AgentCommandRequest) async throws -> Bool) async throws -> (lease: UInt64, dispatch: AgentDispatch) {
+        try await execute(actor: actor, command: command, beforeAuthorization: {}, approve: approve)
+    }
+    func execute(actor: String, command: String, beforeAuthorization: @MainActor () throws -> Void,
+                 approve: (AgentCommandRequest) async throws -> Bool) async throws -> (lease: UInt64, dispatch: AgentDispatch) {
         try Task.checkCancellation()
         try Self.validateCommand(command)
         let lease = try session.acquireControl(actor: actor)
         var dispatchAttempted = false
         do {
-            guard let shell = try session.shellState().shell, shell.ready else { throw AkittyError.core("An integrated shell prompt is required.") }
-            let request = AgentCommandRequest(sessionID: session.id, actor: actor, command: command, cwd: shell.cwd)
+            let shell = try session.shellState()
+            guard shell.readyForAgentCommand else { throw ShellNotReady() }
+            let request = AgentCommandRequest(sessionID: session.id, actor: actor, command: command, cwd: shell.shell?.cwd)
             let approved = try await approve(request)
             // Approval callbacks may return normally after their caller was cancelled.
             // Check before recording denial or acquiring dispatch authorization.
             try Task.checkCancellation()
-            guard approved else { try session.denyCommand(lease: lease); throw AkittyError.core("Command execution denied.") }
+            guard approved else { try session.denyCommand(lease: lease); throw Denied() }
+            try beforeAuthorization()
             let authorization = try session.authorizeCommand(lease: lease, command: command, expectedDirectory: request.cwd)
             dispatchAttempted = true
             return (lease, try dispatch(lease, authorization, command))
@@ -83,7 +112,7 @@ extension TerminalSession {
             let failure = error
             if dispatchAttempted {
                 // Without a valid receipt we cannot assume no write happened. Preserve ownership for human review.
-                throw AkittyError.core("Dispatch outcome is unknown; inspect the terminal and reclaim control. Do not retry automatically. \(failure.localizedDescription)")
+                throw DispatchUnknown(cause: failure)
             }
             // A concurrent human reclaim makes this lease stale; never reclaim a replacement controller.
             do { try release(lease) }
@@ -105,7 +134,11 @@ extension TerminalSession {
     }
     static func approvalAlert(_ request: AgentCommandRequest, callerDescription: String? = nil) -> NSAlert {
         let alert = NSAlert(); alert.messageText = "Allow \(request.actor) to run this command?"
-        alert.informativeText = "Terminal \(request.sessionID)\nDirectory reported by shell: \(request.cwd ?? "unknown")\n\n\(request.command.count <= 256 ? request.command : "Review the complete command in the scrollable text below.")"
+        let directory = request.cwd.map { value in
+            let visible = AgentRequests.boundedField(ProgramStatusRecord.displayText(value), escapedLimit: 512)
+            return visible == value ? visible : visible + " [display shortened or sanitized]"
+        } ?? "unknown"
+        alert.informativeText = "Terminal \(request.sessionID)\nDirectory reported by shell: \(directory)\n\n\(request.command.count <= 256 ? request.command : "Review the complete command in the scrollable text below.")"
         alert.addButton(withTitle: "Run Command"); alert.addButton(withTitle: "Deny")
         alert.buttons[0].keyEquivalent = ""
         alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell

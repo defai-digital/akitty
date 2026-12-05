@@ -2,7 +2,7 @@
 
 AkiTTY can expose its existing native command-request workflow as a local MCP
 server. Use it when you want an external agent to request a command **visibly in
-an AkiTTY pane**, using that shell session and AkiTTY's native approval sheet.
+an AkiTTY pane**, using that shell session and AkiTTY's native approval.
 For ordinary background commands, file edits, or reading command results, keep
 using the agent's own tools.
 
@@ -81,16 +81,25 @@ its approval queue, request IDs and request status.
    > do not claim success, read output, or retry the command.
 
 Review the command and pane in the native sheet. Deny is the default. After an
-approved request, inspect the terminal and use **Reclaim Terminal Control** to
+approved request, inspect the terminal and click **Reclaim Input** in its pane to
 resume typing. Reclaim does not interrupt the process.
+
+For a client you have explicitly enrolled in **Settings → Agents → Trusted
+agents**, supply `AKITTY_AGENT_TOKEN` in the dedicated stdio bridge process's
+environment. Give the token only to that process through the client's private
+configuration mechanism. AkiTTY's installers never configure tokens. The
+model-facing MCP tool schema carries no credential field. `request_command`
+can be auto-approved. Opening a new pane still requires a person.
+[Enrollment, revocation, and token handling](AGENT_NATIVE.md#trusted-agents)
 
 ## Tools and results
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
 | `list_panes` | Optional integer `offset`, 0–64 | Returns the native list page (up to 16 panes), opaque pane IDs, untrusted titles/directories, shell readiness, input ownership, the caller's `source_pane` when known, and `next_offset`. |
-| `request_command` | `pane`, `command`, optional `request_id` | Requests native approval of one exact shell command in an idle integrated bash/zsh prompt. Reusing a `request_id` never queues or dispatches again. |
+| `request_command` | `pane`, `command`, optional `request_id` | Requests one exact shell command in an idle integrated bash/zsh prompt. The host checks the bridge credential or presents a human approval sheet. Reusing a `request_id` never queues or dispatches again. |
 | `request_status` | `request_id` | Read-only. Returns the request's state in this launch: `queued`, `awaiting_approval`, `dispatched`, `denied`, `expired`, `cancelled`, `failed` or `outcome_unknown`. |
+| `new_pane` | None | Asks the person to open one window with their default shell and folder. Returns the pane ID and observed readiness. Submit any command as a separate request. |
 
 Follow `next_offset` to fetch another page. Pane IDs expire when a pane closes or
 AkiTTY restarts. When the user means the current pane, use a non-null
@@ -107,8 +116,9 @@ IPC: the bridge does not interpolate the command into another shell, strip
 characters, or execute it itself. Shell syntax remains permitted for the human
 to review. Unknown tools, extra arguments, and invalid argument types are rejected.
 
-All three tools return MCP text content and structured content. For `list_panes`, the
-result is the existing `{version, ok, data/error}` local envelope. For
+All tools return MCP text content and structured content. For `list_panes`,
+`request_status`, and `new_pane`, the result is the `{version, ok, data/error}`
+local envelope. For
 `request_command`, it is wrapped as:
 
 ```json
@@ -129,15 +139,19 @@ result is the existing `{version, ok, data/error}` local envelope. For
 
 This example omits additional native receipt fields. `accepted` means the input
 was queued once; it does **not** establish exit status, completion, or success.
+An actual decision appears as `approval: "human"` or `"trusted"` with
+`approval_decision: "allowed"` or `"denied"`. The trusted path also returns
+the enrolled client name in `trusted_client`.
 Native rejection and transport errors use MCP `isError: true`. A successful command
 receipt must explicitly confirm accepted input, unverified completion, and retained
 input ownership; missing, mistyped, or contradictory fields are errors. Transport failures
 may have an unknown dispatch outcome; inspect the terminal before another
 request. Never retry automatically. Invalid tool arguments return a protocol
-error before any socket request.
+error before any socket request. If a pane creation reply is lost, check
+`list_panes` before requesting another window.
 
 The bridge exposes no screen/output/history reads, raw input, approval grants,
-reclaim operation, or new terminal creation. An agent cannot use it to observe a
+or reclaim operation. An agent cannot use it to observe a
 result and automatically chain another command. Local requests do not intercept
 the agent's ordinary subprocesses or file operations.
 

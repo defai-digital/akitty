@@ -58,6 +58,9 @@ final class AgentRequestTests: XCTestCase {
         }
         let stale = try await send(["version": 1, "op": "request", "pane": "old/1", "command": "echo bad"])
         XCTAssertTrue((stale["error"] as? String)?.contains("Run list again") == true)
+        let unready = try await send(["version": 1, "op": "request", "pane": pane, "command": "pwd"])
+        XCTAssertEqual(unready["error_code"] as? String, "shell_not_ready")
+        XCTAssertNil(window.attachedSheet)
         _ = try terminal.session.call("feed", ["text": "\u{1b}]7;file:///tmp\u{7}\u{1b}]133;A\u{7}"])
         // A hand-copied escaped ID with stray whitespace still reaches the approval sheet.
         let copied = " " + pane.replacingOccurrences(of: "/", with: "\\/") + "\n"
@@ -68,10 +71,95 @@ final class AgentRequestTests: XCTestCase {
         window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         let denied = try await request.value
         XCTAssertEqual(denied["ok"] as? Bool, false)
+        XCTAssertEqual(denied["error_code"] as? String, "denied")
+        XCTAssertEqual(denied["approval"] as? String, "human")
+        XCTAssertEqual(denied["approval_decision"] as? String, "denied")
         XCTAssertEqual(try terminal.session.snapshot()?.control?.owner, "human")
         let events = String(decoding: try service.store.export(), as: UTF8.self)
         XCTAssertFalse(events.contains("secret-value")); XCTAssertTrue(events.contains("command_sha256"))
         XCTAssertTrue(events.contains("denied")); XCTAssertFalse(events.contains("\"event\":\"dispatched\""))
+    }
+
+    @MainActor func testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget() async throws {
+        _ = NSApplication.shared
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let window = host([])
+        let path = root.appendingPathComponent("requests.sock").path
+        var panes: [TerminalView] = []
+        let service = AgentRequests(source: { panes }, store: AgentEventStore(directory: root.appendingPathComponent("events")), path: path)
+        service.cooldownInterval = 0
+        service.paneApprovalWindow = { window }
+        service.openDefaultPane = {
+            let pane = try self.readyPane()
+            window.contentView?.addSubview(pane)
+            panes.append(pane)
+            return pane
+        }
+        try service.setEnabled(true)
+        defer { service.stop(); panes.forEach { $0.shutdown() }; window.close() }
+        func send(_ data: Data) async throws -> [String: Any] {
+            let reply = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        }
+        let request = Data(#"{"version":1,"op":"new_pane"}"#.utf8)
+        let injected = try await send(Data(#"{"version":1,"op":"new_pane","command":"pwd"}"#.utf8))
+        XCTAssertEqual(injected["ok"] as? Bool, false)
+        XCTAssertNil(window.attachedSheet)
+
+        for (response, code) in [(NSApplication.ModalResponse.alertSecondButtonReturn, "denied"), (.abort, "cancelled")] {
+            let pending = Task { try await send(request) }
+            try await waitUntil { window.attachedSheet != nil }
+            XCTAssertTrue(panes.isEmpty)
+            XCTAssertEqual(service.pendingCount, 1)
+            if response == .alertSecondButtonReturn {
+                let duplicate = try await send(request)
+                XCTAssertEqual(duplicate["error_code"] as? String, "busy")
+            }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
+            XCTAssertTrue(service.showPendingApproval())
+            window.endSheet(sheet, returnCode: response)
+            let result = try await pending.value
+            XCTAssertEqual(result["error_code"] as? String, code)
+            XCTAssertTrue(panes.isEmpty)
+            XCTAssertEqual(service.pendingCount, 0)
+        }
+        service.requestTimeout = 0.8
+        service.minimumReviewTime = 0.1
+        let expiring = Task { try await send(request) }
+        try await waitUntil { window.attachedSheet != nil }
+        let expired = try await expiring.value
+        XCTAssertEqual(expired["error_code"] as? String, "expired")
+        XCTAssertTrue(panes.isEmpty)
+        XCTAssertNil(window.attachedSheet)
+        service.requestTimeout = 120
+
+        let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
+        let cli = Task.detached { () throws -> (Data, Int32) in
+            let process = Process(), output = Pipe()
+            process.executableURL = executable; process.arguments = ["--socket", path, "new-pane"]
+            process.standardOutput = output; process.standardError = Pipe()
+            try process.run(); let data = output.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            return (data, process.terminationStatus)
+        }
+        try await waitUntil { window.attachedSheet != nil }
+        XCTAssertTrue(panes.isEmpty)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        let (data, status) = try await cli.value
+        XCTAssertEqual(status, 0)
+        let response = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let receipt = try XCTUnwrap(response["data"] as? [String: Any])
+        XCTAssertEqual(Set(receipt.keys), ["pane", "shell_ready"])
+        XCTAssertEqual(receipt["shell_ready"] as? Bool, true)
+        XCTAssertEqual(panes.count, 1)
+        let pane = try XCTUnwrap(receipt["pane"] as? String)
+        let run = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "request", "pane": pane, "command": "pwd"])
+        let pending = Task { try await send(run) }
+        try await waitUntil { window.attachedSheet != nil }
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+        let attempted = try await pending.value
+        XCTAssertEqual(attempted["error_code"] as? String, "denied")
+        XCTAssertEqual(try panes[0].session.snapshot()?.control?.agent, false)
     }
 
     @MainActor func testActualPTYApprovedCommandDispatchesOnceAndReclaimDoesNotStopProcess() async throws {
@@ -346,7 +434,7 @@ final class AgentRequestTests: XCTestCase {
         window.orderOut(nil)
         try await waitUntil { settled }
         let settledError = await pending.value
-        XCTAssertNotNil(settledError)
+        XCTAssertEqual((settledError as? AgentRequests.RequestFailure)?.code, "cancelled")
         XCTAssertNil(window.attachedSheet)
         XCTAssertEqual(try terminal.session.snapshot()?.control?.owner, "human")
     }
@@ -504,6 +592,165 @@ final class AgentRequestTests: XCTestCase {
     }
     @MainActor private func state(_ service: AgentRequests, _ id: String) -> String? { service.status(of: id)?["state"] as? String }
 
+    @MainActor func testTrustedClientEnrollmentAuthenticationRotationAndRateWindow() async throws {
+        let trust = TrustedAgents()
+        XCTAssertTrue(trust.clients.isEmpty)
+        for invalid in ["", "line\nfeed", "hide\u{200b}", String(repeating: "é", count: 25)] {
+            XCTAssertThrowsError(try trust.enroll(name: invalid))
+        }
+        let first = try trust.enroll(name: "Grok Bot")
+        let second = try trust.enroll(name: "Other client")
+        XCTAssertThrowsError(try trust.enroll(name: "grok bot"))
+        XCTAssertEqual(trust.authenticate(first.token), first.client)
+        XCTAssertNil(trust.authenticate("Grok Bot"))
+        XCTAssertNil(trust.authenticate(first.client.id.uuidString + "." + second.token.split(separator: ".")[1]))
+        XCTAssertNil(TrustedAgents().authenticate(first.token), "tokens cannot survive a host launch")
+        for request in 0..<TrustedAgents.requestLimit {
+            XCTAssertTrue(trust.consumeRequest(for: first.client, now: Double(request)))
+        }
+        XCTAssertFalse(trust.consumeRequest(for: first.client, now: 59))
+        XCTAssertTrue(trust.consumeRequest(for: second.client, now: 59))
+        XCTAssertTrue(trust.consumeRequest(for: first.client, now: 60))
+        trust.revoke(first.client.id)
+        XCTAssertNil(trust.authenticate(first.token))
+        XCTAssertEqual(trust.authenticate(second.token), second.client)
+        let replacement = try trust.enroll(name: "Grok Bot")
+        XCTAssertNotEqual(replacement.client.id, first.client.id)
+        XCTAssertNil(trust.authenticate(first.token))
+        XCTAssertEqual(trust.authenticate(replacement.token), replacement.client)
+    }
+
+    @MainActor func testTrustedCompanionDispatchesInAnIsolatedPTYAndRevokeCancelsItsQueue() async throws {
+        _ = NSApplication.shared
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appendingPathComponent("requests.sock").path
+        let marker = root.appendingPathComponent("effect")
+        let shell = root.appendingPathComponent("test-zsh")
+        try "#!/bin/sh\nexec /bin/zsh -d -f -i\n".write(to: shell, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: shell.path)
+        var preferences = TerminalPreferences()
+        preferences.shell = shell.path; preferences.directory = root.path; preferences.shellIntegration = false
+        let terminal = try TerminalView(headless: false, forceSoftware: true, forceShaderFailure: false, initial: preferences)
+        let unreadyPane = try TerminalView(headless: true, forceSoftware: true)
+        let window = host([terminal, unreadyPane])
+        let capsule = PaneStatusCapsule()
+        terminal.onPaneStatus = { [weak terminal] in capsule.show($0, label: $0.display, reclaimTarget: terminal) }
+        let service = AgentRequests(source: { [terminal, unreadyPane] }, store: AgentEventStore(directory: root.appendingPathComponent("events")), path: path)
+        service.requestTimeout = 5
+        // Trusted work needs no human review time. A new-pane request must still reject trust_token on its schema.
+        XCTAssertTrue(service.trustedClients.isEmpty)
+        try service.setEnabled(true)
+        defer { service.stop(); terminal.shutdown(); unreadyPane.shutdown(); window.close() }
+        let integration = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/AkittyKit/Resources/shell-integration/akitty.zsh")
+        try terminal.session.input("AKITTY_FOLDER_HISTORY=0; source '\(integration.path)'\r")
+        try await waitUntil { try terminal.session.shellState().readyForAgentCommand }
+
+        func send(_ payload: [String: Any]) async throws -> [String: Any] {
+            let bytes = try JSONSerialization.data(withJSONObject: payload)
+            // Several of these block until their request resolves. Dedicated GCD threads keep a runner with
+            // few cores from filling the cooperative pool and starving the sockets this test is waiting on.
+            let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
+                DispatchQueue.global().async { continuation.resume(with: Result { try LocalSocket.request(bytes, path: path) }) }
+            }
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        }
+        let list = try await send(["version": 1, "op": "list"])
+        let panes = (list["data"] as? [String: Any])?["panes"] as? [[String: Any]]
+        let pane = try XCTUnwrap(panes?.first?["pane"] as? String)
+        let unready = try XCTUnwrap(panes?.last?["pane"] as? String)
+        let enrollment = try service.enrollTrustedClient(name: "Grok Bot")
+        let other = try service.enrollTrustedClient(name: "Other client")
+        func submit(_ id: String, token: String, command: String = "printf queued") async throws -> [String: Any] {
+            try await send(["version": 1, "op": "request", "pane": pane, "command": command, "request_id": id, "trust_token": token])
+        }
+        let forged = try await submit("forged", token: "Grok Bot")
+        XCTAssertEqual(forged["error_code"] as? String, "invalid_trust_token")
+        let unsupported = try await send(["version": 1, "op": "new_pane", "trust_token": enrollment.token])
+        XCTAssertEqual(unsupported["ok"] as? Bool, false)
+        for command in ["", "pwd\nls", "pwd\tls", "pwd\u{2028}ls", "pwd\u{200b}", String(repeating: "中", count: 1366)] {
+            let result = try await submit("invalid", token: enrollment.token, command: command)
+            XCTAssertEqual(result["ok"] as? Bool, false)
+            XCTAssertTrue((result["error"] as? String)?.contains("one line") == true)
+        }
+        XCTAssertNil(window.attachedSheet)
+
+        let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
+        let command = "printf '%s' 'one effect' >> '\(marker.path)'; sleep 0.2"
+        let token = enrollment.token
+        let (exit, reply) = try await Task.detached { () throws -> (Int32, Data) in
+            let process = Process(), output = Pipe()
+            process.executableURL = cli; process.arguments = ["--socket", path, "request", "--id", "first", pane, command]
+            process.environment = ProcessInfo.processInfo.environment.merging(["AKITTY_AGENT_TOKEN": token]) { _, new in new }
+            process.standardOutput = output
+            try process.run(); let data = output.fileHandleForReading.readDataToEndOfFile(); process.waitUntilExit()
+            return (process.terminationStatus, data)
+        }.value
+        XCTAssertEqual(exit, 0)
+        let envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        let receipt = try XCTUnwrap(envelope["data"] as? [String: Any])
+        XCTAssertEqual(receipt["approval"] as? String, "trusted")
+        XCTAssertEqual(receipt["approval_decision"] as? String, "allowed")
+        XCTAssertEqual(receipt["trusted_client"] as? String, "Grok Bot")
+        XCTAssertFalse(String(decoding: reply, as: UTF8.self).contains(token))
+        XCTAssertNil(window.attachedSheet)
+        try await waitUntil { (try? String(contentsOf: marker, encoding: .utf8)) == "one effect" }
+        let status = try await send(["version": 1, "op": "status", "request_id": "first"])
+        XCTAssertEqual((status["data"] as? [String: Any])?["approval"] as? String, "trusted")
+        let snapshot = try XCTUnwrap(terminal.session.snapshot())
+        XCTAssertEqual(snapshot.control?.trustedAgentName, "Grok Bot")
+        XCTAssertEqual(AgentOverviewRow(sessionID: terminal.session.id, snapshot: snapshot).executionEntry, "Auto-approved · Grok Bot")
+        try await waitUntil {
+            terminal.poll()
+            return capsule.shown?.kind == .agent && capsule.label.stringValue.contains("Trusted agent · Grok Bot")
+        }
+        XCTAssertFalse(capsule.reclaimButton.isHidden)
+        XCTAssertTrue(capsule.reclaimButton.target === terminal)
+        let duplicate = try await submit("first", token: token, command: command)
+        XCTAssertEqual(duplicate["error_code"] as? String, "duplicate_request")
+
+        let queued = (0..<TrustedAgents.pendingLimit).map { index in Task { try await submit("queued-\(index)", token: token, command: command) } }
+        try await waitUntil { service.pendingCount == TrustedAgents.pendingLimit }
+        let surviving = Task { try await submit("other", token: other.token) }
+        try await waitUntil { service.pendingCount == TrustedAgents.pendingLimit + 1 }
+        XCTAssertEqual(service.pendingApprovalCount, 0)
+        let overflow = try await submit("overflow", token: token)
+        XCTAssertEqual(overflow["error_code"] as? String, "busy")
+        service.revokeTrustedClient(enrollment.client.id)
+        XCTAssertEqual(service.pendingCount, 1)
+        XCTAssertEqual(service.status(of: "queued-0")?["error_code"] as? String, "trust_revoked")
+        XCTAssertEqual(state(service, "queued-0"), "cancelled")
+        XCTAssertEqual(try terminal.session.shellState().control?.trustedAgentName, "Grok Bot", "revoke cannot undo an existing dispatch")
+        for task in queued {
+            let refusal = try await task.value
+            XCTAssertEqual(refusal["error_code"] as? String, "trust_revoked")
+            XCTAssertNil(refusal["approval"])
+        }
+        let stale = try await submit("stale", token: token)
+        XCTAssertEqual(stale["error_code"] as? String, "invalid_trust_token")
+        try await waitUntil { try terminal.session.shellState().shell?.ready == true }
+        capsule.reclaimButton.performClick(nil)
+        let allowed = try await surviving.value
+        XCTAssertEqual((allowed["data"] as? [String: Any])?["trusted_client"] as? String, "Other client")
+        XCTAssertEqual(try String(contentsOf: marker, encoding: .utf8), "one effect")
+        for index in 1..<TrustedAgents.requestLimit {
+            let result = try await send(["version": 1, "op": "request", "pane": unready, "command": command,
+                                         "request_id": "unready-\(index)", "trust_token": other.token])
+            XCTAssertEqual(result["error_code"] as? String, "shell_not_ready")
+            XCTAssertNil(result["approval"])
+        }
+        let limited = try await submit("limited", token: other.token)
+        XCTAssertEqual(limited["error_code"] as? String, "rate_limited")
+        let knownID = try await submit("unready-1", token: other.token)
+        XCTAssertEqual(knownID["error_code"] as? String, "duplicate_request")
+        XCTAssertNil(service.trustedExecutionSummary(for: unreadyPane.session.id))
+        XCTAssertEqual(service.trustedExecutionSummary(for: terminal.session.id), "Last auto-approved · Other client")
+        XCTAssertFalse(service.hasActiveRequest)
+        let events = String(decoding: try service.store.export(), as: UTF8.self)
+        for value in ["execution_auto_approved", "trust_revoked", "Grok Bot", "Other client"] { XCTAssertTrue(events.contains(value)) }
+        for value in [token, other.token, "one effect"] { XCTAssertFalse(events.contains(value)) }
+    }
+
     @MainActor func testPanesQueueIndependentlyInArrivalOrderAndOnlyTheHeadIsPresented() async throws {
         _ = NSApplication.shared
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
@@ -619,7 +866,8 @@ final class AgentRequestTests: XCTestCase {
         try await waitUntil { window2.attachedSheet != nil }
         // Nobody answers the head; its sheet times out, and the tail's lifetime has already run out while queued.
         let headError = await head.value, tailError = await tail.value
-        XCTAssertNotNil(headError)
+        XCTAssertEqual((headError as? AgentRequests.RequestFailure)?.code, "expired")
+        XCTAssertEqual(state(short, "head"), "expired")
         XCTAssertTrue(tailError?.localizedDescription.contains("expired while queued") == true, "\(String(describing: tailError))")
         XCTAssertEqual(state(short, "tail"), "expired")
         XCTAssertEqual(try pane2.session.snapshot()?.control?.owner, "human")

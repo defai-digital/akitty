@@ -11,10 +11,11 @@ final class TerminalToolsTests: XCTestCase {
         return root
     }
     func testSurfaceAndAnnotations() {
-        XCTAssertEqual(TerminalTools.tools.map(\.name), ["list_panes", "request_command", "request_status"])
+        XCTAssertEqual(TerminalTools.tools.map(\.name), ["list_panes", "request_command", "request_status", "new_pane"])
         XCTAssertEqual(TerminalTools.tools[0].annotations.readOnlyHint, true)
         XCTAssertEqual(TerminalTools.tools[1].annotations.destructiveHint, true)
         XCTAssertEqual(TerminalTools.tools[1].annotations.idempotentHint, false)
+        XCTAssertEqual(TerminalTools.tools[3].annotations.idempotentHint, false)
     }
 
     func testValidationPreservesExactCommandAndRejectsBadArguments() throws {
@@ -36,6 +37,9 @@ final class TerminalToolsTests: XCTestCase {
         }
         XCTAssertThrowsError(try TerminalTools.payload(.init(name: "list_panes", arguments: ["actor": "agent"])))
         XCTAssertThrowsError(try TerminalTools.payload(.init(name: "control_reclaim")))
+        XCTAssertThrowsError(try TerminalTools.payload(.init(name: "new_pane", arguments: ["command": "pwd"])))
+        let open = try XCTUnwrap(JSONSerialization.jsonObject(with: TerminalTools.payload(.init(name: "new_pane"))) as? [String: Any])
+        XCTAssertEqual(open["op"] as? String, "new_pane")
     }
 
     func testRequestIDAndStatusPayloads() throws {
@@ -51,6 +55,42 @@ final class TerminalToolsTests: XCTestCase {
         XCTAssertThrowsError(try TerminalTools.payload(.init(name: "request_status", arguments: [:])))
         XCTAssertThrowsError(try TerminalTools.payload(.init(name: "request_status", arguments: ["request_id": "a", "pane": "x"])))
         XCTAssertEqual(TerminalTools.tools[2].annotations.readOnlyHint, true)
+    }
+
+    func testTrustCredentialComesOnlyFromBridgeConfigurationAndOnlyForCommandRequests() throws {
+        let arguments: [String: Value] = ["pane": "p/1", "command": "pwd"]
+        let data = try TerminalTools.payload(.init(name: "request_command", arguments: arguments), trustToken: "fixture-token")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(object["trust_token"] as? String, "fixture-token")
+        let injected = arguments.merging(["trust_token": "injected"]) { _, new in new }
+        XCTAssertThrowsError(try TerminalTools.payload(.init(name: "request_command", arguments: injected), trustToken: "fixture-token"))
+        for params in [CallTool.Parameters(name: "new_pane"), .init(name: "list_panes"), .init(name: "request_status", arguments: ["request_id": "test"])] {
+            let data = try TerminalTools.payload(params, trustToken: "fixture-token")
+            let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertNil(object["trust_token"])
+        }
+    }
+
+    func testNewPaneReturnsNativeReceiptAndRejectsMissingReadiness() async throws {
+        for readiness in [true, false] {
+            let root = try socketDirectory(); defer { try? FileManager.default.removeItem(at: root) }
+            let path = root.appendingPathComponent("requests.sock").path
+            let server = LocalRequestServer(path: path), count = Counter()
+            try server.start { _, _ in
+                await count.increment()
+                let data = readiness ? #"{"pane":"launch/2","shell_ready":false}"# : #"{"pane":"launch/2"}"#
+                return Data("{\"version\":1,\"ok\":true,\"data\":\(data)}".utf8)
+            }
+            defer { server.stop() }
+            let tools = TerminalTools(path: path); defer { tools.stop() }
+            let receipt = try await tools.call(.init(name: "new_pane"))
+            XCTAssertEqual(receipt.isError, !readiness)
+            if readiness {
+                XCTAssertEqual(receipt.structuredContent?.objectValue?["data"]?.objectValue?["pane"], "launch/2")
+            }
+            let attempts = await count.value
+            XCTAssertEqual(attempts, 1)
+        }
     }
 
     func testDifferentPanesWaitTogetherAndSamePaneStaysBusy() async throws {

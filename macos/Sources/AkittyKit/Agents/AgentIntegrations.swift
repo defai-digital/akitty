@@ -143,6 +143,10 @@ enum AgentRequestsLaunchSetting {
     @State private var message = ""
     @State private var requestsAtLaunch = false
     @State private var requestsOn = false
+    @State private var trustedName = ""
+    @State private var trustedClients: [TrustedAgents.Client] = []
+    @State private var confirmTrust = false
+    @State private var trustNotice = ""
     /// CLIs whose version is being read, so reopening the tab never starts a second probe of the same path.
     @State private var probing: Set<String> = []
 
@@ -166,8 +170,47 @@ enum AgentRequestsLaunchSetting {
                         refresh()
                     }
                 }
-                Text("Integrations answer an agent's prompts and record its conversation only while requests are on. Every command still needs your approval.")
+                Text("Local requests need your approval by default.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Trusted agents") {
+                Text(trustedClients.isEmpty ? "Off. No clients are trusted." : "Trust expires when AkiTTY quits.")
+                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(trustedClients) { client in
+                    HStack {
+                        Text(client.name)
+                        Spacer()
+                        Button("Revoke") {
+                            app?.agentRequests.revokeTrustedClient(client.id)
+                            refreshTrustedClients()
+                        }
+                        .accessibilityLabel("Revoke trust for \(client.name)")
+                    }
+                }
+                HStack {
+                    TextField("Client name", text: $trustedName)
+                    Button("Trust Client…") { confirmTrust = true }
+                        .disabled(trustedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app == nil)
+                }
+                .alert("Trust this client?", isPresented: $confirmTrust) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Trust and Copy Token", role: .destructive) { trustClient() }
+                } message: {
+                    Text("Anyone with this token can run commands in your AkiTTY panes without per-command approval while Local Agent Requests is on. Commands use your shell’s permissions. The token is copied once. Revoke cancels queued requests, and a command already dispatched can still run.")
+                }
+                if !trustNotice.isEmpty { Text(trustNotice).font(.caption).foregroundStyle(.secondary) }
+            }
+            Section("Desktop Apps and Other Agents") {
+                Text("Apps with a shell tool can use the bundled companion to list panes, request a new pane, and ask to run a command. Clients with stdio MCP support can configure the companion with the mcp argument.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let companion {
+                    Text(companion).font(.caption.monospaced()).textSelection(.enabled)
+                        .accessibilityLabel("Companion path: \(companion)")
+                    Button("Copy Companion Path") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(companion, forType: .string)
+                    }
+                }
             }
             if companion == nil {
                 Text("Install is unavailable: the akitty-agent companion was not found next to AkiTTY. Reinstall AkiTTY, or use its claude-hooks, codex-hooks, or client-specific MCP install command from a copy that has it.")
@@ -176,9 +219,41 @@ enum AgentRequestsLaunchSetting {
             ForEach(AgentCLI.all) { cli in section(for: cli) }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.red).accessibilityIdentifier("agents-message") }
         }.formStyle(.grouped)
-            .onAppear { requestsAtLaunch = AgentRequestsLaunchSetting.isOn(defaults); refresh() }
+            .onAppear { requestsAtLaunch = AgentRequestsLaunchSetting.isOn(defaults); refresh(); refreshTrustedClients() }
             // The Akitty menu can turn requests on or off while this tab is open.
             .onReceive(NotificationCenter.default.publisher(for: .agentRequestsChanged)) { _ in refresh() }
+    }
+
+    private func refreshTrustedClients() { trustedClients = app?.agentRequests.trustedClients ?? [] }
+
+    private func trustClient() {
+        guard let service = app?.agentRequests else { return }
+        do {
+            let enrollment = try service.enrollTrustedClient(name: trustedName)
+            let pasteboard = NSPasteboard.general
+            let item = NSPasteboardItem()
+            item.setString(enrollment.token, forType: .string)
+            // Ask clipboard managers to treat the value as sensitive and temporary.
+            for type in ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType"] {
+                item.setData(Data(), forType: .init(type))
+            }
+            pasteboard.clearContents()
+            guard pasteboard.writeObjects([item]) else {
+                service.revokeTrustedClient(enrollment.client.id)
+                throw AkittyError.core("The token could not be copied. No trust was granted.")
+            }
+            let change = pasteboard.changeCount
+            DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
+                if pasteboard.changeCount == change { pasteboard.clearContents() }
+            }
+            trustNotice = "Token copied. AkiTTY clears it from the clipboard after one minute."
+            trustedName = ""
+            message = ""
+        } catch {
+            trustNotice = ""
+            message = error.localizedDescription
+        }
+        refreshTrustedClients()
     }
 
     @ViewBuilder private func section(for cli: AgentCLI) -> some View {
