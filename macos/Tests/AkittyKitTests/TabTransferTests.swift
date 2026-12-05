@@ -315,6 +315,26 @@ final class TabTransferTests: XCTestCase {
         XCTAssertTrue(app.windows.last?.selectedPane === terminal)
     }
 
+    @MainActor func testQuickTerminalKeepsAReorderThatEndsJustBelowTheTitleBar() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        source.quickDismiss = {}
+        try source.newTab()
+        let window = try XCTUnwrap(source.window)
+        let original = source.tabs.tabViewItems
+        let chip = source.tabChips[0]
+        let start = try chipPoint(chip), next = try chipPoint(source.tabChips[1])
+        let bar = try XCTUnwrap(chip.superview?.superview as? TitlebarStrip)
+        let barFrame = window.convertToScreen(bar.convert(bar.bounds, to: nil))
+        let end = NSPoint(x: next.x, y: barFrame.minY - 2)
+        window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
+        window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
+        window.sendEvent(try mouse(.leftMouseUp, in: window, at: end))
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[0]])
+        XCTAssertEqual(app.windows.count, 1)
+    }
+
     @MainActor func testDragJustAboveTheWindowPreviewsTearOffInsteadOfReordering() throws {
         _ = NSApplication.shared
         let app = AkittyApplication(); defer { cleanUp(app) }

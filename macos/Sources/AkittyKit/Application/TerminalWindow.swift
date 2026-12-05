@@ -542,8 +542,17 @@ import AppKit
     /// The source's title-bar row is the reorder band. Extending it beyond the row swallows tear-offs just
     /// below the title bar and can reorder tabs even when the pointer is already above the window.
     private func isInReorderBand(_ point: NSPoint) -> Bool {
-        guard let window, window.frame.contains(point) else { return false }
-        let local = bar.convert(window.convertPoint(fromScreen: point), from: nil)
+        guard let window else { return false }
+        let inWindow = window.convertPoint(fromScreen: point)
+        // The quick terminal cannot tear off tabs, so keep its tolerance for a slightly diagonal reorder.
+        if quickDismiss != nil {
+            guard (window.frame.minX...window.frame.maxX).contains(point.x) else { return false }
+            let local = tabStrip.convert(inWindow, from: nil)
+            let reach = TabChip.faceHeight / 2 + 1 + 24
+            return abs(local.y - tabStrip.bounds.midY) <= reach
+        }
+        guard window.frame.contains(point) else { return false }
+        let local = bar.convert(inWindow, from: nil)
         return local.y >= bar.bounds.minY && local.y < bar.bounds.maxY
     }
     /// Something tried to focus a tab chip (assistive technology or a programmatic call); typing belongs in the

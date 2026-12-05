@@ -272,8 +272,9 @@ profiles, and agent control state. The destination rebinds callbacks, restores
 divider shares, and focuses the moved tab's remembered pane. An active Find
 target in the moved tab takes precedence. The source window restores focus in
 the tab it reveals or closes when empty. Escape and app deactivation cancel
-the drag. Quick terminals, sheets, modal sessions, and app termination block
-transfers. Custom tabs disable AppKit's native window tab groups.
+the drag. Quick terminals keep vertical slack for reordering and block
+transfers. Sheets, modal sessions, and app termination also block transfers.
+Custom tabs disable AppKit's native window tab groups.
 
 Sparkle owns signed update verification and installation. A gentle titlebar reminder
 keeps scheduled checks out of the user's typing flow. Automatic downloads/installations
