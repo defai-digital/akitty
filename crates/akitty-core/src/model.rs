@@ -1318,24 +1318,44 @@ struct MatchSpan {
 /// The cell characters a person sees on one grid line (primary plus zero-width).
 fn line_text(term: &Terminal, line: i32) -> Option<LineText> {
     let row = term.screen().line(line)?;
-    let limit = row.used().min(term.cols());
     let mut text = String::new();
     let mut glyphs = Vec::new();
-    let mut col = 0usize;
-    while col < limit {
-        let cell = &row.cells[col];
+    push_row_text(row, term.cols(), &mut text, Some(&mut glyphs));
+    Some(LineText { row_id: row.id, generation: row.generation, text, glyphs })
+}
+/// Appends `row`'s visible text to `text` and, when given, each glyph's byte offset, column and width.
+#[inline(always)]
+fn push_row_text(row: &akitty_vt::screen::Row, cols: usize, text: &mut String, mut glyphs: Option<&mut Vec<(usize, usize, usize)>>) {
+    let limit = row.used().min(cols);
+    for (col, cell) in row.cells[..limit].iter().enumerate() {
         let cell_width = cell.width();
         if cell_width == 0 {
-            col += 1;
             continue;
         }
-        let width = if cell_width == 2 { 2 } else { 1 };
-        glyphs.push((text.len(), col, width));
+        if let Some(glyphs) = glyphs.as_deref_mut() {
+            glyphs.push((text.len(), col, if cell_width == 2 { 2 } else { 1 }));
+        }
         text.push(cell.ch);
         text.extend(cell.combining());
-        col += 1;
     }
-    Some(LineText { row_id: row.id, generation: row.generation, text, glyphs })
+}
+/// Whether `line`'s text (as `line_text` builds it) contains `query`. A whole-history find
+/// mostly misses, so this builds only the text, into one reused buffer.
+fn line_contains(term: &Terminal, line: i32, query: &str) -> bool {
+    thread_local! {
+        static TEXT: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    }
+    let Some(row) = term.screen().line(line) else { return false };
+    TEXT.with_borrow_mut(|text| {
+        text.clear();
+        push_row_text(row, term.cols(), text, None);
+        let found = text.contains(query);
+        // Keep one wide row's worth, not the largest ever seen.
+        if text.capacity() > 16 * 1024 {
+            *text = String::new();
+        }
+        found
+    })
 }
 fn match_spans(line: &LineText, query: &str) -> Vec<MatchSpan> {
     if query.is_empty() { return Vec::new(); }
@@ -1386,6 +1406,9 @@ fn display_snippet(text: &str, start: usize, end: usize) -> String {
 }
 /// Literal hits on one grid line: `(start_col, end_col)` with `end_col` exclusive.
 fn line_matches(term: &Terminal, line: i32, query: &str) -> Vec<(usize, usize)> {
+    if !line_contains(term, line, query) {
+        return Vec::new();
+    }
     line_text(term, line)
         .map(|line| match_spans(&line, query).into_iter().map(|span| (span.col, span.end_col)).collect())
         .unwrap_or_default()
@@ -2770,6 +2793,31 @@ mod tests {
                 .any(|c| c["selected"] == true),
             "the highlight is gone"
         );
+    }
+    #[test]
+    fn the_text_prefilter_agrees_with_the_full_line_scan() {
+        let mut model = Model::new(Size::validate(12, 4).unwrap(), 100);
+        model.term.enable_grapheme_support(true);
+        model.feed("plain ascii\r\n中文wide中\r\ne\u{301}cole cafe\u{301}\r\n👩\u{200d}💻 dev\r\nwrapped line that is long\r\n\x1b[5Cgap\r\n".as_bytes());
+        let queries = [
+            "a", "ascii", "中", "文w", "e\u{301}", "\u{301}", "e", "cafe", "👩", "\u{200d}", "dev", "d l", "long", "gap", " ", "zz",
+            "ine th", "wrapped line",
+        ];
+        let top = -(model.term.screen().history.len() as i32);
+        let bottom = model.term.rows() as i32 - 1;
+        let mut hits = 0;
+        for line in top..=bottom {
+            for query in queries {
+                let full: Vec<_> = line_text(&model.term, line)
+                    .map(|text| match_spans(&text, query).into_iter().map(|span| (span.col, span.end_col)).collect())
+                    .unwrap_or_default();
+                assert_eq!(line_contains(&model.term, line, query), !full.is_empty(), "line {line} query {query:?}");
+                assert_eq!(line_matches(&model.term, line, query), full, "line {line} query {query:?}");
+                hits += full.len();
+            }
+        }
+        assert!(hits > 20, "the cases must hit: {hits}");
+        assert!(!line_contains(&model.term, bottom + 1, "a"));
     }
     #[test]
     fn adding_and_removing_a_search_mark_repaints_certified_rows() {

@@ -23,6 +23,10 @@
   unfinished chunked image transfers share one bounded memory budget across
   all tabs. Two graphics cases that evicted an image's own parent could crash
   the pane or skew its memory accounting; they now answer an error.
+- Narrowing a pane with a long scrollback no longer spikes memory: dragging
+  a split divider to the edge of a wide window with 20,000 lines of history
+  took a quarter second and briefly used about 600 MB; it now takes a few
+  milliseconds. Find also searches a long scrollback about twice as fast.
 - AkiTTY Web stops rescanning the scrollback on every frame while you read
   history, hashes each repainted row once instead of twice, and rings a flood
   of bells at most a few times instead of once per byte.

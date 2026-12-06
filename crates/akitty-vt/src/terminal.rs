@@ -4180,6 +4180,95 @@ mod tests {
     }
 
     #[test]
+    fn a_reflow_that_skips_evicted_lines_matches_reflowing_every_line() {
+        // Everything a resize leaves, except row ids and the spare cells: skipped lines take no
+        // new ids, so rows made later number differently. Ids are opaque, and `row_map` checks
+        // where each old row went.
+        fn retained(term: &Terminal) -> String {
+            let screen = &term.main;
+            let rows = |rows: &std::collections::VecDeque<crate::screen::Row>| {
+                rows.iter().map(|r| format!("{:?}", (&r.cells, r.wrapped, r.wrap_padding, r.generation))).collect::<Vec<_>>()
+            };
+            format!("{:?}{:?}{:?}", rows(&screen.rows), rows(&screen.history),
+                (screen.cursor, screen.saved_cursor, screen.offset, screen.history.len(), term.alternate.state_for_test()))
+        }
+        let pieces = [
+            "word ", "中", "e\u{301}", "\r\n", "\r\n\r\n", "0123456789abcdefghij", "\x1b7", "\x1b[2A", "\x1b[3C",
+            "\x1b]8;;https://example.test\x1b\\ln\x1b]8;;\x1b\\", "\x1b[41mbg\x1b[0m", "x", "\x1b[?1049hA\x1b[?1049l",
+        ];
+        let mut rng = 7u64;
+        let mut next = |bound: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng % bound as u64) as usize
+        };
+        let mut skipped = 0;
+        for round in 0..400 {
+            let (cols, rows, history) = ([6, 13, 40][round % 3], [1, 3, 5][round / 3 % 3], [0, 3, 20, 100][round / 9 % 4]);
+            let input: String = (0..20 + next(200)).map(|_| pieces[next(pieces.len())]).collect();
+            let back = next(history + 2) as i32;
+            let [mut term, mut reference] = [(); 2].map(|_| {
+                let mut term = Terminal::new(cols, rows, history).unwrap();
+                feed(&mut term, input.as_bytes());
+                term.screen_mut().scroll_display(back);
+                term
+            });
+            let mut diverged = false;
+            for step in 0..3 {
+                let (new_cols, new_rows) = ([1, 2, 3, 5, 7, 12, 50][next(7)], [1, 2, 4, 6][next(4)]);
+                let mut fast_map = None;
+                let mut full_map = None;
+                term.resize(new_cols, new_rows, |event| {
+                    if let Event::Resize { row_map, history, .. } = event { fast_map = Some((row_map, history)); }
+                }).unwrap();
+                crate::screen::REFLOW_EVERY_LINE.set(true);
+                reference.resize(new_cols, new_rows, |event| {
+                    if let Event::Resize { row_map, history, .. } = event { full_map = Some((row_map, history)); }
+                }).unwrap();
+                crate::screen::REFLOW_EVERY_LINE.set(false);
+                let case = format!("round {round} step {step}: {cols}x{rows}+{history} -> {new_cols}x{new_rows} {input:?}");
+                assert_eq!(fast_map, full_map, "{case}");
+                assert_eq!(retained(&term), retained(&reference), "{case}");
+                // Row ids differ from the first skip on, so count each round once.
+                if !diverged && term.main.state_for_test() != reference.main.state_for_test() {
+                    diverged = true;
+                    skipped += 1;
+                }
+                // Both keep working the same way afterwards.
+                feed(&mut term, b"after\r\nmore");
+                feed(&mut reference, b"after\r\nmore");
+                let text = |term: &Terminal| term.main.history.iter().chain(&term.main.rows).map(|row| row.text()).collect::<Vec<_>>();
+                assert_eq!(text(&term), text(&reference), "{case}");
+            }
+        }
+        assert!(skipped > 50, "the cases must skip lines: {skipped}");
+        // A saved cursor on a line older than the cursor's keeps its reflowed place.
+        for (cols, rows, history, input, new_cols, new_rows, restore, expected) in [
+            (6, 4, 0, "ab\x1b7cdef\r\nghijkl\r\nM", 2, 1, "\x1b8X", "X "),
+            (3, 5, 0, "abc\r\nabc\r\n\x1b7abc\r\nabc\r\n", 2, 2, "\x1b8X", "X"),
+            (10, 10, 0, "\x1b[8;5H\x1b70123456789\r\nabcdefghij\r\n", 2, 3, "\x1b8X", "X"),
+            (12, 3, 50, "saved \x1b7here\r\n0123456789ab\r\n0123456789ab\r\nend", 1, 2, "\x1b8X", "X"),
+        ] {
+            let [mut term, mut reference] = [(); 2].map(|_| {
+                let mut term = Terminal::new(cols, rows, history).unwrap();
+                feed(&mut term, input.as_bytes());
+                term
+            });
+            term.resize(new_cols, new_rows, |_| {}).unwrap();
+            crate::screen::REFLOW_EVERY_LINE.set(true);
+            reference.resize(new_cols, new_rows, |_| {}).unwrap();
+            crate::screen::REFLOW_EVERY_LINE.set(false);
+            assert_eq!(retained(&term), retained(&reference), "{input:?}");
+            feed(&mut term, restore.as_bytes());
+            feed(&mut reference, restore.as_bytes());
+            assert_eq!(retained(&term), retained(&reference), "{input:?}");
+            let saved = term.main.rows.iter().find(|row| row.text().contains('X')).map(|row| row.text());
+            assert!(saved.as_ref().is_some_and(|row| row.starts_with(expected)), "{input:?}: {saved:?}");
+        }
+    }
+
+    #[test]
     fn reflow_maps_a_wrapped_source_row_by_its_logical_position() {
         let mut term = Terminal::new(20, 6, 50).unwrap();
         feed(&mut term, b"abcdefghijklmnopqrstabcdefghijklmnopqrst");

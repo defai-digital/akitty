@@ -265,6 +265,7 @@ fn probe() {
     bench_sizes();
     bench_hyperlinked();
     bench_resize();
+    bench_find();
 }
 
 /// A window drag: height-only resizes of a 200-column screen over 10,000 lines of plain history.
@@ -283,6 +284,38 @@ fn bench_resize() {
         call(json!({"op":"resize","id":id,"cols":cols,"rows":rows + 1 + i % 2}));
     }
     println!("RESIZE height-only 200x50 + 10k history: {:.2} ms each", t.elapsed().as_secs_f64() * 1000.0 / n as f64);
+    call(json!({"op":"close","id":id}));
+    // A split divider dragged to the edge: full-width lines reflowed into two columns, where
+    // most of the result cannot stay in history.
+    let id = call(json!({"op":"create","cols":512,"rows":60,"headless":true,"scrollback":20000}))["id"]
+        .as_u64()
+        .unwrap();
+    let line = format!("{}\r\n", "x".repeat(511));
+    let mut chunk = String::new();
+    for _ in 0..200 { chunk.push_str(&line); }
+    for _ in 0..105 { call(json!({"op":"feed","id":id,"text":chunk})); }
+    let t = Instant::now();
+    call(json!({"op":"resize","id":id,"cols":2,"rows":60}));
+    println!("RESIZE 512 -> 2 columns + 20k history: {:.1} ms", t.elapsed().as_secs_f64() * 1000.0);
+    call(json!({"op":"close","id":id}));
+}
+
+/// The find bar's search over the maximum 20,000-line scrollback when nothing matches, which
+/// reads every line; the app runs it on the main thread.
+fn bench_find() {
+    let id = call(json!({"op":"create","cols":200,"rows":50,"headless":true,"scrollback":20000}))["id"]
+        .as_u64()
+        .unwrap();
+    let line = format!("{}\r\n", "the quick brown fox ".repeat(9));
+    let mut chunk = String::new();
+    for _ in 0..200 { chunk.push_str(&line); }
+    for _ in 0..105 { call(json!({"op":"feed","id":id,"text":chunk})); }
+    let n = 20;
+    let t = Instant::now();
+    for _ in 0..n {
+        assert_eq!(call(json!({"op":"find","id":id,"text":"no such text"}))["found"], false);
+    }
+    println!("FIND miss over 20k history lines: {:.2} ms each", t.elapsed().as_secs_f64() * 1000.0 / n as f64);
     call(json!({"op":"close","id":id}));
 }
 

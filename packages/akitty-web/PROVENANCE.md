@@ -7,7 +7,7 @@ and source/build input hashes. `scripts/build-wasm.sh` builds those local source
 it does not fetch a terminal project or apply an upstream patch.
 
 The artifact from the native 2.4.9 workspace is built with Rust 1.100.1. Its SHA-256 is
-`4fab29694e2811ae3f4625c53531ac0a4169e7f41950ccd2bdd35e66d21d3111`;
+`d47b75745a88369e90eb9d0551e693a0d80761de62bfd7aaacadd841e1af55fe`;
 the matching workspace and engine input hashes are in `wasm-provenance.json`.
 
 ## Current implementation
