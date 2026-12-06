@@ -954,9 +954,13 @@ impl Terminal {
                         // No old cell owns heap, so the stores need no destructor.
                         Cell::store_ascii_heap_free(cells, bytes, packed);
                     } else {
-                        for (cell, &byte) in cells.iter_mut().zip(bytes) {
-                            *cell = Cell::from_packed(char::from(byte), packed);
+                        // Old cells' own records go to the pool, so marks written next (a
+                        // redraw of accented text) reuse them instead of allocating. That
+                        // leaves no cell owning a record, so the stores need no destructor.
+                        if Cell::any_own_records(cells) {
+                            screen.pool.keep_all(cells);
                         }
+                        Cell::store_ascii_heap_free(cells, bytes, packed);
                     }
                     row.charge_write(pos.col, count, template.side_identity());
                     let end = pos.col + count;
@@ -4176,6 +4180,23 @@ mod tests {
             assert_eq!(term.cursor(), expected, "{input:?}");
             feed(&mut term, b"Z");
             assert_eq!(term.screen().rows[expected.row].cells[expected.col].ch, 'Z');
+        }
+    }
+
+    #[test]
+    fn overwritten_mark_records_are_reused_by_the_next_marks() {
+        // Only the batched ASCII store pools: per-character stores in a mixed run measured
+        // slower with the extra check than the allocations it saves.
+        for (redraw, case) in [("abcd", "ascii run"), ("abcd ef", "ascii run with a tail")] {
+            let mut term = Terminal::new(10, 2, 0).unwrap();
+            feed(&mut term, "e\u{301}e\u{301}e\u{301}e\u{301}".as_bytes());
+            assert_eq!(term.main.pool.len(), 0, "{case}");
+            feed(&mut term, format!("\r{redraw}").as_bytes());
+            assert_eq!(term.main.pool.len(), 4, "{case}");
+            let pooled = term.main.pool.len();
+            feed(&mut term, "\re\u{301}a\u{308}".as_bytes());
+            assert_eq!(term.main.pool.len(), pooled - 2, "{case}");
+            assert_eq!(term.main.rows[0].text().trim_end(), format!("e\u{301}a\u{308}{}", &redraw[2..]), "{case}");
         }
     }
 

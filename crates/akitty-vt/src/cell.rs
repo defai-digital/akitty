@@ -349,10 +349,16 @@ impl Cell {
     pub(crate) fn packed_word(&self) -> Option<u32> {
         self.extras.is_none().then_some(self.packed)
     }
+    /// Whether any of `cells` owns a side record.
+    #[inline(always)]
+    pub(crate) fn any_own_records(cells: &[Cell]) -> bool {
+        cells.iter().any(|cell| cell.extras.is_some())
+    }
     /// Overwrite a cell that owns no side record without running its destructor, so a
     /// run of such stores is a plain, vectorizable copy. Callers use it only on rows
-    /// whose heap flag certifies every cell heap-free. A wrong caller would leak a side
-    /// record rather than corrupt memory; tests assert the precondition.
+    /// whose heap flag certifies every cell heap-free, or on cells whose records were
+    /// just taken (`RecordPool::keep_all`). A wrong caller would leak a side record
+    /// rather than corrupt memory; tests assert the precondition.
     #[inline(always)]
     pub(crate) fn store_heap_free(&mut self, value: Cell) {
         debug_assert!(self.extras.is_none(), "heap-free store over a side record");
@@ -380,9 +386,10 @@ impl Cell {
         }
     }
     /// Store the ASCII `bytes` as cells of the packed presentation `packed` over `cells`,
-    /// none of which owns a side record. On 64-bit targets each cell is one 16-byte
-    /// store of an image whose character field is filled in arithmetically; the field's
-    /// position is taken from two reference cells, so no field order is assumed.
+    /// none of which owns a side record (a heap-free row, or cells `RecordPool::keep_all`
+    /// just cleared). On 64-bit targets each cell is one 16-byte store of an image whose
+    /// character field is filled in arithmetically; the field's position is taken from
+    /// two reference cells, so no field order is assumed.
     pub(crate) fn store_ascii_heap_free(cells: &mut [Cell], bytes: &[u8], packed: u32) {
         debug_assert!(cells.iter().all(|cell| cell.extras.is_none()), "heap-free store over a side record");
         debug_assert!(bytes.is_ascii());

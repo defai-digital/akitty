@@ -27,6 +27,9 @@
   a split divider to the edge of a wide window with 20,000 lines of history
   took a quarter second and briefly used about 600 MB; it now takes a few
   milliseconds. Find also searches a long scrollback about twice as fast.
+- Redrawing accented text written with combining marks (decomposed Latin or
+  Vietnamese in an editor) is about 20% faster: the engine reuses the marks'
+  memory instead of allocating it again for every cell.
 - AkiTTY Web stops rescanning the scrollback on every frame while you read
   history, hashes each repainted row once instead of twice, and rings a flood
   of bells at most a few times instead of once per byte.

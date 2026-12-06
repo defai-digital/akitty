@@ -232,6 +232,27 @@ fn probe() {
         "FEED truecolor {:.1} MiB/s (12 RGB styles per line; includes JSON request wrapping)",
         bytes as f64 / 1048576.0 / t.elapsed().as_secs_f64()
     );
+    // A full-screen redraw of accented text in place (an editor repainting decomposed Latin
+    // or Vietnamese): three of every four cells carry combining marks, each its own side record, replaced every frame.
+    // Its own session, so the snapshot probes below keep measuring the screen they always did.
+    let accented_id = call(json!({"op":"create","cols":200,"rows":50,"headless":true}))["id"]
+        .as_u64()
+        .unwrap();
+    let mut accented = String::new();
+    for row in 0..50 {
+        accented.push_str(&format!("\x1b[{};1H{}", row + 1, "e\u{301}a\u{308}o\u{302} ".repeat(50)));
+    }
+    let t = Instant::now();
+    let mut bytes = 0usize;
+    for _ in 0..1024 {
+        call(json!({"op":"feed","id":accented_id,"text":accented}));
+        bytes += accented.len();
+    }
+    println!(
+        "FEED accented redraw {:.1} MiB/s (marks on 3 of 4 cells; includes JSON request wrapping)",
+        bytes as f64 / 1048576.0 / t.elapsed().as_secs_f64()
+    );
+    call(json!({"op":"close","id":accented_id}));
     // Direct model-speed feed is measured via the snapshot-free path above; now snapshots.
     call(json!({"op":"feed","id":id,"text":dense_row(0, cols)}));
     let n = 100;
