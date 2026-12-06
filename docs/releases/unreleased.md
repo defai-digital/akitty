@@ -34,6 +34,10 @@
   less than half as much per frame: GPU text frames skip font checks that
   plain ASCII cells never need, and moving the held screen up no longer
   copies every cell twice.
+- Find highlighting stays cheap when a search matches almost everything on
+  screen (a one-letter query over dense output): each frame marks the hits
+  in linear time instead of rescanning every hit for every cell, about six
+  times faster on a full 512-column screen.
 - AkiTTY Web stops rescanning the scrollback on every frame while you read
   history, hashes each repainted row once instead of twice, and rings a flood
   of bells at most a few times instead of once per byte.

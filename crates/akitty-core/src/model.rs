@@ -855,6 +855,7 @@ impl Model {
         // received, or a later `since`-equal poll would answer `changed:false`.
         let reported_animating = self.graphics.animating();
         let search_ranges = self.visible_search_ranges();
+        let search_cover = search_cover(&search_ranges);
         let active_mark = self.current_mark();
         let rows = self.size.rows;
         // Resolved once: the per-cell lookup and the appearance stamp must not rescan history per anchor.
@@ -902,7 +903,7 @@ impl Model {
                 let line = position as i32 - offset;
                 for (col, cell) in row.cells.iter().enumerate() {
                     let selected = screen.selected_in(selection, line, col);
-                    let (searched, active) = search_marks(&search_ranges, active_mark, position as i32, col, line);
+                    let (searched, active) = search_marks(&search_cover, active_mark, position as i32, col, line);
                     // One presentation read per cell: the packed form unpacks its colours on
                     // every call, and the hash, the glyph checks and the row text all need it.
                     let style = cell.style();
@@ -1037,7 +1038,7 @@ impl Model {
                     fg = fg.map(|v| (v as f32 * 0.65) as u8);
                 }
                 let selected = screen.selected_in(selection, line, col);
-                let (searched, active) = search_marks(&search_ranges, active_mark, row, col, line);
+                let (searched, active) = search_marks(&search_cover, active_mark, row, col, line);
                 // Row text carries every column. Appending the glyph directly avoids allocating a
                 // cell string for the blank cells omitted below; emitted cells copy just their own bytes.
                 let start = text[position].len();
@@ -1296,9 +1297,24 @@ fn palette_stamp(palette: &Palette) -> u64 {
     stamp
 }
 
-fn search_marks(ranges: &[Vec<(usize, usize)>], active: Option<(i32, usize, usize)>, row: i32, col: usize, line: i32) -> (bool, bool) {
-    let Some(spans) = usize::try_from(row).ok().and_then(|row| ranges.get(row)) else { return (false, false) };
-    let searched = spans.iter().any(|(start, end)| col >= *start && col < *end);
+/// Each visible row's searched columns, so the per-cell lookup is an index: scanning the row's spans for
+/// every cell made a screen dense with hits quadratic in its width, twice per snapshot.
+fn search_cover(ranges: &[Vec<(usize, usize)>]) -> Vec<Vec<bool>> {
+    ranges
+        .iter()
+        .map(|spans| {
+            let width = spans.iter().map(|(_, end)| *end).max().unwrap_or(0);
+            let mut cover = vec![false; width];
+            for (start, end) in spans {
+                cover[*start..*end].fill(true);
+            }
+            cover
+        })
+        .collect()
+}
+fn search_marks(cover: &[Vec<bool>], active: Option<(i32, usize, usize)>, row: i32, col: usize, line: i32) -> (bool, bool) {
+    let Some(columns) = usize::try_from(row).ok().and_then(|row| cover.get(row)) else { return (false, false) };
+    let searched = columns.get(col).copied().unwrap_or(false);
     let active = active.is_some_and(|(mark_line, start, end)| line == mark_line && col >= start && col < end);
     (searched, active)
 }
@@ -1365,8 +1381,10 @@ fn match_spans(line: &LineText, query: &str) -> Vec<MatchSpan> {
         let Some(pos) = line.text[from..].find(query) else { break };
         let start = from + pos;
         let end = start + query.len();
-        let start_glyph = line.glyphs.iter().rev().find(|glyph| glyph.0 <= start);
-        let end_glyph = line.glyphs.iter().rev().find(|glyph| glyph.0 < end);
+        // Glyph offsets strictly increase, so the glyph holding a byte is found by bisection: a line full
+        // of one-character hits would otherwise scan back from the line end once per hit.
+        let start_glyph = line.glyphs[..line.glyphs.partition_point(|glyph| glyph.0 <= start)].last();
+        let end_glyph = line.glyphs[..line.glyphs.partition_point(|glyph| glyph.0 < end)].last();
         if let (Some((_, col, _)), Some((_, end_col, width))) = (start_glyph, end_glyph) {
             found.push(MatchSpan { start_byte: start, end_byte: end, col: *col, end_col: end_col + width });
         }
@@ -2818,6 +2836,46 @@ mod tests {
         }
         assert!(hits > 20, "the cases must hit: {hits}");
         assert!(!line_contains(&model.term, bottom + 1, "a"));
+    }
+    #[test]
+    fn match_spans_bisection_agrees_with_a_linear_glyph_scan() {
+        // The reference: the glyph holding each end, found by scanning back from the line end.
+        fn linear(line: &LineText, query: &str) -> Vec<(usize, usize, usize, usize)> {
+            let mut found = Vec::new();
+            let mut from = 0usize;
+            while from < line.text.len() {
+                let Some(pos) = line.text[from..].find(query) else { break };
+                let (start, end) = (from + pos, from + pos + query.len());
+                let start_glyph = line.glyphs.iter().rev().find(|glyph| glyph.0 <= start);
+                let end_glyph = line.glyphs.iter().rev().find(|glyph| glyph.0 < end);
+                if let (Some((_, col, _)), Some((_, end_col, width))) = (start_glyph, end_glyph) {
+                    found.push((start, end, *col, end_col + width));
+                }
+                from = end;
+            }
+            found
+        }
+        let mut model = Model::new(Size::validate(16, 6).unwrap(), 100);
+        model.term.enable_grapheme_support(true);
+        model.feed("aaaaaaaaaaaaaaaa\r\n中a中aa中\r\ne\u{301}\u{301}e\u{301}e\u{301}a\r\n👩\u{200d}💻a👩\u{200d}💻\r\n\x1b[3Ca\x1b[2Caa\r\n".as_bytes());
+        let mut hits = 0;
+        for line in 0..model.term.rows() as i32 {
+            let text = line_text(&model.term, line).unwrap();
+            assert!(text.glyphs.windows(2).all(|pair| pair[0].0 < pair[1].0), "glyph offsets must strictly increase");
+            for query in ["a", "aa", "中", "中a", "e", "\u{301}", "\u{301}e", "\u{200d}", "💻a", " ", "  a"] {
+                let spans: Vec<_> = match_spans(&text, query).into_iter().map(|s| (s.start_byte, s.end_byte, s.col, s.end_col)).collect();
+                assert_eq!(spans, linear(&text, query), "line {line} query {query:?}");
+                hits += spans.len();
+                // The per-cell cover answers what scanning the spans answered.
+                let ranges = vec![spans.iter().map(|span| (span.2, span.3)).collect::<Vec<_>>()];
+                let cover = search_cover(&ranges);
+                for col in 0..20 {
+                    let scanned = ranges[0].iter().any(|(start, end)| col >= *start && col < *end);
+                    assert_eq!(search_marks(&cover, None, 0, col, 0).0, scanned, "line {line} query {query:?} col {col}");
+                }
+            }
+        }
+        assert!(hits > 40, "the cases must hit: {hits}");
     }
     #[test]
     fn adding_and_removing_a_search_mark_repaints_certified_rows() {

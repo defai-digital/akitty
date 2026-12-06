@@ -338,6 +338,21 @@ fn bench_find() {
     }
     println!("FIND miss over 20k history lines: {:.2} ms each", t.elapsed().as_secs_f64() * 1000.0 / n as f64);
     call(json!({"op":"close","id":id}));
+    // An active find for a one-letter query on a screen full of it: every visible cell is a hit, and every
+    // changed frame re-marks them while output continues.
+    let (cols, rows) = (512usize, 64usize);
+    let id = call(json!({"op":"create","cols":cols,"rows":rows,"headless":true}))["id"].as_u64().unwrap();
+    call(json!({"op":"feed","id":id,"text":"a".repeat(cols * rows - 1)}));
+    call(json!({"op":"find","id":id,"text":"a"}));
+    let mut since = call(json!({"op":"snapshot","id":id,"compact":true}))["revision"].as_u64().unwrap();
+    let n = 100;
+    let t = Instant::now();
+    for i in 0..n {
+        call(json!({"op":"feed","id":id,"text":format!("\x1b[{rows};1H{}", if i % 2 == 0 { "b" } else { "a" })}));
+        since = call(json!({"op":"snapshot","id":id,"compact":true,"since":since}))["revision"].as_u64().unwrap();
+    }
+    println!("FIND highlights on a 512x64 screen of hits: {:.2} ms per feed + partial snapshot", t.elapsed().as_secs_f64() * 1000.0 / n as f64);
+    call(json!({"op":"close","id":id}));
 }
 
 /// `ls --hyperlink` shaped screen: every filename cell carries an OSC 8 target, the targets share a
