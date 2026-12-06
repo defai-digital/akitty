@@ -788,6 +788,10 @@ final class TextComposer: @unchecked Sendable {
 
     private func unsupportedContentCell(_ cell: Cell, faces: [CTFont], analysisAtlas: GlyphAtlas) -> TextFallback? {
         if let reason = TextEligibility.unsupportedCell(cell) { return reason }
+        // Blank cells and single-byte text (printable ASCII, the bulk of a screen) are never fitted candidates
+        // (`fittedScalar` needs more than one UTF-8 byte) nor colour clusters (no ASCII scalar has emoji
+        // presentation), so they skip both checks and the Unicode property lookups behind them.
+        if cell.text.utf8.count <= 1 { return nil }
         let fitted = TextEligibility.fittedScalar(cell) != nil
         // ASCII, geometric and blank cells need no font; only fitted and colour candidates do. The two are
         // disjoint: `fittedScalar` takes exactly one scalar and refuses every scalar that would make a cluster

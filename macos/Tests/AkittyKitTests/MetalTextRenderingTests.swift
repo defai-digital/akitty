@@ -1074,6 +1074,31 @@ final class MetalTextRenderingTests: XCTestCase {
         }
     }
 
+    func testSingleByteCellsAreNeverFittedOrColourCandidates() throws {
+        // The composer's eligibility scan returns early for text of at most one UTF-8 byte; this is the premise.
+        var styles = [Style()]
+        var styled = Style(); styled.bold = true; styled.italic = true; styled.underline = true; styled.strike = true
+        styles.append(styled)
+        var wide = Style(); wide.wide = true
+        styles.append(wide)
+        let texts = [""] + (0...0x7f).map { String(UnicodeScalar(UInt8($0))) }
+        for style in styles {
+            let cells = texts.enumerated().map { wire($0.offset / cols, $0.offset % cols, text: $0.element, style) }
+            let frame = try snapshot(cells: cells, rows: texts.count / cols + 1)
+            XCTAssertEqual(frame.cells.count, texts.count)
+            for cell in frame.cells {
+                XCTAssertNil(TextEligibility.fittedScalar(cell), "\(cell.text.unicodeScalars.map(\.value))")
+                XCTAssertFalse(TextEligibility.colourCluster(cell), "\(cell.text.unicodeScalars.map(\.value))")
+            }
+        }
+        // Whatever the order of those checks, single-byte control text keeps the CPU path.
+        for text in ["\u{1}", "\u{1b}", "\u{7f}"] {
+            let composer = TextComposer()
+            XCTAssertNil(compose(try snapshot(cells: line(0, "ok") + [wire(0, 2, text: text)]), composer: composer, damage: nil),
+                         "\(text.unicodeScalars.map(\.value))")
+        }
+    }
+
     func testScrollAndReleaseCannotReuseEligibilityCertificates() throws {
         let composer = TextComposer()
         let source = (0..<rows).map { "row \($0)" }

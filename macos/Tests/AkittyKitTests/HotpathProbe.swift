@@ -81,6 +81,45 @@ final class HotpathProbe: XCTestCase {
         }
     }
 
+    /// Streaming output: every frame scrolls the full screen by a line or a few, as `cat` of a large file or a build log
+    /// does. Each frame takes the scrolled partial snapshot, merges its damage as the view does, and composes with the
+    /// scroll so moved rows are translated rather than re-encoded.
+    func testScrollProbe() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AKITTY_HOTPATH_PROBE"] == "1", "benchmark")
+        let cols = 200, rows = 50
+        let session = try TerminalSession(cols: cols, rows: rows, headless: true)
+        defer { try? session.close() }
+        func line(_ n: Int) -> String {
+            "\u{1b}[3\(n % 7 + 1)m" + String((0..<cols - 1).map { Character(UnicodeScalar(UInt8(97 + (n + $0) % 26))) }) + "\u{1b}[m"
+        }
+        _ = try session.call("feed", ["text": (0..<rows).map(line).joined(separator: "\r\n")])
+        let cell = CGSize(width: 8, height: 18), size = CGSize(width: 1616, height: 916)
+        let composer = TextComposer()
+        var held = try XCTUnwrap(try session.snapshot())
+        _ = try XCTUnwrap(composer.compose(snapshot: held, damage: nil, size: size, scale: 2, fontName: "Menlo", fontSize: 13, cell: cell, cjkFontName: "", appearance: .standard))
+        for perFrame in [1, 3] {
+            var n = rows, snapshotTime = 0.0, composeTime = 0.0, scanned = 0
+            let frames = 200
+            for _ in 0..<frames {
+                let text = (0..<perFrame).map { _ in n += 1; return "\r\n" + line(n) }.joined()
+                _ = try session.call("feed", ["text": text])
+                var start = DispatchTime.now().uptimeNanoseconds
+                held = try XCTUnwrap(try session.snapshot(since: held.revision, base: held))
+                snapshotTime += Double(DispatchTime.now().uptimeNanoseconds - start)
+                // The probe measures the scrolled-partial path; a full snapshot would time something else.
+                XCTAssertEqual(held.shift, perFrame, "the core answered a scrolled partial")
+                var damage = GridDamage(rows: [])
+                damage.merge(held)
+                start = DispatchTime.now().uptimeNanoseconds
+                _ = try XCTUnwrap(composer.compose(snapshot: held, damage: damage.rows, size: size, scale: 2, fontName: "Menlo", fontSize: 13,
+                                                   cell: cell, cjkFontName: "", appearance: .standard, scroll: damage.scroll))
+                composeTime += Double(DispatchTime.now().uptimeNanoseconds - start)
+                scanned += composer.eligibilityScannedRows
+            }
+            print("PROBE scroll \(perFrame) line(s) per frame: snapshot(since:base:) \(String(format: "%.2f", snapshotTime / 1e6 / Double(frames))) ms, compose \(String(format: "%.2f", composeTime / 1e6 / Double(frames))) ms, eligibility rows scanned \(scanned / frames)")
+        }
+    }
+
     /// Geometric text uses the same full and incremental measurements as the ASCII probe. Before geometric atlas
     /// support the composer reports its fallback; afterwards both paths can be compared from this same output.
     func testGeometricProbe() throws {

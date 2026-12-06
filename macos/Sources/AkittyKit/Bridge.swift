@@ -493,8 +493,11 @@ public struct Snapshot: Codable, Sendable {
             var kept = Self.cellIndex(held, row: shift)
             merged.reserveCapacity(held.count - kept + partial.cells.count)
             func appendHeld(until end: Int) {
-                if shift == 0 { merged.append(contentsOf: held[kept..<end]) }
-                else { for var cell in held[kept..<end] { cell.row -= shift; merged.append(cell) } }
+                let start = merged.count
+                merged.append(contentsOf: held[kept..<end])
+                // Rewrite the row in place on the unique `merged`. The bulk append retains each cell's storage
+                // once; copying each cell out, changing it and appending it again added a retain and release.
+                if shift > 0 { for index in start..<merged.count { merged[index].row -= shift } }
                 kept = end
             }
             for row in changed.sorted() {

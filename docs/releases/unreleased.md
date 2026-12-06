@@ -30,6 +30,10 @@
 - Redrawing accented text written with combining marks (decomposed Latin or
   Vietnamese in an editor) is about 20% faster: the engine reuses the marks'
   memory instead of allocating it again for every cell.
+- Fast-scrolling output (a build log, `cat` of a large file) costs the Mac app
+  less than half as much per frame: GPU text frames skip font checks that
+  plain ASCII cells never need, and moving the held screen up no longer
+  copies every cell twice.
 - AkiTTY Web stops rescanning the scrollback on every frame while you read
   history, hashes each repainted row once instead of twice, and rings a flood
   of bells at most a few times instead of once per byte.
