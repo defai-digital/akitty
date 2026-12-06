@@ -78,9 +78,9 @@ pane being searched. New tabs use that pane for profile and directory
 inheritance, and new splits use its profile.
 
 Drag to select text, double-click to select a word, or triple-click to select
-a line. Hold **Option** to select locally when a terminal program handles
-mouse clicks. Use **⌘C** to copy and **⌘V** to paste. **Command-click** a
-supported hyperlink to open it.
+a line. Hold **Option** when pressing the mouse button to select locally
+while a terminal program handles mouse clicks. Use **⌘C** to copy and **⌘V**
+to paste. **Command-click** a supported hyperlink to open it.
 
 Drop local files or folders into a pane to insert shell-quoted paths at
 the prompt. Review the command line and press **Return** when ready.

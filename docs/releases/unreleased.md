@@ -1,5 +1,9 @@
 # Unreleased
 
+- Changing Option during a mouse gesture preserves either local selection or
+  the full press, drag, and release sent to the terminal program. Right and
+  middle button drags now reach programs that request mouse motion.
+
 - Sound has its own **Settings → Sound** page (also **AkiTTY → Sound
   Settings…**): separate switches for the program bell and for error sounds,
   both off by default, with a sample playback that follows the system alert

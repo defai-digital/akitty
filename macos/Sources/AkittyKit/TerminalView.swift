@@ -147,6 +147,8 @@ struct RenderReuse: Equatable {
     private var lastChange: Double = 0
     private var composition = Composition()
     private var tracking: NSTrackingArea?
+    // A tracked press owns its drag and release. Its value records whether a press report was encoded.
+    private var mousePressReports: [Int: Bool] = [:]
     private var selectionStart: (Int, Int)?
     private var selectionEnd: (Int, Int)?
     private var selectedText = ""
@@ -514,6 +516,9 @@ struct RenderReuse: Equatable {
         do {
             if let next = try result.get() {
                 let previous = snapshot
+                if previous?.mouse_mode == true, !next.mouse_mode {
+                    mousePressReports = mousePressReports.mapValues { _ in false }
+                }
                 if next.focus_reporting {
                     if previous?.focus_reporting != true {
                         lastReportedFocus = currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self)
@@ -985,9 +990,12 @@ struct RenderReuse: Equatable {
         window?.makeFirstResponder(self)
         if event.modifierFlags.contains(.command), let snapshot {
             let cell = position(convert(event.locationInWindow, from: nil))
-            if let url = snapshot.hyperlink(row: cell.0, col: cell.1) { NSWorkspace.shared.open(url); return }
+            if let url = snapshot.hyperlink(row: cell.0, col: cell.1) {
+                mousePressReports.removeValue(forKey: 0)
+                NSWorkspace.shared.open(url); return
+            }
         }
-        if reportMouse(event, button: 0) { return }
+        if beginMouseReporting(event, button: 0) { return }
         clearSelection()
         selectionStart = position(convert(event.locationInWindow, from: nil)); selectionEnd = nil
         if event.clickCount >= 2, let snapshot, let cell = selectionStart {
@@ -997,10 +1005,11 @@ struct RenderReuse: Equatable {
         }
     }
     public override func mouseDragged(with event: NSEvent) {
-        if snapshot?.mouse_mode == true && !event.modifierFlags.contains(.option) {
-            if snapshot?.mouse_drag == true { _ = reportMouse(event, button: 32) }; return
+        guard !stopped, !continueMouseReporting(event, button: 0) else { return }
+        if selectionStart == nil {
+            guard snapshot?.mouse_mode != true || event.modifierFlags.contains(.option) else { return }
+            selectionStart = position(convert(event.locationInWindow, from: nil))
         }
-        if selectionStart == nil { selectionStart = position(convert(event.locationInWindow, from: nil)) }
         selectionEnd = position(convert(event.locationInWindow, from: nil)); updateSelection() }
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1008,24 +1017,39 @@ struct RenderReuse: Equatable {
         let area = NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
         tracking = area; addTrackingArea(area)
     }
-    public override func mouseUp(with event: NSEvent) { _ = reportMouse(event, button: 0, release: true) }
-    public override func rightMouseDown(with event: NSEvent) { _ = reportMouse(event, button: 2) }
-    public override func rightMouseUp(with event: NSEvent) { _ = reportMouse(event, button: 2, release: true) }
-    public override func otherMouseDown(with event: NSEvent) { _ = reportMouse(event, button: 1) }
-    public override func otherMouseUp(with event: NSEvent) { _ = reportMouse(event, button: 1, release: true) }
+    public override func mouseUp(with event: NSEvent) { endMouseReporting(event, button: 0) }
+    public override func rightMouseDown(with event: NSEvent) { _ = beginMouseReporting(event, button: 2) }
+    public override func rightMouseDragged(with event: NSEvent) { _ = continueMouseReporting(event, button: 2) }
+    public override func rightMouseUp(with event: NSEvent) { endMouseReporting(event, button: 2) }
+    public override func otherMouseDown(with event: NSEvent) { _ = beginMouseReporting(event, button: 1) }
+    public override func otherMouseDragged(with event: NSEvent) { _ = continueMouseReporting(event, button: 1) }
+    public override func otherMouseUp(with event: NSEvent) { endMouseReporting(event, button: 1) }
     public override func mouseMoved(with event: NSEvent) {
-        if snapshot?.mouse_motion == true { _ = reportMouse(event, button: 35) }
+        if snapshot?.mouse_motion == true, !event.modifierFlags.contains(.option) { _ = reportMouse(event, button: 35) }
+    }
+    private func beginMouseReporting(_ event: NSEvent, button: Int) -> Bool {
+        mousePressReports.removeValue(forKey: button)
+        guard !stopped else { return true }
+        guard snapshot?.mouse_mode == true, !event.modifierFlags.contains(.option) else { return false }
+        mousePressReports[button] = reportMouse(event, button: button)
+        return true
+    }
+    private func continueMouseReporting(_ event: NSEvent, button: Int) -> Bool {
+        guard let reported = mousePressReports[button] else { return false }
+        if reported, snapshot?.mouse_drag == true { _ = reportMouse(event, button: button + 32) }
+        return true
+    }
+    private func endMouseReporting(_ event: NSEvent, button: Int) {
+        if mousePressReports.removeValue(forKey: button) == true { _ = reportMouse(event, button: button, release: true) }
     }
     private func reportMouse(_ event: NSEvent, button: Int, release: Bool = false) -> Bool {
-        guard !stopped else { return true }
-        guard let snapshot, snapshot.mouse_mode, !event.modifierFlags.contains(.option) else { return false }
+        guard !stopped, let snapshot, snapshot.mouse_mode else { return false }
         let cell = position(convert(event.locationInWindow, from: nil))
         let modifiers = (event.modifierFlags.contains(.shift) ? 4 : 0) + (event.modifierFlags.contains(.control) ? 16 : 0)
-        if let bytes = MouseEncoding.encode(button: button, row: cell.0, col: cell.1, release: release, sgr: snapshot.mouse_sgr, modifiers: modifiers) {
-            // Same serial queue as the keyboard, so press, motion and release reach the program in order.
-            let session = self.session
-            write { _ = try session.call("input_bytes", ["bytes": bytes]) }
-        }
+        guard let bytes = MouseEncoding.encode(button: button, row: cell.0, col: cell.1, release: release, sgr: snapshot.mouse_sgr, modifiers: modifiers) else { return false }
+        // Same serial queue as the keyboard, so press, motion and release reach the program in order.
+        let session = self.session
+        write { _ = try session.call("input_bytes", ["bytes": bytes]) }
         return true
     }
     public override func becomeFirstResponder() -> Bool {
