@@ -117,19 +117,27 @@ shells, tabs, and scrollback available next time you show it.
 | Default font, CJK font, size, colours, and cursor | **Settings → Appearance**. **Match System** uses AkiTTY Light or Dark to follow macOS. Use **⌘+**, **⌘−**, and **⌘0** for the current pane's zoom. |
 | Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals** |
 | Shell integration and folder-aware command suggestions | **Settings → Sessions → New Terminals**. Shell integration supports bash and zsh. |
-| Terminal bell sound and Silent mode | **Settings → Sessions → Alerts** |
+| Bell and error sounds (all off by default) | **Settings → Sound**, **AkiTTY → Sound Settings…**, or type `sound`, `bell` or `beep` in the command palette |
 | Clipboard prompts | **Settings → Sessions → Clipboard** |
 | Option-as-Alt and status messages from programs | **Settings → Keyboard** |
 | Update reminders | **Settings → Updates**, or **AkiTTY → Check for Updates…** for a manual check. |
 
-### Terminal bell
+### Sounds
 
-The terminal bell is quiet by default. Tabs that ring while out of view still
-show a bell indicator until you view them. To hear the bell, open
-**Settings → Sessions → Alerts**, turn on **Play terminal bell sound**, and
-click **Apply**. Turn it off to mute the bell again. **Silent mode** mutes both
-the bell and error sounds while preserving visual alerts. These settings apply
-to open terminals and are saved across restarts.
+AkiTTY is silent by default. Tabs that ring the bell while out of view still
+show a bell indicator until you view them, and errors still appear in the status
+bar. To hear sounds, open **Settings → Sound** (also **AkiTTY → Sound
+Settings…**), then turn on either or both:
+
+- **Play a sound when a program rings the bell**: the terminal bell (`BEL`), at
+  most once a second.
+- **Play a sound for errors**: a failed terminal action, or a ⌘ shortcut that
+  does nothing.
+
+Click **Apply**. **Play Sample** plays the macOS alert sound so you can check its
+volume, which follows **System Settings → Sound → Alert sound**. These settings
+apply to open terminals and are saved across restarts. If you turned on
+**Silent mode** in an earlier version, both sounds stay off.
 
 ### Display setup
 

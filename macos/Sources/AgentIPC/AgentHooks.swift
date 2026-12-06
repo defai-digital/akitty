@@ -31,9 +31,13 @@ public enum HookAgent: String, CaseIterable, Sendable {
     }
     /// Event, matcher and timeout (seconds) for each managed hook. The permission timeout exceeds AkiTTY's
     /// 120-second approval and 135-second socket deadlines, so the agent does not cancel a pending answer first.
-    /// Codex allows SessionEnd at most 3 seconds.
+    /// Codex allows SessionEnd at most 3 seconds. Prompt-submit, stop and (Claude Code) notification hooks report
+    /// turn activity; Codex has no notification hook, and its permission prompts reach AkiTTY's own sheet.
     var managed: [(event: String, matcher: String?, timeout: Int)] {
-        [("PermissionRequest", "Bash", 150), ("SessionStart", nil, 10), ("SessionEnd", nil, self == .codex ? 3 : 10)]
+        let activity = AgentActivityHook.hookTimeout
+        let turns: [(event: String, matcher: String?, timeout: Int)] = [("UserPromptSubmit", nil, activity), ("Stop", nil, activity)]
+        return [("PermissionRequest", "Bash", 150), ("SessionStart", nil, 10), ("SessionEnd", nil, self == .codex ? 3 : 10)]
+            + turns + (self == .claudeCode ? [("Notification", nil, activity)] : [])
     }
 }
 
@@ -90,7 +94,10 @@ public enum AgentHook {
             // Reports must finish well inside the agent's limit for these hooks (Codex kills SessionEnd after 3 s).
             if let payload = try? JSONSerialization.data(withJSONObject: request) { _ = try? send(payload, path, reportTimeout) }
             return nil
-        default: return nil
+        default:
+            // Turn activity. Grok also runs these through its Claude-compatible discovery; report them as Grok's.
+            AgentActivityHook.report(event, agent: agent == .claudeCode && isGrokPayload(event) ? "grok" : agent.rawValue, path: path, send: send)
+            return nil
         }
     }
 }

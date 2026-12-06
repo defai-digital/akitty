@@ -144,7 +144,7 @@ import AgentIPC
             self.agentSessions.removeValue(forKey: id); self.resumeOffers.removeValue(forKey: id)
             self.reportOrders.removeValue(forKey: id); self.agentSessionReporters.removeValue(forKey: id)
             self.agentReportEpochs.removeValue(forKey: id); self.reporterEpochCounter.removeValue(forKey: id)
-            self.issuedReporterEpochs.removeValue(forKey: id)
+            self.issuedReporterEpochs.removeValue(forKey: id); self.activitySequences.removeValue(forKey: id)
             self.lastTrustedDispatch.removeValue(forKey: id)
         }
         persist(event: "session_opened", id: id)
@@ -803,7 +803,39 @@ import AgentIPC
             } else { resumeOffers.removeValue(forKey: pane) }
         }
         persist(event: event == "session_end" ? "agent_session_ended" : "agent_session_reported", id: pane, provenance: "program_untrusted", fields: ["agent_reported": agent])
+        // An ended conversation has no open turn.
+        if event == "session_end", terminal.agentActivity?.sessionID == sessionID { terminal.setAgentActivity(nil) }
         onAgentSessionReport?()
+    }
+
+    // MARK: Agent turn activity
+
+    /// Turn activity events a hook can report: `done` and `idle` close the turn.
+    nonisolated static let activityEvents: Set<String> = ["working", "waiting", "done", "error", "idle"]
+    /// The newest activity sequence each AX Code reporter sent per pane. Its companions finish in any order.
+    private var activitySequences: [UInt64: [String: UInt64]] = [:]
+    /// Marks the pane's tab with what its agent reported about the current turn. A finished turn clears the mark,
+    /// and the window shows a finished dot when the tab was out of view. Unverified, so it only changes the display.
+    func reportActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView, reporter: (id: String, sequence: UInt64, started: UInt64)? = nil) {
+        let pane = terminal.session.id
+        if let reporter {
+            let key = "\(agent)/\(reporter.id)"
+            var sequences = activitySequences[pane] ?? [:]
+            if let last = sequences[key], reporter.sequence <= last { return }
+            if sequences[key] == nil, sequences.count >= Self.reportOrderLimit, let oldest = sequences.min(by: { $0.value < $1.value }) {
+                sequences.removeValue(forKey: oldest.key)
+            }
+            sequences[key] = reporter.sequence; activitySequences[pane] = sequences
+        }
+        // A late end of an earlier conversation must not close the turn of the one now running.
+        if let current = terminal.agentActivity, current.sessionID != sessionID, event == "done" || event == "idle" { return }
+        let state = AgentActivityReport.State(rawValue: event)
+        let previous = terminal.agentActivity?.state
+        terminal.setAgentActivity(state.map { AgentActivityReport(agent: agent, sessionID: sessionID, state: $0) })
+        guard state != previous else { return }
+        persist(event: "agent_activity_reported", id: pane, provenance: "program_untrusted", fields: ["agent_reported": agent, "activity": event])
+        // A waiting agent asks for the person, like an approval: bounce the Dock once when AkiTTY is in the background.
+        if state == .waiting, NSApp?.isActive == false { NSApp?.requestUserAttention(.informationalRequest) }
     }
 
     // MARK: Resuming a conversation after a restart
@@ -881,7 +913,11 @@ import AgentIPC
             case .unconfirmed: return base + " (resume not confirmed)"
             }
         }
-        return agentSessions[pane].map(AgentOverviewRow.describe)
+        guard let description = agentSessions[pane].map(AgentOverviewRow.describe) else { return nil }
+        // The reported turn state of the same conversation, e.g. "… — waiting for you".
+        guard let activity = source().first(where: { $0.session.id == pane })?.agentActivity,
+              activity.sessionID == agentSessions[pane]?.sessionID else { return description }
+        return description + " — " + activity.state.label
     }
     /// Creates one ordinary terminal window using human-configured defaults. Caller data can never
     /// select a startup program, profile, environment or directory, or supply initial terminal input.
@@ -1048,7 +1084,8 @@ import AgentIPC
                 result = ["epoch": try beginAXCodeReport(reporter: uuid.uuidString, in: terminal)]
             } else if operation == "report", Set(input.keys).isSubset(of: ["version", "op", "agent", "event", "session_id", "reporter_id", "reporter_sequence", "reporter_started"]),
                       let agent = input["agent"] as? String, let event = input["event"] as? String, let sessionID = input["session_id"] as? String {
-                guard Self.agentNames[agent] != nil, ["session_start", "session_end"].contains(event), Self.isValidAgentSessionID(sessionID) else {
+                guard Self.agentNames[agent] != nil, ["session_start", "session_end"].contains(event) || Self.activityEvents.contains(event),
+                      Self.isValidAgentSessionID(sessionID) else {
                     throw AkittyError.core("Invalid agent report.")
                 }
                 var reporter: (id: String, sequence: UInt64, started: UInt64)?
@@ -1066,7 +1103,8 @@ import AgentIPC
                 if let reporter, issuedReporterEpochs[terminal.session.id]?["\(agent)/\(reporter.id)"] != reporter.started {
                     throw AkittyError.core("Agent report epoch was not issued to this reporter.")
                 }
-                report(agent: agent, event: event, sessionID: sessionID, in: terminal, reporter: reporter)
+                if Self.activityEvents.contains(event) { reportActivity(agent: agent, event: event, sessionID: sessionID, in: terminal, reporter: reporter) }
+                else { report(agent: agent, event: event, sessionID: sessionID, in: terminal, reporter: reporter) }
                 result = ["recorded": true, "pane": paneID(terminal)]
             } else if ["request", "list", "new_pane", "status", "decide", "report", "reporter_begin"].contains(operation) {
                 throw AkittyError.core("Unknown or missing fields for \(operation). See akitty-agent usage.")

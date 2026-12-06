@@ -63,6 +63,15 @@ struct RenderReuse: Equatable {
     public var onBell: (() -> Void)?
     /// Chrome or program-status changes can alter the tab's activity badge.
     var onChrome: ((ChromeDocument?) -> Void)?
+    /// What a coding agent in this pane last reported about its turn through its hooks; nil when no turn is open.
+    /// Unverified, like every program report: it only changes what the tab and Agent Overview show.
+    private(set) var agentActivity: AgentActivityReport?
+    /// The agent activity changed; the tab may need a different mark.
+    var onAgentActivity: (() -> Void)?
+    func setAgentActivity(_ value: AgentActivityReport?) {
+        guard value != agentActivity else { return }
+        agentActivity = value; onAgentActivity?()
+    }
     private var presenter: MetalPresenter?
     /// Internal observation sink, normally nil. The probe owns bounded samples and persistence.
     var onNativeFrameEvent: ((NativeFrameEvent) -> Void)? {
@@ -148,7 +157,7 @@ struct RenderReuse: Equatable {
     var focusReportSink: ((Bool) -> Void)?
     var currentFocusState: (() -> Bool)?
     private var lastErrorBeep: TimeInterval = -.infinity
-    /// Sound sink shared by terminal bells and explicit error alerts.
+    /// Sound sink shared by terminal bells and error alerts; each plays only when its switch in Settings → Sound is on.
     var playAlertSound: () -> Void = { NSSound.beep() }
     private var lastGrid: (Int, Int) = (0, 0)
     /// Key codes whose press went out as a Kitty escape, so only those get a release.
@@ -524,6 +533,9 @@ struct RenderReuse: Equatable {
                     exitHandled = true
                     DispatchQueue.main.async { [weak self] in self?.onExit?() }
                 }
+                // A turn cannot outlive its shell. Shell readiness is no exit signal here: agents such as Kimi Code
+                // draw their own OSC 133 prompt zones while they run.
+                if agentActivity != nil, next.exited { setAgentActivity(nil) }
                 if let error = next.error { publishStatus(error, kind: .problem, display: "Terminal error") }
                 else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
                 else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem, display: "Software rendering") }
@@ -728,21 +740,37 @@ struct RenderReuse: Equatable {
     }
     /// One beep per second at most, so a program that rings in a loop cannot make noise continuously.
     private func ringBell() {
-        guard preferences.audibleBell, !preferences.silentMode, Date().timeIntervalSince(lastBell) >= 1 else { return }
+        guard preferences.audibleBell, Date().timeIntervalSince(lastBell) >= 1 else { return }
         lastBell = Date(); playAlertSound()
+    }
+    /// The error sound, off by default and rate-limited like the bell.
+    private func playErrorSound() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard preferences.errorSound, now - lastErrorBeep >= 1 else { return }
+        lastErrorBeep = now; playAlertSound()
     }
     /// Reports a failure. The beep is rate-limited like the bell: a snapshot that keeps failing (an oversized
     /// screen, too many image fragments) fails on every display-rate poll and must not beep continuously.
     private func show(_ error: Error) {
         publishStatus(error.localizedDescription, kind: .failure, force: true)
-        let now = ProcessInfo.processInfo.systemUptime
-        guard !preferences.silentMode, now - lastErrorBeep >= 1 else { return }
-        lastErrorBeep = now; playAlertSound()
+        playErrorSound()
+    }
+    /// Typing answers an agent's waiting prompt, and Escape or Ctrl-C interrupts its turn. Agents report neither
+    /// through hooks, so the tab would otherwise keep saying "waiting" or "working" until the next turn ends.
+    private func noteAgentInput(_ text: String) {
+        guard var activity = agentActivity else { return }
+        // Plain and kitty-keyboard encodings of Escape and Ctrl-C.
+        let interrupt = ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
+        switch activity.state {
+        case .waiting: if interrupt { setAgentActivity(nil) } else { activity.state = .working; setAgentActivity(activity) }
+        case .working: if interrupt { setAgentActivity(nil) }
+        case .error: break
+        }
     }
     /// `report` marks bytes the terminal reports on its own (focus changes, key and modifier releases), not typed input.
     public func send(_ text: String, paste: Bool = false, report: Bool = false) {
         guard !stopped else { return }
-        if !report { inputCount &+= 1 }
+        if !report { inputCount &+= 1; noteAgentInput(text) }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
         let session = self.session
@@ -843,7 +871,9 @@ struct RenderReuse: Equatable {
         case .none: return
         case .legacy: break
         }
-        if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
+        // A ⌘ chord no menu item took has nothing left to do: AppKit's only response is the system beep,
+        // which is an error sound and stays quiet unless the user turned error sounds on.
+        if event.modifierFlags.contains(.command) { playErrorSound(); return }
         if event.modifierFlags.contains(.control), !hasMarkedText(), let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first,
            let text = Self.legacyControlKey(scalar, optionAsAlt: preferences.optionAsAlt, optionPressed: event.modifierFlags.contains(.option)) {
             send(text); return

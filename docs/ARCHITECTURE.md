@@ -243,8 +243,9 @@ curated conformance suite.
 ## macOS app surface
 
 Settings covers appearance (font, a separate CJK font, theme and cursor), named
-profiles, sessions (terminal bell sound, silent mode, paste and OSC 52 confirmation, shell integration,
-zsh command history, shell, starting directory and scrollback), keyboard behavior
+profiles, sessions (paste and OSC 52 confirmation, shell integration,
+zsh command history, shell, starting directory and scrollback), sound (bell and error sounds, both off
+by default), keyboard behavior
 (quick terminal, Option-as-Alt and program status) and update checks. **Agents**
 shows the installed CLIs, configures their integrations, and controls whether
 Local Agent Requests starts with the app. Preferences remain in local UserDefaults.

@@ -46,6 +46,34 @@ an installed shell-command policy engine. AX Code evidence records its own runti
 third-party events need an explicit integration. Neither integration is required or
 claimed here. Cloud orchestration and a remote/persistent PTY server are deferred.
 
+## See what each agent is doing
+
+With an agent's integration installed and Local Agent Requests on, Claude Code,
+Codex, Grok, Kimi Code and AX Code report each turn through their own hooks (AX
+Code through its plugin), so you can run several agents in background tabs and
+see which one needs you:
+
+| Tab mark | Reported when |
+| --- | --- |
+| Working (dot) | You submit a prompt (AX Code: its conversation is busy). |
+| Waiting for you | The agent shows a permission prompt or question: Claude Code `permission_prompt` or `elicitation_dialog` notifications, Grok and Kimi Code `permission_prompt`, AX Code `permission.asked` or `question.asked`. AkiTTY bounces the Dock once when it is in the background. |
+| Finished (dot) | The turn ends (`Stop`; AX Code `session.idle`) while the tab is out of view. Showing the tab clears it. |
+| Error | The turn failed (Grok and Kimi Code `StopFailure`; AX Code `session.error`). Showing the tab clears it. |
+
+Agent Overview adds the state after the reported conversation, for example
+**Grok · 4f1c… — waiting for you**. Typing in the pane answers a waiting prompt
+and returns the mark to working; Escape or Ctrl-C ends the turn's mark, since
+agents report an interruption only sometimes (Grok `StopCancelled`, Kimi Code
+`Interrupt`). The mark also clears when the conversation ends (SessionEnd,
+or AX Code deleting it) or the shell exits; an agent that crashes without ending
+its session keeps its last mark until its pane reports again. Sub-agent turns are not reported. Reports are unverified,
+like every program report: they change only the tab, the Dock and Agent
+Overview. Codex has no notification hook; its Bash permission prompts already
+appear as AkiTTY sheets. Muse Code and AGY report conversations only.
+
+Integrations installed by an earlier version show **Reinstall**. After
+reinstalling the Codex hooks, run `/hooks` in Codex and trust the changed hooks.
+
 ## Observe programs
 
 AkiTTY accepts [OSC 7501 revision 0.4](https://www.superlogical.com/rex/docs/build/program-status)
@@ -277,7 +305,9 @@ busy or is deleted, and when the plugin is disposed or AX Code exits. Disposed
 hooks discard pending events, and AkiTTY ignores older reports that would
 reopen a conversation. The plugin reports continued forks and skips sub-agent
 sessions while their parent is busy. The companion finds the pane from its terminal, as
-for hooks. A `plugin/akitty.js` AkiTTY did not write is never replaced or
+for hooks. The same plugin reports the conversation's turn activity: busy is working,
+a permission or question request (including a sub-agent's) is waiting, and idle
+after work is finished. A `plugin/akitty.js` AkiTTY did not write is never replaced or
 removed. AX Code has no permission hook, so its own approval prompts stay in
 AX Code. AX Code 7.31.2 connects to the server (`ax-code mcp list` shows `akitty
 connected`) and loads the plugin, which reported start and end for a real
@@ -291,7 +321,9 @@ lifecycle reporting, without granting AkiTTY control of the client's own prompts
 - **Grok**: `akitty-agent grok-mcp install` adds a managed
   `[mcp_servers.akitty]` block with a 150-second tool timeout to
   `$GROK_HOME/config.toml` (default `~/.grok/config.toml`) and SessionStart /
-  SessionEnd hooks to `hooks/akitty.json` beside it. The hook file is separate
+  SessionEnd hooks to `hooks/akitty.json` beside it, with turn hooks
+  (UserPromptSubmit, Stop, StopFailure, StopCancelled, and Notification matching
+  `permission_prompt`), each with a 5-second timeout. `grok inspect` lists them. The hook file is separate
   from Grok's Claude-compatible discovery so a Grok conversation is never
   deliberately installed as a Claude Code conversation. The reporting adapter
   also recognizes Grok's extra payload fields if Grok invokes AkiTTY's Claude
@@ -303,8 +335,9 @@ lifecycle reporting, without granting AkiTTY control of the client's own prompts
   refuses to rewrite a settings file that lacks it.
 - **Kimi Code**: `akitty-agent kimi-mcp install` updates
   `$KIMI_CODE_HOME/mcp.json` (default `~/.kimi-code/mcp.json`) with
-  `toolTimeoutMs: 150000` and appends marked SessionStart / SessionEnd hook
-  entries to `config.toml`, preserving unrelated TOML text. Kimi Code's
+  `toolTimeoutMs: 150000` and appends marked SessionStart / SessionEnd and turn
+  (UserPromptSubmit, Notification, Stop, StopFailure, Interrupt) hook entries to
+  `config.toml`, preserving unrelated TOML text. `kimi doctor` validates it. Kimi Code's
   PermissionRequest event is observation-only, so its own approval UI remains
   authoritative.
 - **AGY**: `akitty-agent agy-mcp install` updates
@@ -322,8 +355,11 @@ or takes its input lease. This uses Claude Code's documented `PermissionRequest`
 
 1. In **Settings → Agents** (**AkiTTY → Agent Integrations…**), choose
    **Install** under Claude Code, or run
-   `akitty-agent claude-hooks install`. This adds three hooks that run
-   `akitty-agent claude-hook` to `~/.claude/settings.json`. Enabling twice keeps
+   `akitty-agent claude-hooks install`. This adds hooks that run
+   `akitty-agent claude-hook` to `~/.claude/settings.json`: PermissionRequest,
+   SessionStart and SessionEnd, plus UserPromptSubmit, Stop and Notification for
+   [turn activity](#see-what-each-agent-is-doing). The activity hooks print
+   nothing and give up after half a second, so they never change or delay a prompt. Enabling twice keeps
    one copy; other settings and hooks stay. The file must be a JSON object whose
    `hooks` entries are lists; anything else is reported and left unchanged. A
    symlinked file is written through, and its permissions are kept. The file is
@@ -360,8 +396,10 @@ a command fingerprint, never the command.
 | Request | Fields |
 | --- | --- |
 | Decide | `{"version":1,"op":"decide","agent":"claude-code","tool":"Bash","command":"…","cwd":"…","reason":"…"}`; `cwd`, `reason`, `request_id` optional. Returns `{decision, request_id, executor, akitty_sent_input: false}` with `decision` `allow` or `deny` |
-| Report | `{"version":1,"op":"report","agent":"claude-code","event":"session_start","session_id":"…"}`; `event` is `session_start` or `session_end` |
+| Report | `{"version":1,"op":"report","agent":"claude-code","event":"session_start","session_id":"…"}`; `event` is `session_start` or `session_end`, or the turn activity `working`, `waiting`, `done`, `error` or `idle` |
 
+Activity reports never touch the conversation or resume state. `done` and
+`idle` for a different conversation than the pane's open turn are ignored.
 `decide` accepts only `claude-code` and `codex`. `report` also accepts `ax-code`,
 `grok`, `muse`, `kimi` and `agy`; the reporting-only clients never gain permission
 authority merely because they have a lifecycle hook.
@@ -375,8 +413,8 @@ AkiTTY never types into the pane. `apply_patch`, MCP tools and network approvals
 stay with Codex's own prompt.
 
 1. In **Settings → Agents**, choose **Install** under Codex, or run
-   `akitty-agent codex-hooks install`. This adds the same three hooks, running
-   `akitty-agent codex-hook`, to `$CODEX_HOME/hooks.json` (default
+   `akitty-agent codex-hooks install`. This adds the same hooks except
+   Notification, running `akitty-agent codex-hook`, to `$CODEX_HOME/hooks.json` (default
    `~/.codex/hooks.json`), with the installer behavior described above; the
    first change saves `hooks.json.akitty-backup`. `SessionEnd` uses Codex's
    3-second maximum, and session reports wait at most 1.5 seconds for AkiTTY.

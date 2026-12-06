@@ -53,13 +53,13 @@ public enum MCPIntegrationAgent: String, CaseIterable, Sendable {
     public var instructions: String {
         switch self {
         case .axCode:
-            return "AX Code asks AkiTTY to run a shell command in a pane through the akitty request_command tool; every command waits for your approval. A small plugin reports the conversation in each pane so AkiTTY can offer ax-code --session after a restart. AkiTTY writes only ax-code.json and that plugin, never your commented ax-code.jsonc. Restart AX Code to load a change."
+            return "AX Code asks AkiTTY to run a shell command in a pane through the akitty request_command tool; every command waits for your approval. A small plugin reports the conversation in each pane, and whether it is working, waiting for a permission or question answer, or finished, so AkiTTY can mark its tab and offer ax-code --session after a restart. AkiTTY writes only ax-code.json and that plugin, never your commented ax-code.jsonc. Restart AX Code to load a change."
         case .grok:
-            return "Grok can request commands through AkiTTY's MCP server and reports SessionStart and SessionEnd through ~/.grok/hooks/akitty.json. AkiTTY can offer grok --resume after a restart. Grok's own permission prompts stay in Grok. Restart Grok to load a change."
+            return "Grok can request commands through AkiTTY's MCP server. Hooks in ~/.grok/hooks/akitty.json report its sessions and turns: working, waiting at a permission prompt, finished, failed or cancelled, which mark the pane's tab. AkiTTY can offer grok --resume after a restart. Grok's own permission prompts stay in Grok. Restart Grok to load a change."
         case .muse:
             return "Muse Code can request commands through AkiTTY's MCP server and reports sessions through its settings hooks. AkiTTY can offer muse resume after a restart. Muse Code's own permission prompts stay in Muse Code. Restart Muse Code to load a change."
         case .kimi:
-            return "Kimi Code can request commands through AkiTTY's MCP server and reports sessions through managed config.toml hooks. AkiTTY can offer kimi --session after a restart. Kimi Code's PermissionRequest hook is observation-only, so its own prompts stay in Kimi Code. Start a new session to load a change."
+            return "Kimi Code can request commands through AkiTTY's MCP server and reports sessions and turns (working, waiting at a permission prompt, finished, failed or interrupted) through managed config.toml hooks, which mark the pane's tab. AkiTTY can offer kimi --session after a restart. Kimi Code's PermissionRequest hook is observation-only, so its own prompts stay in Kimi Code. Start a new session to load a change."
         case .agy:
             return "AGY can request commands through AkiTTY's MCP server and reports SessionStart through ~/.gemini/config/hooks.json. AkiTTY can offer agy --conversation after a restart. AGY documents no SessionEnd hook, and its own prompts stay in AGY. Restart AGY to load a change."
         }

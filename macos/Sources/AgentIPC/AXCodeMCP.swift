@@ -5,7 +5,8 @@ import Foundation
 ///   hand, so AkiTTY writes only the plain-JSON file and never touches the commented one. AX Code then asks AkiTTY
 ///   to run a command through the `request_command` tool, which waits for approval.
 /// - a small plugin, `plugin/akitty.js`, that reports which conversation runs in the pane (AX Code's plugin `event`
-///   hook), so AkiTTY can show it and offer `ax-code --session <id>` after a restart.
+///   hook), so AkiTTY can show it and offer `ax-code --session <id>` after a restart. It also reports whether that
+///   conversation is working, waiting for a permission or question answer, finished its turn, or failed.
 public struct AXCodeMCPSettings: AgentMCPSettings {
     public static let serverName = "akitty"
     public let path: String
@@ -36,8 +37,8 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
         let quoted = String(decoding: (try? JSONSerialization.data(withJSONObject: [executable], options: [.withoutEscapingSlashes])) ?? Data("[]".utf8), as: UTF8.self)
         return """
         \(Self.pluginMarker)
-        // Reports which AX Code conversation runs in this AkiTTY pane, so AkiTTY can offer to resume it after a
-        // restart. Remove it in AkiTTY's Settings → Agents → AX Code, or with `akitty-agent ax-code-mcp uninstall`.
+        // Reports which AX Code conversation runs in this AkiTTY pane and whether it is working, waiting for you,
+        // done or failed, so AkiTTY can mark its tab and offer to resume it after a restart. Remove it in AkiTTY's Settings → Agents → AX Code, or with `akitty-agent ax-code-mcp uninstall`.
         import { spawn, spawnSync } from "node:child_process";
         import { randomUUID } from "node:crypto";
         const [companion] = \(quoted);
@@ -57,7 +58,7 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
             });
           } catch { resolve(null); }
         });
-        let sequence = 0, current = null, currentOwner = null, started = null, registration = null, generation = 0;
+        let sequence = 0, current = null, currentOwner = null, started = null, registration = null, generation = 0, shown = null;
         const ready = () => {
           if (started) return Promise.resolve(true);
           if (!registration) registration = register().then((epoch) => {
@@ -105,7 +106,17 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
           const start = (id) => {
             if (!valid(id)) return;
             if (id === current) { currentOwner = owner; return; }
-            current = id; currentOwner = owner; report("start", id);
+            current = id; currentOwner = owner; shown = null; report("start", id);
+          };
+          // The conversation a session belongs to: itself, or the reported conversation a sub-agent works for.
+          const root = (id) => {
+            for (let depth = 0; depth < 16 && parents.has(id); depth += 1) id = parents.get(id);
+            return id;
+          };
+          // Activity of the reported conversation only, and only when it changes.
+          const activity = (state, id) => {
+            if (!valid(id) || id !== current || state === shown) return;
+            shown = state; report(state, id);
           };
           return {
             event: async ({ event }) => {
@@ -113,15 +124,25 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
               const properties = event?.properties ?? {};
               const info = properties.info ?? {};
               if (valid(info.id) && info.parentID && parents.size < 1000) parents.set(info.id, info.parentID);
+              if (event.type === "permission.asked" || event.type === "question.asked") { activity("waiting", root(properties.sessionID)); return; }
+              if (event.type === "permission.replied" || event.type === "question.replied" || event.type === "question.rejected") {
+                if (shown === "waiting") activity("working", root(properties.sessionID));
+                return;
+              }
+              if (event.type === "session.error") { activity("error", properties.sessionID); return; }
               if (event.type === "session.status") {
                 if (properties.status?.type !== "busy") { busy.delete(properties.sessionID); return; }
                 if (busy.size < 1000) busy.add(properties.sessionID);
                 const parent = parents.get(properties.sessionID);
                 if (parent && busy.has(parent)) return;
-              } else if (event.type === "session.idle") { busy.delete(properties.sessionID); return; }
+              } else if (event.type === "session.idle") {
+                busy.delete(properties.sessionID);
+                if (shown === "working" || shown === "waiting") activity("done", properties.sessionID);
+                return;
+              }
               if (!await ready() || disposed) return;
               if (event.type === "session.created" && !info.parentID) start(info.id);
-              else if (event.type === "session.status") start(properties.sessionID);
+              else if (event.type === "session.status") { start(properties.sessionID); activity("working", properties.sessionID); }
               else if (event.type === "session.deleted" && info.id === current) { report("end", current); current = null; currentOwner = null; }
             },
           };

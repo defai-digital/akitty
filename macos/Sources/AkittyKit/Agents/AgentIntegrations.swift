@@ -38,14 +38,19 @@ struct AgentCLI: Identifiable, Equatable {
                  unavailableReason: "AGY's own approval prompts stay in AGY. SessionStart is reported, but AGY documents no SessionEnd hook."),
     ]
 
+    /// Agents whose integration reports turn activity (working, waiting for you, finished) for the tab marks.
+    static let reportsTurns: Set<String> = ["claude-code", "codex", "ax-code", "grok", "kimi"]
+    static let turnActivity = "Tab marks: working, waiting for you, finished"
     /// What AkiTTY offers once the integration is installed and Local Agent Requests are on.
     var capabilities: [(name: String, available: Bool)] {
         if usesMCP {
             return [("Command requests with approval (MCP)", true), ("Status and conversation reports", true),
+                    (Self.turnActivity, Self.reportsTurns.contains(id)),
                     ("Resume a conversation by ID", AgentConversation.resumeCommands[id] != nil)]
         }
         let integrated = hooks != nil
         return [("Status and conversation reports", integrated), ("Bash command approval", integrated),
+                (Self.turnActivity, integrated && Self.reportsTurns.contains(id)),
                 ("Resume a conversation by ID", AgentConversation.resumeCommands[id] != nil)]
     }
 

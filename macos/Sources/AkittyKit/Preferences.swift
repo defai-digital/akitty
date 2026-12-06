@@ -14,9 +14,10 @@ struct TerminalPreferences: Codable, Equatable {
     var confirmPaste = true
     /// Ask before a program replaces the clipboard with OSC 52; Always Allow in that prompt turns it off.
     var confirmClipboardWrite = true
+    /// AkiTTY is silent by default. Plays the alert sound when a program rings the bell (`BEL`).
     var audibleBell = false
-    /// Mute terminal bells and explicit error sounds while retaining visual notifications.
-    var silentMode = false
+    /// Plays the alert sound when a terminal action fails or a ⌘ shortcut has no command. Off by default.
+    var errorSound = false
     /// Programs may update chrome only when this preference is enabled.
     var programChrome = true
     /// On by default; terminals whose shell is not bash or zsh start as ordinary login shells.
@@ -162,9 +163,11 @@ extension Notification.Name { static let terminalPreferencesChanged = Notificati
 
 extension TerminalPreferences {
     private enum CodingKeys: String, CodingKey {
-        case fontName, cjkFont, fontSize, shell, directory, scrollback, optionAsAlt, confirmPaste, confirmClipboardWrite, audibleBell, silentMode, programChrome, shellIntegration, folderHistory, quickTerminal, quickShortcut, theme, cursorStyle, profiles
+        case fontName, cjkFont, fontSize, shell, directory, scrollback, optionAsAlt, confirmPaste, confirmClipboardWrite, audibleBell, errorSound, programChrome, shellIntegration, folderHistory, quickTerminal, quickShortcut, theme, cursorStyle, profiles
         /// Present once shell integration defaulted on; earlier saves stored the old default (off), not a user choice.
         case shellIntegrationDefaultOn
+        /// Read only: earlier versions kept a Silent mode switch that muted the bell and error sounds.
+        case silentMode
     }
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -178,9 +181,11 @@ extension TerminalPreferences {
         optionAsAlt = (try? container.decodeIfPresent(Bool.self, forKey: .optionAsAlt)) ?? optionAsAlt
         confirmPaste = (try? container.decodeIfPresent(Bool.self, forKey: .confirmPaste)) ?? confirmPaste
         confirmClipboardWrite = (try? container.decodeIfPresent(Bool.self, forKey: .confirmClipboardWrite)) ?? confirmClipboardWrite
-        // Missing or malformed bell settings stay quiet while the rest of the saved preferences load.
+        // Missing or malformed sound settings stay quiet while the rest of the saved preferences load.
         audibleBell = (try? container.decodeIfPresent(Bool.self, forKey: .audibleBell)) ?? audibleBell
-        silentMode = (try? container.decodeIfPresent(Bool.self, forKey: .silentMode)) ?? silentMode
+        errorSound = (try? container.decodeIfPresent(Bool.self, forKey: .errorSound)) ?? errorSound
+        // A saved Silent mode was a choice to hear nothing; keep it until the user turns a sound on.
+        if (try? container.decodeIfPresent(Bool.self, forKey: .silentMode)) == true { audibleBell = false; errorSound = false }
         // Missing on preferences saved before this switch existed. Default on so current sessions keep program chrome.
         quickTerminal = (try? container.decodeIfPresent(Bool.self, forKey: .quickTerminal)) ?? quickTerminal
         quickShortcut = (try? container.decodeIfPresent(Int.self, forKey: .quickShortcut)) ?? quickShortcut
@@ -206,7 +211,7 @@ extension TerminalPreferences {
         try container.encode(confirmPaste, forKey: .confirmPaste)
         try container.encode(confirmClipboardWrite, forKey: .confirmClipboardWrite)
         try container.encode(audibleBell, forKey: .audibleBell)
-        try container.encode(silentMode, forKey: .silentMode)
+        try container.encode(errorSound, forKey: .errorSound)
         try container.encode(programChrome, forKey: .programChrome)
         try container.encode(shellIntegration, forKey: .shellIntegration)
         try container.encode(folderHistory, forKey: .folderHistory)
@@ -241,7 +246,7 @@ struct PreferencesDraft {
     }
 }
 
-enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agents, updates }
+enum SettingsTab: Hashable { case appearance, profiles, sessions, sound, keyboard, agents, updates }
 /// Lets the app open Settings on a given tab (Edit Profiles… in the profile menus).
 @MainActor final class SettingsNavigation: ObservableObject { @Published var tab = SettingsTab.appearance }
 
@@ -339,6 +344,26 @@ struct SettingsFontChoices {
         }.padding()
             .onAppear { if selectedProfile == nil { selectedProfile = state.draft.profiles.first?.id } }
     }
+    /// Both sounds start off. Each switch names the one event that makes a sound, so turning one on cannot surprise.
+    private var soundTab: some View {
+        Form {
+            Section {
+                Toggle("Play a sound when a program rings the bell", isOn: $state.draft.audibleBell)
+                    .accessibilityIdentifier("audible-bell")
+                Text("Programs ring the terminal bell (BEL) for attention, for example at the end of a long command. At most once a second. Background tabs show 🔔 either way.").font(.caption).foregroundStyle(.secondary)
+                Toggle("Play a sound for errors", isOn: $state.draft.errorSound)
+                    .accessibilityIdentifier("error-sound")
+                Text("When a terminal action fails or a ⌘ shortcut does nothing. The status bar shows errors either way.").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("AkiTTY is silent by default. Changes apply to open terminals when you click Apply. The sound and its volume follow macOS Settings → Sound → Alert sound.").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Play Sample") { NSSound.beep() }
+                        .help("Play the macOS alert sound at its current volume")
+                        .accessibilityIdentifier("play-alert-sample")
+                }
+            } header: { Text("Alert Sounds") }
+        }.formStyle(.grouped)
+    }
     private func addProfile(copying id: UUID?) {
         var profile: TerminalProfile
         if let id, let source = state.draft.profiles.first(where: { $0.id == id }) {
@@ -369,14 +394,6 @@ struct SettingsFontChoices {
                 profilesTab
                     .tabItem { Text("Profiles") }.tag(SettingsTab.profiles)
                 Form {
-                    Section("Alerts") {
-                        Toggle("Play terminal bell sound", isOn: $state.draft.audibleBell)
-                            .accessibilityIdentifier("audible-bell")
-                        Text("Background tabs still show a bell indicator. Applies to open terminals.").font(.caption).foregroundStyle(.secondary)
-                        Toggle("Silent mode", isOn: $state.draft.silentMode)
-                            .accessibilityIdentifier("silent-mode")
-                        Text("Mute all terminal alert sounds, including the bell when enabled. Visual alerts and messages remain. Applies to open terminals.").font(.caption).foregroundStyle(.secondary)
-                    }
                     Section("Clipboard") {
                         Toggle("Confirm multiline and control-character pastes", isOn: $state.draft.confirmPaste)
                             .accessibilityIdentifier("confirm-paste")
@@ -418,6 +435,8 @@ struct SettingsFontChoices {
                     }
                 }.formStyle(.grouped)
                     .tabItem { Text("Sessions") }.tag(SettingsTab.sessions)
+                soundTab
+                    .tabItem { Text("Sound") }.tag(SettingsTab.sound)
                 Form {
                     Section("Quick Terminal") {
                         Toggle("Enable global quick terminal", isOn: $state.draft.quickTerminal)

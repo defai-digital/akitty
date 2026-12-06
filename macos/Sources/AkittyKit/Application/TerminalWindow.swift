@@ -389,6 +389,11 @@ import AppKit
             guard let self, let split else { return }
             self.refreshActivity(of: split)
         }
+        // Agent hooks report turns independently of program chrome; they mark the tab the same way.
+        pane.terminal.onAgentActivity = { [weak self, weak split] in
+            guard let self, let split else { return }
+            self.refreshActivity(of: split)
+        }
         pane.terminal.onFocusChange = { [weak self] in self?.refreshPaneFocus() }
     }
     /// Split the tab holding `terminal` (or the active pane) and return the new
@@ -716,9 +721,15 @@ import AppKit
     }
     /// Whether the user can see this tab now: it is selected in the key window.
     private func inView(_ split: NSSplitView) -> Bool { tabs.selectedTabViewItem?.view === split && window?.isKeyWindow == true }
+    private func agentActivities(in split: NSSplitView) -> [AgentActivityReport.State] {
+        split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.agentActivity?.state }
+    }
     private func refreshActivity(of split: NSSplitView) {
         let id = ObjectIdentifier(split)
-        if workingChrome(in: split) != nil { workingTabs.insert(id); finishedTabs.remove(id) }
+        // A failed turn the person is looking at needs no mark.
+        if inView(split) { clearAgentErrors(in: split) }
+        let agentTurnOpen = agentActivities(in: split).contains { $0 != .error }
+        if workingChrome(in: split) != nil || agentTurnOpen { workingTabs.insert(id); finishedTabs.remove(id) }
         else if workingTabs.remove(id) != nil, !inView(split) { finishedTabs.insert(id) }
         refreshTabs()
     }
@@ -727,8 +738,9 @@ import AppKit
         // A bell asks for the user, so it outranks the sprite until the tab is shown.
         if belledTabs.contains(ObjectIdentifier(split)) { return .bell }
         let reports = split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.snapshot?.program_status?.active }
-        if reports.contains(where: { $0.state == "blocked" }) { return .blocked }
-        if reports.contains(where: { $0.state == "error" }) { return .reportedError }
+        let agents = agentActivities(in: split)
+        if reports.contains(where: { $0.state == "blocked" }) || agents.contains(.waiting) { return .blocked }
+        if reports.contains(where: { $0.state == "error" }) || agents.contains(.error) { return .reportedError }
         if reports.contains(where: { $0.state == "working" }) {
             // Take the chrome of the same first pane whose report is working, not the first pane's.
             let chrome = split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.snapshot }
@@ -740,6 +752,7 @@ import AppKit
             guard let sprite = chrome.sprite else { return .working(pixels: nil, width: 0, height: 0) }
             return .working(pixels: chrome.shownPixels(reduceMotion: reduceMotion), width: sprite.w, height: sprite.h)
         }
+        if agents.contains(.working) { return .working(pixels: nil, width: 0, height: 0) }
         return finishedTabs.contains(ObjectIdentifier(split)) ? .finished : .none
     }
     /// Showing a tab acknowledges work that finished, and a bell that rang, out of view.
@@ -748,12 +761,20 @@ import AppKit
         let id = ObjectIdentifier(split)
         let finished = finishedTabs.remove(id) != nil, belled = belledTabs.remove(id) != nil
         if finished || belled { refreshTabs() }
+        clearAgentErrors(in: split)
+    }
+    /// Seeing the pane acknowledges a turn that failed out of view, as it does a finished one.
+    private func clearAgentErrors(in split: NSSplitView) {
+        for case let pane as TerminalPane in split.arrangedSubviews where pane.terminal.agentActivity?.state == .error {
+            pane.terminal.setAgentActivity(nil)
+        }
     }
     func windowDidBecomeKey(_ notification: Notification) { acknowledgeSelectedTab(); layoutTitlebar() }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         guard !reorderingTabs else { return }
         if window?.isKeyWindow == true, let split = tabViewItem?.view as? NSSplitView {
             finishedTabs.remove(ObjectIdentifier(split)); belledTabs.remove(ObjectIdentifier(split))
+            clearAgentErrors(in: split)
         }
         refreshTabs()
         if let pane = (tabViewItem?.view as? NSSplitView).flatMap(rememberedPane(in:)) {
@@ -788,7 +809,7 @@ import AppKit
             case .reclaimControl: terminal?.reclaimAgentControl(nil)
             case .resumeAgent: if let terminal { app?.resumeAgent(in: terminal) }
             case .toggleFullScreen: window?.toggleFullScreen(nil)
-            case .settings, .quickTerminal, .saveLayout, .agentIntegrations, .agentTimeline, .checkUpdates:
+            case .settings, .soundSettings, .quickTerminal, .saveLayout, .agentIntegrations, .agentTimeline, .checkUpdates:
                 app?.performAppCommand(command, anchor: self)
             }
         } catch { NSAlert(error: error).runModal() }

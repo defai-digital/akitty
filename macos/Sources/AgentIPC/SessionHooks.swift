@@ -35,6 +35,10 @@ public enum SessionHook {
             session = id; reportEvent = "session_start"
         } else {
             let snakeID = event["session_id"] as? String, camelID = event["sessionId"] as? String
+            if let name = event["hook_event_name"] as? String, name != "SessionStart", name != "SessionEnd" {
+                AgentActivityHook.report(event, agent: agent.rawValue, path: path, send: send)
+                return nil
+            }
             guard let name = event["hook_event_name"] as? String, name == "SessionStart" || name == "SessionEnd",
                   let id = snakeID ?? camelID, snakeID == nil || camelID == nil || snakeID == camelID else { return nil }
             session = id; reportEvent = name == "SessionStart" ? "session_start" : "session_end"
@@ -114,14 +118,19 @@ struct ManagedHookGroups {
     }
 }
 
-/// Grok has a dedicated global hook directory, avoiding its Claude-compatible discovery path.
+/// Grok has a dedicated global hook directory, avoiding its Claude-compatible discovery path. Besides the session
+/// hooks it reports turn activity: prompt submitted, a permission prompt waiting, and the turn's end, failure or
+/// cancellation. Every activity hook gets an explicit short timeout (Grok's Stop default is 600 seconds).
 public struct GrokHookSettings {
     public let agent: SessionHookAgent
     public let path: String
     public let executable: String
     var managed: ManagedHookGroups {
-        ManagedHookGroups(managed: [("SessionStart", nil, 10), ("SessionEnd", nil, 10)],
-                          command: AgentHookSettings.shellQuoted(executable) + " " + agent.subcommand, subcommand: agent.subcommand)
+        let activity = AgentActivityHook.hookTimeout
+        return ManagedHookGroups(managed: [("SessionStart", nil, 10), ("SessionEnd", nil, 10),
+                                           ("UserPromptSubmit", nil, activity), ("Stop", nil, activity), ("StopFailure", nil, activity),
+                                           ("StopCancelled", nil, activity), ("Notification", "permission_prompt", activity)],
+                                 command: AgentHookSettings.shellQuoted(executable) + " " + agent.subcommand, subcommand: agent.subcommand)
     }
     public init(agent: SessionHookAgent = .grok, path: String, executable: String) {
         self.agent = agent; self.path = path

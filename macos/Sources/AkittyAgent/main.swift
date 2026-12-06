@@ -58,10 +58,10 @@ do {
         let reply = try LocalSocket.request(JSONSerialization.data(withJSONObject: request), path: path, timeout: 2)
         FileHandle.standardOutput.write(reply); exit(0)
     }
-    if (args.count == 3 || args.count == 6) && args[0] == "ax-code-report" && ["start", "end"].contains(args[1]) {
+    if (args.count == 3 || args.count == 6) && args[0] == "ax-code-report" && ["start", "end", "working", "waiting", "done", "error"].contains(args[1]) {
         // Started by AkiTTY's AX Code plugin. Never fail AX Code: report briefly and always exit 0 quietly.
-        var request: [String: Any] = ["version": 1, "op": "report", "agent": "ax-code",
-                                      "event": args[1] == "start" ? "session_start" : "session_end", "session_id": args[2]]
+        let event = args[1] == "start" ? "session_start" : args[1] == "end" ? "session_end" : args[1]
+        var request: [String: Any] = ["version": 1, "op": "report", "agent": "ax-code", "event": event, "session_id": args[2]]
         if args.count == 6 {
             request["reporter_id"] = args[3]; request["reporter_sequence"] = args[4]; request["reporter_started"] = args[5]
         }
@@ -106,7 +106,7 @@ do {
     } else if args.count == 2, args[0] == "status" {
         request["op"] = "status"; request["request_id"] = args[1]
     } else {
-        throw AgentIPCError.failure("Usage: akitty-agent [--socket path] list [offset] | new-pane | request [--id <request-id>] <pane-id> '<exact shell command>' | status <request-id> | mcp | claude-hook | codex-hook | grok-hook | muse-hook | kimi-hook | agy-hook | claude-hooks | codex-hooks install|uninstall|status [--settings path] | ax-code-mcp | grok-mcp | muse-mcp | kimi-mcp | agy-mcp install|uninstall|status [--config path] [--hooks path] | ax-code-report start|end <conversation-id>\nOpening a pane requires human approval. A command requires human approval unless request or mcp receives a valid AKITTY_AGENT_TOKEN in its environment. Reusing a request ID never runs a command again. Normal agent subprocesses are not intercepted.")
+        throw AgentIPCError.failure("Usage: akitty-agent [--socket path] list [offset] | new-pane | request [--id <request-id>] <pane-id> '<exact shell command>' | status <request-id> | mcp | claude-hook | codex-hook | grok-hook | muse-hook | kimi-hook | agy-hook | claude-hooks | codex-hooks install|uninstall|status [--settings path] | ax-code-mcp | grok-mcp | muse-mcp | kimi-mcp | agy-mcp install|uninstall|status [--config path] [--hooks path] | ax-code-report start|end|working|waiting|done|error <conversation-id>\nOpening a pane requires human approval. A command requires human approval unless request or mcp receives a valid AKITTY_AGENT_TOKEN in its environment. Reusing a request ID never runs a command again. Normal agent subprocesses are not intercepted.")
     }
     if request["op"] as? String == "request" {
         request["trust_token"] = takeTrustToken()

@@ -81,8 +81,7 @@ import XCTest
     }
     func testUnfocusedTailSnapshotKeepsTitleAndBellAndStopsAfterShutdown() async throws {
         _ = NSApplication.shared
-        var preferences = TerminalPreferences(); preferences.silentMode = true
-        let terminal = try TerminalView(headless: true, forceSoftware: true, forceShaderFailure: false, initial: preferences)
+        let terminal = try TerminalView(headless: true, forceSoftware: true, forceShaderFailure: false, initial: TerminalPreferences())
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false; window.contentView = terminal
         defer { terminal.shutdown(); window.close() }

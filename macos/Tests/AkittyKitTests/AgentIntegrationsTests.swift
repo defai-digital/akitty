@@ -68,11 +68,12 @@ final class AgentIntegrationsTests: XCTestCase {
         XCTAssertTrue(byID["codex"]?.capabilities.allSatisfy(\.available) == true)
         // AX Code connects through AkiTTY's MCP server and its plugin: command requests, reports and resume.
         XCTAssertEqual(byID["ax-code"]?.usesMCP, true)
-        XCTAssertEqual(byID["ax-code"]?.capabilities.map(\.available), [true, true, true])
+        XCTAssertEqual(byID["ax-code"]?.capabilities.map(\.available), [true, true, true, true])
         for id in ["grok", "muse", "kimi", "agy"] {
             XCTAssertEqual(byID[id]?.usesMCP, true, id)
             XCTAssertNil(byID[id]?.hooks, id)
-            XCTAssertEqual(byID[id]?.capabilities.map(\.available), [true, true, true], id)
+            // Muse Code and AGY report conversations but not turns.
+            XCTAssertEqual(byID[id]?.capabilities.map(\.available), [true, true, id == "grok" || id == "kimi", true], id)
             XCTAssertNotNil(byID[id]?.unavailableReason, "the client's own approval prompts stay visible")
         }
         XCTAssertEqual(Set(AgentCLI.all.map(\.id)), ["claude-code", "codex", "ax-code", "grok", "muse", "kimi", "agy"])
@@ -241,21 +242,28 @@ final class AgentIntegrationsTests: XCTestCase {
             if process.isRunning { process.terminate(); XCTFail("AX Code plugin did not exit in mode \(mode)") }
             process.waitUntilExit()
             XCTAssertEqual(process.terminationStatus, 0, mode)
-            let expected: Set<String>
-            if mode == "reload" { expected = ["start ses_old 1", "end ses_old 2", "start ses_new 3", "end ses_new 4"] }
-            else if mode == "blocked-child" { expected = ["start ses_root 1", "end ses_root 2"] }
-            else { expected = ["start ses_old 1", "start ses_new 2", "end ses_new 3"] }
-            var reports: [String] = []
+            // Conversation reports in the order the plugin sent them. Activity reports (`working` while a session
+            // is busy) share the same sequence, so every report's number is unique and none is skipped.
+            let expected: [String]
+            if mode == "reload" { expected = ["start ses_old", "end ses_old", "start ses_new", "end ses_new"] }
+            else if mode == "blocked-child" { expected = ["start ses_root", "end ses_root"] }
+            else { expected = ["start ses_old", "start ses_new", "end ses_new"] }
+            func read() -> [[String]] {
+                ((try? String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)) ?? []).map { $0.split(separator: " ").map(String.init) }
+            }
+            var fields: [[String]] = []
             let deadline = Date().addingTimeInterval(5)
             repeat {
-                reports = (try? String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)) ?? []
-                if reports.count == expected.count { break }
+                fields = read()
+                if fields.filter({ ["start", "end"].contains($0.first) }).count == expected.count { break }
                 Thread.sleep(forTimeInterval: 0.01)
             } while Date() < deadline
-            let fields = reports.map { $0.split(separator: " ").map(String.init) }
-            guard fields.allSatisfy({ $0.count == 5 }) else { XCTFail("Malformed reports in mode \(mode): \(reports)"); return }
-            XCTAssertEqual(Set(fields.map { [$0[0], $0[1], $0[3]].joined(separator: " ") }), expected, mode)
-            XCTAssertEqual(fields.map { $0[3] }.sorted(), (1...expected.count).map(String.init), mode)
+            Thread.sleep(forTimeInterval: 0.2); fields = read()
+            guard fields.allSatisfy({ $0.count == 5 }) else { XCTFail("Malformed reports in mode \(mode): \(fields)"); return }
+            let sessions = fields.filter { ["start", "end"].contains($0[0]) }.sorted { (UInt64($0[3]) ?? 0) < (UInt64($1[3]) ?? 0) }
+            XCTAssertEqual(sessions.map { "\($0[0]) \($0[1])" }, expected, mode)
+            XCTAssertEqual(fields.compactMap { Int($0[3]) }.sorted(), Array(1...fields.count), mode)
+            XCTAssertTrue(fields.allSatisfy { ["start", "end", "working", "waiting", "done", "error"].contains($0[0]) }, mode)
             let reporters = Set(fields.map { $0[2] })
             XCTAssertTrue(reporters.count == 1 && reporters.first.flatMap({ UUID(uuidString: $0) }) != nil, mode)
             let epochs = Set(fields.map { $0[4] })

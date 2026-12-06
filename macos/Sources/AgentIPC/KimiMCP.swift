@@ -14,7 +14,12 @@ public struct KimiMCPSettings: AgentMCPSettings {
     private var body: String {
         get throws {
             let command = try MCPConfig.tomlString(AgentHookSettings.shellQuoted(executable) + " kimi-hook")
-            return "[[hooks]]\nevent = \"SessionStart\"\ncommand = \(command)\ntimeout = 10\n\n[[hooks]]\nevent = \"SessionEnd\"\ncommand = \(command)\ntimeout = 10"
+            // Sessions, then turn activity: prompt submitted, a permission prompt waiting, the turn's end or failure.
+            let sessions = ["SessionStart", "SessionEnd"].map { "[[hooks]]\nevent = \"\($0)\"\ncommand = \(command)\ntimeout = 10" }
+            let turns = ["UserPromptSubmit", "Notification", "Stop", "StopFailure", "Interrupt"].map {
+                "[[hooks]]\nevent = \"\($0)\"\ncommand = \(command)\ntimeout = \(AgentActivityHook.hookTimeout)"
+            }
+            return (sessions + turns).joined(separator: "\n\n")
         }
     }
     private var content: String { get throws { marker.begin + "\n" + (try body) + "\n" + marker.end } }

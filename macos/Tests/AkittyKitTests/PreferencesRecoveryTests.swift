@@ -23,12 +23,12 @@ final class PreferencesRecoveryTests: XCTestCase {
         var original = TerminalPreferences()
         original.fontSize = 18
         original.optionAsAlt = true
-        original.silentMode = true
+        original.errorSound = true
         original.profiles = [TerminalProfile(name: "Work", from: original)]
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
-        object["silentMode"] = "yes"
+        object["errorSound"] = "yes"
         defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: "terminalPreferences")
-        var expected = original; expected.silentMode = false
+        var expected = original; expected.errorSound = false
         XCTAssertEqual(TerminalPreferences.load(from: defaults), expected)
     }
 

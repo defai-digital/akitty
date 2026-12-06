@@ -20,7 +20,7 @@ final class ProfileTests: XCTestCase {
 
     func testProfilesRoundTripAndOverrideOnlyTheirOwnFields() throws {
         let (store, suite) = try defaults(); defer { store.removePersistentDomain(forName: suite) }
-        var settings = TerminalPreferences(); settings.silentMode = true; settings.cjkFont = ""
+        var settings = TerminalPreferences(); settings.errorSound = true; settings.cjkFont = ""
         var profile = TerminalProfile(name: "Light Work", from: settings)
         profile.theme = "akitty-light"; profile.cursorStyle = .bar; profile.fontSize = 20; profile.scrollback = 1000
         profile.directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
@@ -32,7 +32,7 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(effective.theme, "akitty-light"); XCTAssertEqual(effective.cursorStyle, .bar)
         XCTAssertEqual(effective.fontSize, 20); XCTAssertEqual(effective.scrollback, 1000)
         XCTAssertEqual(effective.directory, profile.directory)
-        XCTAssertTrue(effective.silentMode, "settings a profile does not name follow the defaults")
+        XCTAssertTrue(effective.errorSound, "settings a profile does not name follow the defaults")
         XCTAssertEqual(effective.profiles, loaded.profiles)
     }
 

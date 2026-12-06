@@ -23,6 +23,8 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Find in All Terminals | 2.1.0 | [User guide](USER_GUIDE.md#find-and-copy-output) |
 | Grok, Muse Code, Kimi Code, and AGY integrations | 2.2.0 | [Agent integrations](AGENT_NATIVE.md#agent-integrations) |
 | Finder default terminal and Dock menu commands | 2.3.0 | [Folder opening](ARCHITECTURE.md#macos-folder-opening) |
+| Title-bar tabs, floating pane status, command palette, Match System | 2.4.0 | [2.4.0 notes](releases/2.4.0.md) |
+| Tab tear-off to a new window, approval time remaining, trusted agents, `new-pane` for desktop assistants | 2.4.6 | [2.4.6 notes](releases/2.4.6.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 

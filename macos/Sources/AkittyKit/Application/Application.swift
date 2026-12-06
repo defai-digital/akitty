@@ -72,6 +72,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     @objc private func showAgentTimeline(_ sender: Any?) { agentRequests.showTimeline() }
     /// Settings → Agents installs, repairs or removes each agent's hooks and shows what is connected.
     @objc private func showAgentIntegrations(_ sender: Any?) { showSettings(tab: .agents) }
+    @objc private func showSoundSettings(_ sender: Any?) { showSettings(tab: .sound) }
     @objc private func exportAgentEvents(_ sender: Any?) { agentRequests.exportEvents() }
     private lazy var quickTerminal: QuickTerminalController = {
         let controller = QuickTerminalController { [unowned self] in
@@ -592,6 +593,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         case .agentOverview: showAgentOverview(nil)
         case .findAll: showGlobalFind(anchor: anchor ?? windows.first { $0.window?.isVisible == true })
         case .settings: showSettings()
+        case .soundSettings: showSettings(tab: .sound)
         case .quickTerminal: toggleQuickTerminal(nil)
         case .saveLayout: saveLayoutFromMenu(nil)
         case .agentIntegrations: showSettings(tab: .agents)
@@ -767,6 +769,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let app = menu("AkiTTY")
         app.addItem(withTitle: "About AkiTTY", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         let settings = app.addItem(withTitle: "Settings…", action: #selector(self.settings(_:)), keyEquivalent: ","); settings.target = self
+        let sound = app.addItem(withTitle: "Sound Settings…", action: #selector(showSoundSettings(_:)), keyEquivalent: ""); sound.target = self
         let update = app.addItem(withTitle: "Check for Updates…", action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: ""); update.target = updates
         let requests = app.addItem(withTitle: "Enable Local Agent Requests", action: #selector(toggleAgentRequests(_:)), keyEquivalent: ""); requests.target = self
         requestsMenuItem = requests

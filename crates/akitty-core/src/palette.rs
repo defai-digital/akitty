@@ -35,6 +35,7 @@ const COMMANDS: &[Command] = &[
     Command { id: "restart-terminal", title: "Restart Terminal", shortcut: "⇧⌘R", keywords: &["reset", "relaunch", "shell"] },
     Command { id: "quick-terminal", title: "Toggle Quick Terminal", shortcut: "", keywords: &["dropdown", "hotkey", "global"] },
     Command { id: "settings", title: "Settings…", shortcut: "⌘,", keywords: &["preferences", "font", "theme", "colours", "colors", "profiles"] },
+    Command { id: "sound-settings", title: "Sound Settings…", shortcut: "", keywords: &["bell", "beep", "alert", "audio", "mute", "silent", "quiet"] },
     Command { id: "save-layout", title: "Save Windows as Layout…", shortcut: "", keywords: &["workspace", "session", "restore"] },
     Command { id: "reclaim-control", title: "Reclaim Terminal Control", shortcut: "", keywords: &["agent", "lease", "input", "control"] },
     Command { id: "resume-agent", title: "Resume Agent Conversation", shortcut: "", keywords: &["agent", "conversation", "continue"] },
@@ -108,7 +109,7 @@ mod tests {
     fn empty_query_returns_the_complete_catalog_in_declaration_order() {
         let result = search("").unwrap();
         assert_eq!(result["version"], 1);
-        assert_eq!(result["commands"].as_array().unwrap().len(), 28);
+        assert_eq!(result["commands"].as_array().unwrap().len(), 29);
         assert_eq!(ids("").first().map(String::as_str), Some("new-window"));
         assert_eq!(result["commands"][7]["shortcut"], "⌘G");
         assert_eq!(result["commands"][8]["shortcut"], "⌘⇧G");
@@ -127,6 +128,9 @@ mod tests {
         assert!(ids("reclaim").contains(&"agent-overview".to_owned()));
         assert_eq!(ids("settings").first().map(String::as_str), Some("settings"));
         assert_eq!(ids("theme").first().map(String::as_str), Some("settings"));
+        for query in ["sound", "bell", "beep", "alert", "mute", "silent"] {
+            assert_eq!(ids(query).first().map(String::as_str), Some("sound-settings"), "{query}");
+        }
         assert_eq!(ids("next pane").first().map(String::as_str), Some("next-pane"));
         assert_eq!(ids("quick").first().map(String::as_str), Some("quick-terminal"));
     }
