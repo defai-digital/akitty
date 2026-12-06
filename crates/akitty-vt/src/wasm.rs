@@ -26,6 +26,10 @@ struct Instance {
     events: VecDeque<HostEvent>,
     clean_revision: Option<u64>,
     clean_rows: Vec<u64>,
+    /// Row hashes `akitty_vt_dirty` computed at `checked_revision`. A renderer checks rows and then
+    /// marks the frame clean; reusing them spares hashing every painted row twice.
+    checked_revision: Option<u64>,
+    checked_rows: Vec<Option<u64>>,
 }
 impl Instance {
     fn event(&mut self, event: Event) {
@@ -177,6 +181,8 @@ pub extern "C" fn akitty_vt_create(cols: u32, rows: u32, history: u32) -> u32 {
                 reply_overflow: false,
                 clean_revision: None,
                 clean_rows: Vec::new(),
+                checked_revision: None,
+                checked_rows: Vec::new(),
                 events: VecDeque::new(),
             },
         );
@@ -466,21 +472,38 @@ fn row_hash(term: &Terminal, row: usize) -> u64 {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn akitty_vt_dirty(id: u32, row: u32) -> u32 {
-    inspect(id, |instance| {
+    REGISTRY.with(|registry| {
+        let mut registry = registry.borrow_mut();
+        let Some(instance) = registry.terminals.get_mut(&id) else {
+            return 0;
+        };
         let row = row as usize;
-        if row >= instance.terminal.rows() {
+        let rows = instance.terminal.rows();
+        if row >= rows {
             return 0;
         }
-        u32::from(instance.clean_rows.get(row).copied() != Some(row_hash(&instance.terminal, row)))
+        // Every change to what a row hash covers (output, a sync flush, a resize, a palette
+        // entry) advances the revision, so a hash taken at this revision is still current.
+        if instance.checked_revision != Some(instance.terminal.revision) || instance.checked_rows.len() != rows {
+            instance.checked_revision = Some(instance.terminal.revision);
+            instance.checked_rows.clear();
+            instance.checked_rows.resize(rows, None);
+        }
+        let hash = row_hash(&instance.terminal, row);
+        instance.checked_rows[row] = Some(hash);
+        u32::from(instance.clean_rows.get(row).copied() != Some(hash))
     })
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn akitty_vt_clean(id: u32) {
     REGISTRY.with(|registry| {
         if let Some(instance) = registry.borrow_mut().terminals.get_mut(&id) {
-            instance.clean_rows.resize(instance.terminal.rows(), 0);
-            for row in 0..instance.terminal.rows() {
-                instance.clean_rows[row] = row_hash(&instance.terminal, row);
+            let rows = instance.terminal.rows();
+            instance.clean_rows.resize(rows, 0);
+            let checked = instance.checked_revision == Some(instance.terminal.revision) && instance.checked_rows.len() == rows;
+            for row in 0..rows {
+                let known = if checked { instance.checked_rows[row] } else { None };
+                instance.clean_rows[row] = known.unwrap_or_else(|| row_hash(&instance.terminal, row));
             }
             instance.clean_revision = Some(instance.terminal.revision);
         }

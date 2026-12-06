@@ -976,12 +976,15 @@ impl Model {
             let capacity = MAX_LINKS - self.links.len();
             let mut overflow = false;
             let screen = content.screen();
+            // A run of cells under one target shares one allocation: check it once per run.
+            let mut last = None;
             'rows: for (position, changed) in dirty.iter().enumerate().take(rows) {
                 if !*changed { continue; }
                 let Some(row) = screen.viewport_line(position) else { continue };
                 for cell in &row.cells {
                     let Some(link) = cell.link_uri() else { continue };
-                    if !link_target_usable(link)
+                    if last.replace(link_key(link)) == Some(link_key(link))
+                        || !link_target_usable(link)
                         || self.links.iter().any(|known| known.as_str() == link)
                         || fresh.contains(&link)
                     {
@@ -1003,6 +1006,7 @@ impl Model {
         // OSC 8 targets are deduplicated into a bounded table; cells reference them by index.
         // A full snapshot rebuilds it; a partial one extends it so unchanged rows stay valid.
         let mut links: Vec<String> = if partial { std::mem::take(&mut self.links) } else { Vec::new() };
+        let mut link_memo = LinkMemo::default();
         // Only dirty rows reach the emitter: a partial snapshot with one changed row reads one row,
         // not the whole grid. A reused row keeps its glyphs, hyperlinks and line on the client.
         let screen = content.screen();
@@ -1080,7 +1084,7 @@ impl Model {
                     bg,
                     attrs,
                     ucolor: ustyle.and(style.underline_color).map(|color| resolve(color, &content.palette)),
-                    link: cell.link_uri().and_then(|link| link_index(&mut links, link)),
+                    link: cell.link_uri().and_then(|link| link_memo.index(&mut links, link)),
                 });
             }
         }
@@ -1499,6 +1503,28 @@ const MAX_FRAGMENTS: usize = 4096;
 /// Whether a hyperlink target is eligible for the table (it may still hit the MAX_LINKS cap).
 fn link_target_usable(uri: &str) -> bool {
     !uri.is_empty() && uri.len() <= MAX_LINK_BYTES && !uri.chars().any(char::is_control)
+}
+/// A target's identity within one snapshot build: the cells of one OSC 8 run share an `Arc`, and the
+/// borrowed screen keeps every target alive, so equal keys always name equal strings.
+fn link_key(uri: &str) -> (usize, usize) {
+    (uri.as_ptr() as usize, uri.len())
+}
+/// Remembers the last target interned. A hyperlinked listing puts dozens of consecutive cells under one
+/// target, and each would otherwise rescan the table and recheck the target's bytes.
+#[derive(Default)]
+struct LinkMemo {
+    last: Option<((usize, usize), Option<usize>)>,
+}
+impl LinkMemo {
+    fn index(&mut self, links: &mut Vec<String>, uri: &str) -> Option<usize> {
+        let key = link_key(uri);
+        if let Some((seen, index)) = self.last && seen == key {
+            return index;
+        }
+        let index = link_index(links, uri);
+        self.last = Some((key, index));
+        index
+    }
 }
 /// Interns a hyperlink target; oversized, control-bearing or excess targets are dropped.
 fn link_index(links: &mut Vec<String>, uri: &str) -> Option<usize> {

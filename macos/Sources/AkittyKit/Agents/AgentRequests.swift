@@ -1155,7 +1155,9 @@ import AgentIPC
             let once = ResumeOnce(continuation)
             var timers: [Timer] = []
             var timedOut = false
-            let finish: (Answer) -> Void = { answer in timers.forEach { $0.invalidate() }; once.resume(answer) }
+            // Dropping the timers breaks the cycle they form with this closure (timer → block → finish →
+            // timers), which would otherwise keep both timers and the sheet's countdown alive forever.
+            let finish: (Answer) -> Void = { answer in timers.forEach { $0.invalidate() }; timers.removeAll(); once.resume(answer) }
             timers.append(Timer(timeInterval: max(0, deadline - now()), repeats: false) { [weak window, weak alert] _ in
                 MainActor.assumeIsolated {
                     timedOut = true

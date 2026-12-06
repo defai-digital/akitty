@@ -82,6 +82,9 @@ const PNG_LIMIT_BYTES: usize = 64 * 1024 * 1024 + (1 << 20);
 const PNG_ZLIB_LIMIT: usize = 32 * 1024 * 1024;
 /// Hard ceiling for client-declared zlib limits; a bigger `S=` cannot force huge buffers.
 const PNG_ZLIB_LIMIT_MAX: usize = 128 * 1024 * 1024;
+/// Inflated bytes a PNG query examines: the signature and IHDR need 33, and ancillary chunks a writer
+/// puts first are short.
+const PNG_QUERY_PREFIX: usize = 64 * 1024;
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
@@ -485,6 +488,56 @@ impl Command {
 struct Pending {
     command: Command,
     data: Vec<u8>,
+    /// The pending buffer's capacity, taken from the shared pending budget: unfinished transfers in every
+    /// session together cannot pin more than `MAX_GLOBAL_PENDING_BYTES`.
+    held: Reservation,
+}
+
+/// Base64 that unfinished chunked transfers in all sessions may hold together. Without it, 64 sessions at
+/// the per-transfer limit could pin 3 GiB. It is separate from the image budget, so holding a transfer
+/// never evicts an image, and a transfer finishing releases it before its pixels are charged.
+pub const MAX_GLOBAL_PENDING_BYTES: usize = 192 * 1024 * 1024;
+
+/// The process-wide budget for unfinished transfers; tests get an isolated one per session, like [`Budget`].
+#[derive(Clone)]
+struct PendingBudget(Budget);
+
+impl Default for PendingBudget {
+    fn default() -> Self {
+        #[cfg(test)]
+        {
+            Self(Budget::isolated(MAX_GLOBAL_PENDING_BYTES))
+        }
+        #[cfg(not(test))]
+        {
+            static GLOBAL: std::sync::OnceLock<Budget> = std::sync::OnceLock::new();
+            Self(GLOBAL.get_or_init(|| Budget { used: Default::default(), cap: MAX_GLOBAL_PENDING_BYTES }).clone())
+        }
+    }
+}
+
+/// Bytes taken from a [`Budget`] and returned when dropped.
+struct Reservation {
+    budget: Budget,
+    bytes: usize,
+}
+
+impl Reservation {
+    fn new(budget: &Budget) -> Self {
+        Self { budget: budget.clone(), bytes: 0 }
+    }
+    /// Takes `bytes` more, or returns false and takes nothing when the budget is spent.
+    fn grow(&mut self, bytes: usize) -> bool {
+        let reserved = self.budget.reserve(bytes);
+        if reserved { self.bytes += bytes; }
+        reserved
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.budget.release(self.bytes);
+    }
 }
 
 #[derive(Default)]
@@ -497,6 +550,7 @@ pub struct Graphics {
     /// RGBA bytes held by this session; always equal to its share of `budget`.
     bytes: usize,
     budget: Budget,
+    pending_budget: PendingBudget,
     next_generation: u64,
     next_auto_id: u32,
 }
@@ -516,6 +570,12 @@ impl Graphics {
     pub fn with_budget(budget: Budget) -> Self {
         let mut graphics = Self::default();
         graphics.budget = budget;
+        graphics
+    }
+    #[cfg(test)]
+    fn with_pending_budget(budget: Budget) -> Self {
+        let mut graphics = Self::default();
+        graphics.pending_budget = PendingBudget(budget);
         graphics
     }
 
@@ -564,6 +624,17 @@ impl Graphics {
             if pending.data.len() + data.len() > MAX_PENDING_BASE64 {
                 return self.fail(&pending.command, "EINVAL", "chunked data too large");
             }
+            // The final chunk is decoded at once, like a single-chunk transfer, so only data that stays
+            // pending is held against the budget. What is held is the buffer's capacity, grown here by
+            // doubling up to the transfer limit, so the reservation covers the memory actually pinned.
+            let wanted = pending.data.len() + data.len();
+            if command.more && wanted > pending.data.capacity() {
+                let capacity = wanted.max(pending.data.capacity() * 2).min(MAX_PENDING_BASE64);
+                if !pending.held.grow(capacity.saturating_sub(pending.held.bytes)) {
+                    return self.fail(&pending.command, "ENOSPC", "chunked transfers exceed the memory limit");
+                }
+                pending.data.reserve_exact(capacity - pending.data.len());
+            }
             pending.data.extend_from_slice(data.as_bytes());
             if command.more {
                 self.pending = Some(pending);
@@ -576,7 +647,11 @@ impl Graphics {
                 if data.len() > MAX_PENDING_BASE64 {
                     return self.fail(&command, "EINVAL", "chunked data too large");
                 }
-                self.pending = Some(Pending { data: data.as_bytes().to_vec(), command });
+                let mut held = Reservation::new(&self.pending_budget.0);
+                if !held.grow(data.len()) {
+                    return self.fail(&command, "ENOSPC", "chunked transfers exceed the memory limit");
+                }
+                self.pending = Some(Pending { data: data.as_bytes().to_vec(), command, held });
                 return Outcome::default();
             }
             (command, data.as_bytes().to_vec())
@@ -592,7 +667,7 @@ impl Graphics {
                         b'f' | b't' | b's' => self.read_medium(&command, &data),
                         _ => Err("ENOTSUP:unknown transmission medium".to_string()),
                     };
-                    payload.and_then(|raw| png_bytes(&command, &raw))
+                    payload.and_then(|raw| png_header_bytes(&command, &raw))
                         .and_then(|bytes| png_decode(&bytes, true))
                         .and_then(|head| query_pixel_rule(head.width, head.height))
                 } else {
@@ -711,8 +786,11 @@ impl Graphics {
                 return self.fail(&command, "ENOSPC", "too many images");
             }
         }
-        let old = self.images.get(&id).map_or(0, |image| image.memory());
-        while !self.fits(old, decoded.rgba.len()) && self.evict_one(id) {}
+        // Read the replaced image's size after every eviction: a cascade can sweep the target itself (see
+        // `add_frame`), and its bytes are then already released.
+        let old = |graphics: &Self| graphics.images.get(&id).map_or(0, |image| image.memory());
+        while !self.fits(old(self), decoded.rgba.len()) && self.evict_one(id) {}
+        let old = old(self);
         if !self.fits(old, decoded.rgba.len()) || !self.set_bytes(self.bytes - old + decoded.rgba.len()) {
             return self.fail(&command, "ENOSPC", "image memory limit reached");
         }
@@ -931,10 +1009,15 @@ impl Graphics {
         // The first added frame also materializes frame 1 as a separate copy.
         let needed = frame_len * if count == 1 { 2 } else { 1 };
         while !self.fits(0, needed) && self.evict_one(id) {}
+        // Eviction never picks the target, but its cascade can: evicting the parent of the target's only
+        // relative placement drops that placement, and an image with an assigned id left unplaced is swept.
+        if !self.images.contains_key(&id) {
+            return self.fail(&command, "ENOENT", "image was evicted to make room");
+        }
         if !self.fits(0, needed) || !self.set_bytes(self.bytes + needed) {
             return self.fail(&command, "ENOSPC", "image memory limit reached");
         }
-        let image = self.images.get_mut(&id).expect("eviction keeps the target image");
+        let image = self.images.get_mut(&id).expect("checked after eviction");
         if image.frames.is_empty() { image.frames.push(Frame { rgba: Arc::clone(&image.rgba), gap_ms: 0 }); }
         let mut canvas = if command.cols != 0 {
             image.frames[command.cols as usize - 1].rgba.clone()
@@ -1528,16 +1611,32 @@ fn query_pixel_rule(width: u32, height: u32) -> Result<(), String> {
 fn png_bytes(command: &Command, raw: &[u8]) -> Result<Vec<u8>, String> {
     match command.compression {
         0 => Ok(raw.to_vec()),
-        b'z' => {
-            let limit = if command.medium == b'd' && command.read_size != 0 {
-                command.read_size.min(PNG_ZLIB_LIMIT_MAX as u64) as usize
-            } else {
-                PNG_ZLIB_LIMIT
-            };
-            miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(raw, limit)
-                .map_err(|_| "EINVAL:invalid or oversized zlib data".to_string())
-        }
+        b'z' => miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(raw, png_zlib_limit(command))
+            .map_err(|_| "EINVAL:invalid or oversized zlib data".to_string()),
         _ => Err("EINVAL:unknown compression".into()),
+    }
+}
+
+/// The most bytes `o=z` PNG data may inflate to.
+fn png_zlib_limit(command: &Command) -> usize {
+    if command.medium == b'd' && command.read_size != 0 {
+        command.read_size.min(PNG_ZLIB_LIMIT_MAX as u64) as usize
+    } else {
+        PNG_ZLIB_LIMIT
+    }
+}
+
+/// The leading PNG bytes a query reads: the header sits in the first few dozen, so compressed data is
+/// inflated only that far. Inflating the whole stream first would let one probe expand a 128 MiB bomb.
+fn png_header_bytes(command: &Command, raw: &[u8]) -> Result<Vec<u8>, String> {
+    // A limit no larger than the prefix is checked exactly, as the transmission would check it.
+    if command.compression != b'z' || png_zlib_limit(command) <= PNG_QUERY_PREFIX {
+        return png_bytes(command, raw);
+    }
+    match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(raw, PNG_QUERY_PREFIX) {
+        Ok(bytes) => Ok(bytes),
+        Err(error) if error.status == miniz_oxide::inflate::TINFLStatus::HasMoreOutput => Ok(error.output),
+        Err(_) => Err("EINVAL:invalid or oversized zlib data".into()),
     }
 }
 
@@ -1978,6 +2077,101 @@ mod tests {
     }
 
     #[test]
+    fn unfinished_chunked_transfers_are_charged_to_the_shared_pending_budget() {
+        let pending = Budget::isolated(20_000);
+        let images = Budget::isolated(1_000);
+        let mut first = Graphics::with_pending_budget(pending.clone());
+        first.budget = images.clone();
+        let mut second = Graphics::with_pending_budget(pending.clone());
+        let chunk = "A".repeat(4_000);
+        let start = |graphics: &mut Graphics, id: u32| {
+            String::from_utf8(graphics.handle(format!("a=t,f=32,s=1,v=1,i={id},m=1;{chunk}").as_bytes(), &context()).reply).unwrap()
+        };
+        assert_eq!(start(&mut first, 1), "");
+        assert_eq!(start(&mut second, 1), "");
+        assert_eq!(pending.used(), 8_000);
+        // Growth is charged by capacity: four more bytes double the buffer to 8,000, not 4,004.
+        assert!(first.handle(b"m=1;AAAA", &context()).reply.is_empty());
+        let held = first.pending.as_ref().map(|pending| (pending.held.bytes, pending.data.capacity()));
+        assert_eq!(held, Some((8_000, 8_000)));
+        assert_eq!(pending.used(), 12_000);
+        // A chunk that would pass the shared cap fails and drops only that transfer.
+        let more = second.handle(format!("m=1;{}", "A".repeat(9_000)).as_bytes(), &context());
+        assert!(String::from_utf8(more.reply).unwrap().contains("ENOSPC"));
+        assert_eq!(pending.used(), 8_000);
+        // Cancelling, replacing and dropping a transfer each return what it held.
+        first.cancel_pending();
+        assert_eq!(pending.used(), 0);
+        assert_eq!(start(&mut second, 2), "");
+        assert_eq!(start(&mut second, 3), "");
+        assert_eq!(pending.used(), 4_000);
+        drop(second);
+        assert_eq!(pending.used(), 0);
+        // The final chunk is decoded, not held: with 2 bytes free it could not be held beside the 4
+        // pending bytes, yet it completes, releases them and charges its pixels to the image budget.
+        assert!(first.handle(b"a=t,f=32,s=1,v=1,i=4,q=1,m=1;AQID", &context()).reply.is_empty());
+        let mut fill = Reservation::new(&pending);
+        assert!(fill.grow(20_000 - 4 - 2));
+        first.handle(b"m=0;BA==", &context());
+        drop(fill);
+        assert_eq!(first.images[&4].rgba.as_slice(), &[1, 2, 3, 4]);
+        assert_eq!((pending.used(), first.bytes(), images.used()), (0, 4, 4));
+    }
+
+    #[test]
+    fn eviction_that_sweeps_the_target_fails_instead_of_panicking() {
+        // A child image with an assigned id and one placement relative to a parent in scrollback, plus
+        // a visible image. Growing the child evicts the parent (the only candidate), the cascade drops
+        // the child's placement, and the sweep frees the child itself.
+        let image = 64 * 64 * 4;
+        let pixels = encode(&vec![0u8; image]);
+        let setup = || {
+            let mut graphics = Graphics::with_budget(Budget::isolated(4 * image));
+            let pinned = Context { line: 0, col: 0, alt: false, ..context() };
+            assert!(graphics.handle(format!("a=T,f=32,s=64,v=64,i=1,p=1,q=2,C=1;{pixels}").as_bytes(), &pinned).reply.is_empty());
+            assert!(graphics.handle(format!("a=T,f=32,s=64,v=64,i=3,q=2,C=1;{pixels}").as_bytes(), &pinned).reply.is_empty());
+            graphics.handle(format!("a=t,f=32,s=64,v=64,q=2;{pixels}").as_bytes(), &pinned);
+            let child = *graphics.images.keys().find(|id| **id & 0x8000_0000 != 0).expect("assigned id");
+            assert!(graphics.handle(format!("a=p,i={child},P=1,Q=1,q=2").as_bytes(), &pinned).reply.is_empty());
+            for placement in graphics.placements.iter_mut().filter(|placement| placement.image == 1) {
+                placement.line = -100;
+            }
+            (graphics, child, pinned)
+        };
+        // A first added frame needs two frames' worth of room.
+        let (mut graphics, child, pinned) = setup();
+        let frame = graphics.handle(format!("a=f,i={child},s=64,v=64;{pixels}").as_bytes(), &pinned);
+        assert!(String::from_utf8(frame.reply).unwrap().contains("ENOENT"));
+        assert!(graphics.images.contains_key(&3));
+        assert_eq!(graphics.bytes(), graphics.images.values().map(Image::memory).sum::<usize>());
+        // Retransmitting the child with a larger image evicts the same way.
+        let (mut graphics, child, pinned) = setup();
+        let big = encode(&vec![0u8; 3 * image]);
+        let replaced = graphics.handle(format!("a=t,f=32,s=64,v=192,i={child};{big}").as_bytes(), &pinned);
+        assert!(!String::from_utf8(replaced.reply).unwrap().contains("ENOSPC"));
+        assert_eq!(graphics.bytes(), graphics.images.values().map(Image::memory).sum::<usize>());
+    }
+
+    #[test]
+    fn unfinished_transfers_never_evict_images() {
+        // The image budget is full of an unplaced image, which a transmission could evict. Holding a
+        // transfer's base64 must not: it is charged to its own budget.
+        let image = 64 * 64 * 4;
+        let mut graphics = Graphics::with_budget(Budget::isolated(image));
+        graphics.pending_budget = PendingBudget(Budget::isolated(8_000));
+        let pixels = encode(&vec![0u8; image]);
+        assert!(graphics.handle(format!("a=t,f=32,s=64,v=64,i=1,q=1;{pixels}").as_bytes(), &context()).reply.is_empty());
+        let chunk = "A".repeat(4_000);
+        assert!(graphics.handle(format!("a=f,i=1,r=1,m=1;{chunk}").as_bytes(), &context()).reply.is_empty());
+        assert!(graphics.images.contains_key(&1));
+        // An exhausted pending budget refuses the chunk and still leaves every image alone.
+        let refused = graphics.handle(format!("m=1;{}", "A".repeat(8_000)).as_bytes(), &context());
+        assert!(String::from_utf8(refused.reply).unwrap().contains("ENOSPC"));
+        assert!(graphics.images.contains_key(&1));
+        assert_eq!(graphics.bytes(), image);
+    }
+
+    #[test]
     fn sessions_share_one_image_budget_and_return_it_when_dropped() {
         // 64x64 RGBA = 16 KiB per image; the shared cap holds five.
         let image = 64 * 64 * 4;
@@ -2163,6 +2357,22 @@ mod tests {
         let big = png_file(png::ColorType::Rgba, png::BitDepth::Eight, 100, 100, &[0u8; 40000]);
         let limited = graphics.handle(format!("i=8,a=q,f=100;{}", encode(&big)).as_bytes(), &context());
         assert!(String::from_utf8(limited.reply).unwrap().contains("limited"));
+        // A compressed probe inflates only its header. The PNG is followed by more zeros than its S=
+        // bound allows, so expanding the whole stream could only fail; the header still answers.
+        let limit = PNG_QUERY_PREFIX + 1;
+        let mut bomb = small.clone();
+        bomb.resize(limit + 4096, 0);
+        let packed = encode(&miniz_oxide::deflate::compress_to_vec_zlib(&bomb, 1));
+        let probe = graphics.handle(format!("i=9,a=q,f=100,o=z,S={limit};{packed}").as_bytes(), &context());
+        assert_eq!(probe.reply, b"\x1b_Gi=9;OK\x1b\\");
+        // A small S= is still an exact bound: the probe fails where its transmission would.
+        let packed_small = encode(&miniz_oxide::deflate::compress_to_vec_zlib(&small, 1));
+        let bounded = graphics.handle(format!("i=11,a=q,f=100,o=z,S=1;{packed_small}").as_bytes(), &context());
+        assert!(String::from_utf8(bounded.reply).unwrap().contains("EINVAL"));
+        let sized = graphics.handle(format!("i=12,a=q,f=100,o=z,S={};{packed_small}", small.len()).as_bytes(), &context());
+        assert_eq!(sized.reply, b"\x1b_Gi=12;OK\x1b\\");
+        let broken = graphics.handle(format!("i=10,a=q,f=100,o=z;{}", encode(b"not zlib")).as_bytes(), &context());
+        assert!(String::from_utf8(broken.reply).unwrap().contains("EINVAL"));
     }
 
     #[test]

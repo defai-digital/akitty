@@ -14,3 +14,19 @@
   Bash permission prompts still appear as approval sheets. Integrations
   installed by an earlier version show **Reinstall**; after reinstalling the
   Codex hooks, run `/hooks` in Codex and trust the changed hooks.
+- Faster and steadier under heavy output. Hyperlinked listings such as
+  `ls --hyperlink` snapshot about 2.5 times faster, truecolor
+  syntax-highlighted output streams about 45% faster, and long OSC and Kitty
+  graphics payloads parse about 2.3 times faster. Programs can no longer flood
+  the reply channel with repeated palette queries or a huge clipboard
+  selector, compressed Kitty graphics queries read only the image header, and
+  unfinished chunked image transfers share one bounded memory budget across
+  all tabs. Two graphics cases that evicted an image's own parent could crash
+  the pane or skew its memory accounting; they now answer an error.
+- AkiTTY Web stops rescanning the scrollback on every frame while you read
+  history, hashes each repainted row once instead of twice, and rings a flood
+  of bells at most a few times instead of once per byte.
+- The Mac app no longer clears a 2 MB GPU buffer it is about to overwrite on
+  busy frames, keeps VoiceOver updates flowing during window drags and menu
+  tracking, handles slow local agent clients without stalling other
+  background work, and frees approval-sheet timers once a request is answered.

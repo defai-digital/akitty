@@ -2370,7 +2370,13 @@ impl Terminal {
             }
             Some(52) => {
                 if let Some(split) = body.iter().position(|&b| b == b';') {
-                    let clipboard = std::str::from_utf8(&body[..split]).unwrap_or("c");
+                    // The reply names the selection back. xterm's selections are a few letters, so
+                    // only a short selector is reflected: a long one would echo up to a whole string
+                    // payload into the reply budget.
+                    let clipboard = std::str::from_utf8(&body[..split])
+                        .ok()
+                        .filter(|selector| selector.len() <= 16 && !selector.chars().any(char::is_control))
+                        .unwrap_or("c");
                     let data = &body[split + 1..];
                     if data == b"?" {
                         emit(Event::Reply(
@@ -2388,9 +2394,14 @@ impl Terminal {
             Some(4) => {
                 let text = String::from_utf8_lossy(body);
                 let mut parts = text.split(';');
+                // One query per palette slot is a whole palette. A string of repeated queries would
+                // otherwise turn each four payload bytes into a reply event.
+                let mut queries = 0usize;
                 while let (Some(index), Some(color)) = (parts.next(), parts.next()) {
                     if let Ok(index @ 0..=255) = index.parse::<u8>() {
                         if color == "?" {
+                            if queries == 256 { continue; }
+                            queries += 1;
                             self.color_reply(4, Color::Indexed(index), Some(index), end, emit);
                         } else if let Some(rgb) = parse_color(color) {
                             self.palette.set(usize::from(index), Some(rgb));
@@ -4299,6 +4310,17 @@ mod tests {
         assert_eq!(events, vec![Event::Reply(b"\x1b]52;c;\x07".to_vec())]);
         let events = feed(&mut term, b"\x1b]52;c;aGVsbG8=\x07");
         assert_eq!(events, vec![Event::Clipboard("hello".into())]);
+        // A query reflects only a selection name, never an arbitrary selector.
+        assert_eq!(feed(&mut term, b"\x1b]52;ps0;?\x07"), vec![Event::Reply(b"\x1b]52;ps0;\x07".to_vec())]);
+        assert_eq!(feed(&mut term, "\x1b]52;\u{9b}6n;?\x07".as_bytes()), vec![Event::Reply(b"\x1b]52;c;\x07".to_vec())]);
+        let selector = format!("\x1b]52;{};?\x07", "x".repeat(60_000));
+        assert_eq!(feed(&mut term, selector.as_bytes()), vec![Event::Reply(b"\x1b]52;c;\x07".to_vec())]);
+        // Palette queries answer at most a whole palette per sequence, and sets past that still apply.
+        let queries = format!("\x1b]4;{}1;#010203\x07", "0;?;".repeat(10_000));
+        let events = feed(&mut term, queries.as_bytes());
+        assert_eq!(events.len(), 256);
+        assert!(events.iter().all(|event| matches!(event, Event::Reply(reply) if reply.starts_with(b"\x1b]4;0;rgb:"))));
+        assert_eq!(term.palette.resolve(Color::Indexed(1)), 0x010203);
     }
 
     #[test]

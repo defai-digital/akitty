@@ -17,7 +17,9 @@ import type { ILink, ILinkProvider, TerminalCell, TerminalConfig } from './types
 
 type Listener = [EventTarget, string, EventListener, AddEventListenerOptions | boolean | undefined];
 /** Scroll offsets captured before a write/update, with row anchors that survive index shifts. */
-interface ViewportAnchors { scrollIntent: number; history: number; viewportY: number; targetViewportY: number; viewportAnchor: bigint | undefined; targetAnchor: bigint | undefined; }
+interface ViewportAnchors { scrollIntent: number; revision: number; history: number; viewportY: number; targetViewportY: number; viewportAnchor: bigint | undefined; targetAnchor: bigint | undefined; }
+/** Bell listeners called for one folded run of BELs. */
+const MAX_BELLS_PER_EVENT = 8;
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 const timestamp = (): number => typeof performance === 'undefined' ? Date.now() : performance.now();
 const themeKeys: (keyof ITheme)[] = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
@@ -274,7 +276,7 @@ export class Terminal implements ITerminalCore {
     const viewportY = this.viewportY, targetViewportY = this.targetViewportY;
     // Row ids locate the same content after a write, even when a full scrollback keeps its length.
     const anchor = (offset: number): bigint | undefined => Math.floor(offset) === 0 ? undefined : terminal.getRowId(-Math.floor(offset));
-    return { scrollIntent: this.scrollIntent, history: terminal.getScrollbackLength(), viewportY, targetViewportY, viewportAnchor: anchor(viewportY), targetAnchor: anchor(targetViewportY) };
+    return { scrollIntent: this.scrollIntent, revision: terminal.getRevision(), history: terminal.getScrollbackLength(), viewportY, targetViewportY, viewportAnchor: anchor(viewportY), targetAnchor: anchor(targetViewportY) };
   }
   /** Flush held output (synchronized-update expiry or a render tick) without losing a reader's scroll position. */
   private updateAndPreserve(terminal: AkittyTerminal): boolean {
@@ -294,6 +296,9 @@ export class Terminal implements ITerminalCore {
    *  Row anchors follow the same content past eviction, offset 0 tracks the live bottom and stays put,
    *  and an evicted anchor falls back to shifting the current offset by the history delta. */
   private preserveViewportOnOutput(terminal: AkittyTerminal, viewport: ViewportAnchors): void {
+    // Nothing moved and nobody scrolled: every anchor would resolve where it already is. Render ticks
+    // land here every frame, and resolving an anchor scans the whole scrollback.
+    if (viewport.scrollIntent === this.scrollIntent && viewport.revision === terminal.getRevision()) return;
     // A callback may deliberately scroll between output chunks. Follow its chosen row anchors
     // through any remaining output instead of restoring the position from before the callback.
     if (viewport.scrollIntent !== this.scrollIntent) {
@@ -317,7 +322,9 @@ export class Terminal implements ITerminalCore {
     if (event.type === 'title') this.applyTitle(event.title);
     else {
       const terminal = this.wasmTerm;
-      for (let i = 0; terminal && i < event.count && this.isCurrentTerminal(terminal); i++) this.bellEmitter.fire();
+      // The engine folds a run of BELs into one count. A flood rings a few times, not once per byte.
+      const rings = Math.min(event.count, MAX_BELLS_PER_EVENT);
+      for (let i = 0; terminal && i < rings && this.isCurrentTerminal(terminal); i++) this.bellEmitter.fire();
     }
   };
   private scheduleSync(): void {

@@ -97,6 +97,14 @@ public enum LocalSocket {
         }
         return data
     }
+    /// Runs blocking socket I/O on a dispatch queue. A frame read may wait seconds for a slow or idle
+    /// client, and with up to `maxConcurrentRequests` of them waiting on Swift's cooperative executor,
+    /// every other task in the process (MCP, App Intents) would stall behind them.
+    static func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
+        }
+    }
     public static func readFrame(from fd: Int32, timeout: TimeInterval = 135) throws -> Data {
         guard timeout.isFinite, timeout > 0, timeout <= 135 else { throw AgentIPCError.failure("Invalid local frame timeout.") }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -330,14 +338,14 @@ public final class LocalRequestServer: @unchecked Sendable {
                                   getsockopt(client, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0, pid > 0 else { throw AgentIPCError.failure("Local caller credentials unavailable or not permitted.") }
                             // Identify the caller (including its start time) before waiting for its request bytes.
                             let peer = LocalPeer(uid: uid, pid: pid, descriptor: client, enabled: { [weak self] in self?.isActive(activeGeneration) == true })
-                            let request = try LocalSocket.readFrame(from: client, timeout: 3)
+                            let request = try await LocalSocket.blocking { try LocalSocket.readFrame(from: client, timeout: 3) }
                             guard peer.connected, !Task.isCancelled else { return }
                             // A reply the handler produced is always written, even after stop(): it may report a dispatch.
                             let response = await handler(request, peer)
-                            try LocalSocket.writeFrame(response, to: client)
+                            try await LocalSocket.blocking { try LocalSocket.writeFrame(response, to: client) }
                         } catch {
                             let reply = try? JSONSerialization.data(withJSONObject: ["version": 1, "ok": false, "error": error.localizedDescription])
-                            if let reply { try? LocalSocket.writeFrame(reply, to: client) }
+                            if let reply { _ = try? await LocalSocket.blocking { try LocalSocket.writeFrame(reply, to: client) } }
                         }
                     }
                     self.track(task, token: token)

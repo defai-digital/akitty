@@ -398,6 +398,17 @@ impl Parser {
                     continue;
                 }
             }
+            // String payloads (OSC 52 and Kitty graphics base64, OSC 8 targets) are mostly printable
+            // ASCII, which the byte machine only appends: take the whole run at once.
+            if matches!(self.state, State::String(_)) && self.string_utf8_remaining == 0 {
+                let run = printable_words(&input[index..]);
+                let end = index + run + input[index + run..].iter().take_while(|byte| (0x20..=0x7e).contains(*byte)).count();
+                if end > index {
+                    self.append_run(&input[index..end]);
+                    index = end;
+                    continue;
+                }
+            }
             self.byte(input[index], &mut emit);
             index += 1;
         }
@@ -697,6 +708,27 @@ impl Parser {
                 self.payload.clear();
                 self.discard = true;
             }
+        }
+    }
+    /// `append` for each byte of `run`, in one copy. A run that crosses the limit ends the same way
+    /// the byte that crosses it would: the payload is dropped and the string is discarded.
+    fn append_run(&mut self, run: &[u8]) {
+        if self.discard {
+            return;
+        }
+        let wanted = self.payload.len() + run.len();
+        if wanted <= MAX_STRING_BYTES {
+            // Keep the capacity a power of two no larger than the limit, as byte pushes leave it: a
+            // cancelled string keeps its buffer, and a later push past an odd capacity would double it
+            // beyond MAX_STRING_BYTES.
+            if wanted > self.payload.capacity() {
+                let capacity = wanted.next_power_of_two().min(MAX_STRING_BYTES);
+                self.payload.reserve_exact(capacity - self.payload.len());
+            }
+            self.payload.extend_from_slice(run);
+        } else {
+            self.payload.clear();
+            self.discard = true;
         }
     }
     fn finish_string(
@@ -1145,6 +1177,59 @@ mod tests {
                 assert_eq!(actual, expected);
                 assert!(parser.params.len() + parser.param_pool.len() <= MAX_PARAMETERS);
                 assert!(parser.param_pool.iter().all(|p| p.is_empty() && p.capacity() >= MAX_SUBPARAMETERS));
+            }
+        }
+    }
+
+    #[test]
+    fn string_fast_path_matches_the_byte_machine() {
+        fn collect(actions: &mut Vec<Action>) -> impl FnMut(Input<'_>) + '_ {
+            move |input| match input {
+                Input::Text(text, _) => actions.extend(text.chars().map(Action::Print)),
+                Input::Csi(csi) => actions.push(Action::Csi(csi.clone())),
+                Input::Control(byte) => actions.push(Action::Control(byte)),
+                Input::Action(action) => actions.push(action),
+            }
+        }
+        let mut cases: Vec<Vec<u8>> = [
+            &b"\x1b]52;c;QUJDREVGR0hJSktMTU5PUA==\x07ok"[..],
+            b"\x1b_Ga=T,f=100;iVBORw0KGgoAAAANSUhEUg\x1b\\z",
+            "\x1b]2;a中b☜c\x1b\\".as_bytes(),
+            b"\x1bPq#0;2;0;0;0\x9c\x1b^pm\x07x\x1b\\\x1bXsos\x18after",
+            b"\x1b]8;;https://a.test/x\x1b\\link\x1b]8;;\x1b\\",
+            b"\x1b]2;tab\there\x7fdel\x07",
+        ]
+        .iter()
+        .map(|case| case.to_vec())
+        .collect();
+        // At, one under and one over the payload limit, and a multi-byte scalar straddling it.
+        for extra in [0usize, 1, 2] {
+            for tail in ["\x07ok", "中\x07ok"] {
+                let mut bytes = b"\x1b]2;".to_vec();
+                bytes.resize(bytes.len() + MAX_STRING_BYTES - 3 + extra, b'x');
+                bytes.extend_from_slice(tail.as_bytes());
+                cases.push(bytes);
+            }
+        }
+        for case in &cases {
+            for size in [1, 3, 7, 64, usize::MAX] {
+                let mut fast = Parser::default();
+                let mut slow = Parser::default();
+                let (mut fast_actions, mut slow_actions) = (Vec::new(), Vec::new());
+                for chunk in case.chunks(size.min(case.len())) {
+                    fast.feed_runs(chunk, collect(&mut fast_actions));
+                }
+                let mut emit = collect(&mut slow_actions);
+                for &byte in case {
+                    slow.byte(byte, &mut emit);
+                }
+                drop(emit);
+                assert_eq!(fast_actions, slow_actions, "{size} {:?}", &case[..case.len().min(24)]);
+                assert!(fast.payload.capacity() <= MAX_STRING_BYTES, "{}", fast.payload.capacity());
+                assert_eq!(
+                    (format!("{:?}", fast.state), fast.discard, fast.payload.len(), fast.string_utf8_remaining),
+                    (format!("{:?}", slow.state), slow.discard, slow.payload.len(), slow.string_utf8_remaining),
+                );
             }
         }
     }

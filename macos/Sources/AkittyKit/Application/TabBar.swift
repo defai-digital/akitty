@@ -196,7 +196,12 @@ enum TabTitle {
     private let title = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
     let activityMark = TabActivityMark()
-    var activity: TabActivity { get { activityMark.activity } set { activityMark.activity = newValue; refresh() } }
+    /// The window reassigns every chip's activity and selection whenever any tab's chrome changes, which a
+    /// program animating a sprite does at its frame rate; an unchanged value redraws nothing.
+    var activity: TabActivity {
+        get { activityMark.activity }
+        set { guard newValue != activityMark.activity else { return }; activityMark.activity = newValue; refresh() }
+    }
     var shortcut: String { get { shortcutLabel.stringValue } set { shortcutLabel.stringValue = newValue } }
     var onSelect: (() -> Void)?, onClose: (() -> Void)?, contextMenu: (() -> NSMenu)?
     /// Screen coordinates keep a drag attached to its source even over another window.
@@ -215,7 +220,7 @@ enum TabTitle {
             title.stringValue = newValue; closeButton.setAccessibilityLabel("Close \(newValue)"); refresh()
         }
     }
-    var isSelected = false { didSet { refresh() } }
+    var isSelected = false { didSet { if isSelected != oldValue { refresh() } } }
     /// A window's only tab reads as its title: no selected fill and no ⌘-number.
     var isSole = false { didSet { if isSole != oldValue { refresh() } } }
     /// Tabs share the bar up to this width; past it the bar's empty space stays free for moving the window.
