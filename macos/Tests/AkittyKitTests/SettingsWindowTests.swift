@@ -14,7 +14,9 @@ final class SettingsWindowTests: XCTestCase {
         let suite = "akitty-settings-scroll-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults)
+        // The Appearance tab's system font discovery is independent of Sessions layout.
+        let fonts = SettingsFontChoices(monospaced: ["System Monospaced"], cjk: [])
+        let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults, fonts: fonts)
         defer { controller.window?.close() }
         let window = try XCTUnwrap(controller.window)
         XCTAssertTrue(window.styleMask.contains(.resizable), "the Settings window must be resizable so a tall tab can be given more room")

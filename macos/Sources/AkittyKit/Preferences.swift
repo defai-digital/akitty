@@ -245,6 +245,11 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
 /// Lets the app open Settings on a given tab (Edit Profiles… in the profile menus).
 @MainActor final class SettingsNavigation: ObservableObject { @Published var tab = SettingsTab.appearance }
 
+struct SettingsFontChoices {
+    let monospaced: [String]
+    let cjk: [String]
+}
+
 @MainActor private struct PreferencesView: View {
     @State private var state: PreferencesDraft
     @State private var error = ""
@@ -252,8 +257,10 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
     @ObservedObject var navigation: SettingsNavigation
     let updater: UpdateController
     let defaults: UserDefaults
-    init(updater: UpdateController, defaults: UserDefaults = .standard, navigation: SettingsNavigation) {
+    let fonts: SettingsFontChoices?
+    init(updater: UpdateController, defaults: UserDefaults, navigation: SettingsNavigation, fonts: SettingsFontChoices?) {
         self.updater = updater; self.defaults = defaults; self.navigation = navigation
+        self.fonts = fonts
         _state = State(initialValue: PreferencesDraft(preferences: .load(from: defaults), automaticChecks: updater.automaticChecks))
     }
     private var draft: TerminalPreferences {
@@ -266,13 +273,10 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
     }
     private var hasChanges: Bool { state.hasChanges }
     /// Keep a saved face selectable even when it is not installed any more, so the picker round-trips it.
-    private var fontChoices: [String] {
-        let fonts = TerminalPreferences.availableFonts()
-        return fonts.contains(draft.fontName) ? fonts : fonts + [draft.fontName]
-    }
+    private var fontChoices: [String] { fontChoices(including: draft.fontName) }
     private var cjkChoices: [String] {
-        let fonts = TerminalPreferences.availableCJKFonts()
-        return draft.cjkFont.isEmpty || fonts.contains(draft.cjkFont) ? fonts : fonts + [draft.cjkFont]
+        let choices = fonts?.cjk ?? TerminalPreferences.availableCJKFonts()
+        return draft.cjkFont.isEmpty || choices.contains(draft.cjkFont) ? choices : choices + [draft.cjkFont]
     }
     /// Binds to one profile by id, so deleting another profile never shifts the editor onto the wrong one.
     private func profileBinding(_ id: UUID) -> Binding<TerminalProfile>? {
@@ -281,8 +285,8 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
                        set: { value in if let index = state.draft.profiles.firstIndex(where: { $0.id == id }) { state.draft.profiles[index] = value } })
     }
     private func fontChoices(including name: String) -> [String] {
-        let fonts = TerminalPreferences.availableFonts()
-        return fonts.contains(name) ? fonts : fonts + [name]
+        let choices = fonts?.monospaced ?? TerminalPreferences.availableFonts()
+        return choices.contains(name) ? choices : choices + [name]
     }
     @ViewBuilder private func profileEditor(_ profile: Binding<TerminalProfile>) -> some View {
         Form {
@@ -468,11 +472,11 @@ enum SettingsTab: Hashable { case appearance, profiles, sessions, keyboard, agen
 @MainActor final class PreferencesWindow: NSWindowController {
     private let navigation = SettingsNavigation()
     func select(_ tab: SettingsTab) { navigation.tab = tab }
-    init(updater: UpdateController, defaults: UserDefaults = .standard) {
+    init(updater: UpdateController, defaults: UserDefaults = .standard, fonts: SettingsFontChoices? = nil) {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Settings"; window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: 640, height: 420)
-        let host = NSHostingController(rootView: PreferencesView(updater: updater, defaults: defaults, navigation: navigation))
+        let host = NSHostingController(rootView: PreferencesView(updater: updater, defaults: defaults, navigation: navigation, fonts: fonts))
         // Prefer the window's content size so Forms receive a bounded height and scroll, instead of
         // growing to their ideal size and clipping in the fixed 640×500 window.
         host.sizingOptions = [.minSize]
