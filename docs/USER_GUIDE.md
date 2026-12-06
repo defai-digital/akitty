@@ -171,7 +171,10 @@ how much time remains within the two-minute request lifetime. For a local
 command request, **Run Command** queues the command at the target shell's
 empty integrated prompt. Inspect the output and click **Reclaim Input** to type
 in the pane again. A process already running keeps going. For a supported Claude Code or Codex Bash
-prompt, **Allow Once** returns the decision to the agent.
+prompt, **Allow Once** returns the decision to the agent. Where available,
+**Always Allow** saves approval for the exact command from that agent in the
+reported directory. To clear saved approvals, open **Settings → Agents** and
+choose **Clear Saved Bash Approvals**.
 [Agent setup and approvals](AGENT_NATIVE.md#set-up-an-agent)
 
 To allow a named client to run local requests without a sheet, use **Settings

@@ -5,6 +5,7 @@ import AgentIPC
 @MainActor final class AgentRequests {
     private let source: () -> [TerminalView]
     let store: AgentEventStore
+    private let savedApprovals: SavedAgentApprovals
     private let trustedAgents = TrustedAgents()
     var trustedClients: [TrustedAgents.Client] { trustedAgents.clients }
     private var lastTrustedDispatch: [UInt64: String] = [:]
@@ -104,8 +105,10 @@ import AgentIPC
     private(set) var enabled = false
     var onFailure: ((String) -> Void)?
     private(set) var failure: String? { didSet { if let failure { onFailure?(failure) } } }
-    init(source: @escaping () -> [TerminalView], store: AgentEventStore? = nil, path: String = LocalSocket.defaultPath) {
+    init(source: @escaping () -> [TerminalView], store: AgentEventStore? = nil, path: String = LocalSocket.defaultPath,
+         approvalDefaults: UserDefaults = .standard) {
         self.source = source; self.store = store ?? AgentEventStore(); server = LocalRequestServer(path: path)
+        savedApprovals = SavedAgentApprovals(defaults: approvalDefaults)
     }
     func enrollTrustedClient(name: String) throws -> (client: TrustedAgents.Client, token: String) {
         let enrollment = try trustedAgents.enroll(name: name)
@@ -454,10 +457,10 @@ import AgentIPC
         if Task.isCancelled { throw CancellationError() }
         if answer == .expired { throw Self.expiredApproval }
         if answer == .unanswered { throw Self.cancelledApproval }
-        guard answer != .allow || (!stopped && origin.isValid(enabled: enabled) && !terminal.isShutdown && terminal.window === window) else {
+        guard !answer.allows || (!stopped && origin.isValid(enabled: enabled) && !terminal.isShutdown && terminal.window === window) else {
             throw Self.cancelledApproval
         }
-        if quiet, answer == .allow { revealApprovalPane?(terminal) }
+        if quiet, answer.allows { revealApprovalPane?(terminal) }
         return answer
     }
     private static var expiredApproval: QueueEnd {
@@ -620,6 +623,16 @@ import AgentIPC
         let command: String
         let cwd: String?
         let reason: String?
+        var canRemember = false
+
+        var approvalFingerprint: String? {
+            // Persist only a bounded, fully displayed absolute directory and compare the UTF-8 bytes exactly.
+            guard canRemember, HookAgent(rawValue: agent) != nil, tool == "Bash", let cwd, cwd.hasPrefix("/"),
+                  cwd.utf8.count <= 512, !cwd.unicodeScalars.contains(where: {
+                      CharacterSet.controlCharacters.contains($0) || $0.properties.generalCategory == .format
+                  }) else { return nil }
+            return AgentEventStore.digest([agent, tool, cwd, command].joined(separator: "\0"))
+        }
     }
     nonisolated static let agentNames = [
         "claude-code": "Claude Code", "codex": "Codex", "ax-code": "AX Code",
@@ -632,17 +645,26 @@ import AgentIPC
             throw AkittyError.core("Command must be at most 4096 bytes without control characters other than line breaks and tabs, or invisible formatting characters.")
         }
     }
-    static func decisionAlert(_ request: PermissionRequest, pane: UInt64) -> NSAlert {
+    private static let alwaysAllowButton = NSUserInterfaceItemIdentifier("AgentPermissionAlwaysAllow")
+    static func decisionAlert(_ request: PermissionRequest, pane: UInt64, offerAlwaysAllow: Bool = false) -> NSAlert {
         let name = agentNames[request.agent] ?? request.agent
         let alert = NSAlert(); alert.messageText = "Allow \(name) to run this \(request.tool) command?"
         let reason = request.reason.map { "\nReason given by \(name): \(ProgramStatusRecord.displayText(String($0.prefix(300))))" } ?? ""
         alert.informativeText = "Terminal \(pane)\nDirectory reported by \(name): \(request.cwd.map { ProgramStatusRecord.displayText(String($0.prefix(512))) } ?? "unknown")\(reason)"
-        alert.addButton(withTitle: "Allow Once"); alert.addButton(withTitle: "Deny")
-        alert.buttons[0].keyEquivalent = ""
-        alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell
-        alert.window.initialFirstResponder = alert.buttons[1]
-        alert.buttons[0].setAccessibilityHelp("Answer \(name)'s permission prompt with allow, once. \(name) runs the command itself.")
-        alert.buttons[1].setAccessibilityHelp("Answer \(name)'s permission prompt with deny.")
+        let allow = alert.addButton(withTitle: "Allow Once")
+        allow.keyEquivalent = ""
+        allow.setAccessibilityHelp("Answer \(name)'s permission prompt with allow, once. \(name) runs the command itself.")
+        if offerAlwaysAllow {
+            let always = alert.addButton(withTitle: "Always Allow")
+            always.identifier = alwaysAllowButton
+            always.keyEquivalent = ""
+            always.setAccessibilityHelp("Allow this exact command from \(name) in the displayed directory on future requests.")
+        }
+        let deny = alert.addButton(withTitle: "Deny")
+        deny.keyEquivalent = "\r"
+        alert.window.defaultButtonCell = deny.cell as? NSButtonCell
+        alert.window.initialFirstResponder = deny
+        deny.setAccessibilityHelp("Answer \(name)'s permission prompt with deny.")
         let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 140))
         text.isEditable = false; text.isSelectable = true; text.isVerticallyResizable = true
         text.isHorizontallyResizable = false; text.textContainer?.widthTracksTextView = true
@@ -650,7 +672,11 @@ import AgentIPC
         text.setAccessibilityLabel("Complete exact command")
         let scroll = NSScrollView(frame: text.frame); scroll.hasVerticalScroller = true; scroll.documentView = text
         let note = NSTextField(wrappingLabelWithString: "\(name) asked from a process running in this terminal. \(name) runs the command itself, under its own sandbox and permission settings; AkiTTY only returns your answer and sends no input. The agent's identity, directory and reason are not verified.")
-        let stack = NSStackView(views: [scroll, note]); stack.orientation = .vertical; stack.alignment = .leading
+        var views: [NSView] = [scroll, note]
+        if offerAlwaysAllow {
+            views.append(NSTextField(wrappingLabelWithString: "Always Allow saves this exact command for \(name) in the displayed directory. Clear saved approvals in Settings → Agents."))
+        }
+        let stack = NSStackView(views: views); stack.orientation = .vertical; stack.alignment = .leading
         scroll.widthAnchor.constraint(equalToConstant: 480).isActive = true; scroll.heightAnchor.constraint(equalToConstant: 140).isActive = true
         alert.accessoryView = stack
         return alert
@@ -660,6 +686,7 @@ import AgentIPC
     func decide(_ request: PermissionRequest, in terminal: TerminalView, origin: Origin, requestID: String? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
         try Self.validateDecisionCommand(request.command)
+        let fingerprint = request.approvalFingerprint
         let (id, deadline) = try admit(requestID: requestID, terminal: terminal, origin: origin)
         records[id]?.decision = true
         var prompted = false
@@ -677,14 +704,25 @@ import AgentIPC
                     fields: origin.fields.merging(["pane_session_id": terminal.session.id, "request_id": id, "agent_reported": request.agent, "tool": request.tool,
                                                    "command_sha256": AgentEventStore.digest(request.command), "command_bytes": request.command.utf8.count]) { _, value in value })
                 try Task.checkCancellation()
-                let alert = Self.decisionAlert(request, pane: terminal.session.id)
-                let answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
-                    prompted = true
-                    records[id]?.state = "awaiting_approval"
+                guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown, terminal.window === window else {
+                    throw Self.cancelledApproval
                 }
-                let allowed = answer == .allow
+                guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
+                let fromSavedRule = fingerprint.map(savedApprovals.contains) ?? false
+                let answer: Answer
+                if fromSavedRule {
+                    answer = .allow
+                } else {
+                    let alert = Self.decisionAlert(request, pane: terminal.session.id,
+                                                   offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit)
+                    answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
+                        prompted = true
+                        records[id]?.state = "awaiting_approval"
+                    }
+                }
+                let allowed = answer.allows
                 outcome = allowed ? "allowed" : "denied"
-                markApproval(id, by: "human", allowed: allowed)
+                markApproval(id, by: fromSavedRule ? "saved_rule" : "human", allowed: allowed)
                 let approvalFields = records[id]?.approvalFields ?? [:]
                 do { try await store.appendDurably(event: allowed ? "permission_allowed" : "permission_denied", session: eventSession, provenance: "host", fields: approvalFields.merging(["request_id": id]) { _, new in new }) }
                 catch {
@@ -692,6 +730,7 @@ import AgentIPC
                     failure = error.localizedDescription
                     if allowed { outcome = "failed"; throw error }
                 }
+                if answer == .alwaysAllow, let fingerprint { try savedApprovals.save(fingerprint) }
                 let fields: [String: Any] = ["decision": allowed ? "allow" : "deny", "request_id": id, "executor": request.agent, "akitty_sent_input": false]
                 return fields.merging(approvalFields) { _, new in new }
             } onCancel: {
@@ -976,7 +1015,7 @@ import AgentIPC
             case .deny:
                 throw RequestFailure(message: "Terminal creation denied by the person reviewing it.", requestID: nil, code: "denied")
             case .expired: throw Self.expiredApproval
-            case .unanswered: throw Self.cancelledApproval
+            case .unanswered, .alwaysAllow: throw Self.cancelledApproval
             case .allow: break
             }
 
@@ -1066,17 +1105,19 @@ import AgentIPC
                         : "Pane identifier is from another AkiTTY launch or was copied incorrectly. Run list again and use a current pane value.")
                 }
                 result = try await request(command, in: terminal, origin: .localProcess(peer), requestID: requestID, source: source(for: peer), client: client)
-            } else if operation == "decide", Set(input.keys).isSubset(of: ["version", "op", "agent", "tool", "command", "cwd", "reason", "request_id"]),
+            } else if operation == "decide", Set(input.keys).isSubset(of: ["version", "op", "agent", "tool", "command", "cwd", "reason", "request_id", "can_remember"]),
                       let agent = input["agent"] as? String, let tool = input["tool"] as? String, let command = input["command"] as? String {
                 // Only agents with a permission hook ask for decisions; AX Code reports and requests, but never decides.
                 guard HookAgent(rawValue: agent) != nil, tool == "Bash" else { throw AkittyError.core("Unsupported agent or tool; the agent keeps its own prompt.") }
-                let cwd = input["cwd"], reason = input["reason"], suppliedRequestID = input["request_id"]
-                guard cwd == nil || cwd is String, reason == nil || reason is String, suppliedRequestID == nil || suppliedRequestID is String else { throw AkittyError.core("Invalid decide fields.") }
+                let cwd = input["cwd"], reason = input["reason"], suppliedRequestID = input["request_id"], canRemember = input["can_remember"]
+                guard cwd == nil || cwd is String, reason == nil || reason is String, suppliedRequestID == nil || suppliedRequestID is String,
+                      canRemember == nil || canRemember is Bool else { throw AkittyError.core("Invalid decide fields.") }
                 if let value = suppliedRequestID as? String, Self.isValidRequestID(value) { suppliedID = value }
                 guard let terminal = pane(for: peer) else {
                     throw AkittyError.core("The caller is not running inside an AkiTTY pane; the agent keeps its own prompt.")
                 }
-                result = try await decide(PermissionRequest(agent: agent, tool: tool, command: command, cwd: cwd as? String, reason: reason as? String),
+                result = try await decide(PermissionRequest(agent: agent, tool: tool, command: command, cwd: cwd as? String,
+                                                            reason: reason as? String, canRemember: canRemember as? Bool == true),
                                           in: terminal, origin: .localProcess(peer), requestID: suppliedRequestID as? String)
             } else if operation == "reporter_begin", Set(input.keys) == ["version", "op", "reporter_id"], let id = input["reporter_id"] as? String {
                 guard let uuid = UUID(uuidString: id) else { throw AkittyError.core("Invalid AX Code reporter ID.") }
@@ -1123,7 +1164,10 @@ import AgentIPC
         }
     }
     /// How an approval sheet ended. Only a click on a button is an answer; AkiTTY's own dismissals end it as `.abort`.
-    enum Answer: Equatable { case allow, deny, expired, unanswered }
+    enum Answer: Equatable {
+        case allow, alwaysAllow, deny, expired, unanswered
+        var allows: Bool { self == .allow || self == .alwaysAllow }
+    }
     // The injected monotonic clock lets tests cross the deadline without racing AppKit's timer.
     static func present(_ alert: NSAlert, in window: NSWindow, timeout: TimeInterval = 120, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }, valid: @escaping () -> Bool = { true }) async -> Bool {
         await answer(alert, in: window, timeout: timeout, now: now, valid: valid) == .allow
@@ -1132,6 +1176,8 @@ import AgentIPC
                        deadline absoluteDeadline: TimeInterval? = nil, raisesSheet: Bool = false, showsCountdown: Bool = false,
                        valid: @escaping () -> Bool = { true }) async -> Answer {
         let deadline = absoluteDeadline ?? now() + timeout
+        let hasAlwaysAllow = alert.buttons.count == 3 && alert.buttons[1].identifier == alwaysAllowButton
+        let denyButton = alert.buttons[hasAlwaysAllow ? 2 : 1]
         let countdown = showsCountdown ? NSTextField(labelWithString: "") : nil
         let updateCountdown = {
             guard let countdown else { return }
@@ -1176,9 +1222,14 @@ import AgentIPC
                 // A click after the deadline, or once its caller or pane is gone, reaches no one: it is not an answer.
                 guard !timedOut, now() < deadline else { finish(.expired); return }
                 guard valid() else { finish(.unanswered); return }
-                finish(code == .alertFirstButtonReturn ? .allow : code == .alertSecondButtonReturn ? .deny : .unanswered)
+                switch code {
+                case .alertFirstButtonReturn: finish(.allow)
+                case .alertSecondButtonReturn: finish(hasAlwaysAllow ? .alwaysAllow : .deny)
+                case .alertThirdButtonReturn where hasAlwaysAllow: finish(.deny)
+                default: finish(.unanswered)
+                }
             }
-            alert.window.makeFirstResponder(alert.buttons[1])
+            alert.window.makeFirstResponder(denyButton)
             if raisesSheet, window.attachedSheet === alert.window { alert.window.makeKeyAndOrderFront(nil) }
             for timer in timers where timer.isValid { RunLoop.main.add(timer, forMode: .common) }
         }
@@ -1200,6 +1251,7 @@ import AgentIPC
                     if let pid = fields["peer_pid"] { details.append("Connection opened by process \(pid)") }
                     if let pane = fields["pane_session_id"] { details.append("Terminal \(pane)") }
                     if let client = fields["trusted_client"] as? String { details.append("Trusted client: \(client)") }
+                    if fields["approval"] as? String == "saved_rule" { details.append("Approved by a saved Bash approval") }
                     if let code = fields["error_code"] as? String { details.append(code) }
                     if let hash = fields["command_sha256"] as? String { details.append("Command fingerprint \(hash.prefix(12))") }
                     if let counts = fields["state_counts"] as? [String: Int] {

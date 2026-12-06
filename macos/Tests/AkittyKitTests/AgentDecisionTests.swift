@@ -213,6 +213,73 @@ final class AgentDecisionTests: XCTestCase {
         XCTAssertEqual(droppedAnswer, .unanswered)
     }
 
+    @MainActor func testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared() async throws {
+        _ = NSApplication.shared
+        let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "AkittySavedAgentApprovalsTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let approvals = SavedAgentApprovals(defaults: defaults)
+        let (terminal, window) = try readyPane()
+        defer { terminal.shutdown(); window.close() }
+
+        func makeService() -> AgentRequests {
+            let service = AgentRequests(source: { [terminal] }, store: AgentEventStore(directory: root.appendingPathComponent("events")),
+                                        path: root.appendingPathComponent("s.sock").path, approvalDefaults: defaults)
+            service.cooldownInterval = 0
+            return service
+        }
+        let request = AgentRequests.PermissionRequest(agent: "codex", tool: "Bash", command: "make test", cwd: "/repo", reason: nil, canRemember: true)
+        do {
+            let service = makeService()
+            defer { service.stop() }
+            let first = Task { @MainActor in try await service.decide(request, in: terminal, origin: .siri) }
+            try await waitUntil { window.attachedSheet != nil }
+            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+            let once = try await first.value
+            XCTAssertEqual(once["approval"] as? String, "human")
+            XCTAssertEqual(approvals.count, 0)
+
+            let second = Task { @MainActor in try await service.decide(request, in: terminal, origin: .siri) }
+            try await waitUntil { window.attachedSheet != nil }
+            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
+            let always = try await second.value
+            XCTAssertEqual(always["decision"] as? String, "allow")
+            XCTAssertEqual(approvals.count, 1)
+        }
+
+        let relaunched = makeService()
+        defer { relaunched.stop() }
+        let repeatAnswer = try await relaunched.decide(request, in: terminal, origin: .siri)
+        XCTAssertEqual(repeatAnswer["approval"] as? String, "saved_rule")
+        XCTAssertEqual(repeatAnswer["decision"] as? String, "allow")
+        XCTAssertEqual(repeatAnswer["akitty_sent_input"] as? Bool, false)
+        XCTAssertNil(window.attachedSheet)
+
+        let changedRequests = [
+            AgentRequests.PermissionRequest(agent: "claude-code", tool: "Bash", command: "make test", cwd: "/repo", reason: nil, canRemember: true),
+            AgentRequests.PermissionRequest(agent: "codex", tool: "Bash", command: "make fmt", cwd: "/repo", reason: nil, canRemember: true),
+            AgentRequests.PermissionRequest(agent: "codex", tool: "Bash", command: "make test", cwd: "/other", reason: nil, canRemember: true),
+            AgentRequests.PermissionRequest(agent: "codex", tool: "Bash", command: "make test", cwd: "/repo", reason: nil),
+        ]
+        for changed in changedRequests {
+            let pending = Task { @MainActor in try await relaunched.decide(changed, in: terminal, origin: .siri) }
+            try await waitUntil { window.attachedSheet != nil }
+            let deny: NSApplication.ModalResponse = changed.canRemember ? .alertThirdButtonReturn : .alertSecondButtonReturn
+            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: deny)
+            let denied = try await pending.value
+            XCTAssertEqual(denied["decision"] as? String, "deny")
+        }
+
+        approvals.clear()
+        XCTAssertEqual(approvals.count, 0)
+        let afterClear = Task { @MainActor in try await relaunched.decide(request, in: terminal, origin: .siri) }
+        try await waitUntil { window.attachedSheet != nil }
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertThirdButtonReturn)
+        let denied = try await afterClear.value
+        XCTAssertEqual(denied["decision"] as? String, "deny")
+    }
+
     @MainActor func testDecisionPassesCommandsWaitingOnlyForTheLease() async throws {
         _ = NSApplication.shared
         let root = try directory(); defer { try? FileManager.default.removeItem(at: root) }
@@ -355,7 +422,11 @@ final class AgentDecisionTests: XCTestCase {
         XCTAssertEqual(sent.last?["command"] as? String, "rm -rf build\nls")
         XCTAssertEqual(sent.last?["cwd"] as? String, "/repo")
         XCTAssertEqual(sent.last?["reason"] as? String, "Clean build output")
+        XCTAssertEqual(sent.last?["can_remember"] as? Bool, true)
         XCTAssertNil(sent.last?["pane"], "the pane comes from the caller's terminal, never from the hook")
+        let bashWithOptions = try event(["tool_name": "Bash", "tool_input": ["command": "ls", "dangerouslyDisableSandbox": true]])
+        XCTAssertNotNil(AgentHook.respond(to: bashWithOptions, send: reply("{\"version\":1,\"ok\":true,\"data\":{\"decision\":\"allow\"}}")))
+        XCTAssertNil(sent.last?["can_remember"])
         let deny = try XCTUnwrap(AgentHook.respond(to: bash, send: reply("{\"version\":1,\"ok\":true,\"data\":{\"decision\":\"deny\"}}")))
         let denied = (try JSONSerialization.jsonObject(with: deny) as? [String: Any])?["hookSpecificOutput"] as? [String: Any]
         XCTAssertEqual((denied?["decision"] as? [String: Any])?["behavior"] as? String, "deny")
@@ -384,7 +455,11 @@ final class AgentDecisionTests: XCTestCase {
         let window = NSWindow(contentRect: terminal.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.contentView = terminal; window.orderFront(nil)
         let path = root.appendingPathComponent("requests.sock").path
-        let service = AgentRequests(source: { [terminal] }, store: AgentEventStore(directory: root.appendingPathComponent("events")), path: path)
+        let suite = "AkittyAgentHookTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let service = AgentRequests(source: { [terminal] }, store: AgentEventStore(directory: root.appendingPathComponent("events")),
+                                    path: path, approvalDefaults: defaults)
         service.cooldownInterval = 0; try service.setEnabled(true)
         defer { service.stop(); terminal.shutdown(); window.close() }
         try await waitUntil { (try terminal.session.shellState()).tty_device != nil }
@@ -394,7 +469,7 @@ final class AgentDecisionTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: ["session_id": "conv-42", "cwd": root.path, "hook_event_name": "PermissionRequest",
             "tool_name": "Bash", "tool_input": ["command": "touch '\(root.appendingPathComponent("typed-by-akitty").path)'", "description": "Create a marker"]]).write(to: prompt)
         // Run the hook the way Claude Code would: as a process inside the pane, its stdin the event.
-        for (index, answer) in [NSApplication.ModalResponse.alertFirstButtonReturn, .alertSecondButtonReturn].enumerated() {
+        for (index, answer) in [NSApplication.ModalResponse.alertFirstButtonReturn, .alertThirdButtonReturn].enumerated() {
             let out = root.appendingPathComponent("out\(index).json"), done = root.appendingPathComponent("done\(index)")
             try terminal.session.input("'\(cli)' --socket '\(path)' claude-hook < '\(start.path)'; '\(cli)' --socket '\(path)' claude-hook < '\(prompt.path)' > '\(out.path)'; : > '\(done.path)'\r", paste: false)
             try await waitUntil { window.attachedSheet != nil }
@@ -428,7 +503,13 @@ final class AgentDecisionTests: XCTestCase {
         window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
         try await waitUntil { FileManager.default.fileExists(atPath: codexDone.path) }
         let codexReply = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: codexOut)) as? [String: Any])
-        XCTAssertEqual(((codexReply["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])?["behavior"] as? String, "deny")
+        XCTAssertEqual(((codexReply["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])?["behavior"] as? String, "allow")
+        XCTAssertEqual(SavedAgentApprovals(defaults: defaults).count, 1)
+        let repeatedDone = root.appendingPathComponent("codex-repeated")
+        try terminal.session.input("/usr/bin/python3 '\(root.appendingPathComponent("detach.py").path)' '\(cli)' '\(codexPrompt.path)' '\(codexOut.path)' '\(path)'; : > '\(repeatedDone.path)'\r", paste: false)
+        try await waitUntil { FileManager.default.fileExists(atPath: repeatedDone.path) }
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: Data(contentsOf: codexOut)) as? NSDictionary, codexReply as NSDictionary)
 
         // This test process does not run inside the pane, so it cannot ask on the pane's behalf.
         let outside = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "decide", "agent": "claude-code", "tool": "Bash", "command": "echo x"])

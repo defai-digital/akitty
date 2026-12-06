@@ -81,7 +81,7 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         _ = NSApplication.shared
         for agent in ["claude-code", "codex"] {
             let request = AgentRequests.PermissionRequest(agent: agent, tool: "Bash", command: "rm -rf build\nmake", cwd: "/tmp/project", reason: "clean build")
-            let alert = AgentRequests.decisionAlert(request, pane: 4)
+            let alert = AgentRequests.decisionAlert(request, pane: 4, offerAlwaysAllow: true)
             alert.layout()
             let elements = Self.elements(of: alert.window)
             let spoken = Self.spoken(elements)
@@ -91,7 +91,7 @@ final class AgentAccessibilityAuditTests: XCTestCase {
             XCTAssertTrue(spoken.contains("rm -rf build\nmake"), "the whole multi-line command is readable: \(spoken)")
             XCTAssertTrue(spoken.contains("Complete exact command"), spoken)
             XCTAssertTrue(spoken.contains("Terminal 4"), spoken)
-            for title in ["Allow Once", "Deny"] {
+            for title in ["Allow Once", "Always Allow", "Deny"] {
                 let button = elements.first { $0.role == NSAccessibility.Role.button.rawValue && $0.label == title }
                 XCTAssertFalse(button?.help.isEmpty ?? true, "\(title) explains what it answers")
             }

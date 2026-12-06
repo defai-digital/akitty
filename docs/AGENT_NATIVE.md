@@ -22,6 +22,7 @@ offer to resume a reported conversation when you reopen your workspace.
 | Sheet action | When it appears | What happens after you approve |
 | --- | --- | --- |
 | **Allow Once** | A supported Claude Code or Codex Bash permission prompt | AkiTTY sends the decision to the agent. The agent runs the command using its own sandbox and permissions. |
+| **Always Allow** | An eligible Claude Code or Codex Bash permission prompt with a reported absolute directory | AkiTTY sends an allow decision and remembers it for the same agent, exact command, and reported directory across launches. |
 | **Run Command** | A command request for an AkiTTY pane that requires human approval | AkiTTY queues the exact command at the target pane's idle, integrated bash or zsh prompt. The pane stays under agent control until you reclaim input. |
 
 Review the command and target in the sheet. **Deny** is the default. After
@@ -173,9 +174,9 @@ unset token
 ```
 
 A direct socket client can send `trust_token` on `request`. A dedicated MCP
-bridge can receive the same environment variable at launch. New pane creation,
-Siri and Shortcuts, and Claude Code and Codex Bash permission hooks still use
-their existing human approval flows. A missing token uses the default
+bridge can receive the same environment variable at launch. Claude Code and
+Codex Bash permission hooks use their own approval rules. New pane creation,
+Siri and Shortcuts require human approval. A missing token uses the default
 human approval flow. A supplied invalid token, including an empty value, returns
 `invalid_trust_token`.
 
@@ -370,9 +371,16 @@ or takes its input lease. This uses Claude Code's documented `PermissionRequest`
    `notInstalled`. `--settings <path>` selects another file. Restart running
    Claude Code sessions to load the change.
 2. Enable Local Agent Requests. Start Claude Code in an AkiTTY pane.
-3. A Bash permission prompt appears as an **Allow Once** / **Deny** sheet on that
-   pane, queued with the pane's other requests. Deny is default. The command may
-   span lines; the directory and reason are what Claude Code reported.
+3. A Bash permission prompt appears on that pane, queued with the pane's other
+   requests. **Deny** is the default. The command may span lines. The directory
+   and reason are what Claude Code reported.
+
+**Always Allow** is available for Bash requests that include an absolute directory
+of up to 512 UTF-8 bytes and only the command and optional description in the tool
+input. The rule matches the agent, exact command bytes, and exact reported directory.
+AkiTTY stores up to 256 fingerprints in local preferences across launches and app updates. Use
+**Settings → Agents → Clear Saved Bash Approvals** to resume prompting. This also
+applies to Codex Bash requests that reach AkiTTY through its permission hook.
 
 The pane is found from the hook process's controlling terminal, which it inherits
 from the pane's PTY; the request cannot name a pane. A hook started in a new
@@ -390,12 +398,13 @@ retried another way. The hook's 150-second timeout exceeds AkiTTY's deadlines.
 `SessionStart` reports the conversation ID, which **Agent Overview** shows under
 **Agent session (reported)**, marked ended after `SessionEnd`. Any program in the
 pane could send such a report, so it is labeled unverified. The event timeline
-records `permission_requested`, `permission_allowed` and `permission_denied` with
-a command fingerprint, never the command.
+records `permission_requested`, `permission_allowed` and `permission_denied`.
+The request records a command fingerprint. An approval applied from a saved
+rule records `approval: saved_rule`.
 
 | Request | Fields |
 | --- | --- |
-| Decide | `{"version":1,"op":"decide","agent":"claude-code","tool":"Bash","command":"…","cwd":"…","reason":"…"}`; `cwd`, `reason`, `request_id` optional. Returns `{decision, request_id, executor, akitty_sent_input: false}` with `decision` `allow` or `deny` |
+| Decide | `{"version":1,"op":"decide","agent":"claude-code","tool":"Bash","command":"…","cwd":"…","reason":"…","can_remember":true}`. `cwd`, `reason`, `request_id`, and `can_remember` are optional. The hook sets `can_remember` for tool input containing only the command and optional description. Returns `{decision, request_id, executor, akitty_sent_input: false}` with `decision` `allow` or `deny`. |
 | Report | `{"version":1,"op":"report","agent":"claude-code","event":"session_start","session_id":"…"}`; `event` is `session_start` or `session_end`, or the turn activity `working`, `waiting`, `done`, `error` or `idle` |
 
 Activity reports never touch the conversation or resume state. `done` and

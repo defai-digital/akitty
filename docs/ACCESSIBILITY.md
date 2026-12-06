@@ -30,8 +30,9 @@ It does not stop a running process. You can then interrupt that process normally
 The native command approval sheet exposes the source, target pane, exact
 command and shell-reported directory as text. **Deny** is the default and
 receives initial keyboard focus. **Run Command** requires deliberate activation.
-Supported Bash permission prompts from Claude Code and Codex use
-**Allow Once** and **Deny** and identify the agent that will run the command.
+Supported Bash permission prompts from Claude Code and Codex identify the agent
+that will run the command. The sheet offers **Allow Once**, **Deny**, and
+**Always Allow** when the request can be saved. **Deny** keeps initial keyboard focus.
 
 ## Agents settings
 

@@ -75,6 +75,8 @@ public enum AgentHook {
             var request: [String: Any] = ["version": 1, "op": "decide", "agent": agent.rawValue, "tool": "Bash", "command": command]
             if let cwd = event["cwd"] as? String, cwd.utf8.count <= 4096 { request["cwd"] = cwd }
             if let reason = tool["description"] as? String { request["reason"] = String(reason.prefix(300)) }
+            // Do not reuse an approval when the tool input carries other execution options.
+            if Set(tool.keys).isSubset(of: ["command", "description"]) { request["can_remember"] = true }
             guard let payload = try? JSONSerialization.data(withJSONObject: request), payload.count <= LocalSocket.frameLimit,
                   let reply = try? send(payload, path, 135),
                   let envelope = try? JSONSerialization.jsonObject(with: reply) as? [String: Any],

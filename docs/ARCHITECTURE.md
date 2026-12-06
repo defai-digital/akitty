@@ -15,7 +15,9 @@ client, and a private bounded event store. One per-pane approval queue serves
 local command requests, Siri and Shortcuts, and supported Claude Code and Codex
 permission prompts. The app owns the approval decision: approved command
 requests queue exact terminal input, and hook integrations return an allow or
-deny decision to the agent. [Agent contracts](AGENT_NATIVE.md) ·
+deny decision to the agent. An explicit **Always Allow** choice for a Bash hook
+stores a fingerprint of the agent, command, and reported directory in app
+preferences. [Agent contracts](AGENT_NATIVE.md) ·
 [Shell integration and host control](AGENT_WORKFLOWS.md)
 
 ## Contents

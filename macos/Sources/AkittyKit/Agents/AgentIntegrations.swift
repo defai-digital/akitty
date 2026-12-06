@@ -152,6 +152,8 @@ enum AgentRequestsLaunchSetting {
     @State private var trustedClients: [TrustedAgents.Client] = []
     @State private var confirmTrust = false
     @State private var trustNotice = ""
+    @State private var savedApprovalCount = 0
+    @State private var confirmClearApprovals = false
     /// CLIs whose version is being read, so reopening the tab never starts a second probe of the same path.
     @State private var probing: Set<String> = []
 
@@ -205,6 +207,15 @@ enum AgentRequestsLaunchSetting {
                 }
                 if !trustNotice.isEmpty { Text(trustNotice).font(.caption).foregroundStyle(.secondary) }
             }
+            Section("Saved Bash approvals") {
+                Text("\(savedApprovalCount) of \(SavedAgentApprovals.limit) saved. Always Allow applies to the same agent, exact command, and reported directory.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Clear Saved Bash Approvals…") { confirmClearApprovals = true }
+                    .disabled(savedApprovalCount == 0)
+                    .confirmationDialog("Clear all saved Bash approvals?", isPresented: $confirmClearApprovals, titleVisibility: .visible) {
+                        Button("Clear Saved Approvals", role: .destructive) { SavedAgentApprovals(defaults: defaults).clear() }
+                    }
+            }
             Section("Desktop Apps and Other Agents") {
                 Text("Apps with a shell tool can use the bundled companion to list panes, request a new pane, and ask to run a command. Clients with stdio MCP support can configure the companion with the mcp argument.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -224,12 +235,17 @@ enum AgentRequestsLaunchSetting {
             ForEach(AgentCLI.all) { cli in section(for: cli) }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.red).accessibilityIdentifier("agents-message") }
         }.formStyle(.grouped)
-            .onAppear { requestsAtLaunch = AgentRequestsLaunchSetting.isOn(defaults); refresh(); refreshTrustedClients() }
+            .onAppear {
+                requestsAtLaunch = AgentRequestsLaunchSetting.isOn(defaults)
+                refresh(); refreshTrustedClients(); refreshSavedApprovals()
+            }
             // The Akitty menu can turn requests on or off while this tab is open.
             .onReceive(NotificationCenter.default.publisher(for: .agentRequestsChanged)) { _ in refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: SavedAgentApprovals.changed)) { _ in refreshSavedApprovals() }
     }
 
     private func refreshTrustedClients() { trustedClients = app?.agentRequests.trustedClients ?? [] }
+    private func refreshSavedApprovals() { savedApprovalCount = SavedAgentApprovals(defaults: defaults).count }
 
     private func trustClient() {
         guard let service = app?.agentRequests else { return }
