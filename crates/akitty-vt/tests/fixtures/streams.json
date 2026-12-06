@@ -787,6 +787,40 @@
     "replies": "\u001b[?62;22c"
   },
   {
+    "name": "mouse tracking switches between button and motion protocols",
+    "cols": 8,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "\u001b[?1003h\u001b[?1002h\u001b[?1003$p\u001b[?1002$p\u001b[?1000h\u001b[?1002$p\u001b[?1000$p\u001b[?1006h\u001b[?1000l\u001b[?1000$p\u001b[?1003$p\u001b[?1006$p",
+    "lines": [
+      "        ",
+      "        "
+    ],
+    "cursor": [
+      0,
+      0
+    ],
+    "history": 0,
+    "replies": "\u001b[?1003;2$y\u001b[?1002;1$y\u001b[?1002;2$y\u001b[?1000;1$y\u001b[?1000;2$y\u001b[?1003;2$y\u001b[?1006;1$y"
+  },
+  {
+    "name": "unsupported CSI prefixes leave standard operations untouched",
+    "cols": 8,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "ABCD\u001b[1;2H\u001b[>4hX\u001b[4$p\u001b[>4$p\u001b[?25l\u001b[>!p\u001b[?25$p\u001b[4 q\u001b[>2 q\u001bP$q q\u001b\\",
+    "lines": [
+      "AXCD    ",
+      "        "
+    ],
+    "cursor": [
+      2,
+      0
+    ],
+    "history": 0,
+    "replies": "\u001b[4;2$y\u001b[?25;2$y\u001bP1$r4 q\u001b\\"
+  },
+  {
     "name": "UTF8 continuations resembling C1 controls remain text",
     "cols": 12,
     "rows": 2,

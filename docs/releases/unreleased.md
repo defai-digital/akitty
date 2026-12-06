@@ -19,3 +19,7 @@
   is inactive, and duplicate transitions are suppressed.
 - The VT screen API rejects zero and oversized dimensions before changing state,
   and extreme negative scroll requests clamp safely to history.
+- Switching mouse tracking modes stops the previous mode, so applications that
+  switch to click tracking stop receiving motion events.
+- Unsupported CSI prefixes are ignored by the standard mode, cursor-style, and
+  soft-reset handlers.

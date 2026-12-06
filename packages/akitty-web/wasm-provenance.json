@@ -4,7 +4,7 @@
   "abi": 1,
   "rust": "1.100.1",
   "artifact": "akitty-vt.wasm",
-  "sha256": "ba65873be59960e4f6e3ad45502f3c570b4951dd5db30c4cdf6d6d2526df239e",
+  "sha256": "f9cb8efb5743c33a788187961d3806cd9501644dcb69931081e588bd40010650",
   "inputs": {
     "Cargo.lock": "6f89b6b83f13e03fe48c8f9a7f62858c79383bdfbec08de52bd80d45a086e0de",
     "Cargo.toml": "0dddede76908b998356c92ff2be271743fb736665418026981db0b489d85c99c",
@@ -16,7 +16,7 @@
     "crates/akitty-vt/src/lib.rs": "601d4a2a73ba68db08cc3f6690e07c5ef029a70f00284b8eabaee188e27dac8c",
     "crates/akitty-vt/src/parser.rs": "146c8c1b357752d8173cb675b5908955c1e7aaa44086fe256185f3e1ccc7cd7c",
     "crates/akitty-vt/src/screen.rs": "710f66d85474c377b385e517cbfa531c25de9d2efd2033fecf4d29647c38941b",
-    "crates/akitty-vt/src/terminal.rs": "e627bb5c471b934c812425b9368e3f7b7a08461b6e58600ff50a91bde274e94f",
+    "crates/akitty-vt/src/terminal.rs": "1ea039e270ffcdbc3986cc206d7699f0a043f3f2638ff1b54dd9c3256d3c4458",
     "crates/akitty-vt/src/wasm.rs": "1009a47b23e87d9f2dc720644bf9f744ad488fd63197883a7f1a5c6e62dda943",
     "crates/akitty-vt/tests/contracts.rs": "13eac6bfd44f255cde67f243c29f0b4f691d5e940ee1a34b23d3686158119cbd",
     "rust-toolchain.toml": "77dc22d16ad4eee400d0f656e5ec71c596daafa0e150111a035c69224958cb64",

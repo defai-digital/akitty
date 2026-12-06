@@ -1930,7 +1930,7 @@ impl Terminal {
         self.materialize();
         let n = c.count(0);
         let pos = self.cursor();
-        if c.intermediates == b"$" && c.final_byte == b'p' {
+        if c.intermediates == b"$" && c.final_byte == b'p' && matches!(c.prefix, None | Some(b'?')) {
             for param in &c.params {
                 let mode = param.first().copied().flatten().unwrap_or(0);
                 let status = self
@@ -1946,12 +1946,12 @@ impl Terminal {
             }
             return;
         }
-        if c.intermediates == b" " && c.final_byte == b'q' {
+        if c.prefix.is_none() && c.intermediates == b" " && c.final_byte == b'q' {
             self.modes.cursor_shape = c.value(0, 0).min(6) as u8;
             self.modes.cursor_blink = c.value(0, 0) < 2 || c.value(0, 0) % 2 == 1;
             return;
         }
-        if c.intermediates == b"!" && c.final_byte == b'p' {
+        if c.prefix.is_none() && c.intermediates == b"!" && c.final_byte == b'p' {
             self.style = Style::default();
             self.style_changed();
             self.modes.cursor_visible = true;
@@ -1975,7 +1975,7 @@ impl Terminal {
             self.keyboard(c, emit);
             return;
         }
-        if matches!(c.final_byte, b'h' | b'l') {
+        if matches!(c.final_byte, b'h' | b'l') && matches!(c.prefix, None | Some(b'?')) {
             for p in &c.params {
                 self.set_mode(
                     p.first().copied().flatten().unwrap_or(0),
@@ -2184,9 +2184,12 @@ impl Terminal {
                 emit(Event::Alternate(enabled));
             }
             66 => self.modes.app_keypad = enabled,
-            1000 => self.modes.mouse_click = enabled,
-            1002 => self.modes.mouse_drag = enabled,
-            1003 => self.modes.mouse_motion = enabled,
+            1000 | 1002 | 1003 => {
+                // Mouse tracking selects one event protocol, independently of its encoding.
+                self.modes.mouse_click = enabled && mode == 1000;
+                self.modes.mouse_drag = enabled && mode == 1002;
+                self.modes.mouse_motion = enabled && mode == 1003;
+            }
             1004 => self.modes.focus_reporting = enabled,
             1005 => self.modes.mouse_utf8 = enabled,
             1006 => self.modes.mouse_sgr = enabled,
