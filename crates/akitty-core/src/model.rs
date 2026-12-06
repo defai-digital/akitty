@@ -2401,6 +2401,22 @@ mod tests {
         assert_eq!(model.graphics.placements[0].line, 2);
     }
     #[test]
+    fn resize_preserves_a_placement_straddling_the_oldest_history_row() {
+        let mut model = Model::new(Size::validate(20, 3).unwrap(), 2);
+        model.cell_px = (8, 16);
+        model.feed(place(1).as_bytes());
+        model.graphics.placements[0].rows = 5;
+        model.feed("\r\n".repeat(6).as_bytes());
+        assert_eq!(model.graphics.placements[0].line, -4);
+        assert_eq!(model.term.screen().history.len(), 2);
+        let size = Size::validate(10, 3).unwrap();
+        model.resize_grid(size);
+        model.size = size;
+        model.revision += 1;
+        assert_eq!(model.graphics.placements.len(), 1, "the image still spans into retained history");
+        assert_eq!(model.graphics.placements[0].line, -4);
+    }
+    #[test]
     fn resize_drops_placements_on_discarded_viewport_rows() {
         let mut model = Model::new(Size::validate(20, 5).unwrap(), 50);
         model.cell_px = (8, 16);

@@ -55,6 +55,10 @@ impl Charge {
 
 type Spare = Option<(Vec<Cell>, usize, Color, bool)>;
 
+fn validate_size(cols: usize, rows: usize) {
+    assert!((1..=4096).contains(&cols) && (1..=4096).contains(&rows) && cols * rows <= 1_048_576, "terminal dimensions exceed resource limits");
+}
+
 fn row_anchors<'a>(rows: impl Iterator<Item = &'a Row>) -> Vec<(u64, usize)> {
     let mut occurrences = HashMap::<u64, usize>::new();
     rows.map(|row| {
@@ -515,6 +519,7 @@ impl Screen {
         Cell::fill_heap_free(&mut row.cells[skip.end..end], &blank);
     }
     pub fn new(cols: usize, rows: usize, history: usize, alternate: bool) -> Self {
+        validate_size(cols, rows);
         let mut screen = Self {
             rows: VecDeque::new(),
             history: VecDeque::new(),
@@ -608,10 +613,11 @@ impl Screen {
             (self.offset as i64 + i64::from(lines)).clamp(0, self.history.len() as i64) as usize;
     }
     pub fn scroll_to(&mut self, row: i32) {
-        if row + (self.offset as i32) < 0 {
+        let row = i64::from(row);
+        if row + (self.offset as i64) < 0 {
             self.offset = (-row) as usize;
-        } else if row + self.offset as i32 >= self.rows.len() as i32 {
-            self.offset = (self.rows.len() as i32 - 1 - row).max(0) as usize;
+        } else if row + self.offset as i64 >= self.rows.len() as i64 {
+            self.offset = (self.rows.len() as i64 - 1 - row).max(0) as usize;
         }
         self.offset = self.offset.min(self.history.len());
     }
@@ -868,6 +874,7 @@ impl Screen {
         self.resize_with_map(cols, rows, reflow).history_delta
     }
     pub fn resize_with_map(&mut self, cols: usize, rows: usize, reflow: bool) -> ResizeOutcome {
+        validate_size(cols, rows);
         // Hosts resize between feeds, and every feed completes its refills.
         debug_assert!(self.pending.is_none(), "resize with a pending blank refill");
         let old_history = self.history.len();
@@ -1100,6 +1107,32 @@ impl Screen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "terminal dimensions exceed resource limits")]
+    fn new_rejects_zero_columns() { Screen::new(0, 1, 0, false); }
+
+    #[test]
+    #[should_panic(expected = "terminal dimensions exceed resource limits")]
+    fn new_rejects_an_oversized_grid() { Screen::new(4097, 4097, 0, false); }
+
+    #[test]
+    fn resize_to_zero_columns_panics_before_mutating() {
+        let mut screen = Screen::new(4, 2, 0, false);
+        let before = (screen.cols, screen.rows.len(), screen.tabs.len(), screen.region.clone());
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| screen.resize(0, 2, false)));
+        assert!(result.is_err());
+        assert_eq!((screen.cols, screen.rows.len(), screen.tabs.len(), screen.region.clone()), before);
+    }
+
+    #[test]
+    fn scroll_to_extreme_negative_clamps_to_history() {
+        let mut screen = Screen::new(4, 1, 10, false);
+        screen.scroll(0..1, 1, true, Color::Background);
+        assert_eq!(screen.history.len(), 1);
+        screen.scroll_to(i32::MIN);
+        assert_eq!(screen.offset, screen.history.len());
+    }
 
     #[test]
     fn scroll_moves_rows_like_a_reference_for_every_region() {

@@ -1432,10 +1432,18 @@ impl Graphics {
             let mapped = usize::try_from(old).ok().and_then(|index| row_map.get(index)).copied().flatten();
             if let Some(new) = mapped {
                 placement.line = new as i32 - history as i32;
-                true
-            } else {
-                false
+                return true;
             }
+            // An anchor can be older than retained history while its lower rows still intersect it.
+            // Preserve that span relative to the first surviving row instead of discarding it early.
+            if old < 0
+                && let Some((first_old, first_new)) = row_map.iter().enumerate().find_map(|(index, new)| new.map(|new| (index, new)))
+            {
+                let absolute = first_new as i64 + old - first_old as i64;
+                placement.line = absolute as i32 - history as i32;
+                return placement.line + placement.rows as i32 > -(history as i32);
+            }
+            false
         });
         self.cascade();
     }

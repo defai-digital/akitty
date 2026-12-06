@@ -144,6 +144,9 @@ struct RenderReuse: Equatable {
     private var pendingClipboard: [String] = []
     private var clipboardPromptOpen = false
     private var lastBell = Date.distantPast
+    private var lastReportedFocus: Bool?
+    var focusReportSink: ((Bool) -> Void)?
+    var currentFocusState: (() -> Bool)?
     private var lastErrorBeep: TimeInterval = -.infinity
     /// Sound sink shared by terminal bells and explicit error alerts.
     var playAlertSound: () -> Void = { NSSound.beep() }
@@ -329,9 +332,9 @@ struct RenderReuse: Equatable {
         if note.name == NSWindow.didResignKeyNotification {
             // Key-ups for held keys go to whatever took focus; release them now so none stay stuck.
             releaseHeldKittyKeys()
-            if snapshot?.focus_reporting == true { send("\u{1b}[O", report: true) }
+            reportFocus(false)
         } else {
-            if snapshot?.focus_reporting == true { send("\u{1b}[I", report: true) }
+            reportFocus(window.isKeyWindow)
             lastLocalInteraction = ProcessInfo.processInfo.systemUptime; requestAutomaticRefresh()
         }
     }
@@ -502,6 +505,11 @@ struct RenderReuse: Equatable {
         do {
             if let next = try result.get() {
                 let previous = snapshot
+                if next.focus_reporting {
+                    if previous?.focus_reporting != true {
+                        lastReportedFocus = currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self)
+                    }
+                } else { lastReportedFocus = nil }
                 snapshot = next
                 // The host owns the visible selection; without a drag selection, drop core marks
                 // left over from a cleared selection (schema 1 has no deselect request).
@@ -992,15 +1000,25 @@ struct RenderReuse: Equatable {
     }
     public override func becomeFirstResponder() -> Bool {
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime; requestAutomaticRefresh()
-        if snapshot?.focus_reporting == true { send("\u{1b}[I", report: true) }
+        reportFocus(window?.isKeyWindow == true)
         notifyFocusChange()
         return true
     }
     public override func resignFirstResponder() -> Bool {
         releaseHeldKittyKeys()
-        if snapshot?.focus_reporting == true { send("\u{1b}[O", report: true) }
+        reportFocus(false)
         notifyFocusChange()
         return true
+    }
+    func reportFocus(_ focused: Bool) {
+        guard snapshot?.focus_reporting == true else { lastReportedFocus = nil; return }
+        if lastReportedFocus == nil {
+            lastReportedFocus = currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self)
+        }
+        guard focused != lastReportedFocus else { return }
+        lastReportedFocus = focused
+        if let focusReportSink { focusReportSink(focused) }
+        else { send(focused ? "\u{1b}[I" : "\u{1b}[O", report: true) }
     }
     /// The window's first responder changes only after these overrides return, so observers run on the next turn.
     private func notifyFocusChange() {
