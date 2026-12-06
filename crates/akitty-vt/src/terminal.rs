@@ -954,9 +954,13 @@ impl Terminal {
                         // No old cell owns heap, so the stores need no destructor.
                         Cell::store_ascii_heap_free(cells, bytes, packed);
                     } else {
-                        for (cell, &byte) in cells.iter_mut().zip(bytes) {
-                            *cell = Cell::from_packed(char::from(byte), packed);
+                        // Old cells' own records go to the pool, so marks written next (a
+                        // redraw of accented text) reuse them instead of allocating. That
+                        // leaves no cell owning a record, so the stores need no destructor.
+                        if Cell::any_own_records(cells) {
+                            screen.pool.keep_all(cells);
                         }
+                        Cell::store_ascii_heap_free(cells, bytes, packed);
                     }
                     row.charge_write(pos.col, count, template.side_identity());
                     let end = pos.col + count;
@@ -2370,7 +2374,13 @@ impl Terminal {
             }
             Some(52) => {
                 if let Some(split) = body.iter().position(|&b| b == b';') {
-                    let clipboard = std::str::from_utf8(&body[..split]).unwrap_or("c");
+                    // The reply names the selection back. xterm's selections are a few letters, so
+                    // only a short selector is reflected: a long one would echo up to a whole string
+                    // payload into the reply budget.
+                    let clipboard = std::str::from_utf8(&body[..split])
+                        .ok()
+                        .filter(|selector| selector.len() <= 16 && !selector.chars().any(char::is_control))
+                        .unwrap_or("c");
                     let data = &body[split + 1..];
                     if data == b"?" {
                         emit(Event::Reply(
@@ -2388,9 +2398,14 @@ impl Terminal {
             Some(4) => {
                 let text = String::from_utf8_lossy(body);
                 let mut parts = text.split(';');
+                // One query per palette slot is a whole palette. A string of repeated queries would
+                // otherwise turn each four payload bytes into a reply event.
+                let mut queries = 0usize;
                 while let (Some(index), Some(color)) = (parts.next(), parts.next()) {
                     if let Ok(index @ 0..=255) = index.parse::<u8>() {
                         if color == "?" {
+                            if queries == 256 { continue; }
+                            queries += 1;
                             self.color_reply(4, Color::Indexed(index), Some(index), end, emit);
                         } else if let Some(rgb) = parse_color(color) {
                             self.palette.set(usize::from(index), Some(rgb));
@@ -4169,6 +4184,112 @@ mod tests {
     }
 
     #[test]
+    fn overwritten_mark_records_are_reused_by_the_next_marks() {
+        // Only the batched ASCII store pools: per-character stores in a mixed run measured
+        // slower with the extra check than the allocations it saves.
+        for (redraw, case) in [("abcd", "ascii run"), ("abcd ef", "ascii run with a tail")] {
+            let mut term = Terminal::new(10, 2, 0).unwrap();
+            feed(&mut term, "e\u{301}e\u{301}e\u{301}e\u{301}".as_bytes());
+            assert_eq!(term.main.pool.len(), 0, "{case}");
+            feed(&mut term, format!("\r{redraw}").as_bytes());
+            assert_eq!(term.main.pool.len(), 4, "{case}");
+            let pooled = term.main.pool.len();
+            feed(&mut term, "\re\u{301}a\u{308}".as_bytes());
+            assert_eq!(term.main.pool.len(), pooled - 2, "{case}");
+            assert_eq!(term.main.rows[0].text().trim_end(), format!("e\u{301}a\u{308}{}", &redraw[2..]), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_reflow_that_skips_evicted_lines_matches_reflowing_every_line() {
+        // Everything a resize leaves, except row ids and the spare cells: skipped lines take no
+        // new ids, so rows made later number differently. Ids are opaque, and `row_map` checks
+        // where each old row went.
+        fn retained(term: &Terminal) -> String {
+            let screen = &term.main;
+            let rows = |rows: &std::collections::VecDeque<crate::screen::Row>| {
+                rows.iter().map(|r| format!("{:?}", (&r.cells, r.wrapped, r.wrap_padding, r.generation))).collect::<Vec<_>>()
+            };
+            format!("{:?}{:?}{:?}", rows(&screen.rows), rows(&screen.history),
+                (screen.cursor, screen.saved_cursor, screen.offset, screen.history.len(), term.alternate.state_for_test()))
+        }
+        let pieces = [
+            "word ", "中", "e\u{301}", "\r\n", "\r\n\r\n", "0123456789abcdefghij", "\x1b7", "\x1b[2A", "\x1b[3C",
+            "\x1b]8;;https://example.test\x1b\\ln\x1b]8;;\x1b\\", "\x1b[41mbg\x1b[0m", "x", "\x1b[?1049hA\x1b[?1049l",
+        ];
+        let mut rng = 7u64;
+        let mut next = |bound: usize| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng % bound as u64) as usize
+        };
+        let mut skipped = 0;
+        for round in 0..400 {
+            let (cols, rows, history) = ([6, 13, 40][round % 3], [1, 3, 5][round / 3 % 3], [0, 3, 20, 100][round / 9 % 4]);
+            let input: String = (0..20 + next(200)).map(|_| pieces[next(pieces.len())]).collect();
+            let back = next(history + 2) as i32;
+            let [mut term, mut reference] = [(); 2].map(|_| {
+                let mut term = Terminal::new(cols, rows, history).unwrap();
+                feed(&mut term, input.as_bytes());
+                term.screen_mut().scroll_display(back);
+                term
+            });
+            let mut diverged = false;
+            for step in 0..3 {
+                let (new_cols, new_rows) = ([1, 2, 3, 5, 7, 12, 50][next(7)], [1, 2, 4, 6][next(4)]);
+                let mut fast_map = None;
+                let mut full_map = None;
+                term.resize(new_cols, new_rows, |event| {
+                    if let Event::Resize { row_map, history, .. } = event { fast_map = Some((row_map, history)); }
+                }).unwrap();
+                crate::screen::REFLOW_EVERY_LINE.set(true);
+                reference.resize(new_cols, new_rows, |event| {
+                    if let Event::Resize { row_map, history, .. } = event { full_map = Some((row_map, history)); }
+                }).unwrap();
+                crate::screen::REFLOW_EVERY_LINE.set(false);
+                let case = format!("round {round} step {step}: {cols}x{rows}+{history} -> {new_cols}x{new_rows} {input:?}");
+                assert_eq!(fast_map, full_map, "{case}");
+                assert_eq!(retained(&term), retained(&reference), "{case}");
+                // Row ids differ from the first skip on, so count each round once.
+                if !diverged && term.main.state_for_test() != reference.main.state_for_test() {
+                    diverged = true;
+                    skipped += 1;
+                }
+                // Both keep working the same way afterwards.
+                feed(&mut term, b"after\r\nmore");
+                feed(&mut reference, b"after\r\nmore");
+                let text = |term: &Terminal| term.main.history.iter().chain(&term.main.rows).map(|row| row.text()).collect::<Vec<_>>();
+                assert_eq!(text(&term), text(&reference), "{case}");
+            }
+        }
+        assert!(skipped > 50, "the cases must skip lines: {skipped}");
+        // A saved cursor on a line older than the cursor's keeps its reflowed place.
+        for (cols, rows, history, input, new_cols, new_rows, restore, expected) in [
+            (6, 4, 0, "ab\x1b7cdef\r\nghijkl\r\nM", 2, 1, "\x1b8X", "X "),
+            (3, 5, 0, "abc\r\nabc\r\n\x1b7abc\r\nabc\r\n", 2, 2, "\x1b8X", "X"),
+            (10, 10, 0, "\x1b[8;5H\x1b70123456789\r\nabcdefghij\r\n", 2, 3, "\x1b8X", "X"),
+            (12, 3, 50, "saved \x1b7here\r\n0123456789ab\r\n0123456789ab\r\nend", 1, 2, "\x1b8X", "X"),
+        ] {
+            let [mut term, mut reference] = [(); 2].map(|_| {
+                let mut term = Terminal::new(cols, rows, history).unwrap();
+                feed(&mut term, input.as_bytes());
+                term
+            });
+            term.resize(new_cols, new_rows, |_| {}).unwrap();
+            crate::screen::REFLOW_EVERY_LINE.set(true);
+            reference.resize(new_cols, new_rows, |_| {}).unwrap();
+            crate::screen::REFLOW_EVERY_LINE.set(false);
+            assert_eq!(retained(&term), retained(&reference), "{input:?}");
+            feed(&mut term, restore.as_bytes());
+            feed(&mut reference, restore.as_bytes());
+            assert_eq!(retained(&term), retained(&reference), "{input:?}");
+            let saved = term.main.rows.iter().find(|row| row.text().contains('X')).map(|row| row.text());
+            assert!(saved.as_ref().is_some_and(|row| row.starts_with(expected)), "{input:?}: {saved:?}");
+        }
+    }
+
+    #[test]
     fn reflow_maps_a_wrapped_source_row_by_its_logical_position() {
         let mut term = Terminal::new(20, 6, 50).unwrap();
         feed(&mut term, b"abcdefghijklmnopqrstabcdefghijklmnopqrst");
@@ -4299,6 +4420,17 @@ mod tests {
         assert_eq!(events, vec![Event::Reply(b"\x1b]52;c;\x07".to_vec())]);
         let events = feed(&mut term, b"\x1b]52;c;aGVsbG8=\x07");
         assert_eq!(events, vec![Event::Clipboard("hello".into())]);
+        // A query reflects only a selection name, never an arbitrary selector.
+        assert_eq!(feed(&mut term, b"\x1b]52;ps0;?\x07"), vec![Event::Reply(b"\x1b]52;ps0;\x07".to_vec())]);
+        assert_eq!(feed(&mut term, "\x1b]52;\u{9b}6n;?\x07".as_bytes()), vec![Event::Reply(b"\x1b]52;c;\x07".to_vec())]);
+        let selector = format!("\x1b]52;{};?\x07", "x".repeat(60_000));
+        assert_eq!(feed(&mut term, selector.as_bytes()), vec![Event::Reply(b"\x1b]52;c;\x07".to_vec())]);
+        // Palette queries answer at most a whole palette per sequence, and sets past that still apply.
+        let queries = format!("\x1b]4;{}1;#010203\x07", "0;?;".repeat(10_000));
+        let events = feed(&mut term, queries.as_bytes());
+        assert_eq!(events.len(), 256);
+        assert!(events.iter().all(|event| matches!(event, Event::Reply(reply) if reply.starts_with(b"\x1b]4;0;rgb:"))));
+        assert_eq!(term.palette.resolve(Color::Indexed(1)), 0x010203);
     }
 
     #[test]

@@ -115,7 +115,14 @@ and `r` are given) and deletion (`a=d`). PNG is checked against the pixel limit
 from its header before any frame is allocated, normalized to RGBA8 from every
 colour type and bit depth, and APNG yields only the default image; direct `o=z` PNG
 inflates with the `S=` limit when given (else 32 MiB) and queries decode the
-header only. Files (`t=f`), temp files (`t=t`) and shared memory (`t=s`) follow
+header only: a compressed query inflates just its first 64 KiB, so it answers from
+the header without checking the rest of the stream (an `S=` of at most 64 KiB is
+still checked exactly). Unfinished chunked transfers in all sessions share a
+192 MiB budget of their own, separate from the image budget, so holding one never
+evicts an image; a chunk past it answers `ENOSPC`. After a chunked transfer fails
+(`ENOSPC`, or more than 48 MiB of base64), the rest of its continuation chunks are
+dropped without a reply up to and including its last (`m=0`) chunk; a command with
+any other key starts a new transfer. Files (`t=f`), temp files (`t=t`) and shared memory (`t=s`) follow
 Kitty's rules: the payload is the base64 path or object name, `O=`/`S=` select the
 byte window, reads are bounded by what the format needs, temp files must sit in a
 temp directory with `tty-graphics-protocol` in their name and are deleted after

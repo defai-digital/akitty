@@ -310,17 +310,19 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
 
     /// A buffer no frame can read yet: the CPU mirror is copied into it whole, so a busy GPU never sees a
     /// half-updated revision. Retired buffers are reused only after the frame that owned them completed.
-    private func makeTextBuffer(length: Int) throws -> MTLBuffer {
+    /// `cleared` is false only for a caller that overwrites every byte itself: clearing ~2 MB first is wasted
+    /// main-thread memory traffic on each frame published while the GPU is busy.
+    private func makeTextBuffer(length: Int, cleared: Bool = true) throws -> MTLBuffer {
         let completed = pending.completed
         if let index = retiredTextBuffers.firstIndex(where: { $0.frame <= completed && $0.buffer.length == length }) {
             let buffer = retiredTextBuffers.remove(at: index).buffer
-            memset(buffer.contents(), 0, length)
+            if cleared { memset(buffer.contents(), 0, length) }
             return buffer
         }
         guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
             throw AkittyError.core("Metal text buffer allocation failed")
         }
-        memset(buffer.contents(), 0, length)
+        if cleared { memset(buffer.contents(), 0, length) }
         return buffer
     }
     private func retireText(_ buffer: MTLBuffer) {
@@ -425,7 +427,8 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
             return
         }
         // A frame still reads the current buffer: publish a complete replacement instead of editing it.
-        let next = try makeTextBuffer(length: length)
+        // The mirror covers the whole buffer (checked above), so the copy writes every byte.
+        let next = try makeTextBuffer(length: length, cleared: false)
         _ = textShadow.withUnsafeBytes { memcpy(next.contents(), $0.baseAddress!, length) }
         if !needsBuffer, let current = textInstances { retireText(current) }
         textInstances = next
@@ -842,7 +845,14 @@ final class GridRasterizer: @unchecked Sendable {
     private struct Glyph { let line: CTLine; let ink: CGRect?; let run: Run? }
     private struct Run { let font: CTFont; let glyphs: [CGGlyph]; let positions: [CGPoint]; let bounds: CGRect }
     /// Glyphs of one font and colour gathered for a single `CTFontDrawGlyphs` call.
-    private struct Batch { let font: CTFont; let color: CGColor; var glyphs: [CGGlyph] = []; var positions: [CGPoint] = [] }
+    private struct Batch {
+        let font: CTFont; let color: CGColor; var glyphs: [CGGlyph] = []; var positions: [CGPoint] = []
+        /// Appends a run placed at `origin` without building a temporary positions array.
+        mutating func append(_ run: Run, at origin: CGPoint) {
+            glyphs.append(contentsOf: run.glyphs)
+            for position in run.positions { positions.append(CGPoint(x: position.x + origin.x, y: position.y + origin.y)) }
+        }
+    }
     private struct BatchKey: Hashable { let font: ObjectIdentifier; let fg: UInt32 }
     private var glyphs: [GlyphKey: Glyph] = [:]
     private var colors: [UInt32: CGColor] = [:]
@@ -1048,9 +1058,7 @@ final class GridRasterizer: @unchecked Sendable {
             if batchesGlyphs, glyph.ink == nil, let run = glyph.run, Self.inside(run.bounds.offsetBy(dx: origin.x, dy: origin.y), box, scale: scale) {
                 let fg = Self.pack(cell.fg)
                 let key = BatchKey(font: ObjectIdentifier(run.font), fg: fg)
-                if batches[key] == nil { batches[key] = Batch(font: run.font, color: color(cell.fg)) }
-                batches[key]!.glyphs += run.glyphs
-                batches[key]!.positions += run.positions.map { CGPoint(x: $0.x + origin.x, y: $0.y + origin.y) }
+                batches[key, default: Batch(font: run.font, color: color(cell.fg))].append(run, at: origin)
                 continue
             }
             context.saveGState(); context.clip(to: box); context.setFillColor(color(cell.fg))

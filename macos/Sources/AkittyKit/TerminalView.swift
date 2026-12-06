@@ -1266,13 +1266,17 @@ struct RenderReuse: Equatable {
     private func updateAccessibility(previous: Snapshot?, next: Snapshot) {
         // Coalesce output bursts, including a trailing update, without reading output aloud.
         if previous?.lines != next.lines, accessibilityValueTimer == nil {
-            accessibilityValueTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+            let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self, !self.stopped else { return }
                     self.accessibilityValueTimer = nil
                     NSAccessibility.post(element: self, notification: .valueChanged)
                 }
             }
+            // Common modes, like the safety tick: a default-mode timer waits out a window drag or menu
+            // tracking, and while it is pending every later change is coalesced into it.
+            RunLoop.main.add(timer, forMode: .common)
+            accessibilityValueTimer = timer
         }
         guard window?.isKeyWindow == true, let message = Self.accessibilityAnnouncement(previous: previous, next: next) else { return }
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [

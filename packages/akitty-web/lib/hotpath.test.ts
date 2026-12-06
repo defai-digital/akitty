@@ -928,3 +928,48 @@ describe('Terminal visibility', () => {
     }
   });
 });
+
+describe('idle and flood costs', () => {
+  test('a scrolled-back reader resolves no row anchors on idle frames', async () => {
+    const term = await createIsolatedTerminal({ cols: 20, rows: 4, scrollback: 1000 });
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    term.open(container);
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    for (let i = 0; i < 200; i++) term.write(`line ${i}\r\n`);
+    term.scrollLines(-50);
+    await wait(40);
+    const engine = (term as any).wasmTerm as AkittyTerminal;
+    const findRow = vi.spyOn(engine, 'findRow');
+    const update = vi.spyOn(engine, 'update');
+    const viewport = term.viewportY;
+    await wait(120);
+    // Render ticks ran (each one flushes the engine) without resolving an anchor.
+    expect(update.mock.calls.length).toBeGreaterThan(1);
+    expect(findRow).not.toHaveBeenCalled();
+    expect(term.viewportY).toBe(viewport);
+    // Output still re-anchors the reader to the same content.
+    term.write('more\r\n');
+    expect(findRow).toHaveBeenCalled();
+    expect(term.viewportY).toBe(viewport + 1);
+    term.dispose();
+    container.remove();
+  });
+
+  test('a flood of BELs rings a bounded number of times', async () => {
+    const term = await createIsolatedTerminal();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    term.open(container);
+    let bells = 0;
+    term.onBell(() => bells++);
+    term.write('\x07'.repeat(100_000));
+    expect(bells).toBeGreaterThan(0);
+    expect(bells).toBeLessThanOrEqual(8);
+    bells = 0;
+    term.write('a\x07b\x07');
+    expect(bells).toBe(2);
+    term.dispose();
+    container.remove();
+  });
+});

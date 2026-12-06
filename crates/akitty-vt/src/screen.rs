@@ -8,6 +8,8 @@ pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
 
 pub struct ResizeOutcome {
     pub old_history: usize,
+    /// Rows the resize moved into history, before eviction. A reflow does not rebuild lines it
+    /// can tell eviction would drop, so they are not counted.
     pub history_delta: i32,
     /// Old retained-row index to new retained-row index; evicted rows have no destination.
     pub row_map: Vec<Option<usize>>,
@@ -68,6 +70,55 @@ fn row_anchors<'a>(rows: impl Iterator<Item = &'a Row>) -> Vec<(u64, usize)> {
         anchor
     })
     .collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Reflow every line, as before lines bound for eviction were skipped; the reference in tests.
+    pub(crate) static REFLOW_EVERY_LINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The leading source rows, whole logical lines, that a reflow to `cols` would rebuild only for
+/// history eviction to drop. The resize keeps the cursor's row, at most `rows - 1` rows above it
+/// on screen and at most `history_limit` rows of history, so once the lines between a line and
+/// the cursor's line produce `rows + history_limit` rows, that line and every older one go. A
+/// line of `n` columns takes at least `ceil(n / cols)` rows (and at least one), so the count
+/// never overestimates. The walk starts at `anchor_row`, the earlier of the cursor and the saved
+/// cursor: the reflow places the saved cursor by its line, so that line is never skipped, and
+/// the lines counted are still all older than the cursor's.
+fn reflow_evicted_prefix(all: &[Row], old_cols: usize, anchor_row: usize, cols: usize, rows: usize, history_limit: usize) -> usize {
+    #[cfg(test)]
+    if REFLOW_EVERY_LINE.get() {
+        return 0;
+    }
+    let need = rows.saturating_add(history_limit);
+    let mut end = anchor_row.min(all.len().saturating_sub(1));
+    while end > 0 && all[end - 1].wrapped {
+        end -= 1;
+    }
+    let mut produced = 0usize;
+    while end > 0 {
+        if produced >= need {
+            return end;
+        }
+        let mut start = end - 1;
+        while start > 0 && all[start - 1].wrapped {
+            start -= 1;
+        }
+        let columns: usize = all[start..end]
+            .iter()
+            .map(|row| {
+                let used = if row.wrapped { old_cols - usize::from(row.trailing_padding()) } else { row.used() };
+                row.cells[..used.min(row.cells.len())]
+                    .iter()
+                    .map(|cell| usize::from(cell.width()).min(cols))
+                    .sum::<usize>()
+            })
+            .sum();
+        produced = produced.saturating_add(columns.div_ceil(cols).max(1));
+        end = start;
+    }
+    0
 }
 
 /// A new blank row, reusing the spare cells when they have the screen's width.
@@ -900,6 +951,14 @@ impl Screen {
         let mut saved_wrap = old_saved_wrap && cols == old_cols;
         let mut reflow_destinations = None;
         if reflow && cols != old_cols {
+            // A narrowing reflow can multiply the rows; do not build the ones eviction would drop.
+            let anchor_row = old_cursor_row.min(old_saved_row);
+            let skip = reflow_evicted_prefix(&all, old_cols, anchor_row, cols, rows, self.history_limit);
+            if old_viewport_row < skip {
+                // Scrolled back into lines that are dropped: the view lands on the oldest retained
+                // row, as it does when the reflowed row is evicted.
+                viewport_global = 0;
+            }
             let mut rebuilt: Vec<Row> = Vec::new();
             let mut rebuilt_starts = Vec::new();
             let mut source_starts = Vec::new();
@@ -910,8 +969,13 @@ impl Screen {
             let mut viewport_logical: Option<usize> = None;
             let source_len = all.len();
             let mut source_destinations = vec![None; source_len];
-            let mut logical_source_start = 0;
+            let mut logical_source_start = skip;
             for (index, row) in all.into_iter().enumerate() {
+                if index < skip {
+                    // Its destination stays `None`, as for an evicted row.
+                    source_starts.push(0);
+                    continue;
+                }
                 if logical.is_empty() {
                     logical_id = row.id;
                 }
@@ -1097,7 +1161,11 @@ impl Screen {
             .map(|(index, anchor)| (anchor, index))
             .collect();
         let row_map = old_anchors.into_iter().enumerate().map(|(index, original)| {
-            let anchor = reflow_destinations.as_ref().and_then(|destinations| destinations[index]).unwrap_or(original);
+            // A reflow gives every rebuilt row a destination; a skipped row has none.
+            let anchor = match &reflow_destinations {
+                Some(destinations) => destinations[index]?,
+                None => original,
+            };
             positions.get(&anchor).copied()
         }).collect();
         ResizeOutcome { old_history, history_delta: history_count as i32 - old_history as i32, row_map }
