@@ -169,30 +169,30 @@ extension TerminalPreferences {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.init()
-        fontName = try container.decodeIfPresent(String.self, forKey: .fontName) ?? fontName
-        cjkFont = try container.decodeIfPresent(String.self, forKey: .cjkFont) ?? cjkFont
-        fontSize = try container.decodeIfPresent(Double.self, forKey: .fontSize) ?? fontSize
-        shell = try container.decodeIfPresent(String.self, forKey: .shell) ?? shell
-        directory = try container.decodeIfPresent(String.self, forKey: .directory) ?? directory
-        scrollback = try container.decodeIfPresent(Int.self, forKey: .scrollback) ?? scrollback
-        optionAsAlt = try container.decodeIfPresent(Bool.self, forKey: .optionAsAlt) ?? optionAsAlt
-        confirmPaste = try container.decodeIfPresent(Bool.self, forKey: .confirmPaste) ?? true
-        confirmClipboardWrite = try container.decodeIfPresent(Bool.self, forKey: .confirmClipboardWrite) ?? true
+        fontName = (try? container.decodeIfPresent(String.self, forKey: .fontName)) ?? fontName
+        cjkFont = (try? container.decodeIfPresent(String.self, forKey: .cjkFont)) ?? cjkFont
+        fontSize = (try? container.decodeIfPresent(Double.self, forKey: .fontSize)) ?? fontSize
+        shell = (try? container.decodeIfPresent(String.self, forKey: .shell)) ?? shell
+        directory = (try? container.decodeIfPresent(String.self, forKey: .directory)) ?? directory
+        scrollback = (try? container.decodeIfPresent(Int.self, forKey: .scrollback)) ?? scrollback
+        optionAsAlt = (try? container.decodeIfPresent(Bool.self, forKey: .optionAsAlt)) ?? optionAsAlt
+        confirmPaste = (try? container.decodeIfPresent(Bool.self, forKey: .confirmPaste)) ?? confirmPaste
+        confirmClipboardWrite = (try? container.decodeIfPresent(Bool.self, forKey: .confirmClipboardWrite)) ?? confirmClipboardWrite
         // Missing or malformed bell settings stay quiet while the rest of the saved preferences load.
         audibleBell = (try? container.decodeIfPresent(Bool.self, forKey: .audibleBell)) ?? audibleBell
-        silentMode = try container.decodeIfPresent(Bool.self, forKey: .silentMode) ?? false
+        silentMode = (try? container.decodeIfPresent(Bool.self, forKey: .silentMode)) ?? silentMode
         // Missing on preferences saved before this switch existed. Default on so current sessions keep program chrome.
-        quickTerminal = try container.decodeIfPresent(Bool.self, forKey: .quickTerminal) ?? false
-        quickShortcut = try container.decodeIfPresent(Int.self, forKey: .quickShortcut) ?? 0
-        theme = try container.decodeIfPresent(String.self, forKey: .theme) ?? theme
+        quickTerminal = (try? container.decodeIfPresent(Bool.self, forKey: .quickTerminal)) ?? quickTerminal
+        quickShortcut = (try? container.decodeIfPresent(Int.self, forKey: .quickShortcut)) ?? quickShortcut
+        theme = (try? container.decodeIfPresent(String.self, forKey: .theme)) ?? theme
         cursorStyle = (try? container.decodeIfPresent(CursorStyle.self, forKey: .cursorStyle)) ?? cursorStyle
         // A malformed profile list must not reset every other setting.
         profiles = ((try? container.decodeIfPresent([LossyProfile].self, forKey: .profiles)) ?? []).compactMap(\.profile)
-        if try container.decodeIfPresent(Bool.self, forKey: .shellIntegrationDefaultOn) == true {
-            shellIntegration = try container.decodeIfPresent(Bool.self, forKey: .shellIntegration) ?? shellIntegration
+        if (try? container.decode(Bool.self, forKey: .shellIntegrationDefaultOn)) == true {
+            shellIntegration = (try? container.decodeIfPresent(Bool.self, forKey: .shellIntegration)) ?? shellIntegration
         }
-        programChrome = try container.decodeIfPresent(Bool.self, forKey: .programChrome) ?? true
-        folderHistory = try container.decodeIfPresent(Bool.self, forKey: .folderHistory) ?? true
+        programChrome = (try? container.decodeIfPresent(Bool.self, forKey: .programChrome)) ?? programChrome
+        folderHistory = (try? container.decodeIfPresent(Bool.self, forKey: .folderHistory)) ?? folderHistory
     }
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)

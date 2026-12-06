@@ -1410,6 +1410,7 @@ impl Graphics {
 
     /// Moves all main placements up by `lines` (positive) after a viewport
     /// clear or resize, dropping those pushed out of history.
+    #[cfg(test)]
     pub fn shift_main(&mut self, lines: i32, history: usize) {
         for placement in &mut self.placements {
             if !placement.alt && placement.anchored() {
@@ -1418,6 +1419,24 @@ impl Graphics {
         }
         let limit = -(history as i32);
         self.placements.retain(|p| p.alt || !p.anchored() || p.line + p.rows as i32 > limit);
+        self.cascade();
+    }
+
+    /// Rebinds main placements after reflow. Each old retained-row index maps to its exact surviving
+    /// destination; rows discarded by trimming or history eviction remove their placements.
+    pub fn remap_main(&mut self, row_map: &[Option<usize>], old_history: usize, history: usize) {
+        let old_history = old_history as i64;
+        self.placements.retain_mut(|placement| {
+            if placement.alt || !placement.anchored() { return true; }
+            let old = old_history + i64::from(placement.line);
+            let mapped = usize::try_from(old).ok().and_then(|index| row_map.get(index)).copied().flatten();
+            if let Some(new) = mapped {
+                placement.line = new as i32 - history as i32;
+                true
+            } else {
+                false
+            }
+        });
         self.cascade();
     }
 

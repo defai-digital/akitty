@@ -1,9 +1,17 @@
 //! Screen storage with bounded history and stable row identities.
 
 use crate::cell::{Cell, Color, RecordPool};
+use std::collections::HashMap;
 use std::collections::VecDeque;
 
 pub const MAX_HISTORY_BYTES: usize = 64 * 1024 * 1024;
+
+pub struct ResizeOutcome {
+    pub old_history: usize,
+    pub history_delta: i32,
+    /// Old retained-row index to new retained-row index; evicted rows have no destination.
+    pub row_map: Vec<Option<usize>>,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Position {
@@ -46,6 +54,17 @@ impl Charge {
 }
 
 type Spare = Option<(Vec<Cell>, usize, Color, bool)>;
+
+fn row_anchors<'a>(rows: impl Iterator<Item = &'a Row>) -> Vec<(u64, usize)> {
+    let mut occurrences = HashMap::<u64, usize>::new();
+    rows.map(|row| {
+        let occurrence = occurrences.entry(row.id).or_insert(0);
+        let anchor = (row.id, *occurrence);
+        *occurrence += 1;
+        anchor
+    })
+    .collect()
+}
 
 /// A new blank row, reusing the spare cells when they have the screen's width.
 fn build_blank(spare: &mut Spare, next_row_id: &mut u64, cols: usize, background: Color, pool: &mut RecordPool) -> Row {
@@ -846,9 +865,13 @@ impl Screen {
     /// Reflow logical wrapped lines and relocate the cursor into the new grid.
     /// History is rebuilt through the same resource accounting as ordinary scroll.
     pub fn resize(&mut self, cols: usize, rows: usize, reflow: bool) -> i32 {
+        self.resize_with_map(cols, rows, reflow).history_delta
+    }
+    pub fn resize_with_map(&mut self, cols: usize, rows: usize, reflow: bool) -> ResizeOutcome {
         // Hosts resize between feeds, and every feed completes its refills.
         debug_assert!(self.pending.is_none(), "resize with a pending blank refill");
         let old_history = self.history.len();
+        let old_anchors = row_anchors(self.history.iter().chain(&self.rows));
         let scrolled = self.offset != 0;
         let old_viewport_row = old_history.saturating_sub(self.offset);
         let mut viewport_global = old_viewport_row;
@@ -868,14 +891,19 @@ impl Screen {
         let mut saved_global = old_saved_row;
         let mut saved_col = old_saved_col.min(cols - 1);
         let mut saved_wrap = old_saved_wrap && cols == old_cols;
+        let mut reflow_destinations = None;
         if reflow && cols != old_cols {
             let mut rebuilt: Vec<Row> = Vec::new();
+            let mut rebuilt_starts = Vec::new();
+            let mut source_starts = Vec::new();
             let mut logical = Vec::<Cell>::new();
             let mut logical_id = 0;
             let mut cursor_logical: Option<usize> = None;
             let mut saved_logical: Option<usize> = None;
             let mut viewport_logical: Option<usize> = None;
             let source_len = all.len();
+            let mut source_destinations = vec![None; source_len];
+            let mut logical_source_start = 0;
             for (index, row) in all.into_iter().enumerate() {
                 if logical.is_empty() {
                     logical_id = row.id;
@@ -897,12 +925,15 @@ impl Screen {
                 if index == old_viewport_row {
                     viewport_logical = Some(logical.len());
                 }
+                source_starts.push(logical.len());
                 logical.extend(row.cells.into_iter().take(used));
                 if row.wrapped && index + 1 != source_len {
                     continue;
                 }
                 let mut output = self.blank(Color::Background);
                 output.id = logical_id;
+                let group_rebuilt_start = rebuilt_starts.len();
+                rebuilt_starts.push(0);
                 let mut col = 0;
                 let mut cursor_found = false;
                 let mut saved_found = false;
@@ -916,6 +947,7 @@ impl Screen {
                         output.wrap_padding = col != cols;
                         output.wrapped = true;
                         rebuilt.push(output);
+                        rebuilt_starts.push(position);
                         output = self.blank(Color::Background);
                         col = 0;
                     }
@@ -968,7 +1000,17 @@ impl Screen {
                 saved_logical = None;
                 viewport_logical = None;
                 rebuilt.push(output);
+                let output_starts = &rebuilt_starts[group_rebuilt_start..];
+                for source in logical_source_start..=index {
+                    let destination = output_starts.partition_point(|logical| *logical <= source_starts[source]).saturating_sub(1);
+                    source_destinations[source] = Some(group_rebuilt_start + destination);
+                }
+                logical_source_start = index + 1;
             }
+            let anchors = row_anchors(rebuilt.iter());
+            reflow_destinations = Some(source_destinations.into_iter().map(|destination| {
+                destination.and_then(|index| anchors.get(index).copied())
+            }).collect::<Vec<_>>());
             all = rebuilt;
         } else {
             for row in &mut all {
@@ -1042,7 +1084,16 @@ impl Screen {
             0
         };
         self.selection = None;
-        history_count as i32 - old_history as i32
+        let positions: HashMap<(u64, usize), usize> = row_anchors(self.history.iter().chain(&self.rows))
+            .into_iter()
+            .enumerate()
+            .map(|(index, anchor)| (anchor, index))
+            .collect();
+        let row_map = old_anchors.into_iter().enumerate().map(|(index, original)| {
+            let anchor = reflow_destinations.as_ref().and_then(|destinations| destinations[index]).unwrap_or(original);
+            positions.get(&anchor).copied()
+        }).collect();
+        ResizeOutcome { old_history, history_delta: history_count as i32 - old_history as i32, row_map }
     }
 }
 

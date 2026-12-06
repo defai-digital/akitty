@@ -8,6 +8,14 @@ final class LegacyKeyTests: XCTestCase {
         TerminalView.legacyEditingKey(keyCode: code, modifiers: modifiers, appCursor: app)
     }
 
+    func testControlOptionKeepsTheAltEscapePrefix() {
+        let scalar = UnicodeScalar(102)!
+        XCTAssertEqual(TerminalView.legacyControlKey(scalar, optionAsAlt: true, optionPressed: true), "\u{1b}\u{6}")
+        XCTAssertEqual(TerminalView.legacyControlKey(scalar, optionAsAlt: false, optionPressed: true), "\u{6}")
+        XCTAssertEqual(TerminalView.legacyControlKey(scalar, optionAsAlt: true, optionPressed: false), "\u{6}")
+        XCTAssertEqual(TerminalView.legacyControlKey(UnicodeScalar(127)!, optionAsAlt: true, optionPressed: true), "\u{1b}\u{8}")
+    }
+
     func testHomeAndEndFollowApplicationCursorMode() {
         XCTAssertEqual(key(115), "\u{1b}[H")
         XCTAssertEqual(key(119), "\u{1b}[F")

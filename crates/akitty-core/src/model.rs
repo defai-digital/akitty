@@ -227,6 +227,7 @@ pub(crate) const UNCHANGED_SNAPSHOT: &str = r#"{"changed":false}"#;
 
 /// The model state a sent snapshot owns: reported flags, one-shot events and row hashes.
 pub(crate) struct SnapshotCommit {
+    resize_epoch: u64,
     transient: bool,
     reported_animating: bool,
     /// Clipboard entries the snapshot carried, counted from the front of the queue.
@@ -249,6 +250,7 @@ pub const DEFAULT_TITLE: &str = "Akitty";
 
 pub struct Model {
     sent: Option<SentRows>,
+    resize_epoch: u64,
     /// OSC 8 targets; stable across partial snapshots so unchanged rows keep valid indices.
     links: Vec<String>,
     pub graphics: Graphics,
@@ -320,6 +322,7 @@ impl Model {
     pub fn new(size: Size, scrollback: usize) -> Self {
         Self {
             sent: None,
+            resize_epoch: 0,
             links: Vec::new(),
             graphics: Graphics::default(),
             apc: ApcFilter::default(),
@@ -596,6 +599,12 @@ impl Model {
         self.term.sync_deadline().map(|ms| clock_origin() + Duration::from_millis(ms))
     }
     pub fn resize_grid(&mut self, size: Size) {
+        // Resizing can truncate and refill cells without changing row stamps. If a later resize
+        // returns to the delivered geometry, those old certificates would omit the lost cells.
+        if (size.cols, size.rows) != (self.size.cols, self.size.rows) {
+            self.resize_epoch = self.resize_epoch.wrapping_add(1);
+            self.forget_sent();
+        }
         let mut events = std::mem::take(&mut self.event_scratch);
         self.term.resize(size.cols, size.rows, |event| events.push(event)).expect("validated native dimensions");
         self.handle_events(&mut events, &mut Vec::new());
@@ -727,8 +736,8 @@ impl Model {
                 Event::Reply(bytes) if !overflowed => replies.extend_from_slice(&bytes),
                 Event::Scroll { alternate, top, bottom, lines, history, to_history } =>
                     self.graphics.scroll(alternate, top as i32, bottom as i32, lines, to_history, history),
-                Event::Resize { history_delta, history, alternate_delta, rows } => {
-                    self.graphics.shift_main(history_delta, history);
+                Event::Resize { old_history, history, row_map, alternate_delta, rows, .. } => {
+                    self.graphics.remap_main(&row_map, old_history, history);
                     self.graphics.delete_below_row(rows);
                     self.graphics.resize_alternate(alternate_delta, rows);
                 },
@@ -782,7 +791,8 @@ impl Model {
         // The hashes describe the rows the client actually received and carry the revision it now polls with, so
         // they stay a valid diff base even when the screen moved on while this snapshot serialized: the next
         // `since` poll compares against these hashes, not against the current revision.
-        self.sent = (!commit.crowded).then_some(SentRows {
+        // A pre-resize build can still deliver its own events, but cannot certify cells that resize rewrote.
+        self.sent = (!commit.crowded && commit.resize_epoch == self.resize_epoch).then_some(SentRows {
             revision: commit.revision,
             cols: commit.cols,
             hashes: commit.hashes,
@@ -1212,6 +1222,7 @@ impl Model {
         Ok(Some((
             value,
             SnapshotCommit {
+                resize_epoch: self.resize_epoch,
                 transient,
                 reported_animating,
                 clipboard: self.clipboard.len(),
@@ -2346,6 +2357,50 @@ mod tests {
         assert_eq!(model.graphics.placements[0].line, 0);
     }
     #[test]
+    fn column_resize_reflow_keeps_placement_on_its_anchor_row() {
+        let mut model = Model::new(Size::validate(20, 5).unwrap(), 50);
+        model.cell_px = (8, 16);
+        model.feed(b"abcdefghijklmnopqrst\r\nabcdefghijklmnopqrst\x1b[3;1H");
+        model.feed(place(1).as_bytes());
+        assert_eq!(model.graphics.placements[0].line, 2);
+        let size = Size::validate(10, 5).unwrap();
+        model.resize_grid(size);
+        model.size = size;
+        model.revision += 1;
+        let snapshot = model.snapshot(None);
+        assert_eq!(model.graphics.placements[0].line, 4, "the two full rows each split in two");
+        assert_eq!(snapshot["images"][0]["row"], 4);
+    }
+    #[test]
+    fn column_reflow_tracks_a_placement_on_a_wrapped_continuation() {
+        let mut model = Model::new(Size::validate(20, 6).unwrap(), 50);
+        model.cell_px = (8, 16);
+        model.feed(b"abcdefghijklmnopqrstabcdefghijklmnopqrst\x1b[2;1H");
+        model.feed(place(1).as_bytes());
+        assert_eq!(model.graphics.placements[0].line, 1);
+        for (cols, expected) in [(10, 2), (20, 1)] {
+            let size = Size::validate(cols, 6).unwrap();
+            model.resize_grid(size);
+            model.size = size;
+            model.revision += 1;
+            assert_eq!(model.graphics.placements[0].line, expected, "resize to {cols} columns");
+        }
+    }
+    #[test]
+    fn row_resize_with_history_eviction_keeps_the_placement_index() {
+        let mut model = Model::new(Size::validate(20, 5).unwrap(), 2);
+        model.cell_px = (8, 16);
+        model.feed("\r\n".repeat(8).as_bytes());
+        model.feed(place(1).as_bytes());
+        assert_eq!(model.term.screen().history.len(), 2);
+        assert_eq!(model.graphics.placements[0].line, 4);
+        let size = Size::validate(20, 3).unwrap();
+        model.resize_grid(size);
+        model.size = size;
+        model.revision += 1;
+        assert_eq!(model.graphics.placements[0].line, 2);
+    }
+    #[test]
     fn resize_drops_placements_on_discarded_viewport_rows() {
         let mut model = Model::new(Size::validate(20, 5).unwrap(), 50);
         model.cell_px = (8, 16);
@@ -2790,6 +2845,54 @@ mod tests {
         let mut expected: Vec<Value> = full["cells"].as_array().unwrap().clone();
         expected.sort_by_key(|c| (c["row"].as_u64().unwrap(), c["col"].as_u64().unwrap()));
         assert_eq!(client.0, expected);
+    }
+    #[test]
+    fn alternate_resize_back_to_the_sent_geometry_drops_stale_row_certificates() {
+        let mut model = Model::new(Size::validate(20, 3).unwrap(), 100);
+        model.feed(b"\x1b[?1049habcdefghijklmnopqrst");
+        let first = model.snapshot(None);
+        let since = first["revision"].as_u64();
+        let mut client = (Vec::new(), Vec::new());
+        apply(&mut client, &first, 20);
+
+        for cols in [10, 20] {
+            let size = Size::validate(cols, 3).unwrap();
+            model.resize_grid(size);
+            model.size = size;
+            model.revision += 1;
+        }
+        let resized = model.snapshot(since);
+        apply(&mut client, &resized, 20);
+
+        let mut fresh = Model::new(Size::validate(20, 3).unwrap(), 100);
+        fresh.feed(b"\x1b[?1049habcdefghijklmnopqrst");
+        for cols in [10, 20] {
+            let size = Size::validate(cols, 3).unwrap();
+            fresh.resize_grid(size);
+            fresh.size = size;
+        }
+        let full = fresh.snapshot(None);
+        let mut expected: Vec<Value> = full["cells"].as_array().unwrap().clone();
+        expected.sort_by_key(|c| (c["row"].as_u64().unwrap(), c["col"].as_u64().unwrap()));
+        assert_eq!(client.0, expected, "truncated cells must not survive the round trip");
+    }
+    #[test]
+    fn resize_invalidates_a_snapshot_that_commits_late() {
+        let mut model = Model::new(Size::validate(20, 3).unwrap(), 100);
+        model.feed(b"\x1b[?1049habcdefghijklmnopqrst");
+        let (_value, commit) = model.build_snapshot(None, true, true).unwrap().unwrap();
+        let revision = commit.revision;
+        for cols in [10, 20] {
+            let size = Size::validate(cols, 3).unwrap();
+            model.resize_grid(size);
+            model.size = size;
+            model.revision += 1;
+        }
+        model.commit_snapshot(commit);
+        assert!(model.sent.is_none(), "a pre-resize build cannot certify the resized cells");
+        let snapshot = model.snapshot(Some(revision));
+        assert!(snapshot.get("partial").is_none());
+        assert_eq!(snapshot["cells"].as_array().unwrap().len(), 10);
     }
     #[test]
     fn a_crowded_link_table_drops_the_certificate_for_the_next_poll() {

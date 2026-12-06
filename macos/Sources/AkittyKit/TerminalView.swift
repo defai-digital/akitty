@@ -836,12 +836,9 @@ struct RenderReuse: Equatable {
         case .legacy: break
         }
         if event.modifierFlags.contains(.command) { super.keyDown(with: event); return }
-        if event.modifierFlags.contains(.control), !hasMarkedText(), let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first {
-            let value = scalar.value
-            // Ctrl+Backspace (DEL) is ^H, as in xterm and kitty; 0x7F & 0x1F would be ^_ (undo in readline).
-            if value == 127 { send("\u{8}"); return }
-            if value >= 64 && value <= 126 { send(String(UnicodeScalar(value & 0x1f)!)); return }
-            if scalar == " " { send("\0"); return }
+        if event.modifierFlags.contains(.control), !hasMarkedText(), let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first,
+           let text = Self.legacyControlKey(scalar, optionAsAlt: preferences.optionAsAlt, optionPressed: event.modifierFlags.contains(.option)) {
+            send(text); return
         }
         let app = snapshot?.app_cursor == true
         let arrows: [UInt16: String] = [123: "D", 124: "C", 125: "B", 126: "A"]
@@ -862,6 +859,15 @@ struct RenderReuse: Equatable {
             send("\u{1b}" + text); return
         }
         interpretKeyEvents([event])
+    }
+    nonisolated static func legacyControlKey(_ scalar: Unicode.Scalar, optionAsAlt: Bool, optionPressed: Bool) -> String? {
+        let value = scalar.value, sequence: String
+        // Ctrl+Backspace (DEL) is ^H, as in xterm and kitty; 0x7F & 0x1F would be ^_ (undo in readline).
+        if value == 127 { sequence = "\u{8}" }
+        else if value >= 64 && value <= 126 { sequence = String(UnicodeScalar(value & 0x1f)!) }
+        else if scalar == " " { sequence = "\0" }
+        else { return nil }
+        return optionAsAlt && optionPressed ? "\u{1b}" + sequence : sequence
     }
     /// xterm encoding for editing and function keys: Shift, Option and Control add a modifier
     /// parameter (`CSI 1;5H`, `CSI 5;2~`), and Home/End follow application cursor mode.
@@ -1067,7 +1073,7 @@ struct RenderReuse: Equatable {
     }
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard !stopped, snapshot?.control?.agent != true, sender.draggingSourceOperationMask.contains(.copy),
-              (try? DropPolicy.text(from: sender.draggingPasteboard)) != nil else { return [] }
+              (try? DropPolicy.text(from: sender.draggingPasteboard, shell: DefaultTerminal.launchShell(shellPath))) != nil else { return [] }
         return .copy
     }
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -1077,7 +1083,7 @@ struct RenderReuse: Equatable {
         guard !stopped else { return false }
         do {
             guard try session.shellState().control?.agent != true else { throw AkittyError.core("Reclaim terminal control before dropping files or text.") }
-            guard let text = try DropPolicy.text(from: pasteboard) else { return false }
+            guard let text = try DropPolicy.text(from: pasteboard, shell: DefaultTerminal.launchShell(shellPath)) else { return false }
             window?.makeFirstResponder(self); paste(text); return true
         } catch { show(error); return false }
     }

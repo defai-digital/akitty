@@ -125,6 +125,25 @@ pub struct SessionConfig {
     pub integration: Option<ShellIntegration>,
     pub restored_text: Option<String>,
 }
+
+fn authorized_command_input(command: &str) -> Vec<u8> {
+    let line = if command.contains('!') {
+        // bash and zsh expand ! while reading an interactive line. Decode only inside eval, after that
+        // expansion phase, so the shell parses exactly the command the human authorized.
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut encoded = String::with_capacity(command.len() * 4);
+        for byte in command.bytes() {
+            encoded.push_str("\\x");
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+        format!("builtin eval \"$(builtin printf '{encoded}')\"")
+    } else {
+        command.to_owned()
+    };
+    format!("\x15{line}\r").into_bytes()
+}
+
 impl Session {
     #[cfg(test)]
     pub fn new(
@@ -517,7 +536,7 @@ impl Session {
         // Ctrl-U first: keys typed while the previous command ran reach the new prompt
         // as typeahead after 133;A cleared `dirty`, and must not prefix this command.
         // bash, zsh (emacs and vi insert) and the tty's VKILL all erase to line start.
-        if let Err(error) = self.enqueue_input(format!("\x15{command}\r").into_bytes()) {
+        if let Err(error) = self.enqueue_input(authorized_command_input(&command)) {
             model.control.dispatch_failed(); return Err(error);
         }
         model.shell.ready = false; model.control.dirty = true; model.revision += 1;
@@ -2017,6 +2036,16 @@ mod tests {
         let authorization = session.command_authorize(lease, "echo hi".into(), None).unwrap()["authorization"].as_u64().unwrap();
         session.command_execute(lease, authorization, "echo hi".into()).unwrap();
         assert!(matches!(rx.try_recv(), Ok(Command::Input(bytes)) if bytes == b"\x15echo hi\r"));
+    }
+
+    #[test]
+    fn history_expansion_cannot_rewrite_an_authorized_command() {
+        let plain = authorized_command_input("echo hi");
+        assert_eq!(plain, b"\x15echo hi\r");
+        let input = authorized_command_input("echo \"a!\"");
+        let line = String::from_utf8(input).unwrap();
+        assert_eq!(line, "\x15builtin eval \"$(builtin printf '\\x65\\x63\\x68\\x6f\\x20\\x22\\x61\\x21\\x22')\"\r");
+        assert!(!line[1..].contains('!'), "the interactive line contains no history-expansion trigger");
     }
 
     #[test]

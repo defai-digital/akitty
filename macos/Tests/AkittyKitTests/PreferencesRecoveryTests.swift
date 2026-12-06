@@ -16,6 +16,22 @@ final class PreferencesRecoveryTests: XCTestCase {
         XCTAssertEqual(TerminalPreferences.load(from: defaults), expected)
     }
 
+    func testWrongTypedPreferenceResetsOnlyItsOwnField() throws {
+        let suite = "akitty-preferences-type-recovery-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var original = TerminalPreferences()
+        original.fontSize = 18
+        original.optionAsAlt = true
+        original.silentMode = true
+        original.profiles = [TerminalProfile(name: "Work", from: original)]
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        object["silentMode"] = "yes"
+        defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: "terminalPreferences")
+        var expected = original; expected.silentMode = false
+        XCTAssertEqual(TerminalPreferences.load(from: defaults), expected)
+    }
+
     func testInvalidNumericPreferenceResetsOnlyItsOwnField() throws {
         let suite = "akitty-preferences-recovery-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

@@ -66,8 +66,11 @@ pub enum Event {
         to_history: bool,
     },
     Resize {
+        old_history: usize,
         history_delta: i32,
         history: usize,
+        /// Main-screen retained-row destinations after reflow and history eviction.
+        row_map: Vec<Option<usize>>,
         /// Rows removed from the top of the alternate screen, which has no history.
         alternate_delta: i32,
         /// New viewport row count; placements anchored on discarded rows must go.
@@ -2536,11 +2539,13 @@ impl Terminal {
         // selector silently fails to widen the grapheme it joined to.
         self.grapheme_target = None;
         self.cluster_scratch_at = None;
-        let delta = self.main.resize(cols, rows, true);
+        let resized = self.main.resize_with_map(cols, rows, true);
         let alternate_delta = self.alternate.resize(cols, rows, false);
         emit(Event::Resize {
-            history_delta: delta,
+            old_history: resized.old_history,
+            history_delta: resized.history_delta,
             history: self.main.history.len(),
+            row_map: resized.row_map,
             alternate_delta,
             rows,
         });
@@ -4158,6 +4163,18 @@ mod tests {
             feed(&mut term, b"Z");
             assert_eq!(term.screen().rows[expected.row].cells[expected.col].ch, 'Z');
         }
+    }
+
+    #[test]
+    fn reflow_maps_a_wrapped_source_row_by_its_logical_position() {
+        let mut term = Terminal::new(20, 6, 50).unwrap();
+        feed(&mut term, b"abcdefghijklmnopqrstabcdefghijklmnopqrst");
+        let mut mapped = None;
+        term.resize(10, 6, |event| {
+            if let Event::Resize { row_map, .. } = event { mapped = Some(row_map); }
+        }).unwrap();
+        let map = mapped.unwrap();
+        assert_eq!(map[1], Some(2), "{map:?}");
     }
 
     #[test]

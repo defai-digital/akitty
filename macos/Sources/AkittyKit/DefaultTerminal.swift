@@ -108,8 +108,12 @@ enum DefaultTerminal {
     /// The line ends with CR, as the Return key does, so line editors read it as accept-line rather than Ctrl-J.
     static func launchLine(for path: String, shell: LaunchShell = .posix) -> String? {
         guard path.hasPrefix("/"), !path.contains("\0"), !containsUnsafePathCharacters(path) else { return nil }
-        // Escape by Unicode scalar. String replacement compares grapheme clusters, so a quote followed by a combining
-        // mark would not match, yet the shell reads that quote byte and the path would leave the quotes.
+        return quotedPath(path, shell: shell) + " || true\r"
+    }
+
+    /// Escape by Unicode scalar. String replacement compares grapheme clusters, so a quote followed by a combining
+    /// mark would not match, yet the shell reads that quote byte and the path would leave the quotes.
+    static func quotedPath(_ path: String, shell: LaunchShell) -> String {
         var quoted = String.UnicodeScalarView()
         for scalar in path.unicodeScalars {
             switch (shell, scalar) {
@@ -119,7 +123,7 @@ enum DefaultTerminal {
             default: quoted.append(scalar)
             }
         }
-        return "'" + String(quoted) + "' || true\r"
+        return "'" + String(quoted) + "'"
     }
 
     /// What a pending launch does on one timer tick.
