@@ -20,6 +20,8 @@ type Listener = [EventTarget, string, EventListener, AddEventListenerOptions | b
 interface ViewportAnchors { scrollIntent: number; revision: number; history: number; viewportY: number; targetViewportY: number; viewportAnchor: bigint | undefined; targetAnchor: bigint | undefined; }
 /** Bell listeners called for one folded run of BELs. */
 const MAX_BELLS_PER_EVENT = 8;
+// MouseEvent.button orders middle before right, while MouseEvent.buttons does the reverse.
+const MOUSE_BUTTON_MASKS = [1, 4, 2];
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 const timestamp = (): number => typeof performance === 'undefined' ? Date.now() : performance.now();
 const themeKeys: (keyof ITheme)[] = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
@@ -92,7 +94,7 @@ export class Terminal implements ITerminalCore {
   private scrollbarTransition = 0;
   private scrollbarOpacity = 0;
   private dragging?: { y: number; viewport: number };
-  private mouseButton?: number;
+  private readonly mouseButtons = new Set<number>();
   private customKeyEventHandler?: (event: KeyboardEvent) => boolean;
   private customWheelEventHandler?: (event: WheelEvent) => boolean;
   private currentHoveredLink?: ILink;
@@ -395,7 +397,7 @@ export class Terminal implements ITerminalCore {
     this.wasmTerm = replacement; previous.free();
     this.outputQueue.cancel(new Error('Terminal was reset before queued output completed'));
     this.inputHandler?.reset();
-    this.mouseButton = undefined; this.dragging = undefined; this.alternateWheelRemainder = 0;
+    this.mouseButtons.clear(); this.dragging = undefined; this.alternateWheelRemainder = 0;
     this.cancelScrolling(); clearTimeout(this.syncTimer); this.syncTimer = undefined;
     this.viewportY = this.targetViewportY = 0; this.scrollbarOpacity = 0; this.scrollbarVisible = false;
     this.linkDetector?.invalidateCache(); this.renderer?.clear(); this.revision++;
@@ -410,7 +412,7 @@ export class Terminal implements ITerminalCore {
   }
   private notifyBufferChangeIfSwitched(previous: boolean): void {
     if (this.wasmTerm && previous !== this.wasmTerm.isAlternateScreen()) {
-      this.alternateWheelRemainder = 0; this.mouseButton = undefined;
+      this.alternateWheelRemainder = 0; this.mouseButtons.clear();
       this.buffer._fireBufferChange(this.buffer.active);
     }
   }
@@ -563,25 +565,28 @@ export class Terminal implements ITerminalCore {
   private readonly handleMouseDown = (event: MouseEvent): void => {
     const terminal = this.wasmTerm;
     if (!this.canvas || !this.renderer || !terminal) return;
+    this.mouseButtons.delete(event.button);
     const rect = this.canvas.getBoundingClientRect(), history = this.getScrollbackLength();
     if (event.button === 0 && history > 0 && event.clientX - rect.left >= rect.width - 12 && rect.width > 0) {
       event.preventDefault(); event.stopImmediatePropagation();
       this.dragging = { y: event.clientY, viewport: this.viewportY }; this.showScrollbar(); return;
     }
-    if (terminal.hasMouseTracking() && !event.shiftKey) {
+    if (MOUSE_BUTTON_MASKS[event.button] && terminal.hasMouseTracking() && !event.shiftKey) {
       event.preventDefault(); event.stopImmediatePropagation(); this.focus();
       if (!this.isCurrentTerminal(terminal) || !terminal.hasMouseTracking()) return;
-      this.mouseButton = event.button === 1 ? 1 : event.button === 2 ? 2 : 0;
       const { x, y } = this.pointer(event);
-      this.emitInput(mouseReport(this.mouseButton | this.mouseModifiers(event), x, y, false, terminal.getMode(1006), terminal.getMode(1005)));
+      const report = mouseReport(event.button | this.mouseModifiers(event), x, y, false, terminal.getMode(1006), terminal.getMode(1005));
+      if (!report) return;
+      this.mouseButtons.add(event.button);
+      this.emitInput(report);
     }
   };
   private readonly handleMouseUp = (event: MouseEvent): void => {
-    if (this.mouseButton !== undefined && this.canvas && this.renderer && this.wasmTerm?.hasMouseTracking()) {
+    if (event.button === 0) this.dragging = undefined;
+    if (this.mouseButtons.delete(event.button) && this.canvas && this.renderer && this.wasmTerm?.hasMouseTracking()) {
       const { x, y } = this.pointer(event);
-      this.emitInput(mouseReport(this.mouseButton | this.mouseModifiers(event), x, y, true, this.wasmTerm.getMode(1006), this.wasmTerm.getMode(1005)));
+      this.emitInput(mouseReport(event.button | this.mouseModifiers(event), x, y, true, this.wasmTerm.getMode(1006), this.wasmTerm.getMode(1005)));
     }
-    this.mouseButton = undefined; this.dragging = undefined;
   };
   private readonly handleMouseMove = (event: MouseEvent): void => {
     if (!this.canvas || !this.renderer || !this.wasmTerm || this.isDisposed) return;
@@ -590,9 +595,18 @@ export class Terminal implements ITerminalCore {
       const rect = this.canvas.getBoundingClientRect();
       this.jumpViewport(this.dragging.viewport - (event.clientY - this.dragging.y) * this.getScrollbackLength() / Math.max(1, rect.height)); return;
     }
-    if (this.wasmTerm.hasMouseTracking() && !event.shiftKey && (this.wasmTerm.getMode(1003) || this.wasmTerm.getMode(1002) && event.buttons)) {
-      const { x, y } = this.pointer(event);
-      this.emitInput(mouseReport((this.mouseButton ?? 3) | 32 | this.mouseModifiers(event), x, y, false, this.wasmTerm.getMode(1006), this.wasmTerm.getMode(1005))); return;
+    const terminal = this.wasmTerm, reportHover = terminal.getMode(1003);
+    if (reportHover || terminal.getMode(1002)) {
+      let button: number | undefined;
+      // Drag reports use the most recent still-held button whose press reached the program.
+      for (const pressed of this.mouseButtons) {
+        if (event.buttons & MOUSE_BUTTON_MASKS[pressed]) button = pressed;
+      }
+      if (reportHover && !event.buttons && !event.shiftKey) button = 3;
+      if (button !== undefined) {
+        const { x, y } = this.pointer(event);
+        this.emitInput(mouseReport(button | 32 | this.mouseModifiers(event), x, y, false, terminal.getMode(1006), terminal.getMode(1005))); return;
+      }
     }
     if (this.mouseMoveThrottleTimeout !== undefined) { this.pendingMouseMove = event; return; }
     this.processMouseMove(event);
@@ -687,7 +701,7 @@ export class Terminal implements ITerminalCore {
       for (const [name, value] of this.attributes) { if (value === null) this.element.removeAttribute(name); else this.element.setAttribute(name, value); }
       this.element.style.position = this.parentPosition; this.element.style.cursor = this.parentCursor;
     }
-    this.attributes.clear(); this.element = undefined; this.mouseButton = undefined; this.dragging = undefined;
+    this.attributes.clear(); this.element = undefined; this.mouseButtons.clear(); this.dragging = undefined;
     return failures;
   }
   dispose(): void {

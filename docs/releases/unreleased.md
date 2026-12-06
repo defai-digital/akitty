@@ -32,3 +32,6 @@
   busy frames, keeps VoiceOver updates flowing during window drags and menu
   tracking, handles slow local agent clients without stalling other
   background work, and frees approval-sheet timers once a request is answered.
+- AkiTTY Web keeps a drag with the selection or terminal program that received
+  its press even when Shift changes, and reports the correct release for each
+  button when several are held.

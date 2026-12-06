@@ -270,6 +270,66 @@ test('SGR mouse down, drag and release preserve modifiers', async ({ page }) => 
 })
 
 
+test('mouse mode keeps a drag with the selection or program that received the press', async ({ page }) => {
+  await page.evaluate(async () => {
+    const f = (window as any).fixture
+    await f.write('ABCD\x1b[?1002h\x1b[?1006h')
+    f.input.length = 0
+  })
+  const canvas = await page.locator('canvas').boundingBox()
+  if (!canvas) throw new Error('missing canvas')
+  const cell = canvas.width / 32
+  const x = canvas.x + cell / 2, y = canvas.y + canvas.height / 16
+  await page.mouse.move(x, y)
+  await page.keyboard.down('Shift')
+  await page.mouse.down()
+  await page.keyboard.up('Shift')
+  await page.mouse.move(x + cell, y)
+  await page.mouse.up()
+  const local = await page.evaluate(() => {
+    const f = (window as any).fixture
+    return { input: f.input.splice(0), selection: f.terminal.getSelection() }
+  })
+
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.keyboard.down('Shift')
+  await page.mouse.move(x + cell, y)
+  await page.mouse.up()
+  await page.keyboard.up('Shift')
+  const program = await page.evaluate(() => (window as any).fixture.input)
+  expect({ local, program }).toEqual({
+    local: { input: [], selection: 'AB' },
+    program: ['\x1b[<0;1;1M', '\x1b[<36;2;1M', '\x1b[<4;2;1m'],
+  })
+})
+
+test('mouse mode pairs each button release with its own press', async ({ page }) => {
+  const input = await page.evaluate(() => {
+    const f = (window as any).fixture
+    f.terminal.write('\x1b[?1002h\x1b[?1006h')
+    f.input.length = 0
+    const canvas = document.querySelector('canvas')!
+    const rect = canvas.getBoundingClientRect()
+    const send = (type: string, button: number, buttons: number, col: number) => {
+      canvas.dispatchEvent(new MouseEvent(type, {
+        button, buttons, bubbles: true, cancelable: true,
+        clientX: rect.left + rect.width / 32 * (col + 0.5), clientY: rect.top + rect.height / 16,
+      }))
+    }
+    send('mousedown', 0, 1, 0)
+    send('mousedown', 2, 3, 0)
+    send('mouseup', 0, 2, 0)
+    send('mousemove', 0, 2, 1)
+    send('mouseup', 2, 0, 1)
+    return f.input
+  })
+  expect(input).toEqual([
+    '\x1b[<0;1;1M', '\x1b[<2;1;1M', '\x1b[<0;1;1m', '\x1b[<34;2;1M', '\x1b[<2;2;1m',
+  ])
+})
+
+
 test('runtime theme changes recolor the canvas and modified editing keys reach the host', async ({ page }, info) => {
   await page.evaluate(async () => {
     const f = (window as any).fixture
