@@ -329,6 +329,43 @@ test('mouse mode pairs each button release with its own press', async ({ page })
   ])
 })
 
+test('mouse tracking keeps a held button across an alternate screen switch', async ({ page }) => {
+  await page.evaluate(() => (window as any).fixture.terminal.write('\x1b[?1002h\x1b[?1006h'))
+  const canvas = await page.locator('canvas').boundingBox()
+  if (!canvas) throw new Error('missing canvas')
+  const cell = canvas.width / 32
+  const x = canvas.x + cell / 2, y = canvas.y + canvas.height / 16
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.evaluate(() => (window as any).fixture.terminal.write('\x1b[?1049h'))
+  await page.mouse.move(x + cell, y)
+  await page.mouse.up()
+  expect(await page.evaluate(() => (window as any).fixture.input)).toEqual([
+    '\x1b[<0;1;1M', '\x1b[<32;2;1M', '\x1b[<0;2;1m',
+  ])
+})
+
+test('mouse tracking drops a held button when tracking is disabled', async ({ page }) => {
+  await page.evaluate(() => (window as any).fixture.terminal.write('\x1b[?1002h\x1b[?1006h'))
+  const canvas = await page.locator('canvas').boundingBox()
+  if (!canvas) throw new Error('missing canvas')
+  const cell = canvas.width / 32
+  const x = canvas.x + cell / 2, y = canvas.y + canvas.height / 16
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.evaluate(() => {
+    const { terminal } = (window as any).fixture
+    terminal.write('\x1b[?1002l')
+    terminal.write('\x1b[?1002h')
+  })
+  await page.mouse.move(x + cell, y)
+  await page.mouse.up()
+  await page.mouse.click(x + cell, y)
+  expect(await page.evaluate(() => (window as any).fixture.input)).toEqual([
+    '\x1b[<0;1;1M', '\x1b[<0;2;1M', '\x1b[<0;2;1m',
+  ])
+})
+
 
 test('runtime theme changes recolor the canvas and modified editing keys reach the host', async ({ page }, info) => {
   await page.evaluate(async () => {

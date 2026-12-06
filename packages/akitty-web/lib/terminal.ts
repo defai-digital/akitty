@@ -265,6 +265,7 @@ export class Terminal implements ITerminalCore {
     // Each event boundary can reset or dispose the terminal. An old write must
     // never publish buffer changes, replies or viewport updates for its replacement.
     if (!this.isCurrentTerminal(terminal)) return;
+    if (this.mouseButtons.size && !terminal.hasMouseTracking()) this.mouseButtons.clear();
     this.revision++;
     this.notifyBufferChangeIfSwitched(alternate);
     if (!this.isCurrentTerminal(terminal)) return;
@@ -286,6 +287,7 @@ export class Terminal implements ITerminalCore {
     const dirty = terminal.update();
     // A tick can fire title/bell events, and their listeners can reset or dispose the terminal.
     if (!this.isCurrentTerminal(terminal)) return false;
+    if (this.mouseButtons.size && !terminal.hasMouseTracking()) this.mouseButtons.clear();
     // A synchronized-update expiry flushes held output, so cached links for those rows are
     // stale. Skip clean frames to avoid discarding the detector cache on every render tick.
     if (dirty !== DirtyState.NONE) this.linkDetector?.invalidateCache();
@@ -412,7 +414,7 @@ export class Terminal implements ITerminalCore {
   }
   private notifyBufferChangeIfSwitched(previous: boolean): void {
     if (this.wasmTerm && previous !== this.wasmTerm.isAlternateScreen()) {
-      this.alternateWheelRemainder = 0; this.mouseButtons.clear();
+      this.alternateWheelRemainder = 0;
       this.buffer._fireBufferChange(this.buffer.active);
     }
   }
