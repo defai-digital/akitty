@@ -17,14 +17,11 @@ final class SettingsWindowTests: XCTestCase {
         let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults)
         defer { controller.window?.close() }
         let window = try XCTUnwrap(controller.window)
-        window.isReleasedWhenClosed = false
-        window.orderFront(nil)
         XCTAssertTrue(window.styleMask.contains(.resizable), "the Settings window must be resizable so a tall tab can be given more room")
         XCTAssertGreaterThanOrEqual(window.contentMinSize.height, 420)
+        // Lay out the hosting view without presenting a window or running unrelated app events.
         controller.select(.sessions)
         window.setContentSize(window.contentMinSize)
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         window.layoutIfNeeded()
 
         let scroll = try XCTUnwrap(
@@ -53,8 +50,6 @@ final class SettingsWindowTests: XCTestCase {
 
         let before = scroll.contentView.bounds.height
         window.setContentSize(NSSize(width: max(window.contentMinSize.width, 720), height: 900))
-        window.layoutIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
         window.layoutIfNeeded()
         let grown = try XCTUnwrap(
             window.contentView.flatMap { view in scrollViews(in: view).max { $0.bounds.height < $1.bounds.height } }
