@@ -26,7 +26,8 @@ Credentials, receipts and private deployment notes never belong in Git.
 4. Run `python3 scripts/prepare-release.py`. It snapshots the notarized ZIP,
    validates its identity, source build stamp and signature, generates a signed appcast, and records
    the source SHA, archive size and SHA-256. Output is `build/release/vX.Y.Z/`.
-5. Tag that exact commit. Publish the four prepared assets (ZIP, SHA256SUMS,
+5. Tag that exact commit. Verification runs on branches and pull requests.
+   Publish the four prepared assets (ZIP, SHA256SUMS,
    release.json and appcast.xml) on the corresponding GitHub release.
 6. For the first deployment or after changing `distribution/worker.ts`, run `python3 scripts/r2-release.py gateway-deploy`.
    It bundles the Worker with esbuild and uploads the resulting `worker.mjs` module.

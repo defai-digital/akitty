@@ -1,7 +1,5 @@
 import { expect, test } from '@playwright/test'
 
-test.skip(process.env.AKITTY_BROWSER_PERF !== '1', 'benchmark')
-
 test('cooperative output timing probe', async ({ page }) => {
   await page.goto('/browser/')
   await page.waitForFunction(() => 'fixture' in window)

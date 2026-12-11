@@ -25,8 +25,6 @@ BASH = os.environ.get('AKITTY_TEST_BASH', '/bin/bash')
 ZSH = os.environ.get('AKITTY_TEST_ZSH', '/bin/zsh')
 ZSH_SAFE_OPEN = subprocess.run([ZSH, '-fc', 'zmodload zsh/system; sysopen -r -o nofollow,nonblock,cloexec -u descriptor /dev/null'],
                                capture_output=True).returncode == 0
-BASH_VERSION = tuple(int(part) for part in subprocess.run([BASH, '-c', 'echo ${BASH_VERSINFO[0]} ${BASH_VERSINFO[1]}'],
-                                                          capture_output=True, text=True, check=True).stdout.split())
 
 def shell_environment(home, **extra):
     # These pipe-driven checks inspect raw prompt bytes, not Readline redisplay. Inherited
@@ -70,7 +68,7 @@ class ShellIntegrationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout)
             return result.stdout
 
-    def test_prompt_array_hooks_run_without_becoming_commands(self):
+    def test_bash_prompt_array_hooks_run_without_becoming_commands(self):
         out = self.bash('PROMPT_COMMAND=("printf HOOK_A" "printf HOOK_B")\nsource {source}\necho REAL_COMMAND\nexit\n')
         self.assertIn('HOOK_AHOOK_B', out)
         # Readline echoes the typed input on stderr; count only what the hooks print.
@@ -80,7 +78,7 @@ class ShellIntegrationTests(unittest.TestCase):
         self.assertIn('echo REAL_COMMAND', commands)
         self.assertFalse(any('HOOK_' in command for command in commands), commands)
 
-    def test_prompt_hooks_added_after_startup_never_become_commands(self):
+    def test_bash_prompt_hooks_added_after_startup_never_become_commands(self):
         # Re-sourced rc files and lazily loaded tools append to PROMPT_COMMAND after the hooks are installed.
         cases = {'array': 'PROMPT_COMMAND+=("printf LATE")', 'string': 'PROMPT_COMMAND+="; printf LATE"',
                  'prepended': 'PROMPT_COMMAND="printf LATE;$PROMPT_COMMAND"'}
@@ -93,25 +91,25 @@ class ShellIntegrationTests(unittest.TestCase):
                 after = out.split('\x1b]772;' + base64.b64encode(b'echo AFTER').decode())[1]
                 self.assertEqual(after.count('LATE'), 2, 'the added hook runs once on each later prompt')
 
-    def test_prompt_array_hooks_each_see_the_command_status(self):
+    def test_bash_prompt_array_hooks_each_see_the_command_status(self):
         # Bash 5.1+ gives every PROMPT_COMMAND element the last command's status, not the previous element's.
         out = self.bash("""PROMPT_COMMAND=("(exit 3)" 'printf "HOOK_STATUS=%s\\n" "$?"')\nsource {source}\nsh -c 'exit 7'\nexit 0\n""")
         self.assertIn('HOOK_STATUS=7', out.split('\x1b]133;D;7\x07')[1], 'a later hook sees the command status')
         self.assertNotIn('HOOK_STATUS=3', out, 'a hook never sees the status left by the hook before it')
 
-    def test_hooks_preserve_user_regex_captures_between_commands(self):
+    def test_bash_hooks_preserve_user_regex_captures_between_commands(self):
         out = self.bash("source {source}\n[[ alphabeta =~ (alpha)(beta) ]]\nprintf 'MATCH=[%s|%s|%s]\\n' \"${{BASH_REMATCH[0]}}\" \"${{BASH_REMATCH[1]}}\" \"${{BASH_REMATCH[2]}}\"\nexit\n")
         self.assertIn('MATCH=[alphabeta|alpha|beta]', out)
         out = self.bash("source {source}\n[[ alphabeta =~ (missing) ]]\nprintf 'CAPTURES=%s\\n' \"${{#BASH_REMATCH[@]}}\"\nexit\n")
         self.assertIn('CAPTURES=0', out)
 
-    def test_history_ignored_command_never_reports_previous_command(self):
+    def test_bash_history_ignored_command_never_reports_previous_command(self):
         out = self.bash('source {source}\necho PREVIOUS_COMMAND\n echo FRESH_IGNORED\nexit\n')
         commands = [base64.b64decode(value).decode() for value in re.findall(r'\x1b\]772;([^\x07]*)\x07', out)]
         self.assertIn('echo FRESH_IGNORED', commands)
         self.assertEqual(commands.count('echo PREVIOUS_COMMAND'), 1, commands)
 
-    def test_subshell_only_lines_are_recorded(self):
+    def test_bash_subshell_only_lines_are_recorded(self):
         # A line that is only a subshell runs no DEBUG trap in the interactive shell. Bash 4.4+ reports it from PS0;
         # older bash turns on functrace so the subshell reports it. The prompt restates such a line, so a line that
         # runs no command (a comment, a function definition) is recorded too, never as an end mark without a start.
@@ -127,47 +125,52 @@ class ShellIntegrationTests(unittest.TestCase):
         started = out.index(base64.b64encode(b'( cd / && echo SUB )').decode())
         self.assertIn('SUB', out[started:out.index('\x1b]133;D;0\x07', started)], 'output falls inside the record')
 
-    def test_functrace_reports_only_lines_not_function_or_prompt_commands(self):
+    def test_bash_functrace_reports_only_lines_not_function_or_prompt_commands(self):
         out = self.bash("source {source}\nf() {{ echo F; (echo FS); }}\nf\nPS1='$(echo P)> '\necho $( (echo X) )\n"
                         "exit 0\n")
         commands = [e for e in events(out) if e not in ('C',) and not e.startswith('D')]
         self.assertEqual(commands[-4:], ["f", "PS1='$(echo P)> '", 'echo $( (echo X) )', 'exit 0'])
 
-    def test_wrappers_preserve_user_startup_files_and_completion_status(self):
+    def test_bash_wrapper_preserves_user_startup_files_and_completion_status(self):
+        self.assert_wrapper_preserves_user_startup_files_and_completion_status('bash')
+
+    def test_zsh_wrapper_preserves_user_startup_files_and_completion_status(self):
+        self.assert_wrapper_preserves_user_startup_files_and_completion_status('zsh')
+
+    def assert_wrapper_preserves_user_startup_files_and_completion_status(self, shell):
         resources = SCRIPT.parent
         resource_names = {p.name for p in resources.iterdir()}
-        for shell in ['bash', 'zsh']:
-            with self.subTest(shell=shell), tempfile.TemporaryDirectory(prefix='akitty-startup-') as directory:
-                home = pathlib.Path(directory)
-                files = {'.zshenv': 'export AKITTY_STARTUP_ENV=yes\n',
-                         '.zprofile': 'printf PROFILE\n', '.zshrc': "printf RC; PS1='USER> '\n", '.zlogin': 'printf LOGIN\n'} if shell == 'zsh' else {
-                         '.bash_profile': 'printf PROFILE; source "$HOME/.bashrc"\n', '.bashrc': 'printf RC\n'}
-                for name, value in files.items():
-                    (home / name).write_text(value)
-                env = shell_environment(directory,
-                           AKITTY_INTEGRATION_DIR=str(resources), AKITTY_USER_ZDOTDIR=directory)
-                if shell == 'zsh':
-                    env['ZDOTDIR'] = str(resources)
-                    argv = [ZSH, '-l', '-i']
-                else:
-                    argv = [BASH, '--rcfile', str(resources / 'bashrc'), '-i']
-                result = subprocess.run(argv, input="printf 'HISTORY=%s\\n' \"$HISTFILE\"\nfalse\nexit 0\n", text=True,
-                                        capture_output=True, env=env, timeout=10)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('PROFILE', result.stdout)
-                self.assertIn('RC', result.stdout)
-                self.assertIn('\x1b]133;D;1\x07', result.stdout)
-                if shell == 'zsh':
-                    self.assertIn('LOGIN', result.stdout)
-                    # The hooks load at the first prompt, after the user's .zshrc chose its prompt.
-                    self.assertIn("USER> \x1b]133;B\x07", result.stderr)
-                    self.assertTrue(result.stdout.split('LOGIN', 1)[1].startswith('\x1b]7;file://'), result.stdout)
-                    if sys.platform == 'darwin':
-                        # macOS /etc/zshrc chooses $ZDOTDIR/.zsh_history; other systems leave HISTFILE to the user.
-                        self.assertIn('HISTORY=' + str(home / '.zsh_history'), result.stdout)
-                    self.assertEqual({p.name for p in resources.iterdir()}, resource_names)
-                for name, value in files.items():
-                    self.assertEqual((home / name).read_text(), value)
+        with tempfile.TemporaryDirectory(prefix='akitty-startup-') as directory:
+            home = pathlib.Path(directory)
+            files = {'.zshenv': 'export AKITTY_STARTUP_ENV=yes\n',
+                     '.zprofile': 'printf PROFILE\n', '.zshrc': "printf RC; PS1='USER> '\n", '.zlogin': 'printf LOGIN\n'} if shell == 'zsh' else {
+                     '.bash_profile': 'printf PROFILE; source "$HOME/.bashrc"\n', '.bashrc': 'printf RC\n'}
+            for name, value in files.items():
+                (home / name).write_text(value)
+            env = shell_environment(directory,
+                       AKITTY_INTEGRATION_DIR=str(resources), AKITTY_USER_ZDOTDIR=directory)
+            if shell == 'zsh':
+                env['ZDOTDIR'] = str(resources)
+                argv = [ZSH, '-l', '-i']
+            else:
+                argv = [BASH, '--rcfile', str(resources / 'bashrc'), '-i']
+            result = subprocess.run(argv, input="printf 'HISTORY=%s\\n' \"$HISTFILE\"\nfalse\nexit 0\n", text=True,
+                                    capture_output=True, env=env, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('PROFILE', result.stdout)
+            self.assertIn('RC', result.stdout)
+            self.assertIn('\x1b]133;D;1\x07', result.stdout)
+            if shell == 'zsh':
+                self.assertIn('LOGIN', result.stdout)
+                # The hooks load at the first prompt, after the user's .zshrc chose its prompt.
+                self.assertIn("USER> \x1b]133;B\x07", result.stderr)
+                self.assertTrue(result.stdout.split('LOGIN', 1)[1].startswith('\x1b]7;file://'), result.stdout)
+                if sys.platform == 'darwin':
+                    # macOS /etc/zshrc chooses $ZDOTDIR/.zsh_history; other systems leave HISTFILE to the user.
+                    self.assertIn('HISTORY=' + str(home / '.zsh_history'), result.stdout)
+                self.assertEqual({p.name for p in resources.iterdir()}, resource_names)
+            for name, value in files.items():
+                self.assertEqual((home / name).read_text(), value)
 
     @contextlib.contextmanager
     def app_zsh(self, zshrc, **extra):
@@ -271,7 +274,7 @@ class ShellIntegrationTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return result
 
-    def test_existing_debug_trap_declines_quietly_only_in_the_app_wrapper(self):
+    def test_bash_existing_debug_trap_declines_quietly_only_in_the_app_wrapper(self):
         # Bash 3.2 hides the profile's trap inside sourced files, so only the first prompt can see it.
         result = self.app_bash("trap 'true' DEBUG\nPROMPT_COMMAND='echo USER_PROMPT'\n",
                                'echo "TRAP=[$(trap -p DEBUG)]"\nset | grep -c "^__akitty_quiet=" || true\n'
@@ -282,9 +285,8 @@ class ShellIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(result.stdout.count('USER_PROMPT'), 3, 'the user prompt command still runs every prompt')
         self.assertNotIn('integration unavailable', result.stderr)
         self.assertIn('\n0\n', result.stdout, 'the wrapper does not leak its quiet flag')
-        out = subprocess.run([BASH, '--noprofile', '--norc', '-i'], input=f"trap 'true' DEBUG\nsource {shlex.quote(str(SCRIPT))}\nexit 0\n",
-                             text=True, capture_output=True, timeout=10)
-        self.assertIn('integration unavailable', out.stderr, 'sourcing the hooks by hand still explains why they are off')
+        out = self.bash("trap 'true' DEBUG\nsource {source}\nexit 0\n")
+        self.assertIn('integration unavailable', out, 'sourcing the hooks by hand still explains why they are off')
 
     def test_bash_preexec_hooks_are_joined_not_replaced(self):
         # Stands in for bash-preexec at load time: it owns PROMPT_COMMAND and installs its DEBUG trap at the first prompt.

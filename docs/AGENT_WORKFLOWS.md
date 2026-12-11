@@ -155,9 +155,9 @@ Implementation details are in [the architecture](ARCHITECTURE.md#zsh-command-his
 ### Bash and zsh qualification
 
 `scripts/test_shell_integration.py` runs the hooks in isolated interactive PTYs.
-`AKITTY_TEST_BASH` and `AKITTY_TEST_ZSH` select other shell builds. CI runs it
-with macOS bash 3.2, bash 5.1 and 5.2 on Ubuntu 22.04/24.04, and Homebrew bash
-5.3 on macOS.
+`AKITTY_TEST_BASH` and `AKITTY_TEST_ZSH` select other shell builds. CI runs the
+full suite with system shells on macOS and Ubuntu 22.04/24.04. The supplemental
+Homebrew bash run selects the Bash cases with `-k test_bash_`.
 
 | Bash | Result | Subshell-only lines |
 | --- | --- | --- |

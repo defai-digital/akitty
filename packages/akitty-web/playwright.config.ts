@@ -36,6 +36,7 @@ if (skipFirefox) {
 
 export default defineConfig({
   testDir: './browser',
+  testIgnore: process.env.AKITTY_BROWSER_PERF === '1' ? [] : '**/output.perf.spec.ts',
   timeout: 30_000,
   retries: 0,
   reporter: [['list'], ['html', { open: 'never' }]],

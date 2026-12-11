@@ -50,5 +50,5 @@ node scripts/test-vt-wasm.ts packages/akitty-web/akitty-vt.wasm
 Rust 1.100.1 is pinned. Use its `wasm32-unknown-unknown` target, or matching Rust
 sources plus `wasm-ld` for the distribution-toolchain fallback. Build output can
 differ between standard-library/linker distributions; the manifest identifies
-one exact committed artifact. The required gate verifies that artifact and tests
-a fresh build separately, rather than asserting cross-toolchain byte identity.
+one exact committed artifact. The required gate runs the ABI suite on the fresh
+build and also on the committed artifact when its bytes differ.

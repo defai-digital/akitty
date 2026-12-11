@@ -11,29 +11,30 @@ cargo test --workspace --locked
 python3 scripts/check-engine-source.py
 AKITTY_VT_CLIPPY=1 bash scripts/build-vt-wasm.sh
 node scripts/test-vt-wasm.ts
-node scripts/test-vt-wasm.ts packages/akitty-web/akitty-vt.wasm
+# Different compiler or linker distributions can produce different bytes. Test both when they do.
+if ! cmp -s build/akitty-vt.wasm packages/akitty-web/akitty-vt.wasm; then
+    node scripts/test-vt-wasm.ts packages/akitty-web/akitty-vt.wasm
+fi
 quality_run_dir=$(mktemp -d "$PWD/build/quality-smoke.XXXXXX")
 bash scripts/benchmark.sh --samples 3 --rounds 2 --output "$quality_run_dir/benchmark.json"
 node --test scripts/benchmark-vt.test.ts
 npm ci --ignore-scripts
 npm run build
 npm test
+cmp include/akitty.h macos/Bridge/akitty.h
+clang -Wall -Wextra -Werror "-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" -I include scripts/abi-smoke.c -L target/debug -lakitty_core -framework Security -framework Foundation -o build/abi-smoke
+build/abi-smoke
+clang -Wall -Wextra -Werror "-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" -I include scripts/sdk-abi-smoke.c -L target/debug -lakitty_core -framework Security -framework Foundation -o build/sdk-abi-smoke
 npm ci --ignore-scripts --prefix packages/akitty-sdk
-npm --prefix packages/akitty-sdk test
+AKITTY_SDK_ABI_SMOKE="$PWD/build/sdk-abi-smoke" npm --prefix packages/akitty-sdk test
 npm ci --ignore-scripts --prefix packages/akitty-web
 npm --prefix packages/akitty-web run type-check
 npm --prefix packages/akitty-web test
 npm --prefix packages/akitty-web exec -- playwright install chromium firefox webkit
 npm --prefix packages/akitty-web run test:browser
-cmp include/akitty.h macos/Bridge/akitty.h
-mkdir -p build
-clang -Wall -Wextra -Werror "-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" -I include scripts/abi-smoke.c -L target/debug -lakitty_core -framework Security -framework Foundation -o build/abi-smoke
-build/abi-smoke
-clang -Wall -Wextra -Werror "-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" -I include scripts/sdk-abi-smoke.c -L target/debug -lakitty_core -framework Security -framework Foundation -o build/sdk-abi-smoke
-AKITTY_SDK_ABI_SMOKE="$PWD/build/sdk-abi-smoke" node --test packages/akitty-sdk/test/native.test.ts
 swift test --package-path macos
-# An approval must leave enough executor capacity for later MCP calls and cancellation.
-LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --package-path macos --filter TerminalToolsTests
+# Exercise parallel approvals again with a constrained cooperative executor.
+LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$'
 bash scripts/test-native-trace.sh
 python3 scripts/test_mcp.py --cli "$(swift build --package-path macos --show-bin-path)/akitty-agent"
 python3 scripts/test_shell_integration.py

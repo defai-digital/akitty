@@ -151,6 +151,9 @@ npm test          # Vitest with Happy DOM; older bun:test files run through test
 ```
 
 From the repository root, `scripts/verify.sh` runs the same install, type-check and tests.
+The browser timing probe is opt-in. Run
+`AKITTY_BROWSER_PERF=1 npm run test:browser -- output.perf.spec.ts` in this package
+to collect per-engine timing samples.
 
 `npm run build:wasm` rebuilds `akitty-vt.wasm` from `crates/akitty-vt` using Rust
 1.100.1. Install its `wasm32-unknown-unknown` target, or matching Rust sources and

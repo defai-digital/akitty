@@ -1,9 +1,13 @@
 name: Verify macOS
 on:
   push:
+    branches: ['**']
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   required:
     name: Required macOS verification
@@ -22,14 +26,20 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/akitty-sdk/package-lock.json
+            packages/akitty-web/package-lock.json
       - name: Install pinned Rust toolchain
         run: rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
       - name: Verify Rust, TypeScript, Swift, C ABI and public files
         run: scripts/verify.sh
-      - name: Shell hooks with current bash (macOS ships 3.2)
+      - name: Bash hooks with current Homebrew bash
         run: |
-          brew install bash
-          AKITTY_TEST_BASH="$(brew --prefix)/bin/bash" python3 scripts/test_shell_integration.py
+          bash_path="$(brew --prefix)/bin/bash"
+          if [ ! -x "$bash_path" ]; then brew install bash; fi
+          "$bash_path" --version | head -1
+          AKITTY_TEST_BASH="$bash_path" python3 scripts/test_shell_integration.py -k test_bash_
       - name: Build app bundle
         run: scripts/build-app.sh release
       - name: Retain Native and WASM benchmark smoke evidence
@@ -79,6 +89,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+          cache: npm
+          cache-dependency-path: packages/akitty-web/package-lock.json
       - run: npm ci --ignore-scripts
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
