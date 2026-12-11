@@ -19,3 +19,9 @@
   Git pointers after a move, and keep restarted task panes in their worktree.
 - Keep browser output queued after a reset when the earlier write fails.
 - Keep native mouse drags and releases paired with a press accepted by the PTY.
+- Release SDK animation timers when a custom scheduler stops or replaces playback
+  before setup returns. Clear accepted title or chrome updates when the writer
+  closes the SDK client during a write.
+- Keep browser wheel distance when a scroll listener dispatches another wheel
+  event, and stop delivering outdated render events after a reset or resize.
+- Dismiss pending agent approvals as soon as their terminal window closes.

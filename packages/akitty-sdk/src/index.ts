@@ -175,39 +175,53 @@ export function createTerminalClient(options: ClientOptions): TerminalClient {
   let chrome: Chrome = Object.freeze({});
   let disposed = false;
   let titleOwned = false;
+  let titleRevision = 0;
   let cancel: (() => void) | undefined;
   let generation = 0;
 
   function stopSprite() {
-    generation++;
+    const token = ++generation;
     const previous = cancel;
     cancel = undefined;
     previous?.();
+    return token;
   }
 
   function send(next: Chrome): boolean {
     if (disposed || !capabilities.chrome) return false;
+    const previous = chrome;
     const sequence = chromeSequence(next);
     if (!write(sequence)) return false;
-    chrome = next;
+    // A just-accepted write can finish after its callback closed the client.
+    // Clear that output now, or preserve any newer commit made during an open write.
+    if (disposed) {
+      if (sequence !== CHROME_CLEAR_SEQUENCE) clearOwned(CHROME_CLEAR_SEQUENCE, "chrome");
+    } else if (chrome === previous) chrome = next;
     return true;
+  }
+
+  function clearOwned(sequence: string, kind: "chrome" | "title") {
+    if (!write(sequence)) throw new Error(`${kind} cleanup write was rejected`);
   }
 
   function updateChrome(patch: ChromePatch): boolean {
     const next = normalize(patch, chrome);
     const manual = patch.sprite !== undefined || patch.mark !== undefined;
+    const token = generation;
     if (!send(next)) return false;
     // Stop only after an accepted write: a rejected or throwing manual update
     // must not freeze the running animation while leaving chrome unchanged.
-    if (manual) stopSprite();
+    if (manual && chrome === next && token === generation) stopSprite();
     return true;
   }
 
   function clearChrome(): boolean {
     if (!Object.keys(chrome).length) return false;
-    if (!send(Object.freeze({}))) return false;
+    const token = generation;
+    const next = Object.freeze({});
+    if (!send(next)) return false;
     // Same rule as manual updates: keep animating unless the clear was accepted.
-    stopSprite();
+    if (chrome === next && token === generation) stopSprite();
     return true;
   }
 
@@ -217,8 +231,14 @@ export function createTerminalClient(options: ClientOptions): TerminalClient {
     },
     setTitle(title: string) {
       const sequence = titleSequence(title);
+      const revision = titleRevision;
       if (disposed || !capabilities.title || !write(sequence)) return false;
-      titleOwned = title.length > 0;
+      if (disposed) {
+        if (title.length) clearOwned(titleSequence(""), "title");
+      } else if (titleRevision === revision) {
+        titleOwned = title.length > 0;
+        titleRevision++;
+      }
       return true;
     },
     updateChrome,
@@ -232,25 +252,49 @@ export function createTerminalClient(options: ClientOptions): TerminalClient {
       // Commit the first frame before releasing the previous scheduler: a
       // rejected or throwing replacement write must leave the old animation
       // running instead of freezing it without the new sprite.
-      if (!send(normalize({ sprite, mark: 0 }, chrome))) return false;
-      stopSprite();
-      if (reduceMotion || sprite.frames.length === 1) return true;
-      const token = generation;
+      const previous = generation;
+      const next = normalize({ sprite, mark: 0 }, chrome);
+      if (!send(next)) return false;
+      if (chrome !== next || previous !== generation) return true;
+      const token = stopSprite();
+      if (token !== generation || reduceMotion || sprite.frames.length === 1) return true;
       let frame = 0;
-      cancel = scheduler(() => {
-        if (disposed || token !== generation) return;
+      const tick = () => {
+        if (token !== generation) return;
         frame = (frame + 1) % sprite.frames.length;
         try {
-          if (!send(normalize({ mark: frame as Mark }, chrome))) stopSprite();
+          if (!send(normalize({ mark: frame as Mark }, chrome)) && token === generation) stopSprite();
         } catch (error) {
-          stopSprite();
+          if (token === generation) stopSprite();
           if (onError) onError(error);
           else throw error;
         }
-      }, intervalMs);
+      };
+      let registering = true;
+      let initialFailure: { error: unknown } | undefined;
+      try {
+        const release = scheduler(() => {
+          try { tick(); }
+          catch (error) {
+            if (!registering) throw error;
+            // Let a synchronous scheduler return its disposer before propagating the error.
+            initialFailure = { error };
+          }
+        }, intervalMs);
+        // A custom scheduler can run a tick or replace playback before returning.
+        if (token === generation) cancel = release;
+        else release();
+      } catch (error) {
+        if (token === generation) stopSprite();
+        if (initialFailure) throw new AggregateError([initialFailure.error, error], "sprite scheduler setup failed");
+        throw error;
+      } finally {
+        registering = false;
+      }
+      if (initialFailure) throw initialFailure.error;
       return true;
     },
-    stopSprite,
+    stopSprite() { stopSprite(); },
     clearChrome,
     dispose() {
       if (disposed) return;
@@ -267,8 +311,7 @@ export function createTerminalClient(options: ClientOptions): TerminalClient {
       // reporting success while owned terminal state is left in place.
       const ownsChrome = Object.keys(chrome).length > 0;
       try {
-        if (ownsChrome && !write(CHROME_CLEAR_SEQUENCE))
-          errors.push(new Error("chrome cleanup write was rejected"));
+        if (ownsChrome) clearOwned(CHROME_CLEAR_SEQUENCE, "chrome");
       } catch (error) {
         errors.push(error);
       } finally {
@@ -278,8 +321,7 @@ export function createTerminalClient(options: ClientOptions): TerminalClient {
         // Release ownership before writing, so a throwing writer cannot leave it claimed.
         titleOwned = false;
         try {
-          if (!write(titleSequence("")))
-            errors.push(new Error("title cleanup write was rejected"));
+          clearOwned(titleSequence(""), "title");
         } catch (error) {
           errors.push(error);
         }

@@ -1020,6 +1020,64 @@ describe('Terminal', () => {
       } finally { term.dispose(); }
     });
 
+    test('a wheel event dispatched by onScroll extends the active scroll target', async () => {
+      const term = await createIsolatedTerminal({ cols: 20, rows: 3, smoothScrollDuration: 100 });
+      term.open(container);
+      try {
+        term.write('line\r\n'.repeat(100));
+        const wheel = () => container.dispatchEvent(new WheelEvent('wheel', { deltaY: -30, deltaMode: 1 }));
+        const scrolls: number[] = [];
+        term.onScroll(position => {
+          scrolls.push(position);
+          if (scrolls.length === 1) wheel();
+        });
+        wheel();
+        expect(scrolls).toEqual([4.8]);
+        expect((term as any).targetViewportY).toBe(60);
+      } finally { term.dispose(); }
+    });
+
+    test('reset during a cursor notification skips the obsolete render event and paints the replacement', async () => {
+      const term = await createIsolatedTerminal({ rows: 3 });
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+      vi.stubGlobal('cancelAnimationFrame', () => {});
+      try {
+        term.open(container);
+        const rendered = vi.fn();
+        term.onRender(rendered);
+        const cursor = term.onCursorMove(() => {
+          cursor.dispose();
+          term.reset();
+          term.write('replacement');
+        });
+        term.write('old');
+        frames.shift()!(0);
+        expect(rendered).not.toHaveBeenCalled();
+        frames.shift()!(0);
+        expect(rendered).toHaveBeenCalledExactlyOnceWith({ start: 0, end: 2 });
+      } finally { term.dispose(); vi.unstubAllGlobals(); }
+    });
+
+    test('resize during a render notification stops delivery of the obsolete range', async () => {
+      const term = await createIsolatedTerminal({ rows: 3 });
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+      vi.stubGlobal('cancelAnimationFrame', () => {});
+      try {
+        term.open(container);
+        const resize = term.onRender(() => {
+          resize.dispose();
+          term.resize(term.cols, 2);
+        });
+        const rendered = vi.fn();
+        term.onRender(rendered);
+        term.write('old');
+        frames.shift()!(0);
+        expect(rendered).toHaveBeenCalledExactlyOnceWith({ start: 0, end: 1 });
+      } finally { term.dispose(); vi.unstubAllGlobals(); }
+    });
+
     test('dispose clears active link hover even if the hover callback throws', async () => {
       const term = await createIsolatedTerminal();
       term.open(container);

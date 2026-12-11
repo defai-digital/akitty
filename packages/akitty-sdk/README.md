@@ -80,9 +80,12 @@ inherited environment marker. It never grants Kitty graphics capability.
   playback. Status/progress updates preserve playback. Replacement, clear and
   disposal invalidate already queued ticks. A failed animation write stops the
   timer; thrown errors go to `onError`, or rethrow if no handler was provided.
+  If a custom scheduler runs a tick during setup, an unhandled tick error is
+  rethrown after the scheduler returns and its timer is released.
 - `dispose` is idempotent, stops playback and attempts to clear owned chrome and
-  title. Afterwards the client cannot emit again. It does not restore a prior
-  application's title or status. Hosts need a separate best-effort crash reset.
+  title. Subsequent client calls cannot emit. If a writer calls `dispose`
+  during an update it accepts, the client clears that output when the writer
+  returns. Hosts need a separate best-effort crash reset.
 
 Invalid inputs throw `RangeError` before writing. Public state and nested values
 are frozen. The package exports compiled ESM and explicit `.d.ts` declarations.

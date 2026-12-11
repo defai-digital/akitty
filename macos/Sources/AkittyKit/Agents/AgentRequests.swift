@@ -1264,32 +1264,38 @@ import AgentIPC
             alert.accessoryView = stack
         }
         return await withCheckedContinuation { continuation in
-            // The continuation must resume exactly once. If the window closes underneath the sheet (a shell
-            // exiting closes its window directly), AppKit may never call the completion handler; without the
-            // fallback below the request would hang and the server would answer "busy" until restarted.
+            // AppKit can leave a sheet attached to a closed window without calling its completion handler.
             let once = ResumeOnce(continuation)
+            let notifications = NotificationCenter.default
+            var closeObserver: (any NSObjectProtocol)?
             var timers: [Timer] = []
-            var timedOut = false
-            // Dropping the timers breaks the cycle they form with this closure (timer → block → finish →
-            // timers), which would otherwise keep both timers and the sheet's countdown alive forever.
-            let finish: (Answer) -> Void = { answer in timers.forEach { $0.invalidate() }; timers.removeAll(); once.resume(answer) }
-            timers.append(Timer(timeInterval: max(0, deadline - now()), repeats: false) { [weak window, weak alert] _ in
-                MainActor.assumeIsolated {
-                    timedOut = true
-                    if let alert, window?.attachedSheet === alert.window { window?.endSheet(alert.window, returnCode: .abort) }
-                    else { finish(.expired) }
+            let finish: (Answer) -> Void = { answer in
+                if let observer = closeObserver { notifications.removeObserver(observer); closeObserver = nil }
+                timers.forEach { $0.invalidate() }; timers.removeAll()
+                once.resume(now() < deadline ? answer : .expired)
+            }
+            let dismiss: (Answer) -> Void = { [weak window, weak alert] reason in
+                finish(reason)
+                if let window, let alert, window.attachedSheet === alert.window {
+                    window.endSheet(alert.window, returnCode: .abort)
                 }
+            }
+            closeObserver = notifications.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated { dismiss(.unanswered) }
+            }
+            timers.append(Timer(timeInterval: max(0, deadline - now()), repeats: false) { _ in
+                MainActor.assumeIsolated { dismiss(.expired) }
             })
             timers.append(Timer(timeInterval: 0.25, repeats: true) { [weak window, weak alert] _ in
                 MainActor.assumeIsolated {
                     guard let alert, let window, window.attachedSheet === alert.window else { finish(.unanswered); return }
-                    if !valid() { window.endSheet(alert.window, returnCode: .abort) }
+                    if !valid() { dismiss(.unanswered) }
                     else { updateCountdown() }
                 }
             })
             alert.beginSheetModal(for: window) { code in
                 // A click after the deadline, or once its caller or pane is gone, reaches no one: it is not an answer.
-                guard !timedOut, now() < deadline else { finish(.expired); return }
+                guard now() < deadline else { finish(.expired); return }
                 guard valid() else { finish(.unanswered); return }
                 switch code {
                 case .alertFirstButtonReturn: finish(.allow)

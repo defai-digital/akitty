@@ -483,11 +483,11 @@ export class Terminal implements ITerminalCore {
       const animate = (): void => {
         this.scrollAnimationFrame = undefined;
         if (!this.isCurrentTerminal(terminal)) return;
-        const intent = this.scrollIntent;
         const distance = this.targetViewportY - this.viewportY;
         if (!this.onScreen || Math.abs(distance) < 0.01) { this.setViewport(this.targetViewportY); return; }
+        // A wheel event from onScroll must extend this target without starting another animation.
+        this.scrollAnimationFrame = requestAnimationFrame(animate);
         this.setViewport(this.viewportY + distance * clamp(16 / Math.max(1, this.options.smoothScrollDuration), 0.05, 1));
-        if (this.isCurrentTerminal(terminal) && intent === this.scrollIntent) this.scrollAnimationFrame = requestAnimationFrame(animate);
       };
       animate();
     }
@@ -659,15 +659,21 @@ export class Terminal implements ITerminalCore {
   private startRenderLoop(): void {
     const frame = (): void => {
       this.animationFrameId = undefined;
-      if (!this.isOpen || this.isDisposed || !this.onScreen) return;
+      const terminal = this.wasmTerm;
+      if (!terminal || !this.isCurrentTerminal(terminal) || !this.onScreen) return;
       try {
-        if (this.updateAndPreserve(this.wasmTerm!)) {
-          const painted = this.renderer!.render(this.wasmTerm!, this.renderFailed || this.redrawOnShow, this.viewportY, this, this.scrollbarOpacity);
-          const cursor = this.wasmTerm!.getCursor();
-          if (cursor.x !== this.lastCursor.x || cursor.y !== this.lastCursor.y) { this.lastCursor = cursor; this.cursorMoveEmitter.fire(); }
+        if (this.updateAndPreserve(terminal)) {
+          const { rows, resizeRevision } = this;
+          const currentFrame = () => this.isCurrentTerminal(terminal) && this.resizeRevision === resizeRevision;
+          const painted = this.renderer!.render(terminal, this.renderFailed || this.redrawOnShow, this.viewportY, this, this.scrollbarOpacity);
           this.renderFailed = false; this.redrawOnShow = false;
+          const cursor = terminal.getCursor();
+          if (cursor.x !== this.lastCursor.x || cursor.y !== this.lastCursor.y) {
+            this.lastCursor = cursor;
+            this.cursorMoveEmitter.fire(undefined, currentFrame);
+          }
           // Only painted frames are announced, so idle frames cost nothing.
-          if (painted) this.renderEmitter.fire({ start: 0, end: this.rows - 1 });
+          if (painted && currentFrame()) this.renderEmitter.fire({ start: 0, end: rows - 1 }, currentFrame);
         }
       } catch (error) { if (!this.renderFailed) console.error('akitty-web: render failed, retrying next frame', error); this.renderFailed = true; }
       if (this.isOpen && !this.isDisposed && this.onScreen) this.animationFrameId = requestAnimationFrame(frame);

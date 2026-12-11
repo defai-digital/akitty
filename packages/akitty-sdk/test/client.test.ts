@@ -483,6 +483,141 @@ test("animation stops after a rejected or throwing write without resurrecting", 
   }
 });
 
+test("a synchronous first tick can cancel its own scheduler before it returns", () => {
+  let writes = 0;
+  let cancelled = 0;
+  const h = harness({
+    write: () => ++writes === 1,
+    schedule: (tick) => {
+      tick();
+      return () => { cancelled++; };
+    },
+  });
+  assert.equal(h.client.playSprite({ sprite, intervalMs: 150 }), true);
+  assert.equal(writes, 2);
+  assert.equal(cancelled, 1);
+  h.client.stopSprite();
+  assert.equal(cancelled, 1);
+});
+
+test("a throwing synchronous tick releases the timer before propagating the error", () => {
+  const writeError = new Error("animation write failed");
+  const handlerError = new Error("error handler failed");
+  for (const onError of [undefined, () => { throw handlerError; }]) {
+    const registrations = new Set<() => void>();
+    let writes = 0;
+    const h = harness({
+      write: () => {
+        if (++writes === 2) throw writeError;
+        return true;
+      },
+      onError,
+      schedule: (tick) => {
+        registrations.add(tick);
+        tick();
+        return () => { registrations.delete(tick); };
+      },
+    });
+    const expected = onError ? handlerError : writeError;
+    assert.throws(() => h.client.playSprite({ sprite, intervalMs: 150 }), (error) => error === expected);
+    assert.equal(h.client.chrome.mark, 0);
+    assert.equal(registrations.size, 0);
+    h.client.dispose();
+  }
+});
+
+test("an animation replaced during scheduler setup releases both timers exactly once", () => {
+  const cancelled: number[] = [];
+  const ticks: Tick[] = [];
+  const client = createTerminalClient({
+    capabilities,
+    write: () => true,
+    schedule: (tick, interval) => {
+      ticks.push({ tick, interval });
+      if (interval === 150) client.playSprite({ sprite, intervalMs: 200 });
+      return () => { cancelled.push(interval); };
+    },
+  });
+  assert.equal(client.playSprite({ sprite, intervalMs: 150 }), true);
+  assert.deepEqual(cancelled, [150]);
+  first(ticks).tick();
+  assert.equal(client.chrome.mark, 0);
+  last(ticks).tick();
+  assert.equal(client.chrome.mark, 1);
+  client.dispose();
+  assert.deepEqual(cancelled, [150, 200]);
+});
+
+test("an initial frame writer can start a replacement without losing its chrome or timer", () => {
+  const replacement = createSprite(1, 1, [new Uint8Array(4), new Uint8Array([0, 0, 0, 255])]);
+  const writes: string[] = [];
+  const h = harness({
+    write: sequence => {
+      writes.push(sequence);
+      if (writes.length === 1) h.client.playSprite({ sprite: replacement, intervalMs: 200 });
+      return true;
+    },
+  });
+  assert.equal(h.client.playSprite({ sprite, intervalMs: 150 }), true);
+  assert.deepEqual(h.client.chrome, body(last(writes)));
+  assert.deepEqual(h.client.chrome.sprite, replacement);
+  assert.deepEqual(h.ticks.map(tick => tick.interval), [200]);
+  first(h.ticks).tick();
+  assert.equal(h.client.chrome.mark, 1);
+  h.client.dispose();
+  assert.equal(h.cancelled, 1);
+});
+
+test("a chrome write superseded by a nested status update keeps the current sprite timer", () => {
+  const replacement = createSprite(1, 1, [new Uint8Array(4), new Uint8Array([0, 0, 0, 255])]);
+  const operations = [
+    (client: TerminalClient) => client.playSprite({ sprite: replacement, intervalMs: 200 }),
+    (client: TerminalClient) => client.setMark("idle"),
+    (client: TerminalClient) => client.clearChrome(),
+  ];
+  for (const operation of operations) {
+    let reportDuringWrite = false;
+    const writes: string[] = [];
+    const h = harness({
+      write: sequence => {
+        writes.push(sequence);
+        if (reportDuringWrite) {
+          reportDuringWrite = false;
+          h.client.setStatus({ text: "Still working", tone: "info" });
+        }
+        return true;
+      },
+    });
+    h.client.playSprite({ sprite, intervalMs: 150 });
+    reportDuringWrite = true;
+    assert.equal(operation(h.client), true);
+    assert.deepEqual(h.client.chrome, body(last(writes)));
+    assert.deepEqual(h.client.chrome.sprite, sprite);
+    assert.equal(h.cancelled, 0);
+    assert.deepEqual(h.ticks.map(tick => tick.interval), [150]);
+    first(h.ticks).tick();
+    assert.equal(h.client.chrome.mark, 1);
+    assert.equal(h.client.chrome.status?.text, "Still working");
+    h.client.dispose();
+    assert.equal(h.cancelled, 1);
+  }
+});
+
+test("a scheduler that throws during setup leaves its retained callback inert", () => {
+  const setupError = new Error("scheduler setup failed");
+  const ticks: (() => void)[] = [];
+  const h = harness({
+    schedule: (tick) => {
+      ticks.push(tick);
+      throw setupError;
+    },
+  });
+  assert.throws(() => h.client.playSprite({ sprite, intervalMs: 150 }), (error) => error === setupError);
+  first(ticks)();
+  assert.equal(h.writes.length, 1);
+  assert.equal(h.client.chrome.mark, 0);
+});
+
 test("dispose clears only owned title/chrome and remains closed after a teardown exception", () => {
   const h = harness();
   h.client.setTitle("AX Code");
@@ -524,6 +659,41 @@ test("dispose clears only owned title/chrome and remains closed after a teardown
   closing.dispose();
   assert.equal(closing.setProgress(0.3), false);
   assert.equal(writes.length, count);
+});
+
+test("disposing inside a writer clears the accepted update when the writer returns", () => {
+  const cases = [
+    { update: (client: TerminalClient) => client.setTitle("Working"), initial: titleSequence("Working"), clear: titleSequence("") },
+    { update: (client: TerminalClient) => client.setMark("busy"), initial: chromeSequence({ mark: "busy" }), clear: CHROME_CLEAR_SEQUENCE },
+  ];
+  for (const { update, initial, clear } of cases) {
+    const writes: string[] = [];
+    const h = harness({
+      write: sequence => {
+        writes.push(sequence);
+        if (writes.length === 1) h.client.dispose();
+        return true;
+      },
+    });
+    assert.equal(update(h.client), true);
+    h.client.dispose();
+    assert.deepEqual(writes, [initial, clear]);
+    assert.deepEqual(h.client.chrome, {});
+  }
+});
+
+test("an accepted nested title clear releases ownership before the outer writer returns", () => {
+  const writes: string[] = [];
+  const h = harness({
+    write: sequence => {
+      writes.push(sequence);
+      if (writes.length === 1) h.client.setTitle("");
+      return true;
+    },
+  });
+  assert.equal(h.client.setTitle("Working"), true);
+  h.client.dispose();
+  assert.deepEqual(writes, [titleSequence("Working"), titleSequence("")]);
 });
 
 test("dispose rethrows a lone cleanup failure and aggregates two in chrome-then-title order", () => {
