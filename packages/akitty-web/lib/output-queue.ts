@@ -95,8 +95,10 @@ export class OutputQueue {
         }
         if (clock() >= deadline) break;
       }
-    } catch (error) { this.cancel(error); }
-    finally {
+    } catch (error) {
+      // A consumer can reset the terminal and enqueue new output before it throws.
+      if (generation === this.generation) this.cancel(error);
+    } finally {
       this.running = false;
       if (!this.closed && this.writes.length && !this.scheduled) this.schedule();
     }

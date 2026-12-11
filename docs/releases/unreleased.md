@@ -13,3 +13,9 @@
   original checkout before offering or starting a task conversation.
 - Task review includes index-only changes and changed submodule pointers.
   Untracked file names containing newlines or tabs are quoted.
+- Keep agent prompts marked as waiting when terminal input is rejected.
+  Buffer early activity from a replacement reporter until its session starts.
+- Verify the source repository before creating an agent worktree, reject stale
+  Git pointers after a move, and keep restarted task panes in their worktree.
+- Keep browser output queued after a reset when the earlier write fails.
+- Keep native mouse drags and releases paired with a press accepted by the PTY.

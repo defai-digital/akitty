@@ -120,6 +120,62 @@ final class AgentTaskTests: XCTestCase {
         XCTAssertThrowsError(try AgentTaskGit.review(task))
     }
 
+    func testCreationRefusesASourceRepositoryReplacedAtTheSamePath() throws {
+        let (root, repo) = try fixture()
+        let checkout = URL(fileURLWithPath: repo.root)
+        try FileManager.default.moveItem(at: checkout.appendingPathComponent(".git"), to: root.appendingPathComponent("retired-git"))
+        try git(["init", "-b", "main"], in: checkout)
+        try git(["add", "."], in: checkout)
+        try git(["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "Replacement"], in: checkout)
+        XCTAssertThrowsError(try createTask(root: root, repo: repo))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("worktrees").path))
+    }
+
+    func testCopiedWorktreePointerDoesNotBindToTheMovedCheckout() throws {
+        let (root, repo) = try fixture()
+        let task = try createTask(root: root, repo: repo)
+        let original = URL(fileURLWithPath: task.worktree)
+        let moved = root.appendingPathComponent("moved task")
+        try git(["worktree", "move", original.path, moved.path], in: URL(fileURLWithPath: repo.root))
+        try FileManager.default.createDirectory(at: original, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: moved.appendingPathComponent(".git"), to: original.appendingPathComponent(".git"))
+        XCTAssertFalse(task.hasOriginalCheckout)
+        XCTAssertThrowsError(try AgentTaskGit.review(task))
+    }
+
+    func testRelativeGitPointersStillIdentifyTheOriginalWorktree() throws {
+        let (root, repo) = try fixture()
+        let checkout = root.appendingPathComponent("relative task")
+        try git(["worktree", "add", "--relative-paths", "-b", "relative-task", checkout.path, "main"], in: URL(fileURLWithPath: repo.root))
+        let task = try AgentTaskGit.makeTask(in: repo, branch: "", base: "main", existing: checkout.path, storage: root, agentID: nil)
+        XCTAssertTrue(task.hasOriginalCheckout)
+        XCTAssertTrue(try AgentTaskGit.review(task).diff.isEmpty)
+    }
+
+    @MainActor func testRestartDropsTaskFromAReplacedCheckout() async throws {
+        _ = NSApplication.shared
+        let (root, repo) = try fixture()
+        let task = try createTask(root: root, repo: repo)
+        let app = AkittyApplication()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let original = try app.openAgentTask(task, profile: nil, headless: true)
+        let controller = try XCTUnwrap(app.windows.first)
+        let window = try XCTUnwrap(controller.window)
+        let checkout = URL(fileURLWithPath: task.worktree)
+        try FileManager.default.moveItem(at: checkout, to: root.appendingPathComponent("retired task"))
+        try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: false)
+        try git(["init", "-b", "other"], in: checkout)
+        window.makeFirstResponder(original)
+        controller.restartFocusedPane()
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        for _ in 0..<100 where controller.selectedPane === original { try await Task.sleep(nanoseconds: 10_000_000) }
+        let replacement = try XCTUnwrap(controller.selectedPane)
+        XCTAssertFalse(replacement === original)
+        XCTAssertNil(replacement.agentTask)
+        XCTAssertNotEqual(replacement.startingDirectory, task.worktree)
+    }
+
     @MainActor func testTaskResumeRequiresTheOriginalWorktree() throws {
         _ = NSApplication.shared
         let (root, repo) = try fixture()

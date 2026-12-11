@@ -66,11 +66,16 @@ struct RenderReuse: Equatable {
     /// What a coding agent in this pane last reported about its turn through its hooks; nil when no turn is open.
     /// Unverified, like every program report: it only changes what the tab and Agent Overview show.
     private(set) var agentActivity: AgentActivityReport?
+    private var agentActivityRevision: UInt64 = 0
     var agentAttention = AgentAttention()
     var agentTask: AgentTaskPane?
     /// The agent activity changed; the tab may need a different mark.
     var onAgentActivity: (() -> Void)?
     func setAgentActivity(_ value: AgentActivityReport?) {
+        agentActivityRevision &+= 1
+        updateAgentActivity(value)
+    }
+    private func updateAgentActivity(_ value: AgentActivityReport?) {
         guard value != agentActivity else { return }
         agentActivity = value; onAgentActivity?()
     }
@@ -149,8 +154,15 @@ struct RenderReuse: Equatable {
     private var lastChange: Double = 0
     private var composition = Composition()
     private var tracking: NSTrackingArea?
-    // A tracked press owns its drag and release. Its value records whether a press report was encoded.
-    private var mousePressReports: [Int: Bool] = [:]
+    private final class MousePressReport: @unchecked Sendable {
+        // Only the input queue reads and writes this after construction.
+        var accepted = false
+    }
+    private enum TrackedMousePress {
+        case suppressed
+        case report(MousePressReport)
+    }
+    private var mousePressReports: [Int: TrackedMousePress] = [:]
     private var selectionStart: (Int, Int)?
     private var selectionEnd: (Int, Int)?
     private var selectedText = ""
@@ -519,7 +531,7 @@ struct RenderReuse: Equatable {
             if let next = try result.get() {
                 let previous = snapshot
                 if previous?.mouse_mode == true, !next.mouse_mode {
-                    mousePressReports = mousePressReports.mapValues { _ in false }
+                    mousePressReports = mousePressReports.mapValues { _ in .suppressed }
                 }
                 if next.focus_reporting {
                     if previous?.focus_reporting != true {
@@ -767,34 +779,45 @@ struct RenderReuse: Equatable {
     }
     /// Typing answers an agent's waiting prompt, and Escape or Ctrl-C interrupts its turn. Agents report neither
     /// through hooks, so the tab would otherwise keep saying "waiting" or "working" until the next turn ends.
-    private func noteAgentInput(_ text: String) {
+    private func noteAgentInput(interrupt: Bool) {
         guard var activity = agentActivity else { return }
-        // Plain and kitty-keyboard encodings of Escape and Ctrl-C.
-        let interrupt = ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
         switch activity.state {
         case .waiting:
             agentAttention.report("working", visible: true)
-            if interrupt { setAgentActivity(nil) } else { activity.state = .working; setAgentActivity(activity) }
-        case .working: if interrupt { setAgentActivity(nil) }
+            if interrupt { updateAgentActivity(nil) } else { activity.state = .working; updateAgentActivity(activity) }
+        case .working: if interrupt { updateAgentActivity(nil) }
         case .error: break
         }
     }
     /// `report` marks bytes the terminal reports on its own (focus changes, key and modifier releases), not typed input.
     public func send(_ text: String, paste: Bool = false, report: Bool = false) {
         guard !stopped else { return }
-        if !report { inputCount &+= 1; noteAgentInput(text) }
+        if !report { inputCount &+= 1 }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
         let session = self.session
-        write { try session.input(text, paste: paste) }
+        // Plain and kitty-keyboard encodings of Escape and Ctrl-C.
+        let interrupt = !report && agentActivity != nil && ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
+        if !report, !text.isEmpty, agentActivity?.state == .waiting || (interrupt && agentActivity?.state == .working) {
+            let revision = agentActivityRevision
+            write({ try session.input(text, paste: paste) }, accepted: { [weak self] in
+                guard let self, !self.stopped, self.agentActivityRevision == revision else { return }
+                self.noteAgentInput(interrupt: interrupt)
+            })
+        } else {
+            write({ try session.input(text, paste: paste) })
+        }
         // A live PTY wake brings the echo; headless sessions retain recent-change display polling.
         lastChange = ProcessInfo.processInfo.systemUptime
         updatePolling()
     }
     /// Runs one PTY write off the main thread; a failure comes back on main unless the view already stopped.
-    private func write(_ body: @escaping @Sendable () throws -> Void) {
+    private func write(_ body: @escaping @Sendable () throws -> Void, accepted: (@MainActor @Sendable () -> Void)? = nil) {
         inputQueue.async { [weak self] in
-            do { try body() }
+            do {
+                try body()
+                if let accepted { DispatchQueue.main.async { accepted() } }
+            }
             catch { DispatchQueue.main.async { self?.reportWriteFailure(error) } }
         }
     }
@@ -1038,25 +1061,35 @@ struct RenderReuse: Equatable {
         mousePressReports.removeValue(forKey: button)
         guard !stopped else { return true }
         guard snapshot?.mouse_mode == true, !event.modifierFlags.contains(.option) else { return false }
-        mousePressReports[button] = reportMouse(event, button: button)
+        let report = MousePressReport()
+        mousePressReports[button] = reportMouse(event, button: button, press: report, startsPress: true) ? .report(report) : .suppressed
         return true
     }
     private func continueMouseReporting(_ event: NSEvent, button: Int) -> Bool {
-        guard let reported = mousePressReports[button] else { return false }
-        if reported, snapshot?.mouse_drag == true { _ = reportMouse(event, button: button + 32) }
+        guard let tracked = mousePressReports[button] else { return false }
+        if case .report(let press) = tracked, snapshot?.mouse_drag == true {
+            _ = reportMouse(event, button: button + 32, press: press)
+        }
         return true
     }
     private func endMouseReporting(_ event: NSEvent, button: Int) {
-        if mousePressReports.removeValue(forKey: button) == true { _ = reportMouse(event, button: button, release: true) }
+        if case .report(let press)? = mousePressReports.removeValue(forKey: button) {
+            _ = reportMouse(event, button: button, release: true, press: press)
+        }
     }
-    private func reportMouse(_ event: NSEvent, button: Int, release: Bool = false) -> Bool {
+    private func reportMouse(_ event: NSEvent, button: Int, release: Bool = false, press: MousePressReport? = nil, startsPress: Bool = false) -> Bool {
         guard !stopped, let snapshot, snapshot.mouse_mode else { return false }
         let cell = position(convert(event.locationInWindow, from: nil))
         let modifiers = (event.modifierFlags.contains(.shift) ? 4 : 0) + (event.modifierFlags.contains(.control) ? 16 : 0)
         guard let bytes = MouseEncoding.encode(button: button, row: cell.0, col: cell.1, release: release, sgr: snapshot.mouse_sgr, modifiers: modifiers) else { return false }
         // Same serial queue as the keyboard, so press, motion and release reach the program in order.
         let session = self.session
-        write { _ = try session.call("input_bytes", ["bytes": bytes]) }
+        write({
+            // A queued press can fail under a control lease or backpressure.
+            if let press, !startsPress, !press.accepted { return }
+            _ = try session.call("input_bytes", ["bytes": bytes])
+            if startsPress { press?.accepted = true }
+        })
         return true
     }
     public override func becomeFirstResponder() -> Bool {

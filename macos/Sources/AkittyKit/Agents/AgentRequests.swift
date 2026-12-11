@@ -805,9 +805,9 @@ import AgentIPC
                 let candidate = (reporter.started, reporterKey)
                 let current = agentSessionReporters[pane]
                 if current == nil && candidate < floor || current != nil && current != reporterKey && candidate < floor { return }
-                // An end from the last sequenced reporter must not replace a different, active legacy session.
+                // A legacy start took ownership after the last sequenced reporter, even if it resumed the same ID.
                 if event == "session_end", current == nil, candidate == (floor.started, floor.key),
-                   let session = agentSessions[pane], !session.ended, session.agent != agent || session.sessionID != sessionID { return }
+                   agentSessions[pane]?.ended == false { return }
             }
             var orders = reportOrders[pane] ?? [:]
             if let previous = orders[reporterKey], reporter.sequence <= previous.sequence { return }
@@ -818,6 +818,10 @@ import AgentIPC
             }
             orders[reporterKey] = ReportOrder(sequence: reporter.sequence, reported: Date())
             reportOrders[pane] = orders
+            if let previous = agentSessionReporters[pane], previous != reporterKey {
+                terminal.agentAttention = AgentAttention()
+                terminal.setAgentActivity(nil)
+            }
             // A newer reporter's end is authoritative even if its start was lost; an older one cannot end a resume.
             agentSessionReporters[pane] = reporterKey
             let candidate = (reporter.started, reporterKey)
@@ -894,8 +898,8 @@ import AgentIPC
     /// and the window shows a finished dot when the tab was out of view. Unverified, so it only changes the display.
     func reportActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView, reporter: (id: String, sequence: UInt64, started: UInt64)? = nil) {
         let pane = terminal.session.id
-        if let reporter {
-            let key = "\(agent)/\(reporter.id)"
+        let reporterKey = reporter.map { "\(agent)/\($0.id)" }
+        if let reporter, let key = reporterKey {
             if let floor = agentReportEpochs[pane], (reporter.started, key) < (floor.started, floor.key) { return }
             if let lifecycle = reportOrders[pane]?[key], reporter.sequence <= lifecycle.sequence { return }
             var sequences = activitySequences[pane] ?? [:]
@@ -908,10 +912,9 @@ import AgentIPC
         // An accepted lifecycle report anchors the pane's activity to that conversation.
         if let current = agentSessions[pane] {
             let matches = current.agent == agent && current.sessionID == sessionID
-            if current.ended && matches { return }
-            if !current.ended && !matches {
-                if let reporter {
-                    let key = "\(agent)/\(reporter.id)"
+            let changingReporter = if let reporterKey, let owner = agentSessionReporters[pane] { reporterKey != owner } else { false }
+            if changingReporter || (!current.ended && !matches) {
+                if let reporter, let key = reporterKey {
                     let candidate = (reporter.started, key, reporter.sequence)
                     if deferredActivity[pane].map({ candidate > ($0.epoch, $0.key, $0.sequence) }) ?? true {
                         deferredActivity[pane] = DeferredActivity(key: key, epoch: reporter.started, sequence: reporter.sequence, event: event, sessionID: sessionID)
@@ -919,6 +922,7 @@ import AgentIPC
                 }
                 return
             }
+            if current.ended && matches { return }
         }
         applyActivity(agent: agent, event: event, sessionID: sessionID, in: terminal)
     }

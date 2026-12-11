@@ -121,10 +121,13 @@ final class AgentActivityTests: XCTestCase {
         for state in ["\"waiting\"", "\"working\"", "\"done\"", "\"error\""] { XCTAssertTrue(source.contains(state), state) }
     }
 
-    @MainActor func testPaneKeepsChangesAndClearsReportedActivity() throws {
+    @MainActor func testPaneKeepsChangesAndClearsReportedActivity() async throws {
         _ = NSApplication.shared
         let root = try directory()
-        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        var preferences = TerminalPreferences()
+        preferences.shell = "/bin/sh"
+        preferences.shellIntegration = false
+        let terminal = try TerminalView(headless: false, forceSoftware: true, forceShaderFailure: false, initial: preferences)
         let service = AgentRequests(source: { [terminal] }, store: AgentEventStore(directory: root.appendingPathComponent("events")), path: root.appendingPathComponent("s.sock").path)
         defer { service.stop(); terminal.shutdown() }
         var changes = 0
@@ -135,10 +138,12 @@ final class AgentActivityTests: XCTestCase {
         service.reportActivity(agent: "grok", event: "waiting", sessionID: "g-1", in: terminal)
         XCTAssertEqual(terminal.agentActivity?.state, .waiting)
         terminal.send("1")
+        for _ in 0..<100 where terminal.agentActivity?.state != .working { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(terminal.agentActivity?.state, .working, "answering the prompt resumes the turn")
         service.reportActivity(agent: "grok", event: "done", sessionID: "other", in: terminal)
         XCTAssertEqual(terminal.agentActivity?.state, .working, "an earlier conversation's end does not close this turn")
         terminal.send("\u{1b}")
+        for _ in 0..<100 where terminal.agentActivity != nil { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertNil(terminal.agentActivity, "Escape interrupts the turn")
         service.reportActivity(agent: "grok", event: "error", sessionID: "g-1", in: terminal)
         terminal.send("x")
@@ -155,8 +160,14 @@ final class AgentActivityTests: XCTestCase {
         service.reportActivity(agent: "ax-code", event: "done", sessionID: "a-1", in: terminal, reporter: (reporter, 5, 1))
         service.reportActivity(agent: "ax-code", event: "working", sessionID: "a-1", in: terminal, reporter: (reporter, 4, 1))
         XCTAssertNil(terminal.agentActivity)
+    }
 
+    @MainActor func testShellIntegrationPromptDoesNotEndAnAgentTurn() throws {
         // Agents such as Kimi Code draw their own OSC 133 prompt zones, so a prompt mark never ends a turn.
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
         service.reportActivity(agent: "kimi", event: "working", sessionID: "k-1", in: terminal)
         _ = try terminal.session.call("feed", ["text": "\u{1b}]7;file:///tmp\u{7}\u{1b}]133;A\u{7}"])
         terminal.applySnapshot(.success(try terminal.session.snapshot()))
@@ -226,5 +237,68 @@ final class AgentActivityTests: XCTestCase {
         XCTAssertEqual(terminal.agentAttention.kind, .waiting)
         service.report(agent: "ax-code", event: "session_end", sessionID: "new", in: terminal, reporter: (reporter, 5, 1))
         XCTAssertNil(terminal.agentAttention.kind)
+    }
+
+    @MainActor func testReplacementReporterKeepsEarlyActivitySeparateForTheSameConversation() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let old = UUID().uuidString, replacement = UUID().uuidString
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (old, 1, 1))
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "shared", in: terminal, reporter: (old, 2, 1))
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "shared", in: terminal, reporter: (replacement, 2, 2))
+        XCTAssertEqual(terminal.agentActivity?.state, .working)
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "shared", in: terminal, reporter: (old, 3, 1))
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (replacement, 1, 2))
+        XCTAssertEqual(terminal.agentActivity?.state, .waiting)
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+
+        service.report(agent: "ax-code", event: "session_end", sessionID: "shared", in: terminal, reporter: (replacement, 3, 2))
+        let resumed = UUID().uuidString
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "shared", in: terminal, reporter: (resumed, 2, 3))
+        XCTAssertNil(terminal.agentActivity)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (resumed, 1, 3))
+        XCTAssertEqual(terminal.agentActivity?.state, .working)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal)
+        service.report(agent: "ax-code", event: "session_end", sessionID: "shared", in: terminal, reporter: (resumed, 3, 3))
+        XCTAssertEqual(service.agentSession(for: terminal.session.id)?.ended, false)
+    }
+
+    @MainActor func testRejectedInputDoesNotAcknowledgeAnAgentPrompt() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        service.reportActivity(agent: "grok", event: "waiting", sessionID: "asking", in: terminal)
+        _ = try terminal.session.acquireControl(actor: "agent")
+        let failed = expectation(description: "the PTY write fails")
+        terminal.onStatus = { value in
+            if value.contains("reclaim control before typing") { failed.fulfill() }
+        }
+        terminal.send("1")
+        await fulfillment(of: [failed], timeout: 2)
+        XCTAssertEqual(terminal.agentActivity?.state, .waiting)
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+    }
+
+    @MainActor func testAcceptedInputDoesNotAcknowledgeANewerAgentPrompt() async throws {
+        _ = NSApplication.shared
+        let root = try directory()
+        var preferences = TerminalPreferences()
+        preferences.shell = "/bin/sh"
+        preferences.directory = root.path
+        preferences.shellIntegration = false
+        let terminal = try TerminalView(headless: false, forceSoftware: true, forceShaderFailure: false, initial: preferences)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        service.reportActivity(agent: "grok", event: "waiting", sessionID: "asking", in: terminal)
+        terminal.send(": > accepted\r")
+        // The previous write's completion cannot run on the main actor before this repeated report.
+        service.reportActivity(agent: "grok", event: "waiting", sessionID: "asking", in: terminal)
+        let marker = root.appendingPathComponent("accepted").path
+        for _ in 0..<200 where !FileManager.default.fileExists(atPath: marker) { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: marker))
+        XCTAssertEqual(terminal.agentActivity?.state, .waiting)
     }
 }

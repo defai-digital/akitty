@@ -133,6 +133,24 @@ describe('cooperative terminal output', () => {
     expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe('new generation');
   });
 
+  test('an obsolete consume error does not reject output enqueued after reset', async () => {
+    let next: Promise<string> | undefined;
+    const consumed: number[] = [];
+    const queue = new OutputQueue(bytes => {
+      consumed.push(bytes[0]);
+      if (bytes[0] === 1) {
+        queue.cancel(new Error('reset the queue'));
+        next = queue.enqueue(Uint8Array.of(2)).then(() => 'parsed', error => String(error));
+        throw new Error('late error from the previous write');
+      }
+    });
+    queues.push(queue);
+
+    await expect(queue.enqueue(Uint8Array.of(1))).rejects.toThrow('reset the queue');
+    await expect(next).resolves.toBe('parsed');
+    expect(consumed).toEqual([1, 2]);
+  });
+
   test('reset from a queued bell cancels old bells while allowing the new generation', async () => {
     const term = await terminal();
     let bells = 0, current: Promise<void> | undefined;

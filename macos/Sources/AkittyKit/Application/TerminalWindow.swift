@@ -443,12 +443,22 @@ import AppKit
               let index = split.arrangedSubviews.firstIndex(of: pane) else { return }
         // A failed session may no longer report, so fall back to where this pane started.
         let reported = (try? terminal.session.shellState())?.shell?.cwd
-        let directory = reported.flatMap { Self.existingDirectory($0) ? $0 : nil }
+        let preferred = reported.flatMap { Self.existingDirectory($0) ? $0 : nil }
             ?? (Self.existingDirectory(terminal.startingDirectory) ? terminal.startingDirectory : nil)
+        var directory = preferred
+        var restoredText: String?
+        let task = terminal.agentTask.flatMap { $0.task.hasOriginalCheckout ? $0 : nil }
+        if let task {
+            directory = preferred.flatMap { task.task.containsDirectory($0) ? $0 : nil } ?? task.task.worktree
+        } else if terminal.agentTask != nil {
+            directory = nil
+            restoredText = "AkiTTY: the original task worktree is unavailable. Opened a fresh shell.\n"
+        }
         do {
             // Insert before removing: an empty split would close the tab (and window) in between.
-            guard let replacement = try addPane(to: split, directory: directory, at: index, profile: .some(terminal.profileID), useWindowDirectory: false) else { return }
-            replacement.terminal.agentTask = terminal.agentTask
+            guard let replacement = try addPane(to: split, directory: directory, at: index, profile: .some(terminal.profileID),
+                                                useWindowDirectory: false, restoredText: restoredText) else { return }
+            replacement.terminal.agentTask = task
             remove(terminal)
             window?.makeFirstResponder(replacement.terminal)
             refreshTabs()

@@ -73,7 +73,11 @@ struct AgentTask: Codable, Equatable, Sendable {
         let commonFile = gitDirectory.appendingPathComponent("commondir")
         if let common = Self.gitPathFile(commonFile) {
             let directory = URL(fileURLWithPath: common, isDirectory: true, relativeTo: gitDirectory)
-            return Self.isDirectory(directory) && AgentTaskGit.canonical(directory.path) == repository ? gitDirectory : nil
+            guard Self.isDirectory(directory), AgentTaskGit.canonical(directory.path) == repository,
+                  let link = Self.gitPathFile(gitDirectory.appendingPathComponent("gitdir")) else { return nil }
+            // A copied .git file can still point to a real administrative directory after Git moved the worktree.
+            let checkoutMarker = URL(fileURLWithPath: link, relativeTo: gitDirectory)
+            return AgentTaskGit.canonical(checkoutMarker.path) == AgentTaskGit.canonical(marker.path) ? gitDirectory : nil
         }
         guard !FileManager.default.fileExists(atPath: commonFile.path), AgentTaskGit.canonical(gitDirectory.path) == repository else { return nil }
         return gitDirectory
@@ -118,6 +122,7 @@ enum AgentTaskGit {
     struct Repository: Equatable, Sendable {
         let root: String
         let commonDirectory: String
+        let identity: AgentTask.CheckoutIdentity
     }
 
     struct Review: Equatable, Sendable {
@@ -131,7 +136,10 @@ enum AgentTaskGit {
     static func repository(at directory: String) throws -> Repository {
         let root = try path(["rev-parse", "--path-format=absolute", "--show-toplevel"], in: directory)
         let common = try path(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: directory)
-        return Repository(root: root, commonDirectory: common)
+        guard let identity = AgentTask.CheckoutIdentity(URL(fileURLWithPath: common, isDirectory: true)) else {
+            throw AkittyError.core("The Git repository's metadata directory is unavailable.")
+        }
+        return Repository(root: root, commonDirectory: common, identity: identity)
     }
 
     static func makeTask(in source: Repository, branch: String, base: String, existing: String?,
@@ -139,12 +147,15 @@ enum AgentTaskGit {
         guard !base.isEmpty, AgentTask.safe(base), base.utf8.count <= 1024 else {
             throw AkittyError.core("Enter a valid Git base ref.")
         }
+        guard try repository(at: source.root) == source else {
+            throw AkittyError.core("The source Git repository changed. Start a new task from the current checkout.")
+        }
         let baseCommit = try run(["rev-parse", "--verify", "--end-of-options", base + "^{commit}"], in: source.root).line
         guard AgentTask.isObjectID(baseCommit) else { throw AkittyError.core("Git did not return a commit for that base.") }
         let id = UUID()
         if let existing {
             let checkout = try repository(at: existing)
-            guard checkout.commonDirectory == source.commonDirectory, checkout.root == canonical(existing) else {
+            guard checkout.commonDirectory == source.commonDirectory, checkout.identity == source.identity, checkout.root == canonical(existing) else {
                 throw AkittyError.core("Choose the root folder of a worktree in this Git repository.")
             }
             let result = try run(["rev-parse", "--abbrev-ref", "HEAD"], in: checkout.root).line
@@ -163,14 +174,20 @@ enum AgentTaskGit {
         let task = AgentTask(id: id, name: branch, worktree: worktree, repository: source.commonDirectory,
                              baseCommit: baseCommit, agentID: agentID)
         guard task.isValid else { throw AkittyError.core("The worktree path is unsupported.") }
+        guard AgentTask.CheckoutIdentity(URL(fileURLWithPath: source.commonDirectory, isDirectory: true)) == source.identity else {
+            throw AkittyError.core("The source Git repository changed. Start a new task from the current checkout.")
+        }
         _ = try run(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "-b", branch, "--", worktree, baseCommit],
                     in: source.root, timeout: 60)
         return try task.recordingCheckoutIdentity()
     }
 
     static func review(_ task: AgentTask) throws -> Review {
-        guard task.isValid, task.hasOriginalCheckout,
-              try repository(at: task.worktree) == Repository(root: task.worktree, commonDirectory: task.repository) else {
+        guard task.isValid, task.hasOriginalCheckout else {
+            throw AkittyError.core("The original Git worktree is unavailable.")
+        }
+        let checkout = try repository(at: task.worktree)
+        guard checkout.root == task.worktree, checkout.commonDirectory == task.repository else {
             throw AkittyError.core("The original Git worktree is unavailable.")
         }
         let filters = try run(["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process|required)$"],
