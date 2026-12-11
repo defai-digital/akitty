@@ -32,7 +32,11 @@ npm --prefix packages/akitty-web run type-check
 npm --prefix packages/akitty-web test
 npm --prefix packages/akitty-web exec -- playwright install chromium firefox webkit
 npm --prefix packages/akitty-web run test:browser
-swift test --package-path macos
+# The system AX audit hosts SwiftUI Settings and changes the app activation policy.
+# Give it its own process so its UI lifecycle cannot interfere with AppKit sheet tests.
+settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
+swift test --package-path macos --skip "$settings_ax_test"
+swift test --skip-build --package-path macos --filter "$settings_ax_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$'
 bash scripts/test-native-trace.sh

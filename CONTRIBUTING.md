@@ -70,6 +70,8 @@ The gate builds and tests Rust, checks Clippy, validates the native ABI and WASM
 runs a benchmark smoke check, tests the native palette and SDK, runs Web unit and
 real-browser tests, runs Swift and shell/IPC tests, and audits release tooling and
 public files. It installs npm dependencies with `npm ci --ignore-scripts`.
+The Settings accessibility audit runs in a separate XCTest process to isolate
+its SwiftUI hosting and application activation state.
 
 For a shorter development loop, run the commands for the component being changed;
 the complete gate still applies before merging.
