@@ -25,13 +25,21 @@ struct AgentOverviewRow: Equatable {
     let approvals: String
     /// The conversation an agent in this pane reported, e.g. "Claude Code · 0f3a…"; unverified.
     let agentSession: String
+    let attention: AgentAttention.Kind?
+    let unread: Bool
+    let approvalWait: TimeInterval?
+    let taskLabel: String?
 
     static func describe(_ session: AgentRequests.AgentSession) -> String {
         let name = AgentRequests.agentNames[session.agent] ?? session.agent
         return "\(name) · \(session.sessionID.prefix(8))\(session.sessionID.count > 8 ? "…" : "")\(session.ended ? " (ended)" : "")"
     }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil) {
+        self.attention = pending == nil ? attention.kind : .approval
+        unread = pending != nil || attention.unread
+        approvalWait = pending?.oldestWait
+        self.taskLabel = taskLabel
         self.sessionID = sessionID
         self.agentSession = agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
@@ -68,28 +76,51 @@ struct AgentOverviewRow: Equatable {
     private let source: () -> [TerminalWindow]
     private let requestsEnabled: () -> Bool
     private let pending: (UInt64) -> (count: Int, oldestWait: TimeInterval)?
+    private let hasPresentedApproval: (UInt64) -> Bool
     private let agentSession: (UInt64) -> String?
     private let trustedExecution: (UInt64) -> String?
     private let resume: (TerminalView) throws -> Void
+    private let review: (AgentTask) -> Void
     private let onShow: (TerminalWindow, TerminalView) -> Void
     private(set) var entries: [Entry] = []
     let table: NSTableView = AgentOverviewTable()
     let showButton = NSButton(title: "Show Terminal", target: nil, action: nil)
     let reclaimButton = NSButton(title: "Reclaim Control", target: nil, action: nil)
     let resumeButton = NSButton(title: "Resume Conversation", target: nil, action: nil)
+    private let reviewButton = NSButton(title: "Review Task", target: nil, action: nil)
+    private let filter = NSPopUpButton()
+    private let unreadOnly = NSButton(checkboxWithTitle: "Unread Only", target: nil, action: nil)
+    private let nextButton = NSButton(title: "Next Needing Attention", target: nil, action: nil)
+    private enum Filter: String, CaseIterable {
+        case all = "All Panes", needsInput = "Needs Input", failed = "Failed", completed = "Completed"
+        func includes(_ row: AgentOverviewRow) -> Bool {
+            switch self {
+            case .all: return true
+            case .needsInput: return row.attention == .approval || row.attention == .waiting
+            case .failed: return row.attention == .failed
+            case .completed: return row.attention == .completed
+            }
+        }
+    }
+    private var lastAttentionPane: UInt64?
     private var timer: Timer?
     var refreshTimerActive: Bool { timer?.isValid == true }
     private static let columns: [(id: String, title: String, width: CGFloat)] = [
-        ("terminal", "Terminal", 180), ("control", "Control (host)", 140), ("program", "Program reports (unverified)", 200),
+        ("terminal", "Terminal", 220), ("attention", "Attention", 160), ("control", "Control (host)", 140), ("program", "Program reports (unverified)", 200),
         ("directory", "Shell directory (unverified)", 180), ("execution", "Execution entry", 180), ("approvals", "Approvals (host)", 150), ("session", "Agent session (reported)", 170), ("state", "Shell state", 90)
     ]
 
     init(source: @escaping () -> [TerminalWindow], requestsEnabled: @escaping () -> Bool = { false },
          pending: @escaping (UInt64) -> (count: Int, oldestWait: TimeInterval)? = { _ in nil },
+         hasPresentedApproval: @escaping (UInt64) -> Bool = { _ in false },
          agentSession: @escaping (UInt64) -> String? = { _ in nil }, trustedExecution: @escaping (UInt64) -> String? = { _ in nil },
          resume: @escaping (TerminalView) throws -> Void = { _ in },
+         review: @escaping (AgentTask) -> Void = { _ in },
          onShow: @escaping (TerminalWindow, TerminalView) -> Void) {
-        self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending; self.agentSession = agentSession; self.trustedExecution = trustedExecution; self.resume = resume; self.onShow = onShow
+        self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending
+        self.hasPresentedApproval = hasPresentedApproval; self.agentSession = agentSession
+        self.trustedExecution = trustedExecution; self.resume = resume; self.onShow = onShow
+        self.review = review
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 340), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Agent Overview"; window.minSize = NSSize(width: 520, height: 200); window.center()
         window.isReleasedWhenClosed = false
@@ -112,19 +143,29 @@ struct AgentOverviewRow: Equatable {
         reclaimButton.setAccessibilityHelp("Revokes the selected agent's input control and unused command approval. Does not stop the running process.")
         resumeButton.target = self; resumeButton.action = #selector(resumeSelected(_:))
         resumeButton.setAccessibilityHelp("Starts the selected pane's restored agent conversation by its ID at the pane's idle shell prompt.")
-        let buttons = NSStackView(views: [note, showButton, reclaimButton, resumeButton]); buttons.orientation = .horizontal; buttons.spacing = 8
+        reviewButton.target = self; reviewButton.action = #selector(reviewSelected(_:))
+        filter.addItems(withTitles: Filter.allCases.map(\.rawValue))
+        filter.setAccessibilityLabel("Attention filter")
+        filter.target = self; filter.action = #selector(filterChanged(_:))
+        unreadOnly.target = self; unreadOnly.action = #selector(filterChanged(_:))
+        nextButton.target = self; nextButton.action = #selector(showNextNeedingAttention(_:))
+        let filters = NSStackView(views: [filter, unreadOnly, nextButton]); filters.orientation = .horizontal; filters.spacing = 8
+        let buttons = NSStackView(views: [note, showButton, reclaimButton, resumeButton, reviewButton]); buttons.orientation = .horizontal; buttons.spacing = 8
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let content = NSView()
-        for view in [scroll, buttons] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
+        for view in [filters, scroll, buttons] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor), scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            filters.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            filters.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            scroll.topAnchor.constraint(equalTo: filters.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -8),
             buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12), buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)
         ])
         window.contentView = content
         window.initialFirstResponder = table
-        table.nextKeyView = showButton; showButton.nextKeyView = reclaimButton; reclaimButton.nextKeyView = resumeButton; resumeButton.nextKeyView = table
+        table.nextKeyView = showButton; showButton.nextKeyView = reclaimButton; reclaimButton.nextKeyView = resumeButton; resumeButton.nextKeyView = reviewButton
+        reviewButton.nextKeyView = filter; filter.nextKeyView = unreadOnly; unreadOnly.nextKeyView = nextButton; nextButton.nextKeyView = table
         refresh()
     }
     required init?(coder: NSCoder) { nil }
@@ -146,16 +187,23 @@ struct AgentOverviewRow: Equatable {
     /// Asks each pane for a snapshot since its last revision, so hidden windows do not show stale control state.
     private func pollPanes() { source().flatMap(\.panes).forEach { $0.terminal.poll() } }
 
-    func refresh() {
-        let selected = table.selectedRow >= 0 && table.selectedRow < entries.count ? entries[table.selectedRow].row.sessionID : nil
-        let next = source().flatMap { window in
+    private func allEntries() -> [Entry] {
+        source().flatMap { window in
             window.panes.map { pane in
                 let terminal = pane.terminal, id = terminal.session.id
                 let row = AgentOverviewRow(sessionID: id, snapshot: terminal.snapshot, requestsEnabled: requestsEnabled(),
-                                           pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id))
+                                           pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id),
+                                           attention: terminal.agentAttention, taskLabel: terminal.agentTask?.label)
                 return Entry(window: window, terminal: terminal, row: row)
             }
         }
+    }
+    func refresh() {
+        let selected = selectedEntry?.row.sessionID
+        let all = allEntries()
+        let scope = Filter(rawValue: filter.titleOfSelectedItem ?? "") ?? .all
+        let next = all.filter { scope.includes($0.row) && (unreadOnly.state != .on || $0.row.unread) }
+        nextButton.isEnabled = all.contains { Self.attentionPriority($0.row) != nil }
         if next.map(\.row.sessionID) != entries.map(\.row.sessionID) {
             entries = next
             table.reloadData()
@@ -184,6 +232,41 @@ struct AgentOverviewRow: Equatable {
     private func updateButtons() {
         showButton.isEnabled = selectedEntry != nil
         reclaimButton.isEnabled = selectedEntry?.row.agentControlled == true
+        reviewButton.isEnabled = selectedEntry?.terminal?.agentTask != nil
+    }
+    private static func attentionPriority(_ row: AgentOverviewRow) -> Int? {
+        switch row.attention {
+        case .approval: return 0
+        case .waiting: return 1
+        case .failed where row.unread: return 2
+        case .completed where row.unread: return 3
+        default: return nil
+        }
+    }
+    @objc private func filterChanged(_ sender: Any?) { refresh() }
+
+    @objc @discardableResult func showNextNeedingAttention(_ sender: Any?) -> Bool {
+        let candidates = allEntries().compactMap { entry in
+            Self.attentionPriority(entry.row).map { (entry, hasPresentedApproval(entry.row.sessionID) ? -1 : $0) }
+        }.sorted {
+            let (left, right) = ($0.0.row, $1.0.row)
+            return ($0.1, -(left.approvalWait ?? 0), left.sessionID) < ($1.1, -(right.approvalWait ?? 0), right.sessionID)
+        }
+        guard !candidates.isEmpty else { return false }
+        let next = candidates.firstIndex { $0.0.row.sessionID == lastAttentionPane }.map { $0 + 1 } ?? 0
+        let entry = candidates[next % candidates.count].0
+        lastAttentionPane = entry.row.sessionID
+        if !entries.contains(where: { $0.row.sessionID == entry.row.sessionID }) {
+            filter.selectItem(at: 0)
+            unreadOnly.state = .off
+            refresh()
+        }
+        select(sessionID: entry.row.sessionID)
+        show(entry)
+        return true
+    }
+    @objc private func reviewSelected(_ sender: Any?) {
+        if let task = selectedEntry?.terminal?.agentTask?.task { review(task) }
     }
     func select(sessionID: UInt64) {
         guard let index = entries.firstIndex(where: { $0.row.sessionID == sessionID }) else { return }
@@ -191,8 +274,13 @@ struct AgentOverviewRow: Equatable {
         updateButtons()
     }
     @objc func showSelected(_ sender: Any?) {
-        guard let entry = selectedEntry, let window = entry.window, let terminal = entry.terminal else { return }
+        if let entry = selectedEntry { show(entry) }
+    }
+    private func show(_ entry: Entry) {
+        guard let window = entry.window, let terminal = entry.terminal else { return }
+        terminal.agentAttention.acknowledge()
         onShow(window, terminal)
+        refresh()
     }
     /// The same human gesture as Edit → Reclaim Terminal Control. It revokes the lease and any grant; the process keeps running.
     /// Resumes the selected pane's restored conversation; the pane is shown so the human sees what starts.
@@ -218,7 +306,8 @@ struct AgentOverviewRow: Equatable {
     private func configure(_ field: NSTextField, column id: String, row item: AgentOverviewRow) {
         let text: String
         switch id {
-        case "terminal": text = item.title.isEmpty ? "Terminal \(item.sessionID)" : "\(item.sessionID) · \(item.title)"
+        case "terminal": text = item.taskLabel ?? (item.title.isEmpty ? "Terminal \(item.sessionID)" : "\(item.sessionID) · \(item.title)")
+        case "attention": text = item.attention.map { "\(item.unread ? "Unread · " : "")\($0.rawValue)" } ?? "—"
         case "control": text = item.controller
         case "program": text = item.programStatus ?? "—"
         case "directory": text = item.shellDirectory ?? "—"

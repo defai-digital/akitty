@@ -23,3 +23,34 @@ struct AgentActivityReport: Equatable {
     let sessionID: String
     var state: State
 }
+
+struct AgentAttention: Equatable {
+    enum Kind: String, CaseIterable {
+        case approval = "Approval"
+        case waiting = "Waiting for you"
+        case failed = "Failed"
+        case completed = "Completed"
+    }
+    private(set) var kind: Kind?
+    private(set) var unread = false
+
+    mutating func report(_ event: String, visible: Bool) {
+        let next: Kind?
+        switch event {
+        case "waiting": next = .waiting
+        case "error": next = .failed
+        case "done": next = .completed
+        case "idle": next = kind == .waiting ? nil : kind
+        case "working": next = nil
+        default: return
+        }
+        if next == kind {
+            if !visible && (next == .waiting || next == .failed) { unread = true }
+            return
+        }
+        kind = next
+        unread = next != nil && !visible
+    }
+
+    mutating func acknowledge() { unread = false }
+}

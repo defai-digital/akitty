@@ -21,6 +21,7 @@ struct WindowLayout: Codable, Equatable {
         var scrollback: String?
         /// The agent conversation this pane can offer to resume (saved workspace only). Never resumed automatically.
         var agent: AgentConversation?
+        var task: AgentTaskPane?
     }
     var name: String = ""
     var windows: [Window] = []
@@ -57,7 +58,7 @@ extension WindowLayout.Tab {
     }
 }
 extension WindowLayout.Pane {
-    private enum CodingKeys: String, CodingKey { case directory, profile, scrollback, agent }
+    private enum CodingKeys: String, CodingKey { case directory, profile, scrollback, agent, task }
     init(from decoder: Decoder) throws {
         self.init()
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -65,6 +66,7 @@ extension WindowLayout.Pane {
         profile = try? container.decodeIfPresent(UUID.self, forKey: .profile)
         scrollback = try? container.decodeIfPresent(String.self, forKey: .scrollback)
         agent = (try? container.decodeIfPresent(AgentConversation.self, forKey: .agent)).flatMap { $0?.isResumable == true ? $0 : nil }
+        task = (try? container.decodeIfPresent(AgentTaskPane.self, forKey: .task)).flatMap { $0?.task.isValid == true ? $0 : nil }
     }
 }
 

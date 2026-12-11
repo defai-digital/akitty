@@ -79,17 +79,13 @@ scrollback, and behavior during sustained output. See
 
 ## Feature candidates
 
-1. Attention navigation in Agent Overview: unread state, filters, and jump to
-   the next waiting pane.
-2. Command navigation and output inspection using the existing bounded shell
+1. Command navigation and output inspection across ordinary panes using the existing bounded shell
    observations. Letting agents read output would need its own explicit
    permission and retention contract.
-3. Recovery from corrupt saved layouts. Continuing live processes across app
+2. Recovery from corrupt saved layouts. Continuing live processes across app
    restarts would need a separate persistent PTY design.
-4. Project and worktree launch presets that open a task's tabs, folder, and
-   profile together.
-5. Diff preview and handing selected review feedback to an agent.
-6. Follow-up agent areas: UTCP, optional policy and evidence adapters, remote
+3. Reusable project presets for worktree task layouts and user-selected startup commands.
+4. Follow-up agent areas: UTCP, optional policy and evidence adapters, remote
    multiplexing, and result attestation.
 
 ## Not planned

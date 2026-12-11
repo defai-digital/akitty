@@ -174,10 +174,13 @@ import AgentIPC
         guard let entry = presented[id], let sheet = entry.sheet, let window = entry.window, window.attachedSheet === sheet else { return }
         window.endSheet(sheet, returnCode: .abort)
     }
-    /// Dock navigation is a human gesture and opens the oldest attached sheet directly.
-    @discardableResult func showPendingApproval() -> Bool {
+    func hasPresentedApproval(for pane: UInt64) -> Bool {
+        presented.values.contains { $0.terminal?.session.id == pane && $0.sheet != nil && $0.window?.attachedSheet === $0.sheet }
+    }
+    /// Navigates to the oldest attached approval, optionally within a specific pane.
+    @discardableResult func showPendingApproval(for pane: UInt64? = nil) -> Bool {
         guard let entry = presented.values.sorted(by: { $0.shownAt < $1.shownAt }).first(where: {
-            $0.sheet != nil && $0.window?.attachedSheet === $0.sheet
+            (pane == nil || $0.terminal?.session.id == pane) && $0.sheet != nil && $0.window?.attachedSheet === $0.sheet
         }), let window = entry.window, let sheet = entry.sheet else { return false }
         if let terminal = entry.terminal { revealApprovalPane?(terminal) }
         Self.raise(window)
@@ -824,6 +827,10 @@ import AgentIPC
                 agentSessions[pane]?.ended = true; agentSessions[pane]?.reported = Date()
             } else { agentSessions[pane] = AgentSession(agent: agent, sessionID: sessionID, ended: true, reported: Date()) }
         } else {
+            if let previous = agentSessions[pane], previous.agent != agent || previous.sessionID != sessionID {
+                terminal.agentAttention = AgentAttention()
+                terminal.setAgentActivity(nil)
+            }
             agentSessions[pane] = AgentSession(agent: agent, sessionID: sessionID, ended: false, reported: Date())
             if reporter == nil { agentSessionReporters[pane] = nil }
         }
@@ -843,8 +850,12 @@ import AgentIPC
         }
         persist(event: event == "session_end" ? "agent_session_ended" : "agent_session_reported", id: pane, provenance: "program_untrusted", fields: ["agent_reported": agent])
         // An ended conversation has no open turn.
-        if event == "session_end", terminal.agentActivity?.sessionID == sessionID { terminal.setAgentActivity(nil) }
+        if event == "session_end", terminal.agentActivity?.sessionID == sessionID {
+            terminal.agentAttention.report("idle", visible: false)
+            terminal.setAgentActivity(nil)
+        }
         onAgentSessionReport?()
+        NotificationCenter.default.post(name: .agentConversationReported, object: nil)
     }
 
     // MARK: Agent turn activity
@@ -866,8 +877,15 @@ import AgentIPC
             }
             sequences[key] = reporter.sequence; activitySequences[pane] = sequences
         }
-        // A late end of an earlier conversation must not close the turn of the one now running.
-        if let current = terminal.agentActivity, current.sessionID != sessionID, event == "done" || event == "idle" { return }
+        // An accepted lifecycle report anchors the pane's activity to that conversation.
+        if let current = agentSessions[pane] {
+            let matches = current.agent == agent && current.sessionID == sessionID
+            if current.ended && matches { return }
+            if !current.ended && !matches { return }
+        } else if let current = terminal.agentActivity, event == "done" || event == "idle" {
+            guard current.agent == agent, current.sessionID == sessionID else { return }
+        }
+        terminal.agentAttention.report(event, visible: terminal.window?.isKeyWindow == true && terminal.window?.firstResponder === terminal)
         let state = AgentActivityReport.State(rawValue: event)
         let previous = terminal.agentActivity?.state
         terminal.setAgentActivity(state.map { AgentActivityReport(agent: agent, sessionID: sessionID, state: $0) })

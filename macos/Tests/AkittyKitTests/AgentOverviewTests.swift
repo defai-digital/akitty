@@ -43,11 +43,12 @@ final class AgentOverviewTests: XCTestCase {
         overview.showWindow(nil)
         overview.select(sessionID: terminal.session.id)
         XCTAssertTrue(overview.window?.firstResponder === overview.table)
-        let cell = try XCTUnwrap(overview.table.view(atColumn: 1, row: 0, makeIfNecessary: true) as? NSTextField)
+        let control = overview.table.column(withIdentifier: NSUserInterfaceItemIdentifier("control"))
+        let cell = try XCTUnwrap(overview.table.view(atColumn: control, row: 0, makeIfNecessary: true) as? NSTextField)
         _ = try terminal.session.acquireControl(actor: "review-agent")
         try await waitUntil(first) { terminal.snapshot?.control?.agent == true }
         overview.refresh()
-        XCTAssertTrue(cell === overview.table.view(atColumn: 1, row: 0, makeIfNecessary: true))
+        XCTAssertTrue(cell === overview.table.view(atColumn: control, row: 0, makeIfNecessary: true))
         XCTAssertEqual(cell.accessibilityLabel(), "Control (host): Agent: review-agent")
         XCTAssertTrue(overview.reclaimButton.isEnabled)
         XCTAssertEqual(overview.table.selectedRow, 0)
@@ -116,6 +117,66 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertEqual(after.controller, before.controller)
         XCTAssertEqual(after.programStatus, before.programStatus)
         XCTAssertEqual(after.shellDirectory, before.shellDirectory)
+    }
+
+    @MainActor func testAttentionNavigationUsesHostApprovalThenReportedWaitAndFailure() throws {
+        _ = NSApplication.shared
+        let window = try TerminalWindow(app: AkittyApplication(), headless: true)
+        for _ in 0..<3 { try window.newTab() }
+        let terminals = window.panes.map(\.terminal)
+        defer { terminals.forEach { $0.shutdown() } }
+        let requests = AgentRequests(source: { terminals })
+        requests.report(agent: "grok", event: "session_start", sessionID: "wait", in: terminals[1])
+        requests.reportActivity(agent: "codex", event: "working", sessionID: "done", in: terminals[0])
+        requests.reportActivity(agent: "codex", event: "done", sessionID: "done", in: terminals[0])
+        requests.reportActivity(agent: "grok", event: "waiting", sessionID: "wait", in: terminals[1])
+        requests.reportActivity(agent: "grok", event: "done", sessionID: "earlier", in: terminals[1])
+        requests.reportActivity(agent: "grok", event: "working", sessionID: "earlier", in: terminals[1])
+        requests.reportActivity(agent: "kimi", event: "error", sessionID: "fail", in: terminals[2])
+        var pending = true
+        var shown: [UInt64] = []
+        let overview = AgentOverviewController(source: { [window] }, pending: { id in
+            pending && id == terminals[3].session.id ? (1, 12) : nil
+        }) { _, terminal in shown.append(terminal.session.id) }
+        defer { overview.close() }
+
+        XCTAssertEqual(overview.entries.map(\.row.attention), [.completed, .waiting, .failed, .approval])
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(shown.last, terminals[3].session.id)
+        XCTAssertEqual(overview.table.selectedRow, 3)
+        pending = false
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(shown.last, terminals[1].session.id)
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(shown.last, terminals[2].session.id)
+        XCTAssertFalse(terminals[2].agentAttention.unread)
+        XCTAssertTrue(terminals[0].agentAttention.unread)
+        requests.reportActivity(agent: "grok", event: "working", sessionID: "wait", in: terminals[1])
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(shown.last, terminals[0].session.id)
+        XCTAssertFalse(terminals[0].agentAttention.unread)
+        XCTAssertFalse(overview.showNextNeedingAttention(nil))
+        requests.report(agent: "grok", event: "session_end", sessionID: "wait", in: terminals[1])
+        requests.reportActivity(agent: "grok", event: "waiting", sessionID: "wait", in: terminals[1])
+        XCTAssertNil(terminals[1].agentAttention.kind, "a late report must not reopen a finished conversation")
+    }
+
+    @MainActor func testNextAttentionPrefersAnAttachedApprovalToAnOlderQueuedPane() throws {
+        _ = NSApplication.shared
+        let window = try TerminalWindow(app: AkittyApplication(), headless: true)
+        try window.newTab()
+        let terminals = window.panes.map(\.terminal)
+        defer { terminals.forEach { $0.shutdown() } }
+        var selected: UInt64?
+        let overview = AgentOverviewController(source: { [window] }, pending: { id in
+            (1, id == terminals[0].session.id ? 20 : 10)
+        }, hasPresentedApproval: { id in id == terminals[1].session.id }) { _, terminal in
+            selected = terminal.session.id
+        }
+        overview.select(sessionID: terminals[0].session.id)
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(selected, terminals[1].session.id)
+        XCTAssertEqual(overview.table.selectedRow, 1)
     }
 
     @MainActor private func waitUntil(_ controller: TerminalWindow, timeout: TimeInterval = 3, until predicate: () -> Bool) async throws {

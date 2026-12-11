@@ -1,0 +1,200 @@
+import Foundation
+
+struct AgentTask: Codable, Equatable, Sendable {
+    let id: UUID
+    let name: String
+    let worktree: String
+    let repository: String
+    let baseCommit: String
+    let agentID: String?
+
+    var isValid: Bool {
+        !name.isEmpty && name.utf8.count <= 255 && Self.safe(name)
+            && worktree.hasPrefix("/") && worktree.utf8.count <= 4096 && Self.safe(worktree)
+            && repository.hasPrefix("/") && repository.utf8.count <= 4096 && Self.safe(repository)
+            && Self.isObjectID(baseCommit)
+    }
+
+    static func isObjectID(_ value: String) -> Bool {
+        (value.utf8.count == 40 || value.utf8.count == 64)
+            && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    static func safe(_ text: String) -> Bool { !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) } }
+
+    func containsDirectory(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let directory = AgentTaskGit.canonical(path)
+        return directory == worktree || directory.hasPrefix(worktree + "/")
+    }
+}
+
+struct AgentTaskPane: Codable, Equatable, Sendable {
+    enum Role: String, CaseIterable, Codable, Sendable {
+        case agent = "Agent"
+        case tests = "Tests"
+        case logs = "Logs"
+    }
+    let task: AgentTask
+    let role: Role
+    var label: String {
+        let roleName = role == .agent ? task.agentID.flatMap { AgentRequests.agentNames[$0] } ?? role.rawValue : role.rawValue
+        return "\(task.name) · \(roleName)"
+    }
+}
+
+/// Local Git operations are invoked directly, off the main actor. Review bounds both output and wait time.
+enum AgentTaskGit {
+    struct Repository: Equatable, Sendable {
+        let root: String
+        let commonDirectory: String
+    }
+
+    struct Review: Equatable, Sendable {
+        let diff: String
+        let untracked: [String]
+        let truncated: Bool
+        let filtersDisabled: Bool
+    }
+
+    static func repository(at directory: String) throws -> Repository {
+        let root = try path(["rev-parse", "--path-format=absolute", "--show-toplevel"], in: directory)
+        let common = try path(["rev-parse", "--path-format=absolute", "--git-common-dir"], in: directory)
+        return Repository(root: root, commonDirectory: common)
+    }
+
+    static func makeTask(in source: Repository, branch: String, base: String, existing: String?,
+                         storage: URL, agentID: String?) throws -> AgentTask {
+        guard !base.isEmpty, AgentTask.safe(base), base.utf8.count <= 1024 else {
+            throw AkittyError.core("Enter a valid Git base ref.")
+        }
+        let baseCommit = try run(["rev-parse", "--verify", "--end-of-options", base + "^{commit}"], in: source.root).line
+        guard AgentTask.isObjectID(baseCommit) else { throw AkittyError.core("Git did not return a commit for that base.") }
+        let id = UUID()
+        if let existing {
+            let checkout = try repository(at: existing)
+            guard checkout.commonDirectory == source.commonDirectory, checkout.root == canonical(existing) else {
+                throw AkittyError.core("Choose the root folder of a worktree in this Git repository.")
+            }
+            let result = try run(["rev-parse", "--abbrev-ref", "HEAD"], in: checkout.root).line
+            let name = result == "HEAD" ? URL(fileURLWithPath: checkout.root).lastPathComponent : result
+            let task = AgentTask(id: id, name: name, worktree: checkout.root, repository: checkout.commonDirectory,
+                                 baseCommit: baseCommit, agentID: agentID)
+            guard task.isValid else { throw AkittyError.core("The worktree has an unsupported name or path.") }
+            return task
+        }
+        guard !branch.isEmpty, !branch.hasPrefix("-"), branch.utf8.count <= 255, AgentTask.safe(branch) else {
+            throw AkittyError.core("Enter a valid name for the new branch.")
+        }
+        _ = try run(["check-ref-format", "refs/heads/" + branch], in: source.root)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        let worktree = canonical(storage.appendingPathComponent(id.uuidString).path)
+        let task = AgentTask(id: id, name: branch, worktree: worktree, repository: source.commonDirectory,
+                             baseCommit: baseCommit, agentID: agentID)
+        guard task.isValid else { throw AkittyError.core("The worktree path is unsupported.") }
+        _ = try run(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "-b", branch, "--", worktree, baseCommit],
+                    in: source.root, timeout: 60)
+        return task
+    }
+
+    static func review(_ task: AgentTask) throws -> Review {
+        guard task.isValid, try repository(at: task.worktree) == Repository(root: task.worktree, commonDirectory: task.repository) else {
+            throw AkittyError.core("The original Git worktree is unavailable.")
+        }
+        let filters = try run(["config", "--null", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|process|required)$"],
+                              in: task.worktree, review: true, acceptsNoMatch: true)
+        guard !filters.truncated else { throw AkittyError.core("Git filter configuration exceeds the review limit.") }
+        let settings = Set(filters.data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) })
+        let options = settings.sorted().flatMap { key in ["-c", key + (key.hasSuffix(".required") ? "=false" : "=")] }
+        let diff = try run(options + ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=all",
+                                     task.baseCommit, "--"], in: task.worktree, limit: 512 * 1024, review: true)
+        let files = try run(["ls-files", "--others", "--exclude-standard", "-z", "--"],
+                            in: task.worktree, limit: 32 * 1024, review: true)
+        let untracked = files.data.split(separator: 0).dropLast(files.truncated && files.data.last != 0 ? 1 : 0)
+            .map { display(String(decoding: $0, as: UTF8.self)) }
+        return Review(diff: display(String(decoding: diff.data, as: UTF8.self)), untracked: untracked,
+                      truncated: diff.truncated || files.truncated, filtersDisabled: !settings.isEmpty)
+    }
+
+    static func canonical(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path }
+
+    static func display(_ text: String) -> String {
+        let plain = text.replacingOccurrences(of: "\u{1b}\\[[0-9;:?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        return String(String.UnicodeScalarView(plain.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || !CharacterSet.controlCharacters.contains($0) }))
+    }
+
+    private static func path(_ arguments: [String], in directory: String) throws -> String {
+        let result = try run(arguments, in: directory)
+        let path = result.line
+        guard !result.truncated, path.hasPrefix("/"), AgentTask.safe(path) else {
+            throw AkittyError.core("Git returned an unsupported path.")
+        }
+        return canonical(path)
+    }
+
+    private struct Output {
+        var data = Data()
+        var truncated = false
+        var line: String {
+            // Git appends one LF. Do not trim spaces or remove embedded newlines from paths.
+            String(decoding: data.last == 10 ? data.dropLast() : data[...], as: UTF8.self)
+        }
+        mutating func drain(_ fd: Int32, limit: Int) -> Bool {
+            var bytes = [UInt8](repeating: 0, count: 8192)
+            let count = read(fd, &bytes, bytes.count)
+            guard count > 0 else { return false }
+            let retained = min(count, limit - data.count)
+            data.append(contentsOf: bytes.prefix(retained))
+            truncated = truncated || retained < count
+            return true
+        }
+    }
+
+    private static func run(_ arguments: [String], in directory: String, limit: Int = 8192, timeout: TimeInterval = 12,
+                            review: Bool = false, acceptsNoMatch: Bool = false) throws -> Output {
+        let process = Process(), out = Pipe(), err = Pipe()
+        let pipes = [out, err]
+        defer { for pipe in pipes { try? pipe.fileHandleForReading.close(); try? pipe.fileHandleForWriting.close() } }
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.currentDirectoryURL = URL(fileURLWithPath: directory, isDirectory: true)
+        process.arguments = ["--no-pager", "--no-optional-locks", "-c", "core.fsmonitor=false"] + arguments
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        if review { environment["GIT_NO_LAZY_FETCH"] = "1" }
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = out
+        process.standardError = err
+        try process.run()
+        for pipe in pipes {
+            try pipe.fileHandleForWriting.close()
+            let fd = pipe.fileHandleForReading.fileDescriptor
+            _ = fcntl(fd, F_SETFL, O_NONBLOCK)
+        }
+        let outFD = out.fileHandleForReading.fileDescriptor, errFD = err.fileHandleForReading.fileDescriptor
+        var output = Output(), diagnostics = Output()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            let didRead = output.drain(outFD, limit: limit)
+            let didReadError = diagnostics.drain(errFD, limit: 4096)
+            if didRead || didReadError { continue }
+            if !process.isRunning {
+                // The process may have exited between the first read and the status check.
+                if output.drain(outFD, limit: limit) { continue }
+                if diagnostics.drain(errFD, limit: 4096) { continue }
+                guard process.terminationStatus == 0 || (acceptsNoMatch && process.terminationStatus == 1 && diagnostics.data.isEmpty) else {
+                    let detail = display(diagnostics.line)
+                    throw AkittyError.core(detail.isEmpty ? "Git exited with status \(process.terminationStatus)." : detail)
+                }
+                return output
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        if process.isRunning {
+            process.terminate()
+            Thread.sleep(forTimeInterval: 0.1)
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+        throw AkittyError.core("Git did not finish in time. Check the repository before retrying.")
+    }
+}

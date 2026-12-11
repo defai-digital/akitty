@@ -66,6 +66,8 @@ struct RenderReuse: Equatable {
     /// What a coding agent in this pane last reported about its turn through its hooks; nil when no turn is open.
     /// Unverified, like every program report: it only changes what the tab and Agent Overview show.
     private(set) var agentActivity: AgentActivityReport?
+    var agentAttention = AgentAttention()
+    var agentTask: AgentTaskPane?
     /// The agent activity changed; the tab may need a different mark.
     var onAgentActivity: (() -> Void)?
     func setAgentActivity(_ value: AgentActivityReport?) {
@@ -540,7 +542,10 @@ struct RenderReuse: Equatable {
                 }
                 // A turn cannot outlive its shell. Shell readiness is no exit signal here: agents such as Kimi Code
                 // draw their own OSC 133 prompt zones while they run.
-                if agentActivity != nil, next.exited { setAgentActivity(nil) }
+                if next.exited {
+                    agentAttention.report("idle", visible: false)
+                    if agentActivity != nil { setAgentActivity(nil) }
+                }
                 if let error = next.error { publishStatus(error, kind: .problem, display: "Terminal error") }
                 else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
                 else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem, display: "Software rendering") }
@@ -767,7 +772,9 @@ struct RenderReuse: Equatable {
         // Plain and kitty-keyboard encodings of Escape and Ctrl-C.
         let interrupt = ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
         switch activity.state {
-        case .waiting: if interrupt { setAgentActivity(nil) } else { activity.state = .working; setAgentActivity(activity) }
+        case .waiting:
+            agentAttention.report("working", visible: true)
+            if interrupt { setAgentActivity(nil) } else { activity.state = .working; setAgentActivity(activity) }
         case .working: if interrupt { setAgentActivity(nil) }
         case .error: break
         }

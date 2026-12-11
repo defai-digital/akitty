@@ -32,6 +32,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private var eventMenuItem: NSMenuItem?
     private var requestsMenuItem: NSMenuItem?
     private var windowLayoutsMenu: NSMenu?
+    var taskOperationInProgress = false
+    var taskReview: AgentTaskReviewController?
     private(set) lazy var agentRequests: AgentRequests = {
         let requests = AgentRequests(source: { [weak self] in self?.windows.flatMap(\.panes).map(\.terminal) ?? [] })
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
@@ -115,7 +117,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     /// Saves the open windows and each pane's last reported agent conversation when restore is on. Never text.
     func saveWorkspace() {
         guard WorkspaceStore.isEnabled(workspaceDefaults), allowsTabTransfer else { return }
-        let captured = regularWindows.map { $0.captureLayout(conversation: { [weak self] in self?.agentRequests.conversation(for: $0) }) }
+        let captured = regularWindows.map { $0.captureLayout(includeTasks: true, conversation: { [weak self] in self?.agentRequests.conversation(for: $0) }) }
         WorkspaceStore.save(WindowLayout(name: "Workspace", windows: captured), workspaceDefaults)
     }
     /// Reopens the saved workspace at launch. Each pane starts a fresh shell; a pane that had an agent conversation
@@ -126,7 +128,13 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             for tab in layout.windows[window].tabs.indices {
                 for pane in layout.windows[window].tabs[tab].panes.indices {
                     let saved = layout.windows[window].tabs[tab].panes[pane]
-                    layout.windows[window].tabs[tab].panes[pane].scrollback = saved.agent.map(WorkspaceStore.notice(for:))
+                    let missingTaskFolder = saved.task.map {
+                        !TerminalWindow.existingDirectory($0.task.worktree) || !TerminalWindow.existingDirectory(saved.directory)
+                            || !$0.task.containsDirectory(saved.directory)
+                    } ?? false
+                    layout.windows[window].tabs[tab].panes[pane].scrollback = missingTaskFolder
+                        ? "AkiTTY: the saved task folder is unavailable or outside the worktree. This shell opened without its task association.\n"
+                        : saved.agent.map(WorkspaceStore.notice(for:))
                 }
             }
         }
@@ -138,6 +146,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                 let panes = (item.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? []
                 guard panes.count == tab.panes.count else { continue }
                 for (pane, record) in zip(panes, tab.panes) {
+                    if record.task != nil, pane.terminal.agentTask == nil { continue }
                     if let conversation = record.agent { agentRequests.offerResume(conversation, in: pane.terminal) }
                 }
             }
@@ -199,14 +208,17 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if let agentOverview { return agentOverview }
         let controller = AgentOverviewController(source: { [weak self] in self?.windows ?? [] }, requestsEnabled: { [weak self] in self?.agentRequests.enabled == true },
                                                    pending: { [weak self] in self?.agentRequests.pendingSummary(for: $0) },
+                                                   hasPresentedApproval: { [weak self] in self?.agentRequests.hasPresentedApproval(for: $0) == true },
                                                    agentSession: { [weak self] in self?.agentRequests.describeConversation(for: $0) },
                                                    trustedExecution: { [weak self] in self?.agentRequests.trustedExecutionSummary(for: $0) },
-                                                   resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) }) { [weak self] window, terminal in
+                                                   resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) },
+                                                   review: { [weak self] task in self?.showTaskReview(task) }) { [weak self] window, terminal in
             // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
             if window === self?.quickTerminal.terminalWindow, window.window?.isVisible != true {
                 do { try self?.quickTerminal.toggle() } catch { NSAlert(error: error).runModal() }
             }
             window.focus(terminal)
+            _ = self?.agentRequests.showPendingApproval(for: terminal.session.id)
         }
         agentOverview = controller
         return controller
@@ -214,6 +226,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     @objc func showAgentOverview(_ sender: Any?) {
         let controller = agentOverviewController()
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
+    }
+    @objc func showNextAgentAttention(_ sender: Any?) {
+        if !agentOverviewController().showNextNeedingAttention(sender) { showAgentOverview(sender) }
     }
     private(set) var globalFind: GlobalFindController?
     func showGlobalFind(anchor: TerminalWindow?) {
@@ -385,7 +400,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     /// Types `line` once shell integration reports a prompt, or after two seconds when integration is off.
     /// Nothing is sent when the person has typed in the pane, the prompt was edited, or the file changed since Run.
-    private func sendLaunchLine(_ line: String, path: String, key: String, identity: DefaultTerminal.FileIdentity, to terminal: TerminalView) {
+    private func sendLaunchLine(_ line: String, path: String, key: String, identity: DefaultTerminal.FileIdentity, to terminal: TerminalView, expectedDirectory: String? = nil) {
         let wait = LaunchWait(now: ProcessInfo.processInfo.systemUptime)
         launchingRunnables.insert(key)
         let typed = terminal.inputCount
@@ -407,16 +422,26 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                     finish()
                     return self.warn("“\(name)” Did Not Run", "The shell exited before its prompt was ready, so AkiTTY did not type the command.")
                 }
-                let step = DefaultTerminal.launchStep(ready: state?.shell?.ready == true, integrated: terminal.shellIntegrated, elapsed: elapsed)
+                let ready = state?.shell?.ready == true && (expectedDirectory == nil || state?.shell?.cwd != nil)
+                let step = DefaultTerminal.launchStep(ready: ready, integrated: terminal.shellIntegrated, elapsed: elapsed)
                 switch step {
                 case .wait: return
                 case .timedOut:
                     finish()
-                    self.warn("“\(name)” Did Not Run", "The shell did not report its prompt within \(Int(DefaultTerminal.integratedTimeout)) seconds, so AkiTTY did not type the command. A startup question may be waiting, or shell integration may be unavailable in this shell (for example, another DEBUG trap). The shell is open in the file's folder.")
+                    let detail = expectedDirectory == nil
+                        ? "The shell did not report its prompt within \(Int(DefaultTerminal.integratedTimeout)) seconds. A startup question may be waiting, or shell integration may be unavailable."
+                        : "The shell did not report a prompt and working directory within \(Int(DefaultTerminal.integratedTimeout)) seconds. Start the agent manually when the shell is ready."
+                    self.warn("“\(name)” Did Not Run", detail)
                 case .send:
                     finish()
                     guard terminal.inputCount == typed, !terminal.hasMarkedText(), state?.control?.prompt_edited != true else {
                         return self.warn("“\(name)” Did Not Run", "Text was typed in the new terminal before its prompt was ready, so AkiTTY did not add the command to it.")
+                    }
+                    if let expectedDirectory {
+                        guard state?.shell?.ready == true, state?.control?.agent != true, let cwd = state?.shell?.cwd,
+                              AgentTaskGit.canonical(cwd) == AgentTaskGit.canonical(expectedDirectory) else {
+                            return self.warn("“\(name)” Did Not Run", "The new terminal is in a different directory or its input is leased.")
+                        }
                     }
                     guard DefaultTerminal.fileIdentity(path) == identity else {
                         return self.warn("“\(name)” Did Not Run", "The file changed after you chose Run, so AkiTTY did not run it.")
@@ -495,6 +520,42 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if !launched { openedFolderAtLaunch = true }
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
         return controller
+    }
+    func launchAgentCLI(_ path: String, in terminal: TerminalView) throws {
+        guard terminal.shellIntegrated, let shell = DefaultTerminal.launchShell(terminal.shellPath),
+              let line = DefaultTerminal.launchLine(for: path, shell: shell), let identity = DefaultTerminal.fileIdentity(path) else {
+            throw AkittyError.core("Automatic launch needs an integrated bash or zsh prompt and an installed CLI. You can start the agent from the new shell.")
+        }
+        sendLaunchLine(line, path: path, key: "agent-\(terminal.session.id)", identity: identity,
+                       to: terminal, expectedDirectory: terminal.startingDirectory)
+    }
+
+    @discardableResult func openAgentTask(_ task: AgentTask, profile: UUID?, headless: Bool = false) throws -> TerminalView {
+        guard allowsTabTransfer, task.isValid, TerminalWindow.existingDirectory(task.worktree) else {
+            throw AkittyError.core("The task worktree is unavailable.")
+        }
+        if let existing = windows.flatMap(\.panes).map(\.terminal).first(where: { $0.agentTask?.task.worktree == task.worktree }) {
+            revealTerminal(existing)
+            throw AkittyError.core("This worktree already has an open agent task.")
+        }
+        let controller = try TerminalWindow(app: self, headless: headless, directory: task.worktree, profile: profile)
+        do {
+            guard let agent = controller.active else { throw AkittyError.core("Could not open the task terminal.") }
+            agent.agentTask = AgentTaskPane(task: task, role: .agent)
+            for role in [AgentTaskPane.Role.tests, .logs] {
+                let terminal = try controller.splitPane(containing: agent)
+                terminal.agentTask = AgentTaskPane(task: task, role: role)
+            }
+            windows.append(controller)
+            if !launched { openedFolderAtLaunch = true }
+            controller.focus(agent)
+            saveWorkspace()
+            return agent
+        } catch {
+            for pane in controller.panes { pane.terminal.shutdown() }
+            controller.close()
+            throw error
+        }
     }
     /// An empty destination avoids spawning a temporary shell and keeps the moved session's opaque IDs.
     @discardableResult func moveTabToNewWindow(_ item: NSTabViewItem, from source: TerminalWindow, at point: NSPoint? = nil) throws -> TerminalWindow? {
@@ -790,6 +851,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")
         restart.keyEquivalentModifierMask = [.command, .shift]; restart.target = self
         let resume = file.addItem(withTitle: "Resume Agent Conversation", action: #selector(resumeAgentConversation(_:)), keyEquivalent: ""); resume.target = self
+        let newTask = file.addItem(withTitle: "New Agent Task…", action: #selector(newAgentTask(_:)), keyEquivalent: ""); newTask.target = self
+        let reviewTask = file.addItem(withTitle: "Review Agent Task…", action: #selector(reviewAgentTask(_:)), keyEquivalent: ""); reviewTask.target = self
         let layouts = NSMenuItem(title: "Window Layouts", action: nil, keyEquivalent: "")
         let layoutsMenu = NSMenu(title: "Window Layouts"); layoutsMenu.delegate = self
         layouts.submenu = layoutsMenu; file.addItem(layouts); windowLayoutsMenu = layoutsMenu
@@ -817,6 +880,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let fullScreen = window.addItem(withTitle: "Enter Full Screen",action: #selector(NSWindow.toggleFullScreen(_:)),keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.control, .command]
         add(.agentOverview, key: "a", modifiers: [.command, .option], to: window)
+        let nextAgent = window.addItem(withTitle: "Next Agent Needing Attention", action: #selector(showNextAgentAttention(_:)), keyEquivalent: "a")
+        nextAgent.keyEquivalentModifierMask = [.command, .option, .shift]; nextAgent.target = self
         window.addItem(.separator())
         // ⇧⌘[ and ⇧⌘] arrive as "{" and "}"; matching the typed character also works where they need no Shift.
         add(.previousTab, key: "{", to: window); add(.nextTab, key: "}", to: window)
@@ -834,6 +899,10 @@ extension AkittyApplication: NSMenuItemValidation {
         if item.action == #selector(setAsDefaultTerminal(_:)) {
             // Enabled until both types are handled here, so a half-finished change can be completed.
             return !settingDefaultTerminal && !defaultTerminalTypesToChange().isEmpty
+        }
+        if item.action == #selector(newAgentTask(_:)) { return !taskOperationInProgress && intentWindow()?.active != nil }
+        if item.action == #selector(reviewAgentTask(_:)) {
+            return (NSApp.keyWindow?.windowController as? TerminalWindow)?.active?.agentTask != nil
         }
         return item.isEnabled
     }

@@ -248,14 +248,15 @@ import AppKit
     /// Records this window's tabs, panes, split shares and starting folders for a named layout. The shell's
     /// reported directory wins while it still exists; otherwise the folder the pane started with is kept.
     /// `conversation` adds each pane's resumable agent conversation; only the saved workspace passes it.
-    func captureLayout(conversation: (TerminalView) -> AgentConversation? = { _ in nil }) -> WindowLayout.Window {
+    func captureLayout(includeTasks: Bool = false, conversation: (TerminalView) -> AgentConversation? = { _ in nil }) -> WindowLayout.Window {
         let selected = tabs.selectedTabViewItem.map { tabs.indexOfTabViewItem($0) } ?? 0
         let captured = tabs.tabViewItems.map { item -> WindowLayout.Tab in
             let panes = (item.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? []
             return WindowLayout.Tab(panes: panes.map { pane in
                 let reported = (try? pane.terminal.session.shellState())?.shell?.cwd
                 let directory = reported.flatMap { Self.existingDirectory($0) ? $0 : nil } ?? pane.terminal.startingDirectory
-                return WindowLayout.Pane(directory: directory, profile: pane.terminal.profileID, agent: conversation(pane.terminal))
+                return WindowLayout.Pane(directory: directory, profile: pane.terminal.profileID, agent: conversation(pane.terminal),
+                                         task: includeTasks ? pane.terminal.agentTask : nil)
             }, fractions: fractions(of: panes))
         }
         let frame = window?.frame ?? NSRect(x: 0, y: 0, width: 1000, height: 650)
@@ -298,6 +299,16 @@ import AppKit
                 for pane in tab.panes.dropFirst() { try controller.addPane(to: split, directory: restoringDirectory(pane.directory), profile: .some(pane.profile), restoredText: pane.scrollback) }
             }
         }
+        for (item, saved) in zip(controller.tabs.tabViewItems, layoutTabs) {
+            let panes = (item.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? []
+            guard panes.count == saved.panes.count else { continue }
+            for (pane, record) in zip(panes, saved.panes) {
+                guard let task = record.task, existingDirectory(task.task.worktree), task.task.containsDirectory(record.directory),
+                      pane.terminal.startingDirectory == record.directory else { continue }
+                pane.terminal.agentTask = task
+            }
+        }
+        controller.refreshTabLabels()
         // Saved indices are literal; selectTab(at:) reserves 8 for the Command-9 last-tab shortcut.
         controller.tabs.selectTabViewItem(at: min(max(0, layout.selectedTab), controller.tabs.numberOfTabViewItems - 1))
         controller.window?.setFrame(WindowLayoutGeometry.restoredFrame(layout.frame), display: false)
@@ -394,7 +405,12 @@ import AppKit
             guard let self, let split else { return }
             self.refreshActivity(of: split)
         }
-        pane.terminal.onFocusChange = { [weak self] in self?.refreshPaneFocus() }
+        pane.terminal.onFocusChange = { [weak self, weak terminal = pane.terminal] in
+            if let terminal, terminal.window?.isKeyWindow == true, terminal.window?.firstResponder === terminal {
+                terminal.agentAttention.acknowledge()
+            }
+            self?.refreshPaneFocus()
+        }
     }
     /// Split the tab holding `terminal` (or the active pane) and return the new
     /// pane. Unlike the key command, a full tab reports why instead of doing nothing.
@@ -432,6 +448,7 @@ import AppKit
         do {
             // Insert before removing: an empty split would close the tab (and window) in between.
             guard let replacement = try addPane(to: split, directory: directory, at: index, profile: .some(terminal.profileID), useWindowDirectory: false) else { return }
+            replacement.terminal.agentTask = terminal.agentTask
             remove(terminal)
             window?.makeFirstResponder(replacement.terminal)
             refreshTabs()
@@ -456,7 +473,7 @@ import AppKit
             guard let split = item.view as? NSSplitView,
                   let named = split.arrangedSubviews.lazy.compactMap({ $0 as? TerminalPane }).first(where: { $0.terminal === focused })
                     ?? rememberedPane(in: split) else { continue }
-            let title = named.shownTitle ?? TabTitle.defaultTitle
+            let title = named.terminal.agentTask?.label ?? named.shownTitle ?? TabTitle.defaultTitle
             if item.label != title { item.label = title; changed = true }
         }
         return changed

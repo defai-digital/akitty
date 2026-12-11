@@ -54,6 +54,23 @@ struct AgentCLI: Identifiable, Equatable {
                 ("Resume a conversation by ID", AgentConversation.resumeCommands[id] != nil)]
     }
 
+    static var bundledCompanion: String? {
+        let path = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-agent").path
+        return path.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
+    }
+
+    @MainActor func connect(in app: AkittyApplication) throws {
+        guard let companion = Self.bundledCompanion else { throw AkittyError.core("The bundled akitty-agent companion was not found next to AkiTTY.") }
+        if let hooks {
+            let settings = AgentHookSettings(agent: hooks, executable: companion)
+            if try settings.state() != .installed { try settings.install() }
+        } else if let mcp {
+            let settings = mcp.settings(executable: companion)
+            if try settings.state() != .installed { try settings.install() }
+        }
+        if !app.agentRequests.enabled { try app.setAgentRequests(true) }
+    }
+
     /// Folders searched for agent CLIs. Apps opened from the Finder get a minimal PATH, so the usual install
     /// locations are added after the inherited PATH.
     static func searchPath(environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -125,6 +142,7 @@ struct AgentCLI: Identifiable, Equatable {
 extension Notification.Name {
     /// Posted when Local Agent Requests are turned on or off.
     static let agentRequestsChanged = Notification.Name("AkittyAgentRequestsChanged")
+    static let agentConversationReported = Notification.Name("AkittyAgentConversationReported")
 }
 
 /// Whether AkiTTY turns Local Agent Requests on when it starts. Off by default: requests stay an explicit choice.
@@ -156,15 +174,15 @@ enum AgentRequestsLaunchSetting {
     @State private var confirmClearApprovals = false
     /// CLIs whose version is being read, so reopening the tab never starts a second probe of the same path.
     @State private var probing: Set<String> = []
+    @State private var selectedCLI = "claude-code"
+    @State private var quickStartMessage = ""
 
     private var app: AkittyApplication? { NSApp.delegate as? AkittyApplication }
-    private var companion: String? {
-        let path = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-agent").path
-        return path.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil }
-    }
+    private var companion: String? { AgentCLI.bundledCompanion }
 
     var body: some View {
         Form {
+            quickStart
             Section("Local Agent Requests") {
                 // A grouped Form shows the title beside the switch as separate text, so name the switch itself.
                 Toggle("Turn on when AkiTTY starts", isOn: $requestsAtLaunch)
@@ -241,7 +259,59 @@ enum AgentRequestsLaunchSetting {
             }
             // The Akitty menu can turn requests on or off while this tab is open.
             .onReceive(NotificationCenter.default.publisher(for: .agentRequestsChanged)) { _ in refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: .agentConversationReported)) { _ in
+                for cli in AgentCLI.all { rows[cli.id]?.lastReport = app?.agentRequests.lastReport(agent: cli.id) }
+            }
             .onReceive(NotificationCenter.default.publisher(for: SavedAgentApprovals.changed)) { _ in refreshSavedApprovals() }
+    }
+
+    private var quickStart: some View {
+        let cli = AgentCLI.all.first { $0.id == selectedCLI } ?? AgentCLI.all[0]
+        let row = rows[cli.id] ?? Row()
+        return Section("Quick Start") {
+            Picker("Agent", selection: $selectedCLI) {
+                ForEach(AgentCLI.all) { agent in Text(agent.name).tag(agent.id) }
+            }
+            .onChange(of: selectedCLI) { _, _ in quickStartMessage = "" }
+            if let path = row.path {
+                let ready = row.hooks == .installed && requestsOn
+                LabeledContent("Integration", value: describe(row.hooks))
+                if let report = row.lastReport { LabeledContent("Last connection", value: report) }
+                Button(ready ? "Open \(cli.name)" : requestsOn ? "Set Up and Open \(cli.name)" : "Enable Requests and Open \(cli.name)") {
+                    open(cli, path: path)
+                }
+                .disabled(app == nil || companion == nil || row.hooks == .conflict)
+                Button("New Worktree Task…") { app?.startAgentTask(preselect: cli.id) }
+                    .disabled(app == nil)
+                if !ready {
+                    Text(requestsOn ? "Sets up AkiTTY's hooks or MCP configuration." :
+                            "Sets up AkiTTY's hooks or MCP configuration and enables Local Agent Requests across all AkiTTY panes for this app launch. Requests need your approval by default.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if cli.hooks == .codex {
+                    Text("If Codex asks you to trust new hooks, run /hooks inside Codex and review them.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Button("Install \(cli.name)…") { NSWorkspace.shared.open(cli.installURL) }
+                Button("Check Again") { refresh() }
+            }
+            if !quickStartMessage.isEmpty { Text(quickStartMessage).font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+
+    private func open(_ cli: AgentCLI, path: String) {
+        guard let app else { return }
+        defer { refresh() }
+        do {
+            try cli.connect(in: app)
+            let source = app.intentWindow()?.active
+            let directory = source.flatMap { TerminalWindow.existingDirectory($0.startingDirectory) ? $0.startingDirectory : nil }
+            let window = try app.createTerminalWindow(directory: directory, profile: source?.profileID)
+            guard let terminal = window.active else { throw AkittyError.core("The agent terminal could not be opened.") }
+            try app.launchAgentCLI(path, in: terminal)
+            quickStartMessage = "Complete any sign-in or setup prompts in the new terminal."
+        } catch { quickStartMessage = error.localizedDescription }
     }
 
     private func refreshTrustedClients() { trustedClients = app?.agentRequests.trustedClients ?? [] }

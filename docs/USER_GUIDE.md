@@ -156,8 +156,13 @@ a command and press **Tab**. Matches from this folder come first. Use
 
 ## Work with an agent
 
-Open **AkiTTY → Agent Integrations…** to install hooks or MCP setup for a
-supported CLI. For a desktop assistant or another shell-capable agent, copy the
+Open **AkiTTY → Agent Integrations… → Quick Start** and choose your CLI.
+**Enable Requests and Open** configures AkiTTY's hooks or MCP server, enables
+Local Agent Requests across AkiTTY for this app launch, and opens a fresh terminal. If the CLI
+is missing, open its install instructions and then choose **Check Again**.
+Complete any sign-in or hook trust prompts in the CLI itself.
+
+For a desktop assistant or another shell-capable agent, copy the
 companion path from **Desktop Apps and Other Agents**. Enable **Local Agent
 Requests**. The agent can ask to open one fresh terminal with `akitty-agent
 new-pane` when your existing panes are busy. Approve opening the terminal and
@@ -165,6 +170,9 @@ review later commands in their own approval sheets by default.
 Use **⌥⌘A** to open Agent Overview. Select a row and choose **Show Terminal**
 to see its output. The overview labels agent-reported status and enforced
 input ownership separately.
+Filter for **Needs Input**, **Failed**, or **Completed**, or turn on **Unread
+Only**. **⌥⇧⌘A** cycles through approvals, waiting agents, and unread results. An open approval
+uses its existing approval sheet.
 
 When the approval sheet appears, review the command and pane. The sheet shows
 how much time remains within the two-minute request lifetime. For a local
@@ -184,6 +192,31 @@ the trusted client and **Reclaim Input**. Agent Overview marks the auto-approval
 **Revoke** cancels the client's queued requests immediately. Commands already
 dispatched can still run. Trust expires when AkiTTY quits.
 [Trusted client setup](AGENT_NATIVE.md#trusted-agents)
+
+### Run and review an agent task
+
+1. From a terminal in a local Git repository, choose **Shell → New Agent Task…**.
+   Enter a new branch name and a review base such as `HEAD` or `main`, or choose
+   an existing worktree in the same repository. Choose an installed CLI or
+   **Shell only**, plus a profile. Select the integration checkbox to set up the
+   chosen CLI and enable Local Agent Requests for the current app launch.
+   Automatic CLI launch uses an integrated bash or zsh prompt.
+2. AkiTTY opens **Agent**, **Tests**, and **Logs** panes in the checkout. Run your
+   usual test and log commands there. New worktrees are under
+   `~/Library/Application Support/Akitty/Worktrees`. Closing a task leaves its
+   worktree and branch on disk.
+3. Use **Shell → Review Agent Task…**, or **Review Task** in Agent Overview,
+   to inspect tracked changes against the commit resolved at task creation.
+   Untracked files are listed by name. **Tests** shows retained command
+   output and shell-reported status from the Tests pane; choose **Refresh**
+   after running another command.
+4. Select the relevant diff text and optionally add a review note.
+   **Copy Feedback and Show Agent** copies the feedback and focuses the task's
+   Agent pane. Paste and submit when ready.
+
+Enable **Reopen Windows and Agent Conversations at Launch** to keep task
+associations when you quit. Reopened panes start fresh; resume the saved agent
+conversation from its own pane.
 
 ## Keyboard shortcuts
 
