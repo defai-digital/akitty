@@ -148,6 +148,8 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         let spoken = Self.spoken(elements)
         print("AKITTY_A11Y_AGENTS \(elements.count) elements, \(elements.filter { $0.role == kAXButtonRole as String }.map(\.label))")
         Self.assertEveryControlIsNamed(elements)
+        XCTAssertTrue(elements.contains { $0.role == kAXPopUpButtonRole as String && $0.label == "Agent" },
+                      "Quick Start exposes a named agent picker: \(spoken)")
         for text in ["Local Agent Requests", "Turn on when AkiTTY starts", "Claude Code", "Codex", "AX Code", "Grok", "Muse Code", "Kimi Code", "AGY"] {
             XCTAssertTrue(spoken.contains(text), "\(text) is readable: \(spoken)")
         }

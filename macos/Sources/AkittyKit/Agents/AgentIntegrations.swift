@@ -272,6 +272,7 @@ enum AgentRequestsLaunchSetting {
             Picker("Agent", selection: $selectedCLI) {
                 ForEach(AgentCLI.all) { agent in Text(agent.name).tag(agent.id) }
             }
+            .accessibilityLabel("Agent")
             .onChange(of: selectedCLI) { _, _ in quickStartMessage = "" }
             if let path = row.path {
                 let ready = row.hooks == .installed && requestsOn
