@@ -132,7 +132,9 @@ struct ObservedTaskCommand: Decodable, Equatable {
             switch result {
             case .success(let review):
                 self.feedback.isEnabled = self.app?.terminal(for: task, role: .agent) != nil
-                var sections = [review.diff.isEmpty ? "No tracked changes against \(task.baseCommit.prefix(12))." : review.diff]
+                let base = task.baseCommit.prefix(12)
+                var sections = [review.diff.isEmpty ? "No working tree changes against \(base)." : "Working tree against \(base)\n\n" + review.diff]
+                if !review.indexDiff.isEmpty { sections.append("Git index against \(base) (includes staged changes)\n\n" + review.indexDiff) }
                 if !review.untracked.isEmpty { sections.append("Untracked files\n" + review.untracked.joined(separator: "\n")) }
                 if review.filtersDisabled { sections.append("[External Git filters are disabled in this preview.]") }
                 if review.truncated { sections.append("[Preview was truncated.]") }

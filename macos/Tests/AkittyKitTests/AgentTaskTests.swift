@@ -77,6 +77,79 @@ final class AgentTaskTests: XCTestCase {
         XCTAssertLessThanOrEqual(review.diff.utf8.count, 512 * 1024)
     }
 
+    func testReviewIncludesUpdatedSubmodulePointersAndQuotesUntrackedNames() throws {
+        let (root, repo) = try fixture()
+        let task = try createTask(root: root, repo: repo)
+        let checkout = URL(fileURLWithPath: task.worktree)
+        try git(["update-index", "--add", "--cacheinfo", "160000,\(task.baseCommit),dependency"], in: checkout)
+        try "local\n".write(to: checkout.appendingPathComponent("two\nlines.txt"), atomically: true, encoding: .utf8)
+        let preview = try AgentTaskGit.review(task)
+        XCTAssertTrue((preview.diff + preview.indexDiff).contains("Subproject commit \(task.baseCommit)"))
+        XCTAssertEqual(preview.untracked, [#""two\nlines.txt""#])
+        try git(["-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-m", "Add submodule pointer"], in: checkout)
+        let committed = try AgentTaskGit.review(task)
+        XCTAssertTrue((committed.diff + committed.indexDiff).contains("Subproject commit \(task.baseCommit)"))
+    }
+
+    func testReviewIncludesStagedEditsEvenWhenTheWorkingFileMatchesBase() throws {
+        let (root, repo) = try fixture()
+        let task = try createTask(root: root, repo: repo)
+        let checkout = URL(fileURLWithPath: task.worktree)
+        let file = checkout.appendingPathComponent("tracked.txt")
+        try "only staged\n".write(to: file, atomically: true, encoding: .utf8)
+        try git(["add", "tracked.txt"], in: checkout)
+        try "before\n".write(to: file, atomically: true, encoding: .utf8)
+        let preview = try AgentTaskGit.review(task)
+        XCTAssertTrue(preview.diff.isEmpty)
+        XCTAssertTrue(preview.indexDiff.contains("+only staged\n"))
+    }
+
+    func testAnExistingCheckoutReinitializedInPlaceDoesNotMatchItsSavedTask() throws {
+        let (root, repo) = try fixture()
+        let task = try AgentTaskGit.makeTask(in: repo, branch: "", base: "main", existing: repo.root,
+                                            storage: root, agentID: nil)
+        XCTAssertNotNil(task.checkoutIdentity)
+        XCTAssertTrue(task.hasOriginalCheckout)
+        var legacy = task
+        legacy.checkoutIdentity = nil
+        XCTAssertTrue(try JSONDecoder().decode(AgentTask.self, from: JSONEncoder().encode(legacy)).hasOriginalCheckout)
+        let checkout = URL(fileURLWithPath: repo.root)
+        try FileManager.default.moveItem(at: checkout.appendingPathComponent(".git"), to: root.appendingPathComponent("old-git"))
+        try git(["init", "-b", "other"], in: checkout)
+        XCTAssertFalse(task.hasOriginalCheckout)
+        XCTAssertThrowsError(try AgentTaskGit.review(task))
+    }
+
+    @MainActor func testTaskResumeRequiresTheOriginalWorktree() throws {
+        _ = NSApplication.shared
+        let (root, repo) = try fixture()
+        let task = try createTask(root: root, repo: repo)
+        let app = AkittyApplication()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let terminal = try app.openAgentTask(task, profile: nil, headless: true)
+        let conversation = AgentConversation(agent: "codex", sessionID: "chosen", reported: 123)
+        let requests = app.agentRequests
+        requests.offerResume(conversation, in: terminal)
+        var input: [String] = []
+        requests.typeInput = { _, text in input.append(text) }
+        func reportDirectory(_ path: String) throws {
+            let url = URL(fileURLWithPath: path)
+            _ = try terminal.session.call("feed", ["text": "\u{1b}]7;\(url.absoluteString)\u{7}\u{1b}]133;A\u{7}"])
+        }
+        try reportDirectory(repo.root)
+        XCTAssertThrowsError(try requests.resume(in: terminal))
+        XCTAssertTrue(input.isEmpty)
+        requests.offerResume(conversation, in: terminal)
+        let replaced = root.appendingPathComponent("old-checkout")
+        let path = URL(fileURLWithPath: task.worktree)
+        try FileManager.default.moveItem(at: path, to: replaced)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        try git(["init", "-b", "unrelated"], in: path)
+        try reportDirectory(task.worktree)
+        XCTAssertThrowsError(try requests.resume(in: terminal))
+        XCTAssertTrue(input.isEmpty)
+    }
+
     func testReviewDoesNotInvokeExternalGitFiltersOrDiffCommands() throws {
         let (root, repo) = try fixture()
         let task = try createTask(root: root, repo: repo)
@@ -133,7 +206,7 @@ final class AgentTaskTests: XCTestCase {
         reopened.taskReview?.close()
     }
 
-    @MainActor func testUnavailableTaskDirectoryDoesNotRelabelFallbackShellOrOfferResume() throws {
+    @MainActor func testUnavailableTaskSubdirectoryReopensTheWorktreeWithoutOfferingResume() throws {
         _ = NSApplication.shared
         let (root, repo) = try fixture()
         let task = try createTask(root: root, repo: repo)
@@ -149,9 +222,35 @@ final class AgentTaskTests: XCTestCase {
         WorkspaceStore.save(WindowLayout(windows: [.init(tabs: [.init(panes: [saved])])]), defaults)
         XCTAssertTrue(try app.restoreWorkspaceIfEnabled(headless: true))
         let terminal = try XCTUnwrap(app.windows.first?.panes.first?.terminal)
-        XCTAssertNil(terminal.agentTask)
+        XCTAssertEqual(terminal.agentTask, saved.task)
+        XCTAssertEqual(terminal.startingDirectory, task.worktree)
         XCTAssertNil(app.agentRequests.resumeOffer(for: terminal.session.id))
         XCTAssertTrue(try terminal.session.recentText().contains("saved task folder"))
+    }
+
+    @MainActor func testReplacedWorktreeLosesItsTaskAndConversationOnRestore() throws {
+        _ = NSApplication.shared
+        let (root, repo) = try fixture()
+        let task = try createTask(root: root, repo: repo)
+        let path = URL(fileURLWithPath: task.worktree)
+        try FileManager.default.moveItem(at: path, to: root.appendingPathComponent("moved"))
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        try git(["init", "-b", "other"], in: path)
+
+        let suite = "AkittyTaskTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let app = AkittyApplication()
+        defer { app.windows.forEach { $0.window?.close() }; defaults.removePersistentDomain(forName: suite) }
+        app.workspaceDefaults = defaults
+        WorkspaceStore.setEnabled(true, defaults)
+        let saved = WindowLayout.Pane(directory: task.worktree, agent: AgentConversation(agent: "codex", sessionID: "old-task", reported: 123),
+                                      task: AgentTaskPane(task: task, role: .agent))
+        WorkspaceStore.save(WindowLayout(windows: [.init(tabs: [.init(panes: [saved])])]), defaults)
+        XCTAssertTrue(try app.restoreWorkspaceIfEnabled(headless: true))
+        let terminal = try XCTUnwrap(app.windows.first?.panes.first?.terminal)
+        XCTAssertNil(terminal.agentTask)
+        XCTAssertNotEqual(terminal.startingDirectory, task.worktree)
+        XCTAssertNil(app.agentRequests.resumeOffer(for: terminal.session.id))
     }
 
     func testCommandEvidenceKeepsExitStatusAndOutputFromTheSameCommand() throws {

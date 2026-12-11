@@ -67,6 +67,7 @@ extension WindowLayout.Pane {
         scrollback = try? container.decodeIfPresent(String.self, forKey: .scrollback)
         agent = (try? container.decodeIfPresent(AgentConversation.self, forKey: .agent)).flatMap { $0?.isResumable == true ? $0 : nil }
         task = (try? container.decodeIfPresent(AgentTaskPane.self, forKey: .task)).flatMap { $0?.task.isValid == true ? $0 : nil }
+        if container.contains(.task), task == nil, (try? container.decodeNil(forKey: .task)) != true { agent = nil }
     }
 }
 

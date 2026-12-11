@@ -127,14 +127,21 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         for window in layout.windows.indices {
             for tab in layout.windows[window].tabs.indices {
                 for pane in layout.windows[window].tabs[tab].panes.indices {
-                    let saved = layout.windows[window].tabs[tab].panes[pane]
-                    let missingTaskFolder = saved.task.map {
-                        !TerminalWindow.existingDirectory($0.task.worktree) || !TerminalWindow.existingDirectory(saved.directory)
-                            || !$0.task.containsDirectory(saved.directory)
-                    } ?? false
-                    layout.windows[window].tabs[tab].panes[pane].scrollback = missingTaskFolder
-                        ? "AkiTTY: the saved task folder is unavailable or outside the worktree. This shell opened without its task association.\n"
-                        : saved.agent.map(WorkspaceStore.notice(for:))
+                    var saved = layout.windows[window].tabs[tab].panes[pane]
+                    saved.scrollback = saved.agent.map(WorkspaceStore.notice(for:))
+                    if let task = saved.task?.task {
+                        if !task.hasOriginalCheckout {
+                            saved.task = nil
+                            saved.agent = nil
+                            saved.directory = ""
+                            saved.scrollback = "AkiTTY: the original task worktree is unavailable. Opened a fresh shell.\n"
+                        } else if !TerminalWindow.existingDirectory(saved.directory) || !task.containsDirectory(saved.directory) {
+                            saved.directory = task.worktree
+                            saved.agent = nil
+                            saved.scrollback = "AkiTTY: the saved task folder was unavailable or outside the worktree. Opened the worktree root.\n"
+                        }
+                    }
+                    layout.windows[window].tabs[tab].panes[pane] = saved
                 }
             }
         }
@@ -211,6 +218,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                                                    hasPresentedApproval: { [weak self] in self?.agentRequests.hasPresentedApproval(for: $0) == true },
                                                    agentSession: { [weak self] in self?.agentRequests.describeConversation(for: $0) },
                                                    trustedExecution: { [weak self] in self?.agentRequests.trustedExecutionSummary(for: $0) },
+                                                   canResume: { [weak self] terminal in self?.agentRequests.canResume(terminal) == true },
                                                    resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) },
                                                    review: { [weak self] task in self?.showTaskReview(task) }) { [weak self] window, terminal in
             // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
@@ -531,7 +539,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
 
     @discardableResult func openAgentTask(_ task: AgentTask, profile: UUID?, headless: Bool = false) throws -> TerminalView {
-        guard allowsTabTransfer, task.isValid, TerminalWindow.existingDirectory(task.worktree) else {
+        guard allowsTabTransfer, task.isValid, task.hasOriginalCheckout else {
             throw AkittyError.core("The task worktree is unavailable.")
         }
         if let existing = windows.flatMap(\.panes).map(\.terminal).first(where: { $0.agentTask?.task.worktree == task.worktree }) {

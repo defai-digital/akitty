@@ -31,10 +31,19 @@ struct AgentAttention: Equatable {
         case failed = "Failed"
         case completed = "Completed"
     }
+    struct Conversation: Equatable {
+        let agent: String
+        let id: String
+    }
+    private(set) var conversation: Conversation?
     private(set) var kind: Kind?
     private(set) var unread = false
 
-    mutating func report(_ event: String, visible: Bool) {
+    mutating func report(_ event: String, visible: Bool, conversation: Conversation? = nil) {
+        if let conversation, self.conversation != conversation {
+            self = AgentAttention()
+            self.conversation = conversation
+        }
         let next: Kind?
         switch event {
         case "waiting": next = .waiting

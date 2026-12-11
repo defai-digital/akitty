@@ -47,6 +47,18 @@ final class AgentResumeTests: XCTestCase {
         }
     }
 
+    func testInvalidSavedTaskMetadataAlsoDropsItsConversation() throws {
+        let data = try JSONEncoder().encode(WindowLayout.Pane(directory: "/tmp", agent: Self.claude))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object["task"] = ["role": "Agent", "task": ["id": "incomplete"]]
+        let invalid = try JSONDecoder().decode(WindowLayout.Pane.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(invalid.task)
+        XCTAssertNil(invalid.agent)
+        object["task"] = NSNull()
+        let ordinary = try JSONDecoder().decode(WindowLayout.Pane.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(ordinary.agent, Self.claude)
+    }
+
     func testWorkspaceStoreKeepsNoTextAndTurningOffClearsIt() {
         let defaults = suite()
         XCTAssertFalse(WorkspaceStore.isEnabled(defaults))

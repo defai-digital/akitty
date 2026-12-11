@@ -148,6 +148,7 @@ import AgentIPC
             self.reportOrders.removeValue(forKey: id); self.agentSessionReporters.removeValue(forKey: id)
             self.agentReportEpochs.removeValue(forKey: id); self.reporterEpochCounter.removeValue(forKey: id)
             self.issuedReporterEpochs.removeValue(forKey: id); self.activitySequences.removeValue(forKey: id)
+            self.deferredActivity.removeValue(forKey: id)
             self.lastTrustedDispatch.removeValue(forKey: id)
         }
         persist(event: "session_opened", id: id)
@@ -804,6 +805,9 @@ import AgentIPC
                 let candidate = (reporter.started, reporterKey)
                 let current = agentSessionReporters[pane]
                 if current == nil && candidate < floor || current != nil && current != reporterKey && candidate < floor { return }
+                // An end from the last sequenced reporter must not replace a different, active legacy session.
+                if event == "session_end", current == nil, candidate == (floor.started, floor.key),
+                   let session = agentSessions[pane], !session.ended, session.agent != agent || session.sessionID != sessionID { return }
             }
             var orders = reportOrders[pane] ?? [:]
             if let previous = orders[reporterKey], reporter.sequence <= previous.sequence { return }
@@ -827,7 +831,8 @@ import AgentIPC
                 agentSessions[pane]?.ended = true; agentSessions[pane]?.reported = Date()
             } else { agentSessions[pane] = AgentSession(agent: agent, sessionID: sessionID, ended: true, reported: Date()) }
         } else {
-            if let previous = agentSessions[pane], previous.agent != agent || previous.sessionID != sessionID {
+            let incoming = AgentAttention.Conversation(agent: agent, id: sessionID)
+            if let previous = terminal.agentAttention.conversation, previous != incoming {
                 terminal.agentAttention = AgentAttention()
                 terminal.setAgentActivity(nil)
             }
@@ -850,9 +855,21 @@ import AgentIPC
         }
         persist(event: event == "session_end" ? "agent_session_ended" : "agent_session_reported", id: pane, provenance: "program_untrusted", fields: ["agent_reported": agent])
         // An ended conversation has no open turn.
-        if event == "session_end", terminal.agentActivity?.sessionID == sessionID {
+        if event == "session_end", terminal.agentActivity?.agent == agent, terminal.agentActivity?.sessionID == sessionID {
             terminal.agentAttention.report("idle", visible: false)
             terminal.setAgentActivity(nil)
+        }
+        if let reporter, let reporterKey, let deferred = deferredActivity[pane] {
+            let epoch = (reporter.started, reporterKey)
+            let deferredEpoch = (deferred.epoch, deferred.key)
+            if deferredEpoch < epoch || (deferredEpoch == epoch && deferred.sequence <= reporter.sequence) {
+                deferredActivity.removeValue(forKey: pane)
+            } else if event == "session_start", deferredEpoch == epoch, deferred.sessionID == sessionID {
+                deferredActivity.removeValue(forKey: pane)
+                if activitySequences[pane]?[reporterKey] == deferred.sequence {
+                    applyActivity(agent: agent, event: deferred.event, sessionID: sessionID, in: terminal)
+                }
+            }
         }
         onAgentSessionReport?()
         NotificationCenter.default.post(name: .agentConversationReported, object: nil)
@@ -864,12 +881,23 @@ import AgentIPC
     nonisolated static let activityEvents: Set<String> = ["working", "waiting", "done", "error", "idle"]
     /// The newest activity sequence each AX Code reporter sent per pane. Its companions finish in any order.
     private var activitySequences: [UInt64: [String: UInt64]] = [:]
+    private struct DeferredActivity {
+        let key: String
+        let epoch: UInt64
+        let sequence: UInt64
+        let event: String
+        let sessionID: String
+    }
+    /// Keep the newest event that overtook its session start, bounded to one per pane.
+    private var deferredActivity: [UInt64: DeferredActivity] = [:]
     /// Marks the pane's tab with what its agent reported about the current turn. A finished turn clears the mark,
     /// and the window shows a finished dot when the tab was out of view. Unverified, so it only changes the display.
     func reportActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView, reporter: (id: String, sequence: UInt64, started: UInt64)? = nil) {
         let pane = terminal.session.id
         if let reporter {
             let key = "\(agent)/\(reporter.id)"
+            if let floor = agentReportEpochs[pane], (reporter.started, key) < (floor.started, floor.key) { return }
+            if let lifecycle = reportOrders[pane]?[key], reporter.sequence <= lifecycle.sequence { return }
             var sequences = activitySequences[pane] ?? [:]
             if let last = sequences[key], reporter.sequence <= last { return }
             if sequences[key] == nil, sequences.count >= Self.reportOrderLimit, let oldest = sequences.min(by: { $0.value < $1.value }) {
@@ -881,16 +909,30 @@ import AgentIPC
         if let current = agentSessions[pane] {
             let matches = current.agent == agent && current.sessionID == sessionID
             if current.ended && matches { return }
-            if !current.ended && !matches { return }
-        } else if let current = terminal.agentActivity, event == "done" || event == "idle" {
-            guard current.agent == agent, current.sessionID == sessionID else { return }
+            if !current.ended && !matches {
+                if let reporter {
+                    let key = "\(agent)/\(reporter.id)"
+                    let candidate = (reporter.started, key, reporter.sequence)
+                    if deferredActivity[pane].map({ candidate > ($0.epoch, $0.key, $0.sequence) }) ?? true {
+                        deferredActivity[pane] = DeferredActivity(key: key, epoch: reporter.started, sequence: reporter.sequence, event: event, sessionID: sessionID)
+                    }
+                }
+                return
+            }
         }
-        terminal.agentAttention.report(event, visible: terminal.window?.isKeyWindow == true && terminal.window?.firstResponder === terminal)
+        applyActivity(agent: agent, event: event, sessionID: sessionID, in: terminal)
+    }
+
+    private func applyActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView) {
+        let conversation = AgentAttention.Conversation(agent: agent, id: sessionID)
+        if let previous = terminal.agentAttention.conversation, event == "done" || event == "idle", previous != conversation { return }
+        terminal.agentAttention.report(event, visible: terminal.window?.isKeyWindow == true && terminal.window?.firstResponder === terminal,
+                                       conversation: conversation)
         let state = AgentActivityReport.State(rawValue: event)
         let previous = terminal.agentActivity?.state
         terminal.setAgentActivity(state.map { AgentActivityReport(agent: agent, sessionID: sessionID, state: $0) })
         guard state != previous else { return }
-        persist(event: "agent_activity_reported", id: pane, provenance: "program_untrusted", fields: ["agent_reported": agent, "activity": event])
+        persist(event: "agent_activity_reported", id: terminal.session.id, provenance: "program_untrusted", fields: ["agent_reported": agent, "activity": event])
         // A waiting agent asks for the person, like an approval: bounce the Dock once when AkiTTY is in the background.
         if state == .waiting, NSApp?.isActive == false { NSApp?.requestUserAttention(.informationalRequest) }
     }
@@ -932,7 +974,7 @@ import AgentIPC
         return resumeOffers[pane]?.conversation
     }
     func canResume(_ terminal: TerminalView) -> Bool {
-        guard let offer = resumeOffers[terminal.session.id] else { return false }
+        guard !terminal.isShutdown, let offer = resumeOffers[terminal.session.id] else { return false }
         if case .started = offer.state { return false }
         return offer.state != .resumed
     }
@@ -945,6 +987,11 @@ import AgentIPC
         guard !terminal.isShutdown, let state = try? terminal.session.shellState(), state.exited != true, state.control?.agent != true,
               state.shell?.ready == true, state.control?.prompt_edited != true else {
             throw AkittyError.core("Resume needs this pane's shell at an empty, idle prompt with shell integration, and its input under your control.")
+        }
+        if let task = terminal.agentTask?.task {
+            guard task.hasOriginalCheckout, let cwd = state.shell?.cwd, task.containsDirectory(cwd) else {
+                throw AkittyError.core("Return to the original task worktree before resuming this conversation.")
+            }
         }
         // Ctrl-U first, as approved dispatch does: typeahead must never prefix the resume command.
         try typeInput(terminal, "\u{15}" + command + "\r")

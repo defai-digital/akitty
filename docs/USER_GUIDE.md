@@ -207,7 +207,8 @@ dispatched can still run. Trust expires when AkiTTY quits.
    worktree and branch on disk.
 3. Use **Shell → Review Agent Task…**, or **Review Task** in Agent Overview,
    to inspect tracked changes against the commit resolved at task creation.
-   Untracked files are listed by name. **Tests** shows retained command
+   When the Git index differs from the working tree, review shows both snapshots
+   against that commit. Untracked files are listed by name. **Tests** shows retained command
    output and shell-reported status from the Tests pane; choose **Refresh**
    after running another command.
 4. Select the relevant diff text and optionally add a review note.

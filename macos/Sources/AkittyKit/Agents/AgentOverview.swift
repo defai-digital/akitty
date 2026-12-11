@@ -80,6 +80,7 @@ struct AgentOverviewRow: Equatable {
     private let agentSession: (UInt64) -> String?
     private let trustedExecution: (UInt64) -> String?
     private let resume: (TerminalView) throws -> Void
+    private let canResume: (TerminalView) -> Bool
     private let review: (AgentTask) -> Void
     private let onShow: (TerminalWindow, TerminalView) -> Void
     private(set) var entries: [Entry] = []
@@ -114,12 +115,14 @@ struct AgentOverviewRow: Equatable {
          pending: @escaping (UInt64) -> (count: Int, oldestWait: TimeInterval)? = { _ in nil },
          hasPresentedApproval: @escaping (UInt64) -> Bool = { _ in false },
          agentSession: @escaping (UInt64) -> String? = { _ in nil }, trustedExecution: @escaping (UInt64) -> String? = { _ in nil },
+         canResume: @escaping (TerminalView) -> Bool = { _ in false },
          resume: @escaping (TerminalView) throws -> Void = { _ in },
          review: @escaping (AgentTask) -> Void = { _ in },
          onShow: @escaping (TerminalWindow, TerminalView) -> Void) {
         self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending
         self.hasPresentedApproval = hasPresentedApproval; self.agentSession = agentSession
         self.trustedExecution = trustedExecution; self.resume = resume; self.onShow = onShow
+        self.canResume = canResume
         self.review = review
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 340), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Agent Overview"; window.minSize = NSSize(width: 520, height: 200); window.center()
@@ -230,9 +233,12 @@ struct AgentOverviewRow: Equatable {
 
     private var selectedEntry: Entry? { table.selectedRow >= 0 && table.selectedRow < entries.count ? entries[table.selectedRow] : nil }
     private func updateButtons() {
-        showButton.isEnabled = selectedEntry != nil
-        reclaimButton.isEnabled = selectedEntry?.row.agentControlled == true
-        reviewButton.isEnabled = selectedEntry?.terminal?.agentTask != nil
+        let entry = selectedEntry
+        let terminal = entry?.terminal.flatMap { $0.isShutdown ? nil : $0 }
+        showButton.isEnabled = terminal != nil && entry?.window != nil
+        reclaimButton.isEnabled = terminal != nil && entry?.row.agentControlled == true
+        resumeButton.isEnabled = terminal.map(canResume) == true
+        reviewButton.isEnabled = terminal?.agentTask != nil
     }
     private static func attentionPriority(_ row: AgentOverviewRow) -> Int? {
         switch row.attention {
@@ -277,7 +283,7 @@ struct AgentOverviewRow: Equatable {
         if let entry = selectedEntry { show(entry) }
     }
     private func show(_ entry: Entry) {
-        guard let window = entry.window, let terminal = entry.terminal else { return }
+        guard let window = entry.window, let terminal = entry.terminal, !terminal.isShutdown else { return }
         terminal.agentAttention.acknowledge()
         onShow(window, terminal)
         refresh()
@@ -285,7 +291,7 @@ struct AgentOverviewRow: Equatable {
     /// The same human gesture as Edit → Reclaim Terminal Control. It revokes the lease and any grant; the process keeps running.
     /// Resumes the selected pane's restored conversation; the pane is shown so the human sees what starts.
     @objc func resumeSelected(_ sender: Any?) {
-        guard let entry = selectedEntry, let window = entry.window, let terminal = entry.terminal else { return }
+        guard let entry = selectedEntry, let window = entry.window, let terminal = entry.terminal, canResume(terminal) else { return }
         do { try resume(terminal); onShow(window, terminal) }
         catch { if let host = self.window { NSAlert(error: error).beginSheetModal(for: host) } }
         refresh()

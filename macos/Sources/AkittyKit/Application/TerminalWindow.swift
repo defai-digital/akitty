@@ -303,7 +303,7 @@ import AppKit
             let panes = (item.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? []
             guard panes.count == saved.panes.count else { continue }
             for (pane, record) in zip(panes, saved.panes) {
-                guard let task = record.task, existingDirectory(task.task.worktree), task.task.containsDirectory(record.directory),
+                guard let task = record.task, task.task.hasOriginalCheckout, task.task.containsDirectory(record.directory),
                       pane.terminal.startingDirectory == record.directory else { continue }
                 pane.terminal.agentTask = task
             }

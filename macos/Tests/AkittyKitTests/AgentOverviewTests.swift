@@ -179,6 +179,26 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertEqual(overview.table.selectedRow, 1)
     }
 
+    @MainActor func testResumeButtonIsDisabledWithoutAConversationOffer() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication()
+        let window = try app.createTerminalWindow(headless: true)
+        defer { app.agentOverview?.close(); window.window?.close() }
+        let terminal = try XCTUnwrap(window.active)
+        app.showAgentOverview(nil)
+        let overview = try XCTUnwrap(app.agentOverview)
+        XCTAssertFalse(overview.resumeButton.isEnabled)
+        overview.select(sessionID: terminal.session.id)
+        XCTAssertFalse(overview.resumeButton.isEnabled)
+        let conversation = AgentConversation(agent: "codex", sessionID: "chosen", reported: 123)
+        app.agentRequests.offerResume(conversation, in: terminal)
+        overview.refresh()
+        XCTAssertTrue(overview.resumeButton.isEnabled)
+        app.agentRequests.report(agent: "codex", event: "session_start", sessionID: "new", in: terminal)
+        overview.refresh()
+        XCTAssertFalse(overview.resumeButton.isEnabled)
+    }
+
     @MainActor private func waitUntil(_ controller: TerminalWindow, timeout: TimeInterval = 3, until predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {

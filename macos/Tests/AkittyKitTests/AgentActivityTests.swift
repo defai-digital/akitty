@@ -162,4 +162,69 @@ final class AgentActivityTests: XCTestCase {
         terminal.applySnapshot(.success(try terminal.session.snapshot()))
         XCTAssertEqual(terminal.agentActivity?.state, .working)
     }
+
+    @MainActor func testLateLifecycleAndUnrelatedTurnEndKeepTheNewWaitingTurn() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        service.report(agent: "grok", event: "session_start", sessionID: "previous", in: terminal)
+        service.report(agent: "grok", event: "session_end", sessionID: "previous", in: terminal)
+        service.reportActivity(agent: "grok", event: "waiting", sessionID: "next", in: terminal)
+        service.reportActivity(agent: "grok", event: "done", sessionID: "unrelated", in: terminal)
+        XCTAssertEqual(terminal.agentActivity?.sessionID, "next")
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+
+        service.reportActivity(agent: "grok", event: "waiting", sessionID: "next", in: terminal)
+        service.report(agent: "grok", event: "session_start", sessionID: "next", in: terminal)
+        XCTAssertEqual(terminal.agentActivity?.sessionID, "next")
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+    }
+
+    @MainActor func testRetiredReporterCannotFinishANewTurnWithTheSameConversationID() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let old = UUID().uuidString, current = UUID().uuidString
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (old, 1, 1))
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (current, 1, 2))
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "shared", in: terminal, reporter: (current, 3, 2))
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "shared", in: terminal, reporter: (old, 10, 1))
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "shared", in: terminal, reporter: (current, 4, 2))
+        XCTAssertEqual(terminal.agentAttention.kind, .completed)
+    }
+
+    @MainActor func testRetiredReporterCannotReplaceAConversationStartedWithoutAReporter() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let reporter = UUID().uuidString
+        service.report(agent: "ax-code", event: "session_start", sessionID: "old", in: terminal, reporter: (reporter, 1, 1))
+        service.report(agent: "grok", event: "session_start", sessionID: "current", in: terminal)
+        service.report(agent: "ax-code", event: "session_end", sessionID: "old", in: terminal, reporter: (reporter, 2, 1))
+        XCTAssertEqual(service.conversation(for: terminal)?.sessionID, "current")
+        service.report(agent: "grok", event: "session_end", sessionID: "current", in: terminal)
+        XCTAssertEqual(service.agentSession(for: terminal.session.id)?.ended, true)
+    }
+
+    @MainActor func testSequencedActivitySurvivesArrivingBeforeTheNewLifecycleReport() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let reporter = UUID().uuidString
+        service.report(agent: "ax-code", event: "session_start", sessionID: "old", in: terminal, reporter: (reporter, 1, 1))
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "old", in: terminal, reporter: (reporter, 2, 1))
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "new", in: terminal, reporter: (reporter, 4, 1))
+        XCTAssertEqual(terminal.agentActivity?.sessionID, "old", "wait for the lifecycle report before switching conversations")
+
+        service.report(agent: "ax-code", event: "session_start", sessionID: "new", in: terminal, reporter: (reporter, 3, 1))
+        XCTAssertEqual(terminal.agentActivity?.sessionID, "new")
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+        service.report(agent: "ax-code", event: "session_end", sessionID: "new", in: terminal, reporter: (reporter, 5, 1))
+        XCTAssertNil(terminal.agentAttention.kind)
+    }
 }
