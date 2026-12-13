@@ -153,15 +153,15 @@ non-ASCII text is fitted into its cell: wide glyphs are centred and shrunk to fi
 ZWJ sequences and regional-indicator pairs into one drawn glyph without changing the core's wcwidth column layout.
 ASCII keeps the plain CoreText path. Every face carries a CJK-first cascade list (`GlyphFonts`) chosen from the CJK
 font preference or the system language.
-Frames of plain single-scalar ASCII, geometric cell glyphs, fitted monochrome single-scalar text in one or two
-columns, single-cell colour clusters, and single underline/strikethrough decorations on narrow cells can be drawn
-from a glyph atlas when they contain no images, IME text, wide geometric glyphs, decorations on wide cells,
-multi-scalar text, colour clusters that span cells, complex underline styles, or fractional geometry
-(`MetalText.swift`). A two-column cell is fitted into a box twice
-as wide and centred in it, exactly as the CPU rasterizer places it. What the colour eligibility excludes is a
-superset of what `GlyphClusters.merge` joins on — any ZWJ or regional indicator, not only a trailing ZWJ or an
-indicator pair — and every join merge can make starts at a cell carrying one, so on an eligible frame
-merging is the identity and the atlas may iterate raw cells instead of merged clusters.
+
+The Metal text atlas supports ASCII, geometric cell glyphs, fitted monochrome scalars, narrow letters
+with a single supported combining accent, and colour glyphs. A wide character uses a centred two-column
+box. For emoji split across cells, the software rasterizer and the atlas use the same
+`GlyphClusters.joined` walk. The atlas accepts a regional-indicator pair or an eligible emoji ZWJ
+sequence when the joined box spans two columns, the text fits in eight Unicode scalars and CoreText
+resolves a colour run. A joined tile uses the first cell's position, style and foreground. Only the
+glyph pass skips absorbed cells. Background colours and selection still follow the original grid.
+
 Each distinct font glyph is rasterised once by CoreText into one bounded coverage texture and uploaded only when
 new, and the GPU composites per-row instance buffers of cell fills, glyph quads, decoration strips and cursor
 quads. Box, block and braille scalars reuse the same `CellGlyphs` geometry to make colour-independent coverage
@@ -171,28 +171,27 @@ atlas reset, which means an emoji-free epoch never pays for it. A colour tile is
 cropped ink, so its instance maps the tile with no offset arithmetic, and it shares the fitted path's CoreText
 placement so it lands exactly where the equivalent mask would. One page suffices because a cluster is a single
 CoreText line and cannot be split across the two; the tile key still carries the foreground colour, because a
-COLR palette may reference it. Only the rows the core marked dirty are
-re-encoded and uploaded; while a frame is still on the GPU the upload publishes a complete replacement buffer
-from a bounded pool instead of rewriting the one it may read, so a frame never samples a half-updated revision.
+COLR palette may reference it. Scrolling translates retained rows only for exact device-pixel offsets.
+Moved rows still need an upload. Each idle buffer update copies the live instances and clears any tail
+from the previous row. While a frame is on the GPU the presenter publishes a complete replacement
+buffer from a bounded pool.
 The atlas texture is tied to the glyph mask cache: frames drawn by other paths leave it alone, and it is released
 only with that cache. Atlas rebuilds are rationed per font/scale/grid/theme epoch, and a frame needing more masks
 than an empty atlas holds is refused, so an adversarial colour workload degrades to the software rasterizer
-instead of churning masks every frame. Standing down is not permanent: after a fixed number of refused frames the
-composer is allowed one probation rebuild, so a repertoire that outgrew the atlas and then shrank recovers without
-a resize, font or theme change, while a sustained storm still pays at most one wasted rebuild per interval. Because macOS text smoothing depends on the text colour at 1x and 2x, font
-masks are keyed by style, scalar, column count and foreground colour; geometric and decoration masks omit style and
-colour. Keying by scalar rather than by text matters for CJK: Swift compares strings by canonical equivalence, so a
-compatibility ideograph (U+FA10) equals and hashes like its unified form (U+585A) while CoreText draws different
-ink for each. The CoreText line analysis behind a fitted mask is cached separately and keyed by style and text
-alone, since it does not depend on the column count; a full analysis cache is dropped and rebuilt rather than
-refused, so a large CJK repertoire cannot pin the path to the software rasterizer for the rest of the epoch.
-Fitted text masks are anchored to the cell box and use the same CoreText placement as the CPU rasterizer. Content the atlas does not
-reproduce pixel-for-pixel (wide geometric glyphs, decorations on wide cells, multi-scalar text, colour clusters
-that join cells or exceed the bounded scalar count,
-complex underline styles, IME composition, Kitty images, backing scales outside 1x-3x) keeps the software
-rasterizer unchanged. A successful full
-content scan certifies
-atlas eligibility; a no-scroll incremental frame rechecks only its damaged rows, while scrolling, unknown damage,
+instead of churning masks every frame. After a fixed number of refused frames, a probation rebuild
+allows a smaller working set to recover without a resize, font or theme change.
+
+Font mask keys include the raw Unicode scalar values, style, column count and foreground colour.
+The colour matters for macOS font smoothing. The exact scalars distinguish canonically equivalent
+strings that CoreText can draw differently, such as U+FA10 and U+585A. The separate analysis cache
+keeps the shaped line for a style and scalar sequence. Once it fills, further lines are analysed on
+demand until the next layout change.
+
+The CPU path still handles incomplete or oversized joins, unsupported combining sequences,
+decorated joined spans and wide glyphs with decorations, complex underline styles, IME composition,
+Kitty images and unsupported geometry. The atlas supports integral device-pixel grids at 1x–3x.
+A successful full content scan establishes eligibility. A no-scroll incremental frame rechecks
+only its damaged rows, while scrolling, unknown damage,
 layout changes, fallback recovery and resource release require a fresh full scan. Snapshot damage is merged before
 any host callback can request a redraw, and CPU bitmap completion invalidates atlas reuse before frame observers run,
 so reentrant callbacks cannot render new cells with stale damage or eligibility. Frame-start observers run after the

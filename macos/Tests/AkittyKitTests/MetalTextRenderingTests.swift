@@ -119,6 +119,153 @@ final class MetalTextRenderingTests: XCTestCase {
         }
     }
 
+    /// Exercise the core's actual wcwidth splits, including the modifier cell before the joiner.
+    @MainActor func testJoinedEmojiAndDecomposedTextMatchTheBitmap() throws {
+        let session = try TerminalSession(cols: cols, rows: rows, headless: true)
+        defer { try? session.close() }
+        let lines = ["漢字かな한글 👩🏽‍💻 e\u{301} log output", "👨‍👩‍👧‍👦 🇯🇵 🏳️‍🌈", "A\u{308}é o\u{302} x\u{301} 👩‍💻 abc"]
+        _ = try session.call("feed", ["text": lines.joined(separator: "\r\n")])
+        let snapshot = try XCTUnwrap(session.snapshot())
+        XCTAssertLessThan(GlyphClusters.merge(snapshot.cells).count, snapshot.cells.count)
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        for scale: CGFloat in [1, 2, 3] {
+            let cpu = try GridRasterizer.make(snapshot: snapshot, size: size, scale: scale, fontName: "Menlo", fontSize: 13,
+                                              cellSize: cell, composition: "")
+            let (frame, gpu) = try render(snapshot, scale: scale, presenter: presenter, composer: TextComposer())
+            XCTAssertTrue(frame.usesColourPage)
+            let result = compare(cpu, gpu)
+            XCTAssertLessThanOrEqual(result.max, 2, "\(scale)x")
+            XCTAssertGreaterThan(result.exact, 0.95)
+        }
+    }
+
+    func testDecomposedAccentKeysPreserveScalarSequences() throws {
+        let composer = TextComposer()
+        let cells = line(0, "é") + [wire(0, 2, text: "e\u{301}"), wire(0, 4, text: "e\u{300}")]
+        let content = try snapshot(cells: cells)
+        let frame = try XCTUnwrap(compose(content, composer: composer, damage: nil))
+        XCTAssertEqual(frame.uploads.count, 3)
+        XCTAssertTrue(frame.colourUploads.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(compose(content, composer: composer, damage: [0])).uploads.isEmpty)
+    }
+
+    func testOnlyNarrowLettersWithOneSupportedAccentCanUseFittedTiles() throws {
+        for text in ["A\u{300}", "α\u{301}", "z\u{36f}"] {
+            let cell = try XCTUnwrap(snapshot(cells: [wire(0, 0, text: text)]).cells.first)
+            XCTAssertTrue(TextEligibility.isFitted(cell))
+        }
+        for text in ["9\u{301}", "e\u{34f}", "e\u{370}", "e\u{301}\u{302}", "👩\u{301}"] {
+            let cell = try XCTUnwrap(snapshot(cells: [wire(0, 0, text: text)]).cells.first)
+            XCTAssertFalse(TextEligibility.isFitted(cell))
+        }
+        let wide = try XCTUnwrap(snapshot(cells: wideCell(0, 0, text: "e\u{301}")).cells.first)
+        XCTAssertFalse(TextEligibility.isFitted(wide))
+    }
+
+    func testJoinedColourGlyphAtScalarLimitLeavesTheNextCellAlone() throws {
+        let pieces = wideCell(2, 0, text: "👩\u{200d}") + [wire(2, 2, text: "❤️\u{200d}")]
+            + wideCell(2, 3, text: "💋\u{200d}") + wideCell(2, 5, text: "👨")
+        let grid = try snapshot(cells: line(0, "above") + pieces + line(2, "x", col: 7))
+        let row = grid.cells(in: 2)
+        let join = try XCTUnwrap(TextEligibility.joinedColour(in: row, at: row.startIndex))
+        XCTAssertEqual(join.text.unicodeScalars.count, TextEligibility.maxClusterScalars)
+        XCTAssertEqual(row[join.next].text, "x")
+        let frame = try XCTUnwrap(compose(grid, composer: TextComposer(), damage: nil))
+        XCTAssertEqual(frame.colourUploads.count, 1)
+        XCTAssertEqual(frame.content[2].count, 2)
+    }
+
+    /// The glyph uses the lead's style but still spans two columns for flags and narrow-lead joins.
+    /// Each absorbed cell must keep its own fill, including after an update to a nonzero row slice.
+    @MainActor func testJoinedGlyphsPreserveRawFillsAndConsumeFollowersOnlyOnce() throws {
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        let composer = TextComposer()
+        let prefix = line(0, "above")
+        let flag = [wire(4, 0, text: "🇯"), wire(4, 1, text: "🇵", Style(selected: true))]
+        let heart = [wire(4, 3, text: "❤️\u{200d}")] + wideCell(4, 4, text: "🔥", Style(search: true))
+        let pair = wideCell(4, 7, text: "👩\u{200d}", Style(bold: true))
+            + wideCell(4, 9, text: "💻", Style(fg: [200, 45, 170], bg: [50, 60, 70]))
+        let grid = try snapshot(cells: prefix + flag + heart + pair + line(4, "after", col: 11))
+        _ = try render(try snapshot(cells: prefix), scale: 2, presenter: presenter, composer: composer)
+        let (frame, gpu) = try render(grid, scale: 2, presenter: presenter, composer: composer, damage: [4])
+        XCTAssertEqual(frame.dirtyRows, [4])
+        let tiles = try XCTUnwrap(frame.content.first).filter { $0.a < 0 }
+        XCTAssertEqual(tiles.map(\.destW), [32, 32, 32])
+        XCTAssertEqual(tiles.map(\.destX), [16, 64, 128])
+        XCTAssertEqual(frame.colourUploads.count, 3)
+        let cpu = try GridRasterizer.make(snapshot: grid, size: size, scale: 2, fontName: "Menlo", fontSize: 13,
+                                          cellSize: cell, composition: "")
+        XCTAssertLessThanOrEqual(compare(cpu, gpu).max, 2)
+        XCTAssertTrue(try XCTUnwrap(compose(grid, composer: composer, damage: [4])).colourUploads.isEmpty)
+    }
+
+    func testIncompleteDecoratedAndOverlongJoinsDoNotMutateTheAtlas() throws {
+        let composer = TextComposer()
+        _ = try XCTUnwrap(compose(try snapshot(cells: line(0, "x")), composer: composer, damage: nil))
+        let entries = composer.atlasEntries, resets = composer.atlasResets
+        let lead = wideCell(3, 0, text: "👨\u{200d}")
+        let long = (0..<5).flatMap { wideCell(3, 2 * $0, text: $0 < 4 ? "👨\u{200d}" : "👧") }
+        let refused = [
+            lead, lead + wideCell(4, 0, text: "👧"), lead + wideCell(3, 3, text: "👧"),
+            lead + wideCell(3, 2, text: "👧\u{200d}"), lead + wideCell(3, 2, text: "👧", Style(underline: true)),
+            [wire(3, 0, text: "🇨"), wire(3, 1, text: "🇦", Style(strike: true))],
+            [wire(3, 0, text: "\u{200d}")] + wideCell(3, 1, text: "👧"),
+            [wire(3, 0, text: "👨\u{200d}", Style(wide: true)), wire(3, 1, text: "", Style(underline: true))]
+                + wideCell(3, 2, text: "👧"),
+            long,
+        ]
+        for row in refused {
+            let grid = try snapshot(cells: line(0, "x") + row)
+            XCTAssertNil(compose(grid, composer: composer, damage: [3, 4]))
+            XCTAssertNil(compose(grid, composer: composer, damage: [0]), "refusal invalidates the partial scan")
+            XCTAssertEqual(composer.atlasEntries, entries)
+            XCTAssertEqual(composer.colourTiles, 0)
+            XCTAssertEqual(composer.atlasResets, resets)
+            XCTAssertFalse(composer.isSuspended)
+        }
+        let cells = try snapshot(cells: long).cells
+        XCTAssertNil(GlyphClusters.joined(in: cells[...], at: 0, maxScalars: TextEligibility.maxClusterScalars))
+        XCTAssertEqual(GlyphClusters.merge(cells).first?.text.unicodeScalars.count, 9, "the software renderer retains the full chain")
+    }
+
+    @MainActor func testJoinedScrollMatchesFreshAtlasAndSoftwareAfterCoalescing() throws {
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        let session = try TerminalSession(cols: cols, rows: rows, headless: true, scrollback: 100)
+        defer { try? session.close() }
+        func row(_ n: Int) -> String { "\(n) 漢字かな한글 👩🏽‍💻 e\u{301} 🇯🇵" }
+        _ = try session.call("feed", ["text": (0..<rows).map(row).joined(separator: "\r\n")])
+        let first = try XCTUnwrap(session.snapshot())
+        var held = first, damage = GridDamage(rows: [])
+        for n in rows..<(rows + 2) {
+            _ = try session.call("feed", ["text": "\r\n" + row(n)])
+            held = try XCTUnwrap(session.snapshot(since: held.revision, base: held))
+            damage.merge(held)
+        }
+        XCTAssertEqual(damage.scroll, 2)
+        let scale: CGFloat = 3, fontSize: CGFloat = 17.25, cell = CGSize(width: 11, height: 25)
+        let size = CGSize(width: CGFloat(cols) * cell.width + 16, height: CGFloat(rows) * cell.height + 16)
+        let grid = GridGeometry(cols: cols, rows: rows, cell: cell, scale: scale)
+        func draw(_ snapshot: Snapshot, _ composer: TextComposer, _ change: GridDamage) throws -> Data {
+            let frame = try XCTUnwrap(composer.compose(snapshot: snapshot, damage: change.rows, size: size,
+                                                       scale: scale, fontName: "Menlo", fontSize: fontSize,
+                                                       cell: cell, cjkFontName: "", appearance: .standard, scroll: change.scroll))
+            if change.scroll > 0 { XCTAssertTrue(frame.colourUploads.isEmpty) }
+            try presenter.updateText(frame, grid: grid)
+            return try presenter.renderOffscreen(width: Int(size.width * scale), height: Int(size.height * scale))
+        }
+        let composer = TextComposer()
+        _ = try draw(first, composer, GridDamage())
+        let incremental = try draw(held, composer, damage)
+        XCTAssertGreaterThan(composer.translatedRowCount, 0)
+        XCTAssertEqual(incremental, try draw(held, TextComposer(), GridDamage()))
+        let cpu = try GridRasterizer.make(snapshot: held, size: size, scale: scale, fontName: "Menlo", fontSize: fontSize,
+                                          cellSize: cell, composition: "")
+        XCTAssertLessThanOrEqual(compare(cpu, incremental).max, 2)
+    }
+
     /// A dense field of colour clusters. With most of the grid painted, the identical-pixel fraction measures
     /// the tiles themselves rather than the background they sit in, so a wrong channel order, a flipped tile or
     /// a one-cell offset all fail here instead of hiding under a sparse screen's empty majority.
@@ -239,10 +386,9 @@ final class MetalTextRenderingTests: XCTestCase {
         }
     }
 
-    /// The composer iterates raw cells, which is only valid while `GlyphClusters.merge` is the identity on an
-    /// eligible frame. Pin the coupling from this side: for both of merge's triggers, a cell that could take
-    /// part in a join must be refused. A third trigger added to merge without widening the refusal set fails here.
-    func testEveryCellMergeWouldJoinIsRefusedByEligibility() throws {
+    /// A joinable lead must never render as an independent cell. Both triggers have
+    /// to reach the shared cluster traversal before the atlas can accept them.
+    func testJoinableLeadsAlwaysRequireClusterValidation() throws {
         let bases = ["", "a", "\u{4E2D}", "\u{1F600}", "\u{2764}\u{FE0F}", "\u{1F44D}\u{1F3FD}", "#\u{FE0F}\u{20E3}"]
         var joins = 0
         // Trigger 1: a cell whose text ends in a ZWJ absorbs the next non-blank cell in its row.
@@ -250,7 +396,7 @@ final class MetalTextRenderingTests: XCTestCase {
             let pair = try cellPair(base + "\u{200D}", "\u{1F600}")
             guard GlyphClusters.merge(pair).count < pair.count else { continue }
             joins += 1
-            XCTAssertNotNil(TextEligibility.unsupportedCell(pair[0]), "'\(base)' + ZWJ must be refused")
+            guard case .refused = TextEligibility.classify(pair[0]) else { return XCTFail("independent ZWJ lead") }
         }
         // Trigger 2: a regional indicator absorbs the next regional indicator.
         for value: UInt32 in 0x1F1E6...0x1F1FF {
@@ -258,8 +404,7 @@ final class MetalTextRenderingTests: XCTestCase {
             let pair = try cellPair(indicator, indicator)
             guard GlyphClusters.merge(pair).count < pair.count else { continue }
             joins += 1
-            XCTAssertNotNil(TextEligibility.unsupportedCell(pair[0]),
-                            "U+\(String(value, radix: 16, uppercase: true)) must be refused")
+            guard case .refused = TextEligibility.classify(pair[0]) else { return XCTFail("independent regional indicator") }
         }
         XCTAssertEqual(joins, bases.count + 26, "merge really would have joined every pair above")
     }
@@ -480,9 +625,7 @@ final class MetalTextRenderingTests: XCTestCase {
                       "a full analysis cache must still analyse a later glyph")
     }
 
-    /// The composer iterates raw cells, so a wide cell the CPU would absorb into a preceding cluster must
-    /// never reach it. Absorption needs a ZWJ or regional-indicator lead, and every such lead is itself
-    /// ineligible — that is the property keeping the two paths in agreement, so both halves are asserted.
+    /// A non-emoji ZWJ join is never a colour tile even when its follower can render alone.
     func testAClusterLeadRefusesTheFrameEvenWhenTheWideFollowerIsFittable() throws {
         let composer = TextComposer()
         _ = try XCTUnwrap(compose(try snapshot(cells: line(0, "x")), composer: composer, damage: nil))
@@ -491,7 +634,7 @@ final class MetalTextRenderingTests: XCTestCase {
                         "a lone wide scalar is drawable on its own")
         let absorbed = [wire(0, 0, text: "a\u{200D}"), wire(0, 1, text: "中", Style(wide: true)), wire(0, 2, text: "")]
         XCTAssertNil(compose(try snapshot(cells: absorbed), composer: composer, damage: nil),
-                     "a ZWJ lead makes the whole frame ineligible, follower included")
+                     "a non-emoji join makes the whole frame ineligible, follower included")
         XCTAssertEqual(composer.atlasEntries, entries, "a refused frame must not grow the atlas")
         XCTAssertEqual(composer.atlasResets, resets)
     }
@@ -545,10 +688,9 @@ final class MetalTextRenderingTests: XCTestCase {
         let composer = TextComposer()
         _ = try XCTUnwrap(compose(try snapshot(cells: line(0, "x")), composer: composer, damage: nil))
         let entries = composer.atlasEntries, resets = composer.atlasResets
-        // A single-cell colour cluster now draws from the colour page, even with a combining mark on it. What
-        // still refuses: a ZWJ or a regional indicator, either of which could take part in a
-        // `GlyphClusters.merge` join, and a multi-scalar cell with no colour scalar in it at all.
-        for text in ["🇺🇸", "👨\u{200d}👩\u{200d}👧", "🇺", "\u{200d}", "e\u{0301}"] {
+        // A joined colour glyph needs actual neighbouring cells. Unsupported in-cell
+        // joiners, lone indicators and multiple accents must leave the atlas untouched.
+        for text in ["🇺🇸", "👨\u{200d}👩\u{200d}👧", "🇺", "\u{200d}", "e\u{0301}\u{0302}"] {
             XCTAssertNil(compose(try snapshot(cells: line(0, text)), composer: composer, damage: nil), text)
             XCTAssertEqual(composer.atlasEntries, entries, text)
             XCTAssertEqual(composer.atlasResets, resets, text)
@@ -1011,7 +1153,7 @@ final class MetalTextRenderingTests: XCTestCase {
         XCTAssertNil(try fallback([wire(0, 0, text: "⠀")]), "blank braille is eligible without an atlas tile")
         XCTAssertNil(try fallback(line(0, "│")), "box geometry is eligible")
         XCTAssertNil(try fallback(line(0, "漢字", Style(wide: true))), "wide CJK is fitted into a two-column box")
-        XCTAssertEqual(try fallback([wire(0, 0, text: "e\u{0301}")]), .nonASCII, "combining text keeps the software path")
+        XCTAssertNil(try fallback([wire(0, 0, text: "e\u{301}")]), "a letter with one accent can be fitted")
         XCTAssertEqual(try fallback([wire(0, 0, text: "👨‍👩‍👧")]), .nonASCII, "emoji keeps the software path")
         XCTAssertNil(try fallback([wire(0, 0, text: "│")]), "box drawing uses geometric coverage, not a font glyph")
         for style in UInt8(2)...5 {
@@ -1065,7 +1207,7 @@ final class MetalTextRenderingTests: XCTestCase {
     }
 
     func testPrevalidatedGeometryCannotBypassContentEligibility() throws {
-        let unsupported = try snapshot(cells: line(0, "漢字", Style(wide: true)) + [wire(1, 0, text: "e\u{0301}")])
+        let unsupported = try snapshot(cells: line(0, "漢字", Style(wide: true)) + [wire(1, 0, text: "e\u{0301}\u{0302}")])
         let geometry = try XCTUnwrap(TextEligibility.geometry(size: size, scale: 2, cell: cell, fontName: "Menlo", fontSize: 13,
                                                               cols: cols, rows: rows))
         XCTAssertNil(TextComposer().compose(snapshot: unsupported, damage: nil, size: size, scale: 2,
@@ -1089,7 +1231,7 @@ final class MetalTextRenderingTests: XCTestCase {
 
     func testDirtyUnsupportedCellsInvalidateEligibilityAndFullDamageRecovers() throws {
         let unsupported = [
-            [wire(3, 0, text: "e\u{0301}")], [wire(3, 0, text: "👨‍👩‍👧")], [wire(3, 0, text: "\u{1F1EF}\u{1F1F5}")],
+            [wire(3, 0, text: "e\u{0301}\u{0302}")], [wire(3, 0, text: "👨‍👩‍👧")], [wire(3, 0, text: "\u{1F1EF}\u{1F1F5}")],
             [wire(3, 0, text: "中", Style(underline: true, wide: true))],
             line(3, "und", Style(underline: true, underlineStyle: 2)),
             line(3, "gone", Style(underline: true, underlineStyle: 5)),
@@ -1140,7 +1282,7 @@ final class MetalTextRenderingTests: XCTestCase {
         let source = (0..<rows).map { "row \($0)" }
         let initial = try snapshot(cells: source.enumerated().flatMap { line($0.offset, $0.element) })
         _ = try XCTUnwrap(compose(initial, composer: composer, damage: nil))
-        let shifted = try snapshot(cells: (1..<rows).flatMap { line($0 - 1, $0 == 1 ? "e\u{0301}" : source[$0]) }
+        let shifted = try snapshot(cells: (1..<rows).flatMap { line($0 - 1, $0 == 1 ? "e\u{0301}\u{0302}" : source[$0]) }
             + line(rows - 1, "new"))
         XCTAssertNil(composer.compose(snapshot: shifted, damage: [rows - 1], size: size, scale: 2,
                                       fontName: "Menlo", fontSize: 13, cell: cell, cjkFontName: "",

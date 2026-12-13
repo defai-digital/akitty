@@ -144,6 +144,14 @@ final class ResponsivenessTests: XCTestCase {
     }
 
     @MainActor func testBitmapRasterReadyInvalidatesAtlasBeforeIMEReentry() async throws {
+        try await checkIMEReentry(text: "\u{1b}[4m👨‍👩‍👧\u{1b}[0m", expectsAtlas: false)
+    }
+
+    @MainActor func testJoinedEmojiReturnsToAtlasAfterIMEReentry() async throws {
+        try await checkIMEReentry(text: "👨‍👩‍👧", expectsAtlas: true)
+    }
+
+    @MainActor private func checkIMEReentry(text: String, expectsAtlas: Bool) async throws {
         _ = NSApplication.shared
         let terminal: TerminalView
         do { terminal = try TerminalView(headless: true, forceSoftware: false) }
@@ -160,14 +168,14 @@ final class ResponsivenessTests: XCTestCase {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         XCTAssertTrue(terminal.lastTextFramed, "the warm-up must present an atlas frame")
-        // An emoji cluster stays on the CPU reference path even after the IME mark is cleared, which a
-        // fitted wide CJK scalar no longer does.
-        _ = try terminal.session.call("feed", ["text": "\u{1b}[1;1H👨\u{200D}👩\u{200D}👧"])
+        // The IME mark forces a bitmap. After it clears, only the decorated join needs a bitmap.
+        _ = try terminal.session.call("feed", ["text": "\u{1b}[1;1H" + text])
         let previous = terminal.snapshot
         let next = try terminal.session.snapshot(since: previous?.revision, base: previous)
-        var reentered = false, completedAfterReentry = false
+        var reentered = false, handoffs = 0
         terminal.onNativeFrameEvent = { event in
-            if case .handedOff(let revision) = event, revision == next?.revision, reentered { completedAfterReentry = true }
+            // The original bitmap still hands off after its observer returns. Wait for both frames.
+            if case .handedOff(let revision) = event, revision == next?.revision, reentered { handoffs += 1 }
             if case .rasterReady(let revision) = event, revision == next?.revision, terminal.hasMarkedText() {
                 XCTAssertFalse(terminal.lastTextFramed, "CPU completion must invalidate atlas reuse before observers run")
                 terminal.unmarkText()
@@ -178,12 +186,12 @@ final class ResponsivenessTests: XCTestCase {
                                replacementRange: NSRange(location: NSNotFound, length: 0))
         terminal.applySnapshot(.success(next))
         let start = Date()
-        while (!reentered || !completedAfterReentry), Date().timeIntervalSince(start) < 2 {
+        while handoffs < 2, Date().timeIntervalSince(start) < 2 {
             try await Task.sleep(nanoseconds: 5_000_000)
         }
         XCTAssertTrue(reentered)
-        XCTAssertTrue(completedAfterReentry, "the reentrant frame must also complete")
-        XCTAssertFalse(terminal.lastTextFramed, "an emoji cluster remains on the CPU reference path")
+        XCTAssertGreaterThanOrEqual(handoffs, 2, "the reentrant frame must also complete")
+        XCTAssertEqual(terminal.lastTextFramed, expectsAtlas, "the cleared frame must use the correct renderer")
     }
 
     @MainActor func testRasterStartedObserverCannotGiveItsDamageToTheOlderFrame() async throws {
@@ -206,8 +214,8 @@ final class ResponsivenessTests: XCTestCase {
         let initial = terminal.snapshot
         _ = try terminal.session.call("feed", ["text": "\u{1b}[1;1Hx"])
         let ascii = try terminal.session.snapshot(since: initial?.revision, base: initial)
-        // An emoji cluster keeps the nested frame on the CPU reference path; a fitted wide CJK scalar no longer does.
-        _ = try terminal.session.call("feed", ["text": "\u{1b}[6;1H👨\u{200D}👩\u{200D}👧"])
+        // The nested frame must switch to the CPU path for a decorated join on a different row.
+        _ = try terminal.session.call("feed", ["text": "\u{1b}[6;1H\u{1b}[4m👨‍👩‍👧\u{1b}[0m"])
         let cluster = try terminal.session.snapshot(since: ascii?.revision, base: ascii)
         var applied = false, completed = false
         terminal.onNativeFrameEvent = { event in
@@ -224,7 +232,7 @@ final class ResponsivenessTests: XCTestCase {
         }
         XCTAssertTrue(applied)
         XCTAssertTrue(completed, "the nested cluster snapshot must retain its own damage and complete")
-        XCTAssertFalse(terminal.lastTextFramed, "the final emoji cluster frame must use the CPU reference path")
+        XCTAssertFalse(terminal.lastTextFramed, "the decorated join must use the CPU reference path")
     }
 
     // A snapshot as the core sends it: only the fields a full frame carries, so this decodes exactly like a live one.

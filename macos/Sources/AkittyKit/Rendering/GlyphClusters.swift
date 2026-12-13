@@ -14,57 +14,67 @@ enum GlyphClusters {
 
     private static let zwj: Unicode.Scalar = "\u{200D}"
 
-    /// Walks row-major `cells` and joins emoji clusters within a row, omitting the cells they absorb.
-    ///
-    /// These two triggers are the whole contract the Metal text path depends on: `TextEligibility.colourCluster`
-    /// refuses any cell holding a ZWJ or a regional indicator so that, on an eligible frame, this merge is the
-    /// identity and the composer may iterate raw cells instead of merged clusters. A third trigger added here
-    /// breaks that silently — widen the refusal set in the same change, and extend
-    /// `testEveryCellMergeWouldJoinIsRefusedByEligibility`.
+    /// A successful join consumes the lead, its followers and their blank spacers.
+    /// Indices are those of the original slice, including when it starts in the middle of the grid.
+    struct Join {
+        let text: String
+        let columns: Int
+        let next: Int
+    }
+
     static func merge(_ cells: [Cell]) -> [Drawn] {
         var drawn: [Drawn] = []
+        let slice = cells[...]
         var index = 0
         while index < cells.count {
             let first = cells[index]
-            var text = first.text
-            var columns = first.wide ? 2 : 1
-            var end = first.col + columns
-            var next = index + 1
-            if text.unicodeScalars.last == zwj {
-                while text.unicodeScalars.last == zwj, let joined = follower(cells, from: next, row: first.row, column: end) {
-                    // A joined piece that is wide makes the whole sequence an emoji, which needs two columns even when
-                    // its first piece (a flag or heart with VS16) is narrow.
-                    if joined.cell.wide { columns = 2 }
-                    text += joined.cell.text
-                    next = joined.index + 1
-                    end = joined.cell.col + (joined.cell.wide ? 2 : 1)
-                }
-            } else if isRegionalIndicator(text), let joined = follower(cells, from: next, row: first.row, column: end),
-                      isRegionalIndicator(joined.cell.text) {
-                text += joined.cell.text
-                next = joined.index + 1
-                end = joined.cell.col + (joined.cell.wide ? 2 : 1)
-                columns = 2
+            if !first.isPrintableASCII, let cluster = joined(in: slice, at: index) {
+                drawn.append(Drawn(cell: first, text: cluster.text, columns: cluster.columns))
+                index = cluster.next
+            } else {
+                drawn.append(Drawn(cell: first, text: first.text, columns: first.wide ? 2 : 1))
+                index += 1
             }
-            // A cluster's drawn box covers the spacers of the cells it absorbed, so skip them: they would draw nothing
-            // anyway, and leaving them out keeps the merged list one item per visible glyph.
-            if next > index + 1 {
-                while next < cells.count, cells[next].row == first.row, cells[next].col < end, isBlank(cells[next].text) { next += 1 }
-            }
-            drawn.append(Drawn(cell: first, text: text, columns: columns))
-            index = next
         }
         return drawn
     }
 
+    /// Both renderers consume the same span. The atlas limits concatenation before shaping.
+    /// An overlong or incomplete lead cannot draw independently on the atlas path.
+    static func joined(in cells: ArraySlice<Cell>, at index: Int, maxScalars: Int? = nil) -> Join? {
+        let first = cells[index]
+        var text = first.text
+        let flag = isRegionalIndicator(text)
+        guard flag || text.unicodeScalars.last == zwj else { return nil }
+        var columns = first.wide ? 2 : 1
+        var end = first.col + columns
+        var next = index + 1
+        while flag || text.unicodeScalars.last == zwj {
+            guard let piece = follower(cells, from: next, row: first.row, column: end),
+                  !flag || isRegionalIndicator(piece.cell.text) else { break }
+            if let maxScalars, text.unicodeScalars.count + piece.cell.text.unicodeScalars.count > maxScalars {
+                return nil
+            }
+            // A wide follower makes even a narrow lead (such as a heart with VS16) two columns wide.
+            if flag || piece.cell.wide { columns = 2 }
+            text += piece.cell.text
+            next = piece.index + 1
+            end = piece.cell.col + (piece.cell.wide ? 2 : 1)
+            if flag { break }
+        }
+        guard next > index + 1 else { return nil }
+        while next < cells.endIndex, cells[next].row == first.row, cells[next].col < end, isBlank(cells[next].text) { next += 1 }
+        return Join(text: text, columns: columns, next: next)
+    }
+
     /// The next non-blank cell that starts exactly at `column`, skipping the blank spacers of a wide cell's span.
-    private static func follower(_ cells: [Cell], from start: Int, row: Int, column: Int) -> (index: Int, cell: Cell)? {
+    private static func follower(_ cells: ArraySlice<Cell>, from start: Int, row: Int, column: Int) -> (index: Int, cell: Cell)? {
         var index = start
-        while index < cells.count, cells[index].row == row, cells[index].col < column {
+        while index < cells.endIndex, cells[index].row == row, cells[index].col < column {
             guard isBlank(cells[index].text) else { return nil }
             index += 1
         }
-        guard index < cells.count, cells[index].row == row, cells[index].col == column, !isBlank(cells[index].text) else { return nil }
+        guard index < cells.endIndex, cells[index].row == row, cells[index].col == column, !isBlank(cells[index].text) else { return nil }
         return (index, cells[index])
     }
 

@@ -120,6 +120,52 @@ final class HotpathProbe: XCTestCase {
         }
     }
 
+    /// Replay the background producer from the native probe without a key window. The clock covers
+    /// snapshot, merge, raster and resource updates. GPU execution and presentation are separate.
+    @MainActor func testMixedUnicodeScrollProbe() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["AKITTY_HOTPATH_PROBE"] == "1", "benchmark")
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        let cols = 83, rows = 21, samples = 200
+        let cell = CGSize(width: 8, height: 20), size = CGSize(width: 680, height: 450)
+        let grid = GridGeometry(cols: cols, rows: rows, cell: cell, scale: 2)
+        func line(_ n: Int) -> String {
+            String(format: "%08d ", n) + "\u{1b}[38;2;90;180;240m漢字かな한글 👩🏽‍💻 e\u{301} log output\u{1b}[0m"
+        }
+        for count in [4, 32] {
+            let session = try TerminalSession(cols: cols, rows: rows, headless: true, scrollback: 512)
+            defer { try? session.close() }
+            _ = try session.call("feed", ["text": (0..<rows).map(line).joined(separator: "\r\n")])
+            var held = try XCTUnwrap(session.snapshot())
+            let composer = TextComposer(), bitmap = GridRasterizer()
+            var timings: [UInt64] = [], bytes = 0, atlasFrames = 0
+            presenter.onUpload = { n, _, _ in bytes += n }
+            for i in -30..<samples {
+                let n = rows + (i + 30) * count
+                _ = try session.call("feed", ["text": (n..<(n + count)).map { "\r\n" + line($0) }.joined()])
+                if i == 0 { bytes = 0 }
+                let start = DispatchTime.now().uptimeNanoseconds
+                held = try XCTUnwrap(session.snapshot(since: held.revision, base: held))
+                var change = GridDamage(rows: [])
+                change.merge(held)
+                if let frame = composer.compose(snapshot: held, damage: change.rows, size: size, scale: 2, fontName: "Menlo",
+                                                fontSize: 13, cell: cell, cjkFontName: "", appearance: .standard, scroll: change.scroll) {
+                    try presenter.updateText(frame, grid: grid)
+                    if i >= 0 { atlasFrames += 1 }
+                } else {
+                    let frame = try bitmap.render(snapshot: held, damage: change.rows, scroll: change.scroll, size: size,
+                                                  scale: 2, fontName: "Menlo", fontSize: 13, cellSize: cell, composition: "")
+                    try presenter.update(bitmap: frame.context, damage: frame.damage)
+                }
+                if i >= 0 { timings.append(DispatchTime.now().uptimeNanoseconds - start) }
+                XCTAssertEqual(held.shift ?? 0, count < rows ? count : 0)
+            }
+            timings.sort()
+            let micros = Double(timings[(samples - 1) / 2]) / 1_000
+            print("UNICODE lines=\(count) frames=\(samples) atlas=\(atlasFrames) bytes/frame=\(bytes / samples) median_us=\(micros)")
+        }
+    }
+
     /// Geometric text uses the same full and incremental measurements as the ASCII probe. Before geometric atlas
     /// support the composer reports its fallback; afterwards both paths can be compared from this same output.
     func testGeometricProbe() throws {

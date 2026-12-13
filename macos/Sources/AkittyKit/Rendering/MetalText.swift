@@ -67,30 +67,29 @@ enum TextEligibility {
         if !(snapshot.images ?? []).isEmpty { return .images }
         return nil
     }
-    static func unsupportedCell(_ cell: Cell) -> TextFallback? {
-        if cell.underline && (cell.ustyle ?? 1) != 1 { return .decoratedCell }
-        // A decoration on a wide cell spans two columns and overdraws its spacer, a blend the atlas has not
-        // been qualified for. This runs before the blank-text return because an SGR-8 invisible wide lead
-        // still carries its underline or strikethrough.
-        if cell.wide, cell.underline || cell.strike == true { return .wideCell }
-        if !cell.wide && cell.isPrintableASCII { return nil }
-        let text = cell.text
-        // A wide spacer and an SGR-8 invisible wide cell carry no glyph; both paths skip them alike.
-        if text.isEmpty || text == " " { return nil }
-        // Width is settled before the geometric and ASCII tests: a wide box glyph would rasterise a
-        // one-column tile that the instance then stretches across two columns, and a wide cell holding
-        // printable ASCII is a synthetic state the fitted path must not adopt.
-        if cell.wide {
-            guard cell.fg.count == 3, fittedScalar(cell) != nil || colourCluster(cell) else { return .wideCell }
-            return nil
-        }
-        if let scalar = text.unicodeScalars.first, text.unicodeScalars.count == 1, CellGlyphs.handles(scalar) { return nil }
-        if cell.fg.count == 3, fittedScalar(cell) != nil { return nil }
-        // A colour cluster is only a candidate here; whether the resolved font really is a colour face is
-        // decided by the font-aware scan, which refuses the frame if it is not.
-        if cell.fg.count == 3, colourCluster(cell) { return nil }
-        return .nonASCII
+    /// Single-cell classification. A rejected lead must either start a complete colour
+    /// join or keep the whole frame on the reference renderer.
+    enum Glyph {
+        case plain, fitted, colour, refused(TextFallback)
     }
+
+    static func classify(_ cell: Cell) -> Glyph {
+        if cell.underline && (cell.ustyle ?? 1) != 1 { return .refused(.decoratedCell) }
+        // Decorations on a wide lead overdraw its spacer, including on invisible SGR-8 glyphs.
+        if cell.wide && (cell.underline || cell.strike == true) { return .refused(.wideCell) }
+        if !cell.wide && cell.isPrintableASCII { return .plain }
+        let text = cell.text
+        if text.isEmpty || text == " " { return .plain }
+        // Never stretch a one-column geometric mask across a wide cell.
+        if !cell.wide, text.unicodeScalars.count == 1,
+           let scalar = text.unicodeScalars.first, CellGlyphs.handles(scalar) { return .plain }
+        if cell.fg.count == 3 {
+            if isFitted(cell) { return .fitted }
+            if colourCluster(cell) { return .colour }
+        }
+        return .refused(cell.wide ? .wideCell : .nonASCII)
+    }
+
     /// One standalone scalar that can be fitted into its cell without merging with a neighbour. A wide
     /// cell qualifies on the same terms and is drawn into a two-column box, centred like the CPU path.
     static func fittedScalar(_ cell: Cell) -> Unicode.Scalar? {
@@ -109,21 +108,28 @@ enum TextEligibility {
         default: return scalar
         }
     }
-    /// Longest cell text treated as one colour cluster. A real cluster is a base plus a few modifiers, so
-    /// this only bounds the work a hostile snapshot could ask for.
+    /// A single letter with one combining accent uses the same clipped CTLine as the software renderer.
+    /// Keep the original scalars so the shaping and cache key never depend on canonical normalization.
+    static func accent(_ text: String) -> (base: UInt32, mark: UInt32)? {
+        var it = text.unicodeScalars.makeIterator()
+        guard let base = it.next(), let mark = it.next(), it.next() == nil,
+              (0x0300...0x036f).contains(mark.value), mark.value != 0x034f,
+              base.properties.isAlphabetic, !base.properties.isEmoji else { return nil }
+        switch base.properties.generalCategory {
+        case .lowercaseLetter, .uppercaseLetter, .titlecaseLetter: return (base.value, mark.value)
+        default: return nil
+        }
+    }
+
+    static func isFitted(_ cell: Cell) -> Bool {
+        fittedScalar(cell) != nil || (!cell.wide && accent(cell.text) != nil)
+    }
+
+    /// Bound the work before appending a follower, building a key or asking CoreText to shape a line.
     static let maxClusterScalars = 8
 
-    /// Whether a cell's text could be a single-cell colour cluster: an emoji-presentation scalar, a variation
-    /// selector, a skin-tone modifier or a combining enclosing keycap.
-    ///
-    /// It refuses any text holding a ZWJ or a regional indicator — a strict superset of what
-    /// `GlyphClusters.merge` joins on, which is a *trailing* ZWJ or a regional-indicator *pair*. Every join
-    /// merge can make starts at a cell carrying one of those scalars, so refusing the wider set means a frame
-    /// holding any joinable cluster fails eligibility as a whole. That is what keeps the composer's raw-cell
-    /// iteration equal to the merged clusters the CPU rasterizer draws, the invariant the whole text path
-    /// rests on. A ZWJ sequence's tail (`👧` on its own) does pass this test; that is safe only because its
-    /// leading cell never does and eligibility is per frame, not per cell. Whether the resolved font is
-    /// actually a colour face is a separate, font-aware question.
+    /// Single-cell candidates exclude joiners and regional indicators. Only the shared cross-cell
+    /// traversal below may admit them, after establishing the entire span.
     static func colourCluster(_ cell: Cell) -> Bool {
         let text = cell.text
         guard !text.isEmpty, text != " " else { return false }
@@ -138,14 +144,66 @@ enum TextEligibility {
         }
         return emojiish
     }
-    /// Content the atlas cannot draw identically. Kept separate from geometry so the routing decision is a
-    /// pure snapshot scan that costs one pass over the cells the frame already carries.
-    static func unsupportedContent(_ snapshot: Snapshot, composition: String) -> TextFallback? {
-        if let reason = unsupportedFrame(snapshot, composition: composition) { return reason }
-        for cell in snapshot.cells {
-            if let reason = unsupportedCell(cell) { return reason }
+    /// Match the software renderer's exact span, including a narrow lead with a wide follower.
+    /// Backgrounds and selection still draw per raw cell. Refuse decorations anywhere in the span.
+    static func joinedColour(in cells: ArraySlice<Cell>, at index: Int) -> GlyphClusters.Join? {
+        guard let join = GlyphClusters.joined(in: cells, at: index, maxScalars: maxClusterScalars),
+              join.columns == 2,
+              cells[index..<join.next].allSatisfy({ !$0.underline && $0.strike != true && $0.fg.count == 3 }) else { return nil }
+        // An indicator join always consumes exactly two indicators. In a ZWJ span
+        // require an emoji on both sides of every joiner, with an optional VS16.
+        if join.text.unicodeScalars.count == 2,
+           join.text.unicodeScalars.allSatisfy({ (0x1f1e6...0x1f1ff).contains($0.value) }) { return join }
+        var needsEmoji = true
+        for scalar in join.text.unicodeScalars {
+            if scalar.value == 0x200d {
+                guard !needsEmoji else { return nil }
+                needsEmoji = true
+            } else if scalar.value == 0xfe0f {
+                guard !needsEmoji else { return nil }
+            } else {
+                guard !scalar.isASCII && scalar.properties.isEmoji,
+                      !(0x1f1e6...0x1f1ff).contains(scalar.value) else { return nil }
+                needsEmoji = false
+            }
+        }
+        guard !needsEmoji else { return nil }
+        return join
+    }
+
+    /// Validate a whole grid or a single nonzero-based row slice. Only fitted and colour glyphs
+    /// require font resolution. A join consumes the same follower cells here and during encoding.
+    static func firstUnsupported(in cells: ArraySlice<Cell>,
+                                 accepts: (Cell, String, Bool) -> Bool) -> (row: Int, reason: TextFallback)? {
+        var i = cells.startIndex
+        while i < cells.endIndex {
+            // Do not retain the text and colour arrays for the common ASCII case.
+            if cells[i].isPrintableASCII && !cells[i].wide && !cells[i].underline {
+                i += 1
+                continue
+            }
+            let cell = cells[i]
+            switch classify(cell) {
+            case .plain: break
+            case .fitted:
+                guard accepts(cell, cell.text, false) else { return (cell.row, .nonASCII) }
+            case .colour:
+                guard accepts(cell, cell.text, true) else { return (cell.row, .nonASCII) }
+            case .refused(let reason):
+                guard let join = joinedColour(in: cells, at: i), accepts(cell, join.text, true) else {
+                    return (cell.row, reason)
+                }
+                i = join.next
+                continue
+            }
+            i += 1
         }
         return nil
+    }
+
+    static func unsupportedContent(_ snapshot: Snapshot, composition: String) -> TextFallback? {
+        if let reason = unsupportedFrame(snapshot, composition: composition) { return reason }
+        return firstUnsupported(in: snapshot.cells[...]) { _, _, _ in true }?.reason
     }
     /// The grid geometry the GPU path can place exactly: integral margins, cells and bitmap in device pixels,
     /// and a backing scale the mask rasteriser has been validated at. Fractional scales keep the CPU path.
@@ -219,7 +277,7 @@ final class GlyphAtlas: @unchecked Sendable {
     enum Decoration { case underline, strike }
     /// Keyed by scalar values, not by text: Swift hashes strings by canonical equivalence, so a
     /// compatibility ideograph (U+FA10) collides with its unified form (U+585A) and one glyph's line would
-    /// be drawn for the other. The single-scalar case is split out because it is every fitted cell, and an
+    /// be drawn for the other. The single-scalar case is split out for the common CJK cell, as an
     /// array per cell per frame is a heap allocation the CJK hot path cannot afford.
     private enum LineKey: Hashable {
         case one(style: UInt8, scalar: UInt32)
@@ -237,6 +295,8 @@ final class GlyphAtlas: @unchecked Sendable {
         /// are part of the key because one column left-aligns and may shrink the ink, while two columns centre
         /// it at full size. Only a single scalar reaches this path, so the key stays inline.
         case fitted(style: UInt8, scalar: UInt32, columns: UInt8, fg: UInt32)
+        /// Accented letters always occupy one column. Keep both scalars inline.
+        case accent(style: UInt8, base: UInt32, mark: UInt32, fg: UInt32)
         /// Colour tiles carry their own pixels, but the key still includes the foreground: a COLR palette
         /// can reference the text colour, so the same cluster in two colours is two tiles.
         case colour(style: UInt8, scalars: [UInt32], columns: UInt8, fg: UInt32)
@@ -311,10 +371,15 @@ final class GlyphAtlas: @unchecked Sendable {
     }
     func fittedEntry(style: UInt8, text: String, columns: Int, fg: [UInt8], face: CTFont,
                      geometry: TextGeometry) -> Fitted? {
+        guard fg.count == 3, columns == 1 || columns == 2 else { return nil }
+        let key: Key
         var iterator = text.unicodeScalars.makeIterator()
-        guard fg.count == 3, columns == 1 || columns == 2,
-              let scalar = iterator.next(), iterator.next() == nil else { return nil }
-        let key = Key.fitted(style: style, scalar: scalar.value, columns: UInt8(columns), fg: Self.pack(fg))
+        if let scalar = iterator.next(), iterator.next() == nil {
+            key = .fitted(style: style, scalar: scalar.value, columns: UInt8(columns), fg: Self.pack(fg))
+        } else {
+            guard columns == 1, let accent = TextEligibility.accent(text) else { return nil }
+            key = .accent(style: style, base: accent.base, mark: accent.mark, fg: Self.pack(fg))
+        }
         // A cached entry was already proven monochrome under the current face, and the face only changes
         // with a layout change that resets the atlas. Answering from the cache must not pay for a CoreText
         // analysis, which matters once the analysis cache has stopped taking residents.
@@ -452,7 +517,7 @@ final class GlyphAtlas: @unchecked Sendable {
     /// every hot entry and refill within a few frames on a CJK repertoire larger than the cap, and
     /// refusing would pin the path to the software rasterizer for the rest of the epoch.
     private func fittedAnalysis(style: UInt8, text: String, face: CTFont) -> FittedAnalysis {
-        // Walk the scalars once, without allocating when there is only one: that is every fitted cell, and
+        // Walk the scalars once, without allocating when there is only one, because
         // a CJK screen builds this key thousands of times a frame. The same walk enforces the cluster bound
         // at the CoreText boundary, so no caller can hand the shaper an unbounded string.
         var iterator = text.unicodeScalars.makeIterator()
@@ -786,58 +851,35 @@ final class TextComposer: @unchecked Sendable {
         return frame
     }
 
-    private func unsupportedContentCell(_ cell: Cell, faces: [CTFont], analysisAtlas: GlyphAtlas) -> TextFallback? {
-        if let reason = TextEligibility.unsupportedCell(cell) { return reason }
-        // Blank cells and single-byte text (printable ASCII, the bulk of a screen) are never fitted candidates
-        // (`fittedScalar` needs more than one UTF-8 byte) nor colour clusters (no ASCII scalar has emoji
-        // presentation), so they skip both checks and the Unicode property lookups behind them.
-        if cell.isPrintableASCII || cell.text.isEmpty { return nil }
-        let fitted = TextEligibility.fittedScalar(cell) != nil
-        // ASCII, geometric and blank cells need no font; only fitted and colour candidates do. The two are
-        // disjoint: `fittedScalar` takes exactly one scalar and refuses every scalar that would make a cluster
-        // a colour one, so a cell is never a candidate for both pages.
-        guard fitted || TextEligibility.colourCluster(cell) else { return nil }
-        let style = UInt8((cell.bold ? 1 : 0) + (cell.italic ? 2 : 0))
-        guard let face = faces[safe: Int(style)] else { return .nonASCII }
-        let drawable = fitted
-            ? analysisAtlas.canFit(style: style, text: cell.text, face: face)
-            : analysisAtlas.canFitColour(style: style, text: cell.text, face: face)
-        return drawable ? nil : .nonASCII
-    }
-
     private func contentEligible(snapshot: Snapshot, damage: Set<Int>?, scroll: Int, faces: [CTFont], analysisAtlas: GlyphAtlas) -> Bool {
+        func accepts(_ cell: Cell, _ text: String, _ colour: Bool) -> Bool {
+            let style = UInt8((cell.bold ? 1 : 0) + (cell.italic ? 2 : 0))
+            guard let face = faces[safe: Int(style)] else { return false }
+            return colour
+                ? analysisAtlas.canFitColour(style: style, text: text, face: face)
+                : analysisAtlas.canFit(style: style, text: text, face: face)
+        }
         eligibilityScannedRows = 0
         if scroll == 0, eligibleContentRows == snapshot.rows, let damage {
             for row in damage.sorted() where (0..<snapshot.rows).contains(row) {
                 eligibilityScannedRows += 1
-                if snapshot.cells(in: row).contains(where: { unsupportedContentCell($0, faces: faces, analysisAtlas: analysisAtlas) != nil }) {
+                if TextEligibility.firstUnsupported(in: snapshot.cells(in: row), accepts: accepts) != nil {
                     eligibleContentRows = nil
                     return false
                 }
             }
         } else {
             eligibleContentRows = nil
-            for cell in snapshot.cells {
-                if unsupportedContentCell(cell, faces: faces, analysisAtlas: analysisAtlas) != nil {
-                    eligibilityScannedRows = min(snapshot.rows, max(1, cell.row + 1))
-                    return false
-                }
+            if let failure = TextEligibility.firstUnsupported(in: snapshot.cells[...], accepts: accepts) {
+                eligibilityScannedRows = min(snapshot.rows, max(1, failure.row + 1))
+                return false
             }
             eligibilityScannedRows = snapshot.rows
             eligibleContentRows = snapshot.rows
         }
         #if DEBUG
-        // The release fast path relies on core damage. Check that contract against the original full scan in tests.
-        for cell in snapshot.cells { assert(unsupportedContentCell(cell, faces: faces, analysisAtlas: analysisAtlas) == nil) }
-        // The composer iterates raw cells instead of merged clusters. Assert the merge it skipped really
-        // would have been the identity, so relaxing eligibility without re-auditing merge fails loudly.
-        // One call over the whole grid mirrors the rasterizer and avoids slicing a copy per row.
-        let cells = snapshot.cells, merged = GlyphClusters.merge(cells)
-        assert(merged.count == cells.count, "an eligible frame must not contain a joined glyph cluster")
-        for (item, cell) in zip(merged, cells) {
-            assert(item.cell.col == cell.col && item.text == cell.text && item.columns == (cell.wide ? 2 : 1),
-                   "an eligible cell must draw alone in a box as wide as the CPU gives it")
-        }
+        // The release fast path relies on core damage. Check that contract against a full scan in tests.
+        assert(TextEligibility.firstUnsupported(in: snapshot.cells[...], accepts: accepts) == nil)
         #endif
         return true
     }
@@ -959,12 +1001,12 @@ final class TextComposer: @unchecked Sendable {
                                           destW: Float(box.width), destH: Float(box.height),
                                           r: color.0, g: color.1, b: color.2))
         }
-        // Every join `GlyphClusters.merge` can make starts at a cell holding a ZWJ or a regional indicator,
-        // and eligibility refuses any such cell, so on an eligible frame merge is the identity: each cell is
-        // its own Drawn with columns == (cell.wide ? 2 : 1), and a wide spacer is blank and draws nothing.
-        // That identity is what lets this loop iterate raw cells instead of merged clusters.
-        for cell in cells {
-            let text = cell.text
+        // Only the glyph pass skips absorbed cells. Fills and decorations use the raw grid.
+        var next = cells.startIndex
+        while next < cells.endIndex {
+            let index = next
+            let cell = cells[index], text = cell.text
+            next += 1
             if text.isEmpty || text == " " || text == "\u{2800}" { continue }
             if !cell.isPrintableASCII, text.unicodeScalars.count == 1,
                let scalar = text.unicodeScalars.first, CellGlyphs.handles(scalar) {
@@ -978,7 +1020,7 @@ final class TextComposer: @unchecked Sendable {
                                               r: color.0, g: color.1, b: color.2))
                 continue
             }
-            if !cell.isPrintableASCII, TextEligibility.fittedScalar(cell) != nil {
+            if !cell.isPrintableASCII, TextEligibility.isFitted(cell) {
                 let style = UInt8((cell.bold ? 1 : 0) + (cell.italic ? 2 : 0)), fg = cell.fg
                 guard let face = faces[safe: Int(style)],
                       let fitted = atlas.fittedEntry(style: style, text: text, columns: cell.wide ? 2 : 1,
@@ -1001,12 +1043,24 @@ final class TextComposer: @unchecked Sendable {
             // A colour cluster is one tile covering its whole cell box, so there is no crop to clamp. The
             // negative alpha selects the colour page in the shader and suppresses tinting: the tile already
             // carries premultiplied BGRA, and its foreground was baked in when it was rasterised.
-            if !cell.isPrintableASCII, TextEligibility.colourCluster(cell) {
+            if !cell.isPrintableASCII {
+                let glyph: String, columns: Int
+                if TextEligibility.colourCluster(cell) {
+                    glyph = text
+                    columns = cell.wide ? 2 : 1
+                } else {
+                    guard let join = TextEligibility.joinedColour(in: cells, at: index) else { return nil }
+                    glyph = join.text
+                    columns = join.columns
+                    next = join.next
+                }
                 let style = UInt8((cell.bold ? 1 : 0) + (cell.italic ? 2 : 0)), fg = cell.fg
                 guard fg.count == 3, let face = faces[safe: Int(style)],
-                      let entry = atlas.colourEntry(style: style, text: text, columns: cell.wide ? 2 : 1,
+                      let entry = atlas.colourEntry(style: style, text: glyph, columns: columns,
                                                     fg: fg, face: face, geometry: geometry) else { return nil }
-                let box = geometry.deviceBox(geometry.box(cell)), tile = Float(GlyphAtlas.textureSize)
+                var rect = geometry.box(cell)
+                rect.size.width = geometry.cell.width * CGFloat(columns)
+                let box = geometry.deviceBox(rect), tile = Float(GlyphAtlas.textureSize)
                 instances.append(TextInstance(destX: Float(box.minX), destY: Float(box.minY),
                                               destW: Float(box.width), destH: Float(box.height),
                                               u: entry.u, v: entry.v,
