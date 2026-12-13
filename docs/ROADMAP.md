@@ -25,6 +25,9 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Finder default terminal and Dock menu commands | 2.3.0 | [Folder opening](ARCHITECTURE.md#macos-folder-opening) |
 | Title-bar tabs, floating pane status, command palette, Match System | 2.4.0 | [2.4.0 notes](releases/2.4.0.md) |
 | Tab tear-off to a new window, approval time remaining, trusted agents, `new-pane` for desktop assistants | 2.4.6 | [2.4.6 notes](releases/2.4.6.md) |
+| Separate bell and error sounds, both off by default; tab marks for working, waiting, and finished turns | 2.5.0 | [Sounds](USER_GUIDE.md#sounds) · [Turn marks](AGENT_NATIVE.md#see-what-each-agent-is-doing) |
+| Remembered Bash approvals (**Always Allow**) | 2.5.2 | [Bash approvals](AGENT_NATIVE.md#claude-code-permission-prompts) |
+| Agent Overview filters, Quick Start, and Git worktree agent tasks | 2.5.3 | [User guide](USER_GUIDE.md#work-with-an-agent) |
 
 See the [release notes](releases/) for the exact version of each change.
 
@@ -35,8 +38,10 @@ See the [release notes](releases/) for the exact version of each change.
 Performance claims need before/after measurements on the same workloads, and
 stability claims need stress-test evidence. Work in progress:
 
-- Measure typing latency, snapshot cost, idle wakeups, and memory with several
-  panes and graphics workloads, not only throughput.
+- Physical key-to-paint latency, and memory with several panes and graphics
+  workloads, are still open. Snapshot cost, scroll CPU, and idle wakeups have
+  dated measurements in [performance](PERFORMANCE.md). A new change still needs
+  its own before-and-after on the same machine.
 - Extend malformed-input and stream-chunking coverage, including graphics and
   chrome sequences, Unicode, resets, resize, and partial/full snapshot equivalence.
 - Stress repeated open/close, shell exit during output, resize and input bursts,

@@ -6,16 +6,25 @@ offer to resume a reported conversation when you reopen your workspace.
 
 ## Set up an agent
 
-1. Open **AkiTTY → Agent Integrations…**. Find your CLI and click **Install**
-   in its row. If AkiTTY cannot find the CLI, use **Install Instructions…**.
+1. Open **AkiTTY → Agent Integrations… → Quick Start**. Choose the CLI.
+   **Enable Requests and Open** sets up that CLI's hooks or MCP server,
+   enables Local Agent Requests for this launch, and opens a terminal. If the
+   CLI is missing, open its install link and choose **Check Again**. A single
+   row still has **Install**, **Reinstall**, and **Install Instructions…**.
 2. Choose **AkiTTY → Enable Local Agent Requests** or click **Turn On**
-   in **Settings → Agents**. To enable it on future launches, select
-   **Turn on when AkiTTY starts**.
+   in **Settings → Agents** when Quick Start has not already enabled them.
+   To enable them on future launches, select **Turn on when AkiTTY starts**.
 3. Start a new agent session in an AkiTTY pane. For Codex, run `/hooks`
    and trust the installed hooks first.
 4. Open **Window → Agent Overview** (**⌥⌘A**) to see the pane's reported
-   conversation, its input owner, and its approval queue. Select the pane and
-   choose **Show Terminal** to see its output.
+   conversation, its input owner, and its approval queue. Filter for
+   **Needs Input**, **Failed**, **Completed**, or **Unread Only**. Select the
+   pane and choose **Show Terminal** to see its output. **⌥⇧⌘A** jumps to the
+   next pane that needs attention.
+
+**Shell → New Agent Task…**, or **New Worktree Task…** in Quick Start, opens
+Agent, Tests, and Logs panes for a Git worktree. Review and feedback are in
+the [user guide](USER_GUIDE.md#run-and-review-an-agent-task).
 
 ### What an approval does
 

@@ -165,9 +165,11 @@ glyph pass skips absorbed cells. Background colours and selection still follow t
 Each distinct font glyph is rasterised once by CoreText into one bounded coverage texture and uploaded only when
 new, and the GPU composites per-row instance buffers of cell fills, glyph quads, decoration strips and cursor
 quads. Box, block and braille scalars reuse the same `CellGlyphs` geometry to make colour-independent coverage
-tiles. Colour clusters draw from a second BGRA page of the same bounded side — 16 MiB rather than 4, so it is
-allocated only for a frame that reports it may sample the page (`TextFrame.usesColourPage`) and dropped on any
-atlas reset, which means an emoji-free epoch never pays for it. A colour tile is the whole cell box rather than
+tiles. Colour clusters draw from a second BGRA page of the same bounded side — 16 MiB rather than 4.
+The page exists only while a frame reports it may sample it (`TextFrame.usesColourPage`), so an emoji-free
+epoch drops it. An idle atlas reset rewrites the current page in place. A reset while a frame is on the GPU
+takes a page no frame can still sample, from a pool of at most four retired pages, and allocates a page only
+when that pool has none of the needed format. A colour tile is the whole cell box rather than
 cropped ink, so its instance maps the tile with no offset arithmetic, and it shares the fitted path's CoreText
 placement so it lands exactly where the equivalent mask would. One page suffices because a cluster is a single
 CoreText line and cannot be split across the two; the tile key still carries the foreground colour, because a
@@ -493,10 +495,13 @@ Fixed issues and their regressions are recorded in the release notes.
   A skin-tone modifier can still occupy its own wide cell, so some sequences
   such as `👩🏽‍💻` can draw in two groups. Atlas support leaves the native
   terminal's width rules unchanged.
-- **The rasterizer's conservative scroll rule stays.** Rows containing non-ASCII
-  text are repainted instead of reusing the retained bitmap. Removing the rule
-  fails pixel equivalence at 2x and 3x, and a narrower variant was not adopted
-  because `GridRasterizer` is the pixel-exact reference for the renderer tests.
+- **The software rasterizer's conservative scroll rule stays.** Rows containing
+  non-ASCII text are repainted instead of reusing the retained bitmap. Removing
+  the rule fails pixel equivalence at 2x and 3x, and a narrower variant was not
+  adopted because `GridRasterizer` is the pixel-exact reference for the renderer
+  tests. Eligible Metal frames do not use this bitmap. They translate atlas rows,
+  including fitted CJK, flags, eligible emoji joins, and a narrow letter with one
+  supported combining accent.
   See [the rejected Unicode scroll experiment](PERFORMANCE.md#rejected-unicode-scroll-experiment).
 
 ## Verification boundaries

@@ -126,7 +126,7 @@ shells, tabs, and scrollback available next time you show it.
 
 AkiTTY is silent by default. Tabs that ring the bell while out of view still
 show a bell indicator until you view them, and errors still appear in the status
-bar. To hear sounds, open **Settings → Sound** (also **AkiTTY → Sound
+capsule. To hear sounds, open **Settings → Sound** (also **AkiTTY → Sound
 Settings…**), then turn on either or both:
 
 - **Play a sound when a program rings the bell**: the terminal bell (`BEL`), at
@@ -237,6 +237,7 @@ conversation from its own pane.
 | Find in All Terminals | ⌥⌘F |
 | Increase / decrease / reset pane font size | ⌘+ / ⌘− / ⌘0 |
 | Agent Overview | ⌥⌘A |
+| Next agent needing attention | ⌥⇧⌘A |
 
 The command palette (**⇧⌘P**) floats over the window. It lists window, tab,
 pane, agent and app commands with their shortcuts; Return or a click runs one,

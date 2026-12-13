@@ -76,15 +76,25 @@ shows which CLIs it found and installs the integration for each one.
 | AX Code, Grok, Muse Code, Kimi Code, and AGY | Reported conversations and MCP requests to run a command in an AkiTTY pane. **Run Command** queues the approved command in that pane's shell. |
 | Any other MCP client or script | Commands requested through the [local MCP bridge](docs/MCP.md) or the bundled `akitty-agent` companion. |
 
-1. **Connect.** Install the integration for your CLI, restart the agent, and
-   choose **AkiTTY → Enable Local Agent Requests**.
+1. **Connect.** Open **AkiTTY → Agent Integrations… → Quick Start**, choose
+   the CLI, and set it up. You can also install one row and choose
+   **AkiTTY → Enable Local Agent Requests**. Restart the agent after a
+   configuration change.
 2. **Observe.** Open **Window → Agent Overview** (**⌥⌘A**) to see reported
-   activity, who controls each pane's input, and queued approvals.
+   activity, who controls each pane's input, and queued approvals. Filter
+   for input requests, failures, completed turns, or unread reports.
+   **⌥⇧⌘A** jumps to the next pane that needs attention.
 3. **Approve or deny.** Review the exact command and its target pane in the
-   native sheet. **Deny** is selected by default.
+   native sheet. **Deny** is selected by default. An eligible Claude Code or
+   Codex Bash prompt can offer **Always Allow** for that agent, exact
+   command, and reported directory.
 4. **Reclaim.** After **Run Command**, check the terminal for the result and
    choose **Edit → Reclaim Terminal Control** to type in the pane again.
    Running commands continue.
+
+From a Git checkout, **Shell → New Agent Task…** opens Agent, Tests, and Logs
+panes for one task. **Review Agent Task…** shows the tracked changes and
+observed test output, then copies feedback back to the agent.
 
 Approval covers requests sent to AkiTTY. The agent's own subprocesses and file
 operations keep using the agent's permissions. AkiTTY can also reopen your
@@ -120,9 +130,12 @@ scrollback set to zero.
 | CJK and combining text | 232.9 | 163.7 | 112.8 | 97.2 | 161.2 |
 | Long lines | 240.4 | 166.5 | 99.3 | 112.7 | 182.6 |
 
-Throughput is one measure. Key-to-paint latency, idle power, and memory are
-measured separately. [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
-[Headless engine comparison](docs/PERFORMANCE.md#reference-engine-throughput)
+Throughput is one measure. This table is the latest comparison against other
+terminal apps, using the versions and dates above. It does not include later
+rendering changes. Key-to-paint latency, idle power, and memory are measured
+separately. [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
+[Headless engine comparison](docs/PERFORMANCE.md#reference-engine-throughput) ·
+[Later snapshot and scrolling measurements](docs/PERFORMANCE.md#native-scrolling-cell-decoding-and-metal-uploads)
 
 ## Windows and Linux
 

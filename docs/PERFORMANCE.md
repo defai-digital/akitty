@@ -2695,8 +2695,10 @@ a frame. Splitting the key into `.one(scalar)` and `.many(scalars)` and building
 non-allocating iterator pass put CJK back at 4.94 ms, below its own baseline. The lesson is that the
 benchmark's "flat within noise" reading was not flat at all, and CPU% alone did not show it.
 
-The four-pane `four-unicode-*` scenes were not re-measured: their payload carries `👩🏽‍💻` and
-`e\u{0301}`, both still refused, so they remain on the CPU path by construction.
+The four-pane `four-unicode-*` scenes were not re-measured in this pass. Their payload carries `👩🏽‍💻` and
+`e\u{0301}`, which this atlas still refused, so those scenes stayed on the CPU path.
+[Later measurements](#joined-emoji-and-combining-accents-in-the-metal-atlas) cover the same mixes after the
+atlas accepted eligible joins and a single combining accent.
 
 Records: `benchmarks/results/colour-emoji-atlas-2026-11-20.json` and
 `colour-emoji-software-control-2026-11-20.json` (shared `probe_binary_sha256`, schema 4).
@@ -2738,10 +2740,10 @@ held under all of them. What did come out of the review:
 - **The release test now covers the colour page.** It rendered pure ASCII, so `textColourAtlas` was nil
   throughout and its `hasTextResources` assertion was vacuous with respect to 16 MiB.
 
-Two resource items were confirmed and deliberately left open, both documented in `docs/ROADMAP.md`:
-atlas pages are reallocated rather than pooled on every reset (a live drag-resize of an emoji pane
-allocates 20 MiB per frame, 4 MiB of which predates this change), and `compose(deferPublication:)`
-defaults to the value production never uses.
+Two resource items were left open at this pass. Atlas pages were reallocated on every reset; the
+presenter now reuses an idle page and keeps at most four retired pages for a reset that arrives while
+a frame is on the GPU. `compose(deferPublication:)` still defaults to the value production never uses.
+That default is recorded under [known limitations](ARCHITECTURE.md#known-limitations).
 
 ### Coverage
 
@@ -2763,8 +2765,10 @@ translated rows against a full re-encode, bounded rebuilds under a stream of dis
 and releasing and recreating the 16 MiB page.
 
 `testJoinableLeadsAlwaysRequireClusterValidation` checks seven ZWJ leads and all
-26 regional indicators. In each case the software renderer joins the pair and
-Metal rejects the lead as an independent glyph. The full span must pass validation.
+26 regional indicators. In each case the software renderer joins the pair, and
+classifying the lead alone still refuses it. A later pass draws a validated
+two-column join on the atlas. The test still requires that validation before
+the lead can be accepted.
 
 ## Bitmap texture reuse and backing-scale changes
 

@@ -8,8 +8,8 @@ on `main` since then are in [unreleased](releases/unreleased.md).
 
 | Guide | Covers |
 | --- | --- |
-| [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, saved layouts, the Quick Terminal, settings, and keyboard shortcuts. |
-| [Agent workflows](AGENT_NATIVE.md) | Setting up Claude Code, Codex, AX Code, Grok, Muse Code, Kimi Code, and AGY; approvals; Agent Overview; resuming conversations; the event timeline. |
+| [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, saved layouts, the Quick Terminal, sounds, agent tasks, settings, and keyboard shortcuts. |
+| [Agent workflows](AGENT_NATIVE.md) | Setting up Claude Code, Codex, AX Code, Grok, Muse Code, Kimi Code, and AGY; Quick Start; approvals; Agent Overview filters; resuming conversations; worktree tasks; the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
 | [Siri and Shortcuts](SIRI.md) | The ten App Shortcuts actions, setup, and troubleshooting. |

@@ -17,10 +17,19 @@ pane is selected. Status updates preserve existing cell objects.
 The **Control (host)** column describes enforced input ownership. **Program reports
 (unverified)** and **Shell directory (unverified)** are information supplied by terminal
 programs. They do not authenticate an agent or prove that work succeeded.
+**Attention** shows a reported waiting, failed, or finished turn, including whether
+that report is unread.
+
+The **Attention filter** limits the table to **All Panes**, **Needs Input**,
+**Failed**, or **Completed**. **Unread Only** keeps unread reports.
+**Next Needing Attention** moves to the next approval, waiting agent, or unread
+result. **⌥⇧⌘A** does the same from a terminal window.
 
 **Approvals (host)** shows the pane's waiting count and oldest request.
 **Agent session (reported)** shows the reported conversation or the state of
 an offered resume. **Resume Conversation** applies to the selected pane.
+**Review Task** opens the selected pane's agent-task review when that pane
+belongs to one.
 
 **Reclaim Control** returns terminal input to you and revokes unused approvals.
 It does not stop a running process. You can then interrupt that process normally.
@@ -38,7 +47,8 @@ that will run the command. The sheet offers **Allow Once**, **Deny**, and
 
 Open **AkiTTY → Agent Integrations…** to find CLI status, integration controls
 and the **Turn on when AkiTTY starts** switch. The switch has an explicit
-accessible name and defaults to off.
+accessible name and defaults to off. **Quick Start** names its agent picker
+**Agent**.
 
 ## Pane status and focus
 
