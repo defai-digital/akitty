@@ -24,6 +24,15 @@ impl Size {
         }
     }
 }
+/// A snapshot owns its text after releasing the model lock. Keep a single scalar
+/// inline and allocate only for multi-scalar glyphs. Both variants encode as JSON strings.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum CellText {
+    Scalar(char),
+    Text(Box<str>),
+}
+
 /// One schema-1 cell, serialized directly as a keyed object by default.
 /// Opt-in compact cells use `[row, col, text, fg, bg, attrs]` with packed colours,
 /// followed by `ucolor` and `link` when set, to reduce native decoding work.
@@ -31,7 +40,7 @@ struct CellOut {
     compact: bool,
     row: i32,
     col: usize,
-    text: String,
+    text: CellText,
     fg: [u8; 3],
     bg: [u8; 3],
     /// [`ATTR_BOLD`] and the other attribute bits, with the underline style in bits 8-10.
@@ -177,7 +186,11 @@ impl SnapshotOut {
 
 /// Appends one version-1 cell; `false` when its text cannot fit the one-byte length field.
 fn push_binary_cell(block: &mut Vec<u8>, cell: &CellOut) -> bool {
-    let text = cell.text.as_bytes();
+    let mut utf8 = [0; 4];
+    let text = match &cell.text {
+        CellText::Scalar(ch) => ch.encode_utf8(&mut utf8).as_bytes(),
+        CellText::Text(text) => text.as_bytes(),
+    };
     let Ok(col) = u16::try_from(cell.col) else { return false };
     let link = match cell.link {
         Some(index) => match u32::try_from(index) { Ok(link) => Some(link), Err(_) => return false },
@@ -859,7 +872,8 @@ impl Model {
         let active_mark = self.current_mark();
         let rows = self.size.rows;
         // Resolved once: the per-cell lookup and the appearance stamp must not rescan history per anchor.
-        let selection = self.term.screen().selection_range();
+        let screen = self.term.screen();
+        let selection = screen.selection_range();
         // A row can repaint with its cells untouched: a palette change (OSC 4/10/11/12/104/110-112 or a
         // host theme), DECSCNM, a selection drag or a search mark move no cell generation. Everything
         // that can do that folds into one stamp, and rows are reused only while it is unchanged.
@@ -867,6 +881,20 @@ impl Model {
         let partial = self.sent.as_ref().is_some_and(|sent| {
             Some(sent.revision) == since && sent.cols == self.size.cols && sent.hashes.len() == rows
         });
+        let stamps: Vec<RowStamp> = (0..rows)
+            .map(|position| {
+                screen.viewport_line(position).map_or(
+                    RowStamp {
+                        id: 0,
+                        generation: 0,
+                    },
+                    |row| RowStamp {
+                        id: row.id,
+                        generation: row.generation,
+                    },
+                )
+            })
+            .collect();
         // Pass 1 hashes every row that is not certified unchanged, without allocating, to learn which
         // rows differ from the client's copy (the snapshot it was last sent, identified by `since`).
         // DECSCNM swaps every cell's colours, so it is part of every row's identity.
@@ -878,14 +906,31 @@ impl Model {
         if let Some(sent) = self.sent.as_ref().filter(|sent| {
             partial && sent.appearance == appearance && sent.stamps.len() == rows && sent.placeholders.len() == rows
         }) {
-            let screen = self.term.screen();
-            for position in 0..rows {
-                let Some(row) = screen.viewport_line(position) else { continue };
-                if sent.placeholders[position] || sent.stamps[position] != (RowStamp { id: row.id, generation: row.generation }) {
+            // Selection and search marks depend on where a row is drawn. Only plain rows
+            // can take a hash from another position, even when the appearance stamp matches.
+            let delta = if selection.is_none() && self.find.is_none() {
+                row_displacement(&stamps, &sent.stamps)
+            } else {
+                0
+            };
+            for (position, stamp) in stamps.iter().enumerate() {
+                if stamp.id == 0 {
                     continue;
                 }
-                hashes[position] = sent.hashes[position];
-                rescan[position] = false;
+                let source = if sent.stamps[position] == *stamp {
+                    position
+                } else if delta != 0
+                    && let Some(source) = position.checked_add_signed(delta)
+                    && sent.stamps.get(source) == Some(stamp)
+                {
+                    source
+                } else {
+                    continue;
+                };
+                if !sent.placeholders[source] {
+                    hashes[position] = sent.hashes[source];
+                    rescan[position] = false;
+                }
             }
         }
         // Placeholder cells collected per visible row while hashing, so virtual
@@ -893,7 +938,6 @@ impl Model {
         let mut placeholders: Vec<Vec<placeholder::Cell>> = vec![Vec::new(); rows];
         {
             let content = &self.term;
-            let screen = content.screen();
             let offset = screen.offset as i32;
             for position in 0..rows {
                 if !rescan[position] {
@@ -943,7 +987,7 @@ impl Model {
         // screen as a full snapshot every frame. When most rows changed, try the baseline shifted up by
         // the distance the screen actually moved: the rows that merely moved keep their content, so only
         // the new bottom rows (and any genuinely changed row) are dirty.
-        let changed = dirty.iter().filter(|changed| **changed).count();
+        let mut changed = dirty.iter().filter(|changed| **changed).count();
         let mut shift = None;
         // Shifts change the meaning of dirty rows; older schema-1 clients must explicitly opt in.
         if allow_shift && partial && changed > rows / 2
@@ -955,11 +999,12 @@ impl Model {
             // Only when the shifted comparison is clearly cheaper than the direct one.
             if rows_dirty < changed {
                 dirty = shifted;
+                changed = rows_dirty;
                 shift = Some(k);
             }
         }
         // When every row changed a partial buys nothing, and a full snapshot also rebuilds the link table.
-        let mut partial = partial && dirty.iter().any(|changed| !changed);
+        let mut partial = partial && changed < rows;
         if !partial {
             dirty.fill(true);
             shift = None;
@@ -968,15 +1013,14 @@ impl Model {
         // Blank cells that match the host's clear colour carry nothing beyond `lines`.
         let base_background = { let rgb = content.palette.base_background(); [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8] };
         let mut cells = Vec::new();
-        let mut text = vec![String::new(); rows];
         // A partial snapshot extends the retained table so unchanged rows keep valid indices. When the
         // dirty rows alone would push it past MAX_LINKS no partial table can index the screen, so rebuild
         // the whole snapshot instead: every row is dirty and the table is rebuilt from scratch.
-        if partial {
+        // Each dirty cell can add at most one target. Skip the preflight if they all fit.
+        let capacity = MAX_LINKS - self.links.len();
+        if partial && changed * self.size.cols > capacity {
             let mut fresh: Vec<&str> = Vec::new();
-            let capacity = MAX_LINKS - self.links.len();
             let mut overflow = false;
-            let screen = content.screen();
             // A run of cells under one target shares one allocation: check it once per run.
             let mut last = None;
             'rows: for (position, changed) in dirty.iter().enumerate().take(rows) {
@@ -1008,13 +1052,17 @@ impl Model {
         // A full snapshot rebuilds it; a partial one extends it so unchanged rows stay valid.
         let mut links: Vec<String> = if partial { std::mem::take(&mut self.links) } else { Vec::new() };
         let mut link_memo = LinkMemo::default();
+        let dirty_rows: Vec<usize> = (0..rows).filter(|r| dirty[*r]).collect();
+        let mut lines = Vec::with_capacity(dirty_rows.len());
         // Only dirty rows reach the emitter: a partial snapshot with one changed row reads one row,
         // not the whole grid. A reused row keeps its glyphs, hyperlinks and line on the client.
-        let screen = content.screen();
         let offset = screen.offset as i32;
-        for position in 0..rows {
-            if !dirty[position] { continue; }
-            let Some(visible) = screen.viewport_line(position) else { continue };
+        for &position in &dirty_rows {
+            let mut text = String::with_capacity(self.size.cols);
+            let Some(visible) = screen.viewport_line(position) else {
+                lines.push(text);
+                continue;
+            };
             let line = position as i32 - offset;
             let row = position as i32;
             for (col, cell) in visible.cells.iter().enumerate() {
@@ -1039,18 +1087,21 @@ impl Model {
                 }
                 let selected = screen.selected_in(selection, line, col);
                 let (searched, active) = search_marks(&search_cover, active_mark, row, col, line);
-                // Row text carries every column. Appending the glyph directly avoids allocating a
-                // cell string for the blank cells omitted below; emitted cells copy just their own bytes.
-                let start = text[position].len();
-                if spacer || slot {
-                    // A wide-character spacer and an image slot draw no glyph of their own.
-                } else if hidden {
-                    text[position].push(' ');
+                // Spacers and image slots draw no glyph of their own. Hidden cells occupy
+                // a space in the line, without any of the original combining marks.
+                let glyph = if spacer || slot {
+                    CellText::Text(Box::default())
                 } else {
-                    let row_text = &mut text[position];
-                    row_text.push(cell.ch);
-                    row_text.extend(cell.combining());
-                }
+                    let ch = if hidden { ' ' } else { cell.ch };
+                    let start = text.len();
+                    text.push(ch);
+                    if hidden || cell.combining().is_empty() {
+                        CellText::Scalar(ch)
+                    } else {
+                        text.extend(cell.combining());
+                        CellText::Text(text[start..].into())
+                    }
+                };
                 // Blank cells that draw as the clear colour carry no information beyond `lines`;
                 // skipping them shrinks a quiet screen's snapshot by more than 90%.
                 if style.attrs == 0 && style.underline == 0 && width == 1
@@ -1080,7 +1131,7 @@ impl Model {
                     compact,
                     row,
                     col,
-                    text: text[position][start..].to_string(),
+                    text: glyph,
                     fg,
                     bg,
                     attrs,
@@ -1088,6 +1139,7 @@ impl Model {
                     link: cell.link_uri().and_then(|link| link_memo.index(&mut links, link)),
                 });
             }
+            lines.push(text);
         }
         let alternate = content.modes.alternate;
         // Drawn placements are bounded by the graphics limits, not cut here.
@@ -1153,9 +1205,6 @@ impl Model {
         let cursor_row = content.cursor().row as i32 + content.screen().offset as i32;
         let cursor_visible =
             content.modes.cursor_visible && content.screen().offset == 0;
-        let dirty_rows: Vec<usize> = (0..rows).filter(|r| dirty[*r]).collect();
-        // Rows move out of the scratch buffer; a partial snapshot only carries its dirty ones.
-        let lines: Vec<String> = dirty_rows.iter().map(|r| std::mem::take(&mut text[*r])).collect();
         // A crowded link table is rebuilt by the next full snapshot instead of growing without
         // bound. The table is cloned, not borrowed, so the caller can serialize after the lock.
         let crowded = partial && links.len() > MAX_LINKS / 2;
@@ -1201,17 +1250,6 @@ impl Model {
             shift,
         };
         self.links = links;
-        // The certificate the client's copy now describes: which row sat at each viewport position
-        // and at which generation, the appearance it was painted under, and the rows whose fragments
-        // came from the graphics state rather than their own cells.
-        let stamps: Vec<RowStamp> = (0..rows)
-            .map(|position| {
-                content
-                    .screen()
-                    .viewport_line(position)
-                    .map_or(RowStamp { id: 0, generation: 0 }, |row| RowStamp { id: row.id, generation: row.generation })
-            })
-            .collect();
         let placeholder_rows: Vec<bool> = placeholders.iter().map(|cells| !cells.is_empty()).collect();
         // Test-only: visible cells this snapshot's hash pass actually read. A row certified unchanged
         // contributes none, which is what makes the fast path observable instead of assumed.
@@ -1253,6 +1291,10 @@ impl Model {
         match selection {
             Some((start, end)) => {
                 stamp = mix(stamp, 1);
+                // Selection anchors are history indices. The same range can cover a
+                // different stationary row when a scroll region adds history above it.
+                let screen = self.term.screen();
+                stamp = mix(stamp, (screen.history.len() - screen.offset) as u64);
                 stamp = mix(stamp, start.row as u64);
                 stamp = mix(stamp, start.col as u64);
                 stamp = mix(stamp, end.row as u64);
@@ -1263,6 +1305,8 @@ impl Model {
         match active {
             Some((line, start, end)) => {
                 stamp = mix(stamp, 1);
+                // The active line is relative to the live screen, not the viewport.
+                stamp = mix(stamp, self.term.screen().offset as u64);
                 stamp = mix(stamp, line as u64);
                 stamp = mix(stamp, start as u64);
                 stamp = mix(stamp, end as u64);
@@ -1511,6 +1555,25 @@ const MAX_SHIFT_CANDIDATES: usize = 8;
 /// Anchor rows used to seed shift candidates. More than one so a redrawn top row (a clock in a status
 /// line, a tmux/screen bar, a prompt) does not hide the scroll the rows below it still show.
 const SHIFT_ANCHOR_ROWS: usize = 4;
+/// Guess where a moved row came from, probing a bounded number of anchors in either
+/// direction. Each reuse still checks the exact source stamp. A miss costs a rescan.
+/// The wire shift is decided separately, by comparing the resulting content hashes.
+fn row_displacement(current: &[RowStamp], sent: &[RowStamp]) -> isize {
+    let moved = current
+        .iter()
+        .zip(sent)
+        .enumerate()
+        .filter(|(_, (now, old))| now.id != old.id);
+    for (position, (now, old)) in moved.take(SHIFT_ANCHOR_ROWS) {
+        if let Some(source) = sent.iter().position(|stamp| stamp == now) {
+            return source as isize - position as isize;
+        }
+        if let Some(destination) = current.iter().position(|stamp| stamp == old) {
+            return position as isize - destination as isize;
+        }
+    }
+    0
+}
 /// The row distance `k` the screen most likely scrolled up by: the candidate whose rows of `hashes` best
 /// match `sent` shifted by `k`. Rows with no baseline counterpart (the bottom `k`) are not matches. A shift
 /// must reuse at least half the screen, so a partial built from it is always worth sending.
@@ -1932,6 +1995,14 @@ mod tests {
         assert_eq!(partial["partial"], true);
         assert_eq!(partial["shift"], 1);
         assert_eq!(partial["dirty"], json!([3]));
+        assert_eq!(model.scanned_cells, 12);
+        // The hash shortcut also works in reverse, even though the wire shift is up only.
+        model.term.screen_mut().scroll_display(1);
+        model.revision += 1;
+        let restored = model.snapshot(partial["revision"].as_u64());
+        assert_eq!(model.scanned_cells, 12);
+        assert_eq!(restored["lines"], first["lines"]);
+        assert_eq!(restored["cells"], first["cells"]);
     }
     #[test]
     fn unrelated_content_gets_no_shift() {
@@ -2615,8 +2686,41 @@ mod tests {
         assert_eq!(cell_at(&snap, 2, 4), ("x".into(), false));
     }
     #[test]
+    fn snapshot_text_matches_in_keyed_compact_and_binary_cells() {
+        let mut model = Model::new(Size::validate(16, 1).unwrap(), 100);
+        model.feed("\"\\é界🍀e\u{301}\x1b[8mx\u{301}\x1b[0m".as_bytes());
+        let expected = ["\"", "\\", "é", "界", "", "🍀", "", "e\u{301}", " "];
+        for compact in [false, true] {
+            let (snapshot, _) = model.build_snapshot(None, compact, true).unwrap().unwrap();
+            assert_eq!(snapshot.cells.len(), expected.len());
+            assert_eq!(
+                snapshot.lines[0],
+                format!("{}{}", expected.concat(), " ".repeat(7))
+            );
+            for (cell, text) in snapshot.cells.iter().zip(expected) {
+                assert_eq!(
+                    matches!(cell.text, CellText::Scalar(_)),
+                    text.chars().count() == 1
+                );
+                let encoded = serde_json::to_value(cell).unwrap();
+                assert_eq!(
+                    if compact {
+                        &encoded[2]
+                    } else {
+                        &encoded["text"]
+                    },
+                    text
+                );
+                let mut block = Vec::new();
+                assert!(push_binary_cell(&mut block, cell));
+                assert_eq!(usize::from(block[15]), text.len());
+                assert_eq!(&block[16..], text.as_bytes());
+            }
+        }
+    }
+    #[test]
     fn binary_cell_encoding_is_exact_and_rejects_oversized_text() {
-        let cell = CellOut { compact: true, row: -1, col: 7, text: "e\u{301}".into(), fg: [1, 2, 3],
+        let cell = CellOut { compact: true, row: -1, col: 7, text: CellText::Text("e\u{301}".into()), fg: [1, 2, 3],
             bg: [4, 5, 6], attrs: 0x0104, ucolor: Some([7, 8, 9]), link: Some(3) };
         let mut block = Vec::new();
         assert!(push_binary_cell(&mut block, &cell));
@@ -2631,7 +2735,7 @@ mod tests {
             3, b'e', 0xcc, 0x81,    // text_len + UTF-8
         ]);
         // A cell over 255 text bytes cannot be represented; the caller keeps JSON cells instead.
-        let long = CellOut { text: "a".repeat(256), ..cell };
+        let long = CellOut { text: CellText::Text("a".repeat(256).into()), ..cell };
         let mut block = Vec::new();
         assert!(!push_binary_cell(&mut block, &long));
         assert!(block.is_empty(), "a rejected cell must not leave a partial block");
@@ -2953,7 +3057,7 @@ mod tests {
         );
     }
     #[test]
-    fn a_scroll_keeps_the_shift_shape_and_rescans_the_moved_rows() {
+    fn a_scroll_reuses_only_unmodified_rows_from_the_sent_viewport() {
         let steps: [&[u8]; 3] = [b"one\r\ntwo\r\nthree", b"\r\nfour", b"\r\nfive\r\nsix"];
         let sent = certified_steps(&steps, 12, 3);
         assert_eq!(sent[1].0["partial"], true);
@@ -2963,10 +3067,112 @@ mod tests {
             json!([2]),
             "the rows Swift shifts up stay out of the wire"
         );
-        assert_eq!(
-            sent[1].1, 36,
-            "moved rows sit at new positions, so the grid is rescanned"
+        assert_eq!(sent[1].1, 12, "only the exposed row needs hashing");
+        assert_eq!(sent[2].1, 24, "two new rows with one surviving row");
+
+        let sent = certified_steps(
+            &[
+                b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix",
+                b"\r\nseven\x1b[2;1HX",
+                b"\x1b[2;6r\x1b[6;1H\neight\x1b[1;1Hstatus",
+            ],
+            12,
+            6,
         );
+        assert_eq!(
+            sent[1].1, 24,
+            "the edited row moved but its generation changed"
+        );
+        assert_eq!(sent[1].0["dirty"], json!([1, 5]));
+        assert_eq!(sent[2].1, 24, "the status row and the exposed row changed");
+        assert_eq!(sent[2].0["dirty"], json!([0, 5]));
+    }
+    #[test]
+    fn moved_hashes_do_not_enable_shifts_for_legacy_clients() {
+        let mut model = Model::new(Size::validate(12, 4).unwrap(), 100);
+        model.feed(b"one\r\ntwo\r\nthree\r\nfour");
+        let first = model.snapshot(None);
+        model.feed(b"\r\nfive");
+        let since = first["revision"].as_u64();
+        let (snapshot, _) = model.build_snapshot(since, false, false).unwrap().unwrap();
+        assert_eq!(model.scanned_cells, 12);
+        assert!(snapshot.shift.is_none());
+        let full = model.snapshot(None);
+        assert_eq!(json!(snapshot.cells), full["cells"]);
+        assert_eq!(json!(snapshot.lines), full["lines"]);
+    }
+    #[test]
+    fn scrolled_hashes_do_not_carry_position_dependent_highlights() {
+        for search in [false, true] {
+            let mut model = Model::new(Size::validate(12, 4).unwrap(), 100);
+            model.feed(b"hit1\r\nhit2\r\nhit3\r\nhit4");
+            let mark = |model: &mut Model| {
+                if search {
+                    model.search("hit", FindDirection::Latest);
+                } else {
+                    let pos = Position { row: 2, col: 0 };
+                    model.term.screen_mut().select(pos, pos);
+                }
+            };
+            mark(&mut model);
+            let first = model.snapshot(None);
+            let mut client = (Vec::new(), Vec::new());
+            apply(&mut client, &first, 12);
+            model.feed(b"\r\nhit5");
+            // The active hit can have exactly the old coordinates on a different row.
+            if search {
+                mark(&mut model);
+            }
+            let next = model.snapshot(first["revision"].as_u64());
+            assert_eq!(model.scanned_cells, 48, "search={search}");
+            apply(&mut client, &next, 12);
+            let full = model.snapshot(None);
+            assert_eq!(client.0, *full["cells"].as_array().unwrap());
+            assert_eq!(json!(client.1), full["lines"]);
+        }
+    }
+    #[test]
+    fn highlights_survive_history_eviction_above_stationary_rows() {
+        let mut model = Model::new(Size::validate(12, 5).unwrap(), 2);
+        model.feed(b"old\r\nold\r\nhit1\r\nhit2\r\nhit3\r\nhit4\r\nhit5");
+        let point = Position { row: 3, col: 0 };
+        model.term.screen_mut().select(point, point);
+        model.search("hit", FindDirection::Latest);
+        let first = model.snapshot(None);
+        let mut client = (Vec::new(), Vec::new());
+        apply(&mut client, &first, 12);
+        let mut since = first["revision"].as_u64();
+        for digit in b'6'..=b'9' {
+            model.feed(b"\x1b[1;3r\x1b[3;1H\nhit");
+            model.feed(&[digit]);
+            assert_eq!(model.term.screen().history.len(), 2);
+            let change = model.snapshot(since);
+            apply(&mut client, &change, 12);
+            let full = model.snapshot(None);
+            assert_eq!(client.0, *full["cells"].as_array().unwrap());
+            assert_eq!(json!(client.1), full["lines"]);
+            since = full["revision"].as_u64();
+        }
+    }
+    #[test]
+    fn a_selection_at_the_same_history_index_can_move_on_screen() {
+        let mut model = Model::new(Size::validate(12, 5).unwrap(), 100);
+        model.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive");
+        let start = Position { row: 3, col: 0 };
+        model.term.screen_mut().select(start, start);
+        let first = model.snapshot(None);
+        let mut client = (Vec::new(), Vec::new());
+        apply(&mut client, &first, 12);
+        // Scroll only the top three rows to history, then reselect at the same absolute
+        // index. Row 3 is stationary, but its old selection must disappear.
+        model.feed(b"\x1b[1;3r\x1b[3;1H\nnew");
+        let end = Position { row: 2, col: 0 };
+        model.term.screen_mut().select(end, end);
+        assert_eq!(model.term.screen().selection_range(), Some((start, start)));
+        let changed = model.snapshot(first["revision"].as_u64());
+        apply(&mut client, &changed, 12);
+        let full = model.snapshot(None);
+        assert_eq!(client.0, *full["cells"].as_array().unwrap());
     }
     #[test]
     fn a_resize_reflow_drops_the_certificate_and_matches_a_fresh_snapshot() {
@@ -3132,6 +3338,16 @@ mod tests {
             images,
             "the fragments still reach the client"
         );
+
+        model.feed(b"\x1b[3;1H\x1b[1T");
+        let moved = model.snapshot(snapshot["revision"].as_u64());
+        assert_eq!(
+            model.scanned_cells, 60,
+            "only the new row and the moved placeholder need hashing"
+        );
+        assert_eq!(moved["images"].as_array().unwrap().len(), images);
+        assert_eq!(moved["images"][0]["row"], 1);
+        assert_eq!(moved["images"], model.snapshot(None)["images"]);
     }
 
     /// Model overhead over the bare engine for the PTY benchmark's payloads, in the worker's 8 KiB

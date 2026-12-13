@@ -94,7 +94,7 @@ import CryptoKit
             var preferences = TerminalPreferences()
             preferences.shell = "/bin/sh"; preferences.shellIntegration = false
             preferences.fontName = "Menlo"; preferences.fontSize = 13; preferences.scrollback = 512
-            preferences.silentMode = true; preferences.folderHistory = false
+            preferences.audibleBell = false; preferences.errorSound = false; preferences.folderHistory = false
             let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 1360, height: 900),
                                   styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false; window.isRestorable = false; window.title = "AkiTTY native pipeline probe"

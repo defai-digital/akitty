@@ -75,7 +75,9 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
     /// Instance buffers a frame may still be reading, tagged with the last frame that might; reused in order.
     private var retiredTextBuffers: [(buffer: MTLBuffer, frame: UInt64)] = []
     private static let maxRetiredTextBuffers = 2
-    private var textRows = 0, textRowCapacity = 0, textInstanceCount = 0
+    /// Slots after each row's live prefix are blank in both the mirror and the draw buffer.
+    private var textRowLengths: [Int] = []
+    private var textRowCapacity = 0, textInstanceCount = 0
     /// Atlas pages dropped by a reset, tagged with the last frame that could still sample them. Both pages are
     /// a compile-time constant 2048x2048, and a live drag-resize resets the atlas every frame, so without reuse
     /// each such frame allocates 4 MiB plus, once the pane has shown an emoji, 16 MiB.
@@ -335,14 +337,19 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
         let capacity = Self.textRowCapacity(cols: grid.cols)
         let stride = MemoryLayout<TextInstance>.stride
         let length = max(1, frame.rows * capacity) * stride
-        let needsBuffer = textInstances == nil || textRows != frame.rows || textRowCapacity != capacity
+        let needsBuffer = textInstances == nil || textRowLengths.count != frame.rows || textRowCapacity != capacity
             || textInstances?.length != length
+        guard frame.dirtyRows.count == frame.content.count,
+              frame.dirtyRows.allSatisfy({ (0..<frame.rows).contains($0) }) else {
+            throw AkittyError.core("Invalid Metal text row")
+        }
+        guard frame.content.allSatisfy({ $0.count <= capacity }) else {
+            throw AkittyError.core("Metal text row exceeds its instance capacity")
+        }
         if needsBuffer {
             // A fresh buffer starts blank, so only a full frame can fill it. The composer re-encodes every row
             // whenever the grid or layout changes, which is the only time this can happen.
-            guard frame.dirtyRows.count == frame.rows else { throw AkittyError.core("Metal text frame is not a full repaint") }
-            textRows = frame.rows; textRowCapacity = capacity; textInstanceCount = frame.rows * capacity
-            textShadow = Array(repeating: .zero, count: max(1, frame.rows * capacity))
+            guard frame.dirtyRows.elementsEqual(0..<frame.rows) else { throw AkittyError.core("Metal text frame is not a full repaint") }
         }
         if frame.resetAtlas || textAtlas == nil {
             // A reset reuses atlas coordinates, so a page must never be rewritten while an in-flight frame
@@ -389,51 +396,46 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
                 onUpload?(upload.pixels.count, false, .colourTile)
             }
         }
-        guard textShadow.count * stride >= length else { return }
-        // Stage into the CPU mirror first. Every row bound is an invariant, not a truncation: silently dropping
-        // instances would show a partially drawn row instead of failing over to the rasterizer.
-        for (index, row) in frame.dirtyRows.enumerated() where row >= 0 && row < textRows {
-            let items = frame.content[index]
-            guard items.count <= textRowCapacity else { throw AkittyError.core("Metal text row exceeds its instance capacity") }
-            let offset = row * textRowCapacity
-            for slot in 0..<items.count { textShadow[offset + slot] = items[slot] }
-            for slot in items.count..<textRowCapacity { textShadow[offset + slot] = .zero }
+        let idle = pending.count == 0
+        let buffer: MTLBuffer
+        if idle, !needsBuffer, let current = textInstances {
+            buffer = current
+        } else {
+            // A busy frame gets a complete copy below. A fresh idle buffer starts blank.
+            buffer = try makeTextBuffer(length: length, cleared: idle)
         }
-        if pending.count == 0 {
-            // Nothing is sampling the buffer, so only the rows this frame changed are written.
-            let buffer: MTLBuffer
-            if needsBuffer {
-                buffer = try makeTextBuffer(length: length)
-                textInstances = buffer
-            } else if let current = textInstances {
-                buffer = current
-            } else {
-                return
-            }
-            let base = buffer.contents()
-            var uploadedRows = 0
-            for (index, row) in frame.dirtyRows.enumerated() where row >= 0 && row < textRows {
-                let offset = row * textRowCapacity * stride
-                let items = frame.content[index]
-                if !items.isEmpty {
-                    _ = items.withUnsafeBytes { memcpy(base + offset, $0.baseAddress!, items.count * stride) }
-                }
-                if items.count < textRowCapacity {
-                    memset(base + offset + items.count * stride, 0, (textRowCapacity - items.count) * stride)
-                }
-                textRowUploads += 1; uploadedRows += 1
-            }
-            if uploadedRows > 0 { onUpload?(uploadedRows * capacity * stride, needsBuffer, .textRows) }
-            return
+        if needsBuffer {
+            textRowLengths = Array(repeating: 0, count: frame.rows)
+            textRowCapacity = capacity; textInstanceCount = frame.rows * capacity
+            textShadow = Array(repeating: .zero, count: max(1, textInstanceCount))
         }
-        // A frame still reads the current buffer: publish a complete replacement instead of editing it.
-        // The mirror covers the whole buffer (checked above), so the copy writes every byte.
-        let next = try makeTextBuffer(length: length, cleared: false)
-        _ = textShadow.withUnsafeBytes { memcpy(next.contents(), $0.baseAddress!, length) }
-        if !needsBuffer, let current = textInstances { retireText(current) }
-        textInstances = next
-        textFullUploads += 1
-        onUpload?(length, true, .textRows)
+        let base = buffer.contents()
+        var uploadedBytes = 0
+        for (row, items) in zip(frame.dirtyRows, frame.content) {
+            let offset = row * capacity
+            let previous = textRowLengths[row]
+            textShadow.replaceSubrange(offset..<(offset + items.count), with: items)
+            // Clear quads left by a longer row. The remaining padding was already blank.
+            if previous > items.count {
+                for slot in items.count..<previous { textShadow[offset + slot] = .zero }
+            }
+            textRowLengths[row] = items.count
+            if idle {
+                let bytes = max(previous, items.count) * stride
+                let start = offset * stride
+                _ = textShadow.withUnsafeBytes { memcpy(base + start, $0.baseAddress! + start, bytes) }
+                uploadedBytes += bytes
+                textRowUploads += 1
+            }
+        }
+        if !idle {
+            _ = textShadow.withUnsafeBytes { memcpy(base, $0.baseAddress!, length) }
+            if !needsBuffer, let current = textInstances { retireText(current) }
+            textFullUploads += 1
+        }
+        textInstances = buffer
+        if !idle || needsBuffer { onUpload?(length, true, .textRows) }
+        else if !frame.dirtyRows.isEmpty { onUpload?(uploadedBytes, false, .textRows) }
     }
     /// A single R8 texture holds every mask, so the GPU never allocates a texture per glyph or per cell.
     /// Retires one page, keeping at most `maxRetiredAtlases` of them. The bound counts both formats
@@ -498,7 +500,7 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
     private func discardInstanceBuffers() {
         pruneRetiredAtlases()
         textInstances = nil; textShadow = []; retiredTextBuffers = []
-        textInstanceCount = 0; textRows = 0; textRowCapacity = 0
+        textInstanceCount = 0; textRowLengths = []; textRowCapacity = 0
     }
     /// Frees every texture while the pane is out of the window. A command buffer still in flight retains the textures it
     /// samples, so dropping our references is safe; the next `update`/`updateLayers` uploads a fresh full frame.
@@ -507,7 +509,7 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
         textAtlas = nil; textColourAtlas = nil; textInstances = nil; textShadow = []; retiredTextBuffers = []
         // Leaving the window frees the pixels rather than parking them for reuse.
         retiredAtlases = []
-        textInstanceCount = 0; textRows = 0; textRowCapacity = 0
+        textInstanceCount = 0; textRowLengths = []; textRowCapacity = 0
         layerSize = nil; mode = .none; view.needsDisplay = true
     }
     /// Kitty z-index ties keep snapshot order, so sort with the original offset as the tie-break.

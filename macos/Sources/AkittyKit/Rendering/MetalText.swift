@@ -73,6 +73,7 @@ enum TextEligibility {
         // been qualified for. This runs before the blank-text return because an SGR-8 invisible wide lead
         // still carries its underline or strikethrough.
         if cell.wide, cell.underline || cell.strike == true { return .wideCell }
+        if !cell.wide && cell.isPrintableASCII { return nil }
         let text = cell.text
         // A wide spacer and an SGR-8 invisible wide cell carry no glyph; both paths skip them alike.
         if text.isEmpty || text == " " { return nil }
@@ -83,7 +84,6 @@ enum TextEligibility {
             guard cell.fg.count == 3, fittedScalar(cell) != nil || colourCluster(cell) else { return .wideCell }
             return nil
         }
-        if text.utf8.count == 1, let byte = text.utf8.first, (0x20...0x7e).contains(byte) { return nil }
         if let scalar = text.unicodeScalars.first, text.unicodeScalars.count == 1, CellGlyphs.handles(scalar) { return nil }
         if cell.fg.count == 3, fittedScalar(cell) != nil { return nil }
         // A colour cluster is only a candidate here; whether the resolved font really is a colour face is
@@ -791,7 +791,7 @@ final class TextComposer: @unchecked Sendable {
         // Blank cells and single-byte text (printable ASCII, the bulk of a screen) are never fitted candidates
         // (`fittedScalar` needs more than one UTF-8 byte) nor colour clusters (no ASCII scalar has emoji
         // presentation), so they skip both checks and the Unicode property lookups behind them.
-        if cell.text.utf8.count <= 1 { return nil }
+        if cell.isPrintableASCII || cell.text.isEmpty { return nil }
         let fitted = TextEligibility.fittedScalar(cell) != nil
         // ASCII, geometric and blank cells need no font; only fitted and colour candidates do. The two are
         // disjoint: `fittedScalar` takes exactly one scalar and refuses every scalar that would make a cluster
@@ -871,7 +871,7 @@ final class TextComposer: @unchecked Sendable {
         translatedRowCount = 0; reencodedRowCount = 0
         if resetAtlas {
             // Pack the uniform full-cell shelves before shorter font masks; interleaving them strands shelf space.
-            for cell in snapshot.cells {
+            for cell in snapshot.cells where !cell.isPrintableASCII {
                 let text = cell.text
                 guard text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first,
                       scalar.value != 0x2800, CellGlyphs.handles(scalar) else { continue }
@@ -942,7 +942,7 @@ final class TextComposer: @unchecked Sendable {
     }
 
     /// One row's quads in CPU draw order: cell fills, glyphs, then the cursor on top.
-    private func instances(row: Int, cells: [Cell], geometry: TextGeometry, appearance: RenderAppearance,
+    private func instances(row: Int, cells: ArraySlice<Cell>, geometry: TextGeometry, appearance: RenderAppearance,
                            cursor: Cursor) -> [TextInstance]? {
         var instances: [TextInstance] = []
         instances.reserveCapacity(cells.count * 4 + 4)
@@ -966,7 +966,8 @@ final class TextComposer: @unchecked Sendable {
         for cell in cells {
             let text = cell.text
             if text.isEmpty || text == " " || text == "\u{2800}" { continue }
-            if text.unicodeScalars.count == 1, let scalar = text.unicodeScalars.first, CellGlyphs.handles(scalar) {
+            if !cell.isPrintableASCII, text.unicodeScalars.count == 1,
+               let scalar = text.unicodeScalars.first, CellGlyphs.handles(scalar) {
                 guard let entry = atlas.entry(scalar: scalar, geometry: geometry) else { return nil }
                 let box = geometry.deviceBox(geometry.box(cell)), tile = Float(GlyphAtlas.textureSize)
                 let color = deviceColor(cell.fg)
@@ -977,7 +978,7 @@ final class TextComposer: @unchecked Sendable {
                                               r: color.0, g: color.1, b: color.2))
                 continue
             }
-            if TextEligibility.fittedScalar(cell) != nil {
+            if !cell.isPrintableASCII, TextEligibility.fittedScalar(cell) != nil {
                 let style = UInt8((cell.bold ? 1 : 0) + (cell.italic ? 2 : 0)), fg = cell.fg
                 guard let face = faces[safe: Int(style)],
                       let fitted = atlas.fittedEntry(style: style, text: text, columns: cell.wide ? 2 : 1,
@@ -1000,7 +1001,7 @@ final class TextComposer: @unchecked Sendable {
             // A colour cluster is one tile covering its whole cell box, so there is no crop to clamp. The
             // negative alpha selects the colour page in the shader and suppresses tinting: the tile already
             // carries premultiplied BGRA, and its foreground was baked in when it was rasterised.
-            if TextEligibility.colourCluster(cell) {
+            if !cell.isPrintableASCII, TextEligibility.colourCluster(cell) {
                 let style = UInt8((cell.bold ? 1 : 0) + (cell.italic ? 2 : 0)), fg = cell.fg
                 guard fg.count == 3, let face = faces[safe: Int(style)],
                       let entry = atlas.colourEntry(style: style, text: text, columns: cell.wide ? 2 : 1,

@@ -52,6 +52,8 @@ public struct Cell: Codable, Sendable {
     public let search: Bool
     public let activeSearch: Bool
     public let wide: Bool
+    /// The text is immutable. Classify it once for repeated atlas scans of retained rows.
+    let isPrintableASCII: Bool
     /// 1 single, 2 double, 3 curly, 4 dotted, 5 dashed; absent when the cell is not underlined.
     public let ustyle: UInt8?
     public let ucolor: [UInt8]?
@@ -103,6 +105,7 @@ public struct Cell: Codable, Sendable {
         search = attrs & 64 != 0
         activeSearch = attrs & 128 != 0
         wide = attrs & 16 != 0
+        isPrintableASCII = text.utf8.count == 1 && (0x20...0x7e).contains(text.utf8.first ?? 0)
         strike = attrs & 32 != 0 ? true : nil
         let style = UInt8(attrs >> 8 & 7)
         ustyle = style == 0 ? nil : style
@@ -454,17 +457,14 @@ public struct Snapshot: Codable, Sendable {
         }
         return low
     }
-    func cells(in row: Int) -> [Cell] {
+    /// The composer only reads a row during this frame. A slice avoids copying its cells.
+    func cells(in row: Int) -> ArraySlice<Cell> {
         let start = Self.cellIndex(cells, row: row), end = Self.cellIndex(cells, row: row + 1)
-        return Array(cells[start..<end])
+        return cells[start..<end]
     }
     func cells(in rows: Set<Int>) -> [Cell] {
         var selected: [Cell] = []
-        for row in rows.sorted() {
-            let start = Self.cellIndex(cells, row: row)
-            let end = Self.cellIndex(cells, row: row + 1)
-            selected.append(contentsOf: cells[start..<end])
-        }
+        for row in rows.sorted() { selected.append(contentsOf: cells(in: row)) }
         return selected
     }
     /// This snapshot with a partial one applied: shift held rows up by `shift`, replace dirty rows, keep the rest.

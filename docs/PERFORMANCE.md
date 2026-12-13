@@ -2808,6 +2808,89 @@ Process CPU was 35.03% at the baseline median and 35.08% in the candidate run.
 These results quantify texture reuse. App-wide speed and physical key-to-paint
 latency require separate measurements.
 
+## Native scrolling, cell decoding and Metal uploads
+
+On 2026-12-14 we compared `74a2bef` with the native snapshot and rendering
+changes on an Apple M5 Max running macOS 27.2.1. Both builds used Rust 1.100.1
+with ThinLTO and Swift 6.4.2 in release mode. The
+[measurements](../benchmarks/results/native-snapshot-metal-2026-12-14.json)
+include source and binary hashes and results for each run.
+
+A separate ARM64 parser experiment compared handwritten assembly with Rust
+NEON intrinsics. The median paired throughput difference was below 1% in
+each of the six engine workloads across 24 runs. We kept the existing ASCII
+scanner and measured the work between terminal input and the Metal draw.
+
+The core now checks a moved row's identity, generation and appearance before
+reusing its hash. Selection, search and image placeholders require extra
+checks. A single Unicode scalar fits inline in the snapshot. Swift remembers
+repeated colours, classifies printable ASCII once and reads rows as slices.
+The presenter updates the occupied part of a text row, clearing any quads
+left by a longer row. A frame in flight still gets a complete replacement
+buffer.
+
+| Release workload | Before | After |
+| --- | ---: | ---: |
+| C ABI, 120×40, scroll one ASCII line | 28.94 µs | 4.69 µs |
+| C ABI, 120×40, scroll eight mixed Unicode lines | 44.19 µs | 20.42 µs |
+| Swift snapshot and merge, 200×50, scroll one line | 0.21 ms | 0.16 ms |
+| Warm atlas composition for the same scroll | 0.09 ms | 0.06 ms |
+| Full binary snapshot and decode, 200×50 styled cells | 0.795 ms | 0.630 ms |
+| Full binary snapshot and decode, 400×80 styled cells | 2.455 ms | 2.000 ms |
+
+The C ABI values are medians of 12 alternating run medians. Each run timed
+150 calls to `akitty_request_v1` after ten warmups, excluding feed, result
+inspection and buffer release. The measured response bytes matched in every
+pair. Separately, 100,000 seeded snapshot requests matched the baseline
+with row-hash reuse disabled. A targeted selection case exposed a stale
+highlight in the original cached path when a scroll region added history.
+The new regression compares incremental output with a full repaint.
+
+Swift results are medians across eight alternating pairs. Run
+`HotpathProbe/testScrollProbe` with `AKITTY_HOTPATH_PROBE=1` for 200-frame
+means and `CellTransportPerf` with `AKITTY_PERF=1` for 50-call medians.
+Use `swift test --package-path macos -c release --filter <test>` with
+`AKITTY_RUST_LIB_DIR` pointing at the release static library directory.
+
+### AppKit measurements
+
+We ran four alternating pairs per scene with the same schema-4 harness on
+both builds. The harness now sets the two sound preferences directly since
+`silentMode` was removed. Each process ran one scene with three warmups and
+60 measured inputs in a 1360×900 point window at 2×. To repeat a scene,
+set `AKITTY_NATIVE_PROBE_SCENES` to its name and run
+`bash scripts/benchmark-native.sh OUTPUT.json 60` with a fresh output path.
+
+| Scene | Process CPU before → after | Dispatch to presentation p95 before → after |
+| --- | ---: | ---: |
+| `single-typing` | 3.88% → 3.75% | 34.22 → 34.21 ms |
+| `single-cjk-typing` | 4.37% → 4.04% | 34.42 → 34.10 ms |
+| `four-ascii-typing` | 17.75% → 16.94% | 33.26 → 33.22 ms |
+| `four-ascii-burst` | 24.51% → 21.66% | 33.21 → 33.20 ms |
+| `four-unicode-scroll` | 42.33% → 43.13% | 32.38 → 31.33 ms |
+
+CPU is the median process percentage across four runs. Presentation p95
+pools 240 inputs per version and scene. The probe discarded nonpositive
+timestamps and matched every measured input to a valid presentation.
+The typing results show little change in presentation latency. The probe
+starts at synthetic event dispatch and ends at the presentation callback.
+Physical keyboard and display latency remain unmeasured.
+
+For `single-typing`, mean logical Metal text payload fell from 1,427,712
+to 34,032 bytes per update. Median time from raster readiness to handoff
+fell from 0.205 to 0.074 ms. In `four-ascii-burst`, background panes wrote
+50,112 bytes per update, down from 338,688. The Unicode scroll scene still
+used bitmap uploads for its mixed emoji and combining text in background
+panes. CPU increased in two of its four pairs and decreased in the other two.
+
+Two follow-up checks used the same release objects. The one-row bitmap
+probe rounds to 0.01 ms, so we timed 800 writes per run across 12 alternating
+pairs. Median time was 22.67 µs before and 22.68 µs after. Replaying the
+mixed Unicode producer text for 300 frames across ten pairs gave the same
+final bitmap hash in every run. Median snapshot time fell from 44.06 to
+36.96 µs while median software raster time moved from 1.482 to 1.489 ms.
+These controls show no consistent CPU saving for mixed Unicode scrolling.
+
 ## Idle cost
 
 The PTY worker wakes the host through a notification pipe whenever it advances

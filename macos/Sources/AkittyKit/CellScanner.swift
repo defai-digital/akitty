@@ -246,6 +246,9 @@ enum CellBlock {
         var i = 0
         /// The same colour-array sharing as `CellScanner`: neighbouring cells mostly repeat colours.
         var colors: [UInt32: [UInt8]] = [:]
+        // A run of text usually repeats both colours. UInt32.max is outside the 24-bit RGB range.
+        var lastFG: (key: UInt32, color: [UInt8]) = (.max, [])
+        var lastBG: (key: UInt32, color: [UInt8]) = (.max, [])
 
         mutating func take(_ count: Int) throws -> UnsafeBufferPointer<UInt8> {
             guard count >= 0, end - i >= count else { throw Invalid() }
@@ -259,11 +262,13 @@ enum CellBlock {
             let b = try take(4)
             return UInt32(b[0]) | UInt32(b[1]) << 8 | UInt32(b[2]) << 16 | UInt32(b[3]) << 24
         }
-        mutating func rgb() throws -> [UInt8] {
+        mutating func packedRGB() throws -> UInt32 {
             let b = try take(3)
-            let packed = UInt32(b[0]) << 16 | UInt32(b[1]) << 8 | UInt32(b[2])
+            return UInt32(b[0]) << 16 | UInt32(b[1]) << 8 | UInt32(b[2])
+        }
+        mutating func rgb(_ packed: UInt32) -> [UInt8] {
             if let known = colors[packed] { return known }
-            let rgb = [b[0], b[1], b[2]]
+            let rgb = Cell.rgb(packed)
             if colors.count < 4096 { colors[packed] = rgb }
             return rgb
         }
@@ -271,15 +276,26 @@ enum CellBlock {
         mutating func cell() throws -> Cell {
             let row = Int(Int32(bitPattern: try u32()))
             let col = Int(try u16())
-            let fg = try rgb(), bg = try rgb()
+            let fg = try packedRGB(), bg = try packedRGB()
+            if lastFG.key != fg { lastFG = (fg, rgb(fg)) }
+            if lastBG.key != bg { lastBG = (bg, rgb(bg)) }
             let attrs = try u16()
             let presence = try byte()
             guard presence & ~0b11 == 0 else { throw Invalid() }
-            let ucolor = presence & 1 != 0 ? try rgb() : nil
+            let ucolor = presence & 1 != 0 ? rgb(try packedRGB()) : nil
             let link = presence & 2 != 0 ? Int(try u32()) : nil
-            let length = Int(try byte())
-            guard let text = String(bytes: try take(length), encoding: .utf8) else { throw Invalid() }
-            return Cell(row: row, col: col, text: text, fg: fg, bg: bg, attrs: attrs, ucolor: ucolor, link: link)
+            let bytes = try take(Int(try byte()))
+            let text: String
+            if bytes.count == 1, bytes[0] < 0x80 {
+                text = String(UnicodeScalar(bytes[0]))
+            } else if bytes.isEmpty {
+                text = ""
+            } else {
+                guard let decoded = String(bytes: bytes, encoding: .utf8) else { throw Invalid() }
+                text = decoded
+            }
+            return Cell(row: row, col: col, text: text, fg: lastFG.color, bg: lastBG.color,
+                        attrs: attrs, ucolor: ucolor, link: link)
         }
     }
 }

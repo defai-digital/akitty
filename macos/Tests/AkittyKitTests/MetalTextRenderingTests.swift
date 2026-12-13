@@ -848,6 +848,42 @@ final class MetalTextRenderingTests: XCTestCase {
 
     // MARK: Buffer lifetime
 
+    @MainActor func testTextRowUploadsOnlyWriteLiveInstancesAndClearTheOldTail() throws {
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        let composer = TextComposer()
+        let grid = GridGeometry(cols: cols, rows: rows, cell: cell, scale: 2)
+        let stride = MemoryLayout<TextInstance>.stride
+        var uploads: [Int] = []
+        presenter.onUpload = { bytes, _, resource in
+            if resource == .textRows { uploads.append(bytes) }
+        }
+        let fullSlots = rows * MetalPresenter.textRowCapacity(cols: cols)
+        var previous = 0
+        for (index, text) in ["many glyphs", "XY", "Z", "", "abc", "q", "ab"].enumerated() {
+            let next = try snapshot(cells: line(0, "fixed") + line(5, text))
+            let frame = try XCTUnwrap(compose(next, composer: composer, damage: index == 0 ? nil : [5]))
+            let count = frame.content[try XCTUnwrap(frame.dirtyRows.firstIndex(of: 5))].count
+            uploads.removeAll()
+            if index == 5 {
+                // A shrinking row also has to clear the mirror used to replace a busy buffer.
+                let held = try presenter.holdFrameInFlight()
+                defer { held.release(); held.command.waitUntilCompleted() }
+                try presenter.updateText(frame, grid: grid)
+            } else {
+                try presenter.updateText(frame, grid: grid)
+            }
+            waitUntilIdle(presenter)
+            let slots = index == 0 || index == 5 ? fullSlots : max(previous, count)
+            XCTAssertEqual(uploads, [slots * stride], "step \(index)")
+            let cpu = try GridRasterizer.make(snapshot: next, size: size, scale: 2, fontName: "Menlo", fontSize: 13,
+                                              cellSize: cell, composition: "")
+            let gpu = try presenter.renderOffscreen(width: bitmapSize(2).width, height: bitmapSize(2).height)
+            XCTAssertLessThanOrEqual(compare(cpu, gpu).max, 2, "step \(index)")
+            previous = count
+        }
+    }
+
     /// A frame submitted to the GPU keeps reading its instance buffer until it completes, so the next upload must
     /// publish a different buffer instead of editing the one in flight, and the result must still be complete.
     @MainActor func testInFlightFrameIsNeverRewritten() throws {

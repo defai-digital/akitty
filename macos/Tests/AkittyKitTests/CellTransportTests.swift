@@ -24,6 +24,11 @@ final class CellTransportTests: XCTestCase {
                 let full = try XCTUnwrap(try session.snapshot(since: nil, base: nil, binary: binary))
                 XCTAssertEqual(fingerprint(held), fingerprint(full), "step \(step), binary \(binary)")
                 XCTAssertEqual(held.lines, full.lines)
+                for row in 0..<held.rows {
+                    let slice = held.cells(in: row)
+                    XCTAssertEqual(slice.map(\.col), full.cells.filter { $0.row == row }.map(\.col))
+                    XCTAssertTrue(slice.allSatisfy { $0.row == row })
+                }
                 let chosen: Set<Int> = [0, 2, 6]
                 let selected = held.cells(in: chosen)
                 var selectedSnapshot = held
@@ -68,6 +73,32 @@ final class CellTransportTests: XCTestCase {
         // Selection and a find hit exercise the attrs bits beyond colour/width.
         _ = try session.call("select", ["start_row": 0, "start_col": 0, "end_row": 0, "end_col": 5])
         _ = try session.call("find", ["text": "link"])
+    }
+
+    func testScrolledBinaryCellsKeepStylesLinksAndGraphemes() throws {
+        let session = try TerminalSession(cols: 24, rows: 5, headless: true, scrollback: 2)
+        defer { try? session.close() }
+        func line(_ n: Int) -> String {
+            "\(n) \u{1b}[4;58:2::3:10:99m界e\u{301}\u{1b}[0m "
+                + "\u{1b}]8;;https://example.test/x\u{7}link\u{1b}]8;;\u{7}"
+        }
+        _ = try session.call("feed", ["text": (0..<7).map(line).joined(separator: "\r\n")])
+        let first = try XCTUnwrap(try session.snapshot(since: nil, base: nil, binary: true))
+        _ = try session.call("feed", ["text": "\r\n" + line(7)])
+        let merged = try XCTUnwrap(try session.snapshot(since: first.revision, base: first, binary: true))
+        XCTAssertEqual(merged.shift, 1)
+        XCTAssertEqual(merged.dirty, [4])
+        let full = try XCTUnwrap(try session.snapshot(since: nil, base: nil, binary: false))
+        XCTAssertEqual(fingerprint(merged), fingerprint(full))
+        XCTAssertEqual(merged.lines, full.lines)
+        for row in [0, 4] {
+            let cells = merged.cells(in: row)
+            XCTAssertTrue(cells.contains { $0.wide && $0.text == "界" && $0.ucolor == [3, 10, 99] })
+            XCTAssertTrue(cells.contains { $0.text.isEmpty })
+            XCTAssertTrue(cells.contains { $0.text.unicodeScalars.count == 2 })
+            let linked = try XCTUnwrap(cells.first { $0.link != nil })
+            XCTAssertEqual(merged.hyperlink(row: row, col: linked.col)?.absoluteString, "https://example.test/x")
+        }
     }
 
     func testBinaryReplySlicesOutliveTheirOwner() throws {
@@ -160,6 +191,37 @@ final class CellTransportTests: XCTestCase {
         XCTAssertEqual(jsonPartial.partial, true)
         XCTAssertNotNil(jsonPartial.shift)
         assertSameSnapshot(jsonPartial, binaryPartial)
+    }
+
+    func testBinaryBlockPreservesTextAndIndependentColourRuns() throws {
+        let white: [UInt8] = [255, 255, 255], black: [UInt8] = [0, 0, 0], blue: [UInt8] = [1, 2, 255]
+        let foregrounds = [white, white, blue, blue, black, white, white]
+        let backgrounds = [black, black, black, white, white, blue, black]
+        let texts = ["A", "", "é", "界", "🍀", "e\u{301}", "\u{0}"]
+        var block = Data()
+        for i in texts.indices {
+            block.append(contentsOf: [0, 0, 0, 0, UInt8(i), 0])
+            block.append(contentsOf: foregrounds[i])
+            block.append(contentsOf: backgrounds[i])
+            block.append(contentsOf: [4, 1, 1]) // Single underline, with its own colour.
+            block.append(contentsOf: blue)
+            block.append(UInt8(texts[i].utf8.count))
+            block.append(contentsOf: texts[i].utf8)
+        }
+        let cells = try CellBlock.decode(block, count: texts.count)
+        XCTAssertEqual(cells.map(\.fg), foregrounds)
+        XCTAssertEqual(cells.map(\.bg), backgrounds)
+        XCTAssertTrue(cells.allSatisfy { $0.ucolor == blue })
+        XCTAssertEqual(cells.map { Array($0.text.utf8) }, texts.map { Array($0.utf8) })
+    }
+
+    func testBinaryBlockRejectsInvalidUTF8() {
+        for bytes in [[0x80], [0xff], [0xc2], [0xc0, 0x80], [0xe2, 0x82], [0xed, 0xa0, 0x80]] as [[UInt8]] {
+            var block = Data(repeating: 0, count: 15)
+            block.append(UInt8(bytes.count))
+            block.append(contentsOf: bytes)
+            XCTAssertThrowsError(try CellBlock.decode(block, count: 1), "\(bytes)")
+        }
     }
 
     func testBinaryBlockRejectsTruncatedAndCorruptData() throws {

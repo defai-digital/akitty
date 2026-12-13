@@ -40,7 +40,11 @@ swift test --skip-build --package-path macos --filter "$settings_ax_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$'
 bash scripts/test-native-trace.sh
-python3 scripts/test_mcp.py --cli "$(swift build --package-path macos --show-bin-path)/akitty-agent"
+native_bin=$(swift build --package-path macos --show-bin-path)
+# Catch API drift in the opt-in native probe without opening a benchmark window.
+swiftc -typecheck -swift-version 5 -parse-as-library -I "$native_bin" -I macos/Bridge -F "$native_bin" \
+    benchmarks/native-pipeline.swift benchmarks/native-input-trace.swift
+python3 scripts/test_mcp.py --cli "$native_bin/akitty-agent"
 python3 scripts/test_shell_integration.py
 python3 scripts/test_agent_demo.py
 python3 scripts/test_public.py

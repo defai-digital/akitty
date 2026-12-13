@@ -1,0 +1,708 @@
+{
+  "schema": 1,
+  "local_date": "2026-12-14",
+  "scope": "Native snapshot, Swift decode and merge, atlas composition and Metal text uploads. Synthetic AppKit input through presentation callback. Physical input latency excluded.",
+  "base_commit": "74a2befb820090858555c496486e516a35121f6b",
+  "host": {
+    "cpu": "Apple M5 Max",
+    "arch": "arm64",
+    "os": "Version 27.2.1 (Build 26B131)",
+    "rust": "1.100.1",
+    "swift": "6.4.2",
+    "deployment_target": "27.2"
+  },
+  "candidate_sources_sha256": {
+    "crates/akitty-core/src/model.rs": "56d32202ef887e750262e442241df8144630c5cd74e133a2833231ce34e2aa4e",
+    "macos/Sources/AkittyKit/Bridge.swift": "1774724029570ea23f89405a019150c24ea567b5758363833205e47416814874",
+    "macos/Sources/AkittyKit/CellScanner.swift": "bd0705bee04b95d97b527850864d160204e723d4193ad42a862f1a53d3b1ec77",
+    "macos/Sources/AkittyKit/Rendering/MetalText.swift": "ddc0f315f0669d2c84963a545472ae5c16a2c577d1930d7142be17460c44f38d",
+    "macos/Sources/AkittyKit/Rendering/Renderer.swift": "c71fa97c949d97c3e2f66e4414c63b4886f3daae0e9f3dfa8bf2c46d444aaf49"
+  },
+  "shared_probe_sources_sha256": {
+    "benchmarks/native-pipeline.swift": "50858be080f4630d805fcb05a46a8864c8d68f4f9c405074f2c7277cfa61292d",
+    "benchmarks/native-input-trace.swift": "c5092ae9021a459e1038f2630446be201acd08d4dbcd970004daa77acf242a5a",
+    "macos/Tests/AkittyKitTests/CellTransportPerf.swift": "53ab53818fa79155119161e5a34d9e31283d8a89b6a9ee4a8c96b82fbe02723d",
+    "macos/Tests/AkittyKitTests/HotpathProbe.swift": "4fc885ce00c72f9a1a08ddc22d39617b249b0de6f67f6029aea8303e74edb5b9"
+  },
+  "artifacts_sha256": {
+    "baseline": {
+      "archive": "9e9f15bec020964516170c5e32db9e056aa225a03116f6e03fa22fc5697d7e96",
+      "xctest": "e9063179362bf890c8cd0032ab3c6d5f506ae34aabc07c85aa2adf105e1f1da5",
+      "probe": "8af6c397bcf1d16738f36e91678c360b8389da1dedf6663e5438c60d39469663"
+    },
+    "candidate": {
+      "archive": "6bf552a4b231d2eecdc426e84506752f41e998c902db48fd0dc2f2dd33475197",
+      "xctest": "1c9fc929f510614ee62c7dc91be0e1021f9c1530e10a8cadca85efd49fa6a4a7",
+      "probe": "d288ac373a0ca3f7bc8ada748b306f1de029374ea8d0ec80c7a97c4e34961daa"
+    }
+  },
+  "differential_qa": {
+    "oracle": "Baseline with row-hash reuse disabled. Each C ABI reply compared byte for byte after the same seeded sequence.",
+    "scenarios": 100,
+    "steps_per_scenario": 1000,
+    "first_seed": 34521,
+    "mismatches": 0,
+    "counts": {
+      "feed": 80028,
+      "snapshot": 100000,
+      "keyed": 19615,
+      "full": 28494,
+      "compact": 19976,
+      "partial": 63535,
+      "binary": 59593,
+      "scroll": 11960,
+      "shift": 7155,
+      "cell_size": 3037,
+      "resize": 569,
+      "close": 100,
+      "select": 2955,
+      "find": 1451,
+      "unchanged": 816
+    },
+    "additional_graphics_replies_matched": 33
+  },
+  "c_abi": {
+    "grid": [120, 40],
+    "scrollback": 1000,
+    "pairs": 12,
+    "warmups": 10,
+    "samples_each": 150,
+    "unit": "microseconds",
+    "scope": "Timed akitty_request_v1 via Python ctypes, including call overhead and excluding feed, input serialization, result reads and buffer free. Alternated versions, shuffled ten cases per pair. Matched SHA-256 of all measured response bytes within each pair.",
+    "fixture": "Rows begin with a green zero-padded 8-digit number, a space and an SGR reset. Repeat the payload three times. Single-line scroll or eight-line burst, full replies omit since. Edit replaces the bottom-left digit. Metadata sets an OSC 2 title. JSON uses compact cells. All other cases request binary v1.",
+    "ascii_payload": "A-Build:/tests#1234567890 abcDEF{}",
+    "unicode_payload": "日語測試한글🍀é漢字👩🏽‍💻👋 abc ",
+    "cases": {
+      "scroll-ascii": {
+        "baseline": {
+          "median_us": [28.958, 28.875, 28.958, 28.834, 28.917, 28.833, 29.0, 28.958, 29.0, 29.0835, 28.917, 28.917],
+          "p95_us": [29.542, 29.084, 30.208, 29.458, 30.0, 29.458, 29.334, 29.167, 34.458, 30.209, 30.0, 30.417]
+        },
+        "candidate": {
+          "median_us": [4.459, 4.667, 4.75, 4.666, 4.666, 4.708, 4.708, 4.7085, 4.666, 4.75, 4.459, 4.708],
+          "p95_us": [4.958, 4.75, 4.917, 4.791, 4.791, 4.875, 4.917, 4.834, 4.75, 4.875, 4.792, 4.958]
+        }
+      },
+      "scroll-unicode": {
+        "baseline": {
+          "median_us": [29.0, 28.959, 29.083, 29.042, 29.042, 29.083, 29.041, 29.0, 29.042, 29.084, 29.0, 29.042],
+          "p95_us": [30.0, 29.875, 30.208, 29.334, 30.125, 30.042, 29.792, 30.083, 31.0, 29.875, 30.083, 31.25]
+        },
+        "candidate": {
+          "median_us": [4.917, 5.042, 4.959, 5.0, 4.959, 4.959, 4.958, 4.958, 4.875, 4.917, 4.959, 4.625],
+          "p95_us": [5.375, 5.167, 5.125, 5.084, 5.292, 5.042, 5.167, 5.042, 5.209, 5.042, 5.083, 5.0]
+        }
+      },
+      "burst-ascii": {
+        "baseline": {
+          "median_us": [45.3335, 45.167, 45.542, 45.5, 45.584, 45.708, 45.5, 45.5, 45.458, 45.5, 45.958, 45.375],
+          "p95_us": [46.958, 47.042, 47.917, 46.417, 48.458, 46.625, 46.625, 48.291, 47.459, 47.583, 47.834, 46.625]
+        },
+        "candidate": {
+          "median_us": [18.5625, 18.375, 18.1875, 18.4375, 18.459, 18.333, 18.584, 19.0415, 18.541, 18.1875, 18.833, 18.25],
+          "p95_us": [19.167, 19.25, 19.625, 19.625, 18.709, 18.959, 19.291, 19.375, 19.041, 18.833, 19.25, 19.167]
+        }
+      },
+      "burst-unicode": {
+        "baseline": {
+          "median_us": [44.083, 44.125, 44.042, 43.75, 44.25, 45.084, 44.875, 44.667, 44.0835, 44.25, 43.75, 44.25],
+          "p95_us": [46.875, 47.292, 45.416, 45.083, 45.834, 47.75, 47.583, 45.959, 44.917, 45.708, 44.542, 45.25]
+        },
+        "candidate": {
+          "median_us": [20.0, 20.5205, 20.459, 19.9375, 20.708, 20.375, 20.416, 20.4165, 20.333, 20.333, 20.459, 20.583],
+          "p95_us": [21.833, 22.459, 20.916, 20.75, 21.5, 21.291, 21.708, 20.875, 20.834, 20.708, 20.833, 21.292]
+        }
+      },
+      "edit": {
+        "baseline": {
+          "median_us": [5.542, 5.75, 5.708, 5.667, 5.5415, 5.75, 5.75, 5.417, 5.459, 5.75, 5.708, 5.708],
+          "p95_us": [5.916, 5.834, 5.791, 5.75, 6.291, 5.958, 5.833, 5.792, 5.917, 5.833, 5.875, 5.833]
+        },
+        "candidate": {
+          "median_us": [4.584, 4.3125, 4.542, 4.5, 4.542, 4.5205, 4.542, 4.541, 4.5, 4.541, 4.5, 4.334],
+          "p95_us": [4.667, 4.708, 4.667, 4.584, 4.708, 4.625, 4.792, 4.625, 4.625, 4.625, 4.708, 4.667]
+        }
+      },
+      "metadata": {
+        "baseline": {
+          "median_us": [2.5, 2.459, 2.5, 2.5, 2.542, 2.5, 2.5, 2.5, 2.459, 2.542, 2.5, 2.458],
+          "p95_us": [2.542, 2.667, 2.583, 2.583, 2.667, 2.542, 2.583, 2.584, 2.542, 2.708, 2.542, 2.542]
+        },
+        "candidate": {
+          "median_us": [2.416, 2.375, 2.375, 2.375, 2.417, 2.375, 2.375, 2.375, 2.375, 2.417, 2.334, 2.375],
+          "p95_us": [2.459, 2.458, 2.541, 2.458, 2.542, 2.458, 2.584, 2.459, 2.459, 2.5, 2.458, 2.459]
+        }
+      },
+      "full-ascii": {
+        "baseline": {
+          "median_us": [122.4795, 123.3125, 123.333, 124.4795, 126.3545, 126.167, 123.9795, 124.7705, 124.354, 124.2705, 124.542, 123.9165],
+          "p95_us": [129.334, 129.875, 127.5, 129.916, 131.042, 132.917, 128.875, 129.292, 130.041, 130.125, 128.542, 125.625]
+        },
+        "candidate": {
+          "median_us": [76.479, 76.125, 74.791, 74.5415, 75.6875, 75.6455, 74.083, 74.209, 74.6255, 75.8335, 74.0, 74.1875],
+          "p95_us": [80.042, 79.417, 82.583, 78.917, 79.875, 80.917, 75.875, 76.917, 77.417, 81.625, 76.375, 77.209]
+        }
+      },
+      "full-unicode": {
+        "baseline": {
+          "median_us": [120.125, 113.9795, 113.021, 113.479, 114.4585, 113.25, 114.292, 113.2085, 113.3955, 115.0415, 113.5835, 113.6455],
+          "p95_us": [124.792, 120.792, 116.5, 117.208, 118.084, 116.792, 118.292, 118.0, 119.625, 118.083, 120.417, 120.166]
+        },
+        "candidate": {
+          "median_us": [85.9795, 84.8545, 82.4795, 83.542, 83.604, 82.646, 83.5625, 82.146, 83.229, 85.125, 82.625, 82.9375],
+          "p95_us": [91.042, 87.625, 85.083, 88.958, 87.708, 87.5, 87.333, 87.042, 89.333, 89.041, 85.0, 87.0]
+        }
+      },
+      "scroll-json": {
+        "baseline": {
+          "median_us": [30.5, 30.584, 30.5, 30.417, 30.9165, 30.5, 30.666, 30.583, 30.583, 30.916, 30.667, 30.5],
+          "p95_us": [31.709, 31.625, 31.833, 31.083, 31.917, 30.834, 31.041, 30.833, 33.5, 31.833, 32.25, 31.583]
+        },
+        "candidate": {
+          "median_us": [6.416, 6.209, 6.333, 6.3125, 6.417, 6.375, 6.375, 6.292, 6.292, 6.375, 6.291, 6.292],
+          "p95_us": [6.5, 6.333, 6.417, 6.5, 6.625, 7.083, 6.541, 6.583, 6.541, 7.0, 6.959, 6.583]
+        }
+      },
+      "full-json": {
+        "baseline": {
+          "median_us": [189.9375, 189.521, 190.625, 191.646, 189.729, 189.0205, 189.333, 190.6045, 189.9375, 190.7705, 190.2295, 190.166],
+          "p95_us": [199.917, 198.916, 198.709, 200.0, 200.291, 198.042, 198.25, 201.583, 200.125, 201.792, 200.167, 201.667]
+        },
+        "candidate": {
+          "median_us": [142.8955, 141.458, 140.8755, 139.0625, 139.5, 140.208, 140.875, 141.375, 141.4795, 140.979, 141.167, 141.5625],
+          "p95_us": [153.25, 148.5, 149.833, 145.0, 145.625, 147.542, 148.292, 149.292, 152.5, 149.166, 147.416, 149.333]
+        }
+      }
+    }
+  },
+  "swift": {
+    "pairs": 8,
+    "unit": "milliseconds",
+    "scope": "Alternating release XCTest processes. Scroll values are per-frame means over 200 frames at 200x50, 2x, Menlo 13. Full and partial transport values are medians over 50 runs. Other HotpathProbe values are per-run means. XCTest prints to 0.01 ms.",
+    "cases": {
+      "scroll 1 snapshot": {
+        "baseline": [0.21, 0.21, 0.2, 0.21, 0.21, 0.21, 0.22, 0.2],
+        "candidate": [0.19, 0.16, 0.16, 0.16, 0.16, 0.16, 0.16, 0.17]
+      },
+      "scroll 1 compose": {
+        "baseline": [0.09, 0.09, 0.09, 0.09, 0.09, 0.09, 0.09, 0.09],
+        "candidate": [0.07, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06]
+      },
+      "scroll 3 snapshot": {
+        "baseline": [0.24, 0.24, 0.22, 0.24, 0.24, 0.24, 0.24, 0.22],
+        "candidate": [0.18, 0.18, 0.18, 0.17, 0.18, 0.19, 0.18, 0.18]
+      },
+      "scroll 3 compose": {
+        "baseline": [0.13, 0.13, 0.13, 0.13, 0.13, 0.13, 0.14, 0.13],
+        "candidate": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]
+      },
+      "full 200x50 JSON cells": {
+        "baseline": [1.32, 1.32, 1.28, 1.27, 1.28, 1.32, 1.25, 1.28],
+        "candidate": [1.2, 1.26, 1.27, 1.19, 1.2, 1.23, 1.19, 1.23]
+      },
+      "partial 200x50 5 dirty rows JSON cells": {
+        "baseline": [0.29, 0.29, 0.27, 0.28, 0.27, 0.28, 0.28, 0.28],
+        "candidate": [0.27, 0.28, 0.28, 0.27, 0.27, 0.28, 0.26, 0.28]
+      },
+      "full 200x50 binary cells": {
+        "baseline": [0.8, 0.82, 0.81, 0.77, 0.79, 0.82, 0.78, 0.78],
+        "candidate": [0.63, 0.63, 0.67, 0.63, 0.62, 0.66, 0.63, 0.63]
+      },
+      "partial 200x50 5 dirty rows binary cells": {
+        "baseline": [0.24, 0.25, 0.24, 0.24, 0.24, 0.25, 0.24, 0.24],
+        "candidate": [0.22, 0.23, 0.23, 0.23, 0.22, 0.23, 0.22, 0.23]
+      },
+      "full 400x80 JSON cells": {
+        "baseline": [4.01, 3.91, 3.94, 3.79, 3.9, 3.92, 3.86, 3.81],
+        "candidate": [3.64, 3.75, 3.79, 3.63, 3.6, 3.66, 3.61, 3.72]
+      },
+      "partial 400x80 5 dirty rows JSON cells": {
+        "baseline": [0.71, 0.7, 0.7, 0.7, 0.7, 0.71, 0.7, 0.68],
+        "candidate": [0.67, 0.68, 0.7, 0.69, 0.65, 0.67, 0.69, 0.69]
+      },
+      "full 400x80 binary cells": {
+        "baseline": [2.45, 2.53, 2.56, 2.45, 2.46, 2.58, 2.41, 2.42],
+        "candidate": [2.01, 2.05, 2.07, 1.99, 1.99, 2.05, 1.98, 1.99]
+      },
+      "partial 400x80 5 dirty rows binary cells": {
+        "baseline": [0.62, 0.62, 0.61, 0.6, 0.59, 0.61, 0.61, 0.61],
+        "candidate": [0.56, 0.58, 0.59, 0.59, 0.58, 0.59, 0.56, 0.6]
+      },
+      "raw CoreBridge.call(snapshot) incl. parse+reserialize": {
+        "baseline": [6.24, 6.28, 6.25, 6.26, 6.33, 6.2, 6.24, 6.29],
+        "candidate": [6.16, 6.4, 6.34, 6.25, 6.24, 6.31, 6.14, 6.18]
+      },
+      "session.snapshot() (single-pass decode)": {
+        "baseline": [0.71, 0.72, 0.71, 0.7, 0.71, 0.72, 0.71, 0.73],
+        "candidate": [0.44, 0.44, 0.45, 0.44, 0.43, 0.43, 0.42, 0.44]
+      },
+      "JSONDecoder.decode(Snapshot) alone": {
+        "baseline": [13.33, 13.19, 13.2, 13.39, 13.32, 13.48, 13.17, 13.43],
+        "candidate": [13.22, 13.47, 13.41, 13.31, 13.19, 13.6, 13.29, 13.19]
+      },
+      "GridRasterizer.make 200x50 @2x": {
+        "baseline": [6.19, 6.37, 6.23, 6.44, 6.44, 6.18, 6.28, 6.29],
+        "candidate": [6.23, 6.32, 6.15, 6.36, 6.31, 6.43, 6.26, 6.36]
+      },
+      "typing one character on a full screen: snapshot(since:base:)": {
+        "baseline": [0.17, 0.16, 0.17, 0.16, 0.17, 0.17, 0.17, 0.16],
+        "candidate": [0.17, 0.22, 0.16, 0.16, 0.15, 0.16, 0.15, 0.14]
+      },
+      "idle poll: snapshot(since:) unchanged": {
+        "baseline": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "candidate": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      },
+      "TextComposer.compose full (warm atlas)": {
+        "baseline": [1.17, 1.18, 1.19, 1.17, 1.18, 1.18, 1.21, 1.18],
+        "candidate": [0.89, 1.13, 0.87, 0.95, 0.9, 0.89, 0.86, 0.9]
+      },
+      "TextComposer.compose one damaged row (warm atlas)": {
+        "baseline": [0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03, 0.03],
+        "candidate": [0.02, 0.03, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02]
+      },
+      "GridRasterizer.render full (warm glyph cache)": {
+        "baseline": [3.17, 3.3, 3.21, 3.18, 3.24, 3.19, 3.22, 3.17],
+        "candidate": [3.43, 3.89, 3.16, 3.2, 3.14, 3.28, 3.26, 3.22]
+      },
+      "GridRasterizer.render typing frame (1 row)": {
+        "baseline": [0.24, 0.25, 0.25, 0.23, 0.24, 0.25, 0.24, 0.24],
+        "candidate": [0.24, 0.34, 0.23, 0.23, 0.23, 0.23, 0.23, 0.22]
+      },
+      "MetalPresenter.update full upload": {
+        "baseline": [0.98, 0.91, 0.92, 0.92, 0.96, 0.89, 0.86, 0.89],
+        "candidate": [0.92, 0.91, 0.88, 0.92, 0.85, 0.92, 0.96, 0.89]
+      },
+      "MetalPresenter.update one-row damage": {
+        "baseline": [0.02, 0.02, 0.02, 0.02, 0.02, 0.03, 0.03, 0.02],
+        "candidate": [0.03, 0.02, 0.03, 0.02, 0.02, 0.02, 0.03, 0.03]
+      },
+      "session.snapshot() mostly blank": {
+        "baseline": [0.17, 0.16, 0.16, 0.16, 0.16, 0.15, 0.16, 0.16],
+        "candidate": [0.16, 0.15, 0.15, 0.15, 0.15, 0.16, 0.15, 0.14]
+      },
+      "GridRasterizer.make mostly blank": {
+        "baseline": [2.36, 2.2, 2.26, 2.28, 2.4, 2.2, 2.31, 2.23],
+        "candidate": [2.48, 2.25, 2.25, 2.24, 2.18, 2.24, 2.2, 2.25]
+      }
+    }
+  },
+  "appkit": {
+    "schema": 4,
+    "renderer": "metal",
+    "window_points": [1360, 900],
+    "scale": 2,
+    "font": "Menlo 13",
+    "grid_single": [168, 44],
+    "grid_four": [83, 21],
+    "warmups": 3,
+    "samples_each": 60,
+    "pairs": 4,
+    "first_version_by_pair": [
+      "baseline",
+      "candidate",
+      "baseline",
+      "candidate"
+    ],
+    "scope": "One foreground AppKit process per version and scene. Synthetic Enter for typing and burst, wheel for scroll. Active foreground pane, three producers every 8 ms in the four-pane scenes. Each pair has the same probe harness. Process CPU is median of run percentages. Time percentiles pool samples per scene and version using nearest rank. Text and bitmap bytes are logical bytes per resource update. Nonpositive callback timestamps were dropped before matching. Every measured input has a valid presentation.",
+    "scenes": {
+      "four-ascii-burst": {
+        "baseline": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 6,
+            "missing_presentations": 0,
+            "process_cpu_percent": 24.50621,
+            "event_to_draw_start_p50_ms": 5.14338,
+            "event_to_draw_start_p95_ms": 9.24483,
+            "event_to_gpu_p50_ms": 6.11508,
+            "event_to_gpu_p95_ms": 10.20104,
+            "event_to_present_p50_ms": 29.31962,
+            "event_to_present_p95_ms": 33.21163,
+            "foreground_snapshot_p50_ms": 0.35617,
+            "foreground_snapshot_p95_ms": 0.45462,
+            "foreground_raster_p50_ms": 0.23746,
+            "foreground_raster_p95_ms": 0.29467,
+            "foreground_upload_p50_ms": 0.08746,
+            "foreground_upload_p95_ms": 0.10883,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 338688.0,
+            "background_snapshot_p50_ms": 0.81821,
+            "background_snapshot_p95_ms": 0.98621,
+            "background_raster_p50_ms": 0.74204,
+            "background_raster_p95_ms": 0.98346,
+            "background_upload_p50_ms": 0.06587,
+            "background_upload_p95_ms": 0.10275,
+            "background_textRows_updates": 2030,
+            "background_textRows_bytes_per_update": 338688.0
+          },
+          "per_run": {
+            "process_cpu_percent": [24.59374, 24.69236, 24.41868, 24.14182],
+            "event_to_present_p95_ms": [33.20108, 33.20062, 33.21163, 33.21958],
+            "foreground_snapshot_p50_ms": [0.36183, 0.35025, 0.35233, 0.35704],
+            "foreground_upload_p50_ms": [0.08613, 0.08771, 0.08583, 0.09233],
+            "background_snapshot_p50_ms": [0.82617, 0.83567, 0.82013, 0.79667],
+            "background_upload_p50_ms": [0.06513, 0.06546, 0.06633, 0.06662]
+          }
+        },
+        "candidate": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 8,
+            "missing_presentations": 0,
+            "process_cpu_percent": 21.65939,
+            "event_to_draw_start_p50_ms": 5.36417,
+            "event_to_draw_start_p95_ms": 9.22125,
+            "event_to_gpu_p50_ms": 6.32225,
+            "event_to_gpu_p95_ms": 10.17958,
+            "event_to_present_p50_ms": 29.56146,
+            "event_to_present_p95_ms": 33.20067,
+            "foreground_snapshot_p50_ms": 0.30671,
+            "foreground_snapshot_p95_ms": 0.39621,
+            "foreground_raster_p50_ms": 0.23675,
+            "foreground_raster_p95_ms": 0.27287,
+            "foreground_upload_p50_ms": 0.05021,
+            "foreground_upload_p95_ms": 0.06275,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 16294.4,
+            "background_snapshot_p50_ms": 0.67362,
+            "background_snapshot_p95_ms": 0.83692,
+            "background_raster_p50_ms": 0.52108,
+            "background_raster_p95_ms": 0.75225,
+            "background_upload_p50_ms": 0.04721,
+            "background_upload_p95_ms": 0.08296,
+            "background_textRows_updates": 2031,
+            "background_textRows_bytes_per_update": 50112.0
+          },
+          "per_run": {
+            "process_cpu_percent": [21.68606, 21.23636, 21.63271, 21.75981],
+            "event_to_present_p95_ms": [33.20662, 33.16975, 33.20188, 33.18233],
+            "foreground_snapshot_p50_ms": [0.29929, 0.30304, 0.30833, 0.30838],
+            "foreground_upload_p50_ms": [0.04954, 0.04896, 0.05179, 0.051],
+            "background_snapshot_p50_ms": [0.66738, 0.671, 0.6735, 0.68412],
+            "background_upload_p50_ms": [0.04771, 0.04592, 0.04717, 0.04804]
+          }
+        }
+      },
+      "four-ascii-typing": {
+        "baseline": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 5,
+            "missing_presentations": 0,
+            "process_cpu_percent": 17.74894,
+            "event_to_draw_start_p50_ms": 5.47392,
+            "event_to_draw_start_p95_ms": 9.26129,
+            "event_to_gpu_p50_ms": 6.42825,
+            "event_to_gpu_p95_ms": 10.38383,
+            "event_to_present_p50_ms": 29.70604,
+            "event_to_present_p95_ms": 33.26358,
+            "foreground_snapshot_p50_ms": 0.35142,
+            "foreground_snapshot_p95_ms": 0.43142,
+            "foreground_raster_p50_ms": 0.24042,
+            "foreground_raster_p95_ms": 0.30413,
+            "foreground_upload_p50_ms": 0.08767,
+            "foreground_upload_p95_ms": 0.10667,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 338688.0,
+            "background_snapshot_p50_ms": 0.51217,
+            "background_snapshot_p95_ms": 0.64963,
+            "background_raster_p50_ms": 0.24683,
+            "background_raster_p95_ms": 0.45546,
+            "background_upload_p50_ms": 0.06567,
+            "background_upload_p95_ms": 0.10046,
+            "background_textRows_updates": 2031,
+            "background_textRows_bytes_per_update": 338688.0
+          },
+          "per_run": {
+            "process_cpu_percent": [17.57594, 17.81595, 17.87835, 17.68193],
+            "event_to_present_p95_ms": [33.26358, 33.34388, 33.24637, 33.2375],
+            "foreground_snapshot_p50_ms": [0.34983, 0.35162, 0.33992, 0.35783],
+            "foreground_upload_p50_ms": [0.08892, 0.08958, 0.08571, 0.08687],
+            "background_snapshot_p50_ms": [0.51112, 0.50463, 0.52113, 0.51138],
+            "background_upload_p50_ms": [0.06571, 0.066, 0.06521, 0.06587]
+          }
+        },
+        "candidate": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 6,
+            "missing_presentations": 0,
+            "process_cpu_percent": 16.94385,
+            "event_to_draw_start_p50_ms": 5.67904,
+            "event_to_draw_start_p95_ms": 9.16162,
+            "event_to_gpu_p50_ms": 6.61821,
+            "event_to_gpu_p95_ms": 10.18033,
+            "event_to_present_p50_ms": 29.86329,
+            "event_to_present_p95_ms": 33.22038,
+            "foreground_snapshot_p50_ms": 0.31546,
+            "foreground_snapshot_p95_ms": 0.40046,
+            "foreground_raster_p50_ms": 0.23846,
+            "foreground_raster_p95_ms": 0.277,
+            "foreground_upload_p50_ms": 0.05029,
+            "foreground_upload_p95_ms": 0.06725,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 16294.4,
+            "background_snapshot_p50_ms": 0.45525,
+            "background_snapshot_p95_ms": 0.60942,
+            "background_raster_p50_ms": 0.18942,
+            "background_raster_p95_ms": 0.3945,
+            "background_upload_p50_ms": 0.04825,
+            "background_upload_p95_ms": 0.08479,
+            "background_textRows_updates": 2034,
+            "background_textRows_bytes_per_update": 50112.0
+          },
+          "per_run": {
+            "process_cpu_percent": [16.72873, 16.79942, 17.10345, 17.08827],
+            "event_to_present_p95_ms": [33.20075, 33.21679, 33.21854, 33.22038],
+            "foreground_snapshot_p50_ms": [0.29658, 0.31512, 0.32183, 0.32888],
+            "foreground_upload_p50_ms": [0.04971, 0.04887, 0.05021, 0.05375],
+            "background_snapshot_p50_ms": [0.45858, 0.44329, 0.47433, 0.44983],
+            "background_upload_p50_ms": [0.04792, 0.04937, 0.04767, 0.04837]
+          }
+        }
+      },
+      "four-unicode-scroll": {
+        "baseline": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 6,
+            "missing_presentations": 0,
+            "process_cpu_percent": 42.33422,
+            "event_to_draw_start_p50_ms": 1.50108,
+            "event_to_draw_start_p95_ms": 8.33212,
+            "event_to_gpu_p50_ms": 2.46504,
+            "event_to_gpu_p95_ms": 9.22713,
+            "event_to_present_p50_ms": 25.28054,
+            "event_to_present_p95_ms": 32.38325,
+            "foreground_snapshot_p50_ms": 0.20275,
+            "foreground_snapshot_p95_ms": 0.50463,
+            "foreground_raster_p50_ms": 0.21554,
+            "foreground_raster_p95_ms": 0.396,
+            "foreground_upload_p50_ms": 0.08712,
+            "foreground_upload_p95_ms": 0.13383,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 338688.0,
+            "background_snapshot_p50_ms": 0.4905,
+            "background_snapshot_p95_ms": 0.64571,
+            "background_raster_p50_ms": 2.85829,
+            "background_raster_p95_ms": 4.76167,
+            "background_upload_p50_ms": 0.90033,
+            "background_upload_p95_ms": 1.11217,
+            "background_bitmap_updates": 2028,
+            "background_bitmap_bytes_per_update": 4896000.0
+          },
+          "per_run": {
+            "process_cpu_percent": [39.70788, 43.79992, 40.86852, 44.0843],
+            "event_to_present_p95_ms": [32.54167, 31.22983, 31.39525, 32.57758],
+            "foreground_snapshot_p50_ms": [0.21108, 0.18329, 0.18817, 0.19642],
+            "foreground_upload_p50_ms": [0.08162, 0.08712, 0.08642, 0.09317],
+            "background_snapshot_p50_ms": [0.42358, 0.52021, 0.46742, 0.52508],
+            "background_upload_p50_ms": [0.84912, 0.92254, 0.88771, 0.92692]
+          }
+        },
+        "candidate": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 8,
+            "missing_presentations": 0,
+            "process_cpu_percent": 43.13262,
+            "event_to_draw_start_p50_ms": 1.34108,
+            "event_to_draw_start_p95_ms": 7.81321,
+            "event_to_gpu_p50_ms": 2.33029,
+            "event_to_gpu_p95_ms": 8.69137,
+            "event_to_present_p50_ms": 25.32629,
+            "event_to_present_p95_ms": 31.32892,
+            "foreground_snapshot_p50_ms": 0.19725,
+            "foreground_snapshot_p95_ms": 0.48358,
+            "foreground_raster_p50_ms": 0.18671,
+            "foreground_raster_p95_ms": 0.32792,
+            "foreground_upload_p50_ms": 0.05571,
+            "foreground_upload_p95_ms": 0.08537,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 18144.0,
+            "background_snapshot_p50_ms": 0.45662,
+            "background_snapshot_p95_ms": 0.60321,
+            "background_raster_p50_ms": 2.98667,
+            "background_raster_p95_ms": 4.85863,
+            "background_upload_p50_ms": 0.90954,
+            "background_upload_p95_ms": 1.14175,
+            "background_bitmap_updates": 2028,
+            "background_bitmap_bytes_per_update": 4896000.0
+          },
+          "per_run": {
+            "process_cpu_percent": [39.83164, 43.4521, 43.21542, 43.04981],
+            "event_to_present_p95_ms": [31.23071, 30.6705, 31.95842, 31.32892],
+            "foreground_snapshot_p50_ms": [0.19696, 0.20408, 0.18946, 0.19429],
+            "foreground_upload_p50_ms": [0.05475, 0.05554, 0.05533, 0.05583],
+            "background_snapshot_p50_ms": [0.39988, 0.48029, 0.46896, 0.4735],
+            "background_upload_p50_ms": [0.88433, 0.91271, 0.9165, 0.91821]
+          }
+        }
+      },
+      "single-cjk-typing": {
+        "baseline": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 4,
+            "missing_presentations": 0,
+            "process_cpu_percent": 4.36923,
+            "event_to_draw_start_p50_ms": 5.81462,
+            "event_to_draw_start_p95_ms": 9.72983,
+            "event_to_gpu_p50_ms": 7.02413,
+            "event_to_gpu_p95_ms": 11.07142,
+            "event_to_present_p50_ms": 30.08125,
+            "event_to_present_p95_ms": 34.41513,
+            "foreground_snapshot_p50_ms": 0.53271,
+            "foreground_snapshot_p95_ms": 0.67554,
+            "foreground_raster_p50_ms": 0.70408,
+            "foreground_raster_p95_ms": 0.8625,
+            "foreground_upload_p50_ms": 0.21521,
+            "foreground_upload_p95_ms": 0.25321,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 1427712.0
+          },
+          "per_run": {
+            "process_cpu_percent": [4.39792, 4.2763, 4.34053, 4.48187],
+            "event_to_present_p95_ms": [33.98321, 34.15313, 37.52429, 34.41513],
+            "foreground_snapshot_p50_ms": [0.51971, 0.55463, 0.51658, 0.54212],
+            "foreground_upload_p50_ms": [0.21421, 0.21221, 0.21587, 0.21758]
+          }
+        },
+        "candidate": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 4,
+            "missing_presentations": 0,
+            "process_cpu_percent": 4.03623,
+            "event_to_draw_start_p50_ms": 6.38267,
+            "event_to_draw_start_p95_ms": 9.75317,
+            "event_to_gpu_p50_ms": 7.59488,
+            "event_to_gpu_p95_ms": 11.12154,
+            "event_to_present_p50_ms": 30.67817,
+            "event_to_present_p95_ms": 34.09558,
+            "foreground_snapshot_p50_ms": 0.41933,
+            "foreground_snapshot_p95_ms": 0.54787,
+            "foreground_raster_p50_ms": 0.68562,
+            "foreground_raster_p95_ms": 0.84821,
+            "foreground_upload_p50_ms": 0.08204,
+            "foreground_upload_p95_ms": 0.10783,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 55632.0
+          },
+          "per_run": {
+            "process_cpu_percent": [4.08579, 4.06143, 3.98868, 4.01103],
+            "event_to_present_p95_ms": [34.005, 34.09558, 34.80137, 33.88475],
+            "foreground_snapshot_p50_ms": [0.44012, 0.40742, 0.41246, 0.41229],
+            "foreground_upload_p50_ms": [0.08242, 0.08096, 0.08242, 0.08179]
+          }
+        }
+      },
+      "single-typing": {
+        "baseline": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 4,
+            "missing_presentations": 0,
+            "process_cpu_percent": 3.8785,
+            "event_to_draw_start_p50_ms": 6.12254,
+            "event_to_draw_start_p95_ms": 9.72263,
+            "event_to_gpu_p50_ms": 7.33421,
+            "event_to_gpu_p95_ms": 11.03029,
+            "event_to_present_p50_ms": 30.26238,
+            "event_to_present_p95_ms": 34.22362,
+            "foreground_snapshot_p50_ms": 0.47021,
+            "foreground_snapshot_p95_ms": 0.59812,
+            "foreground_raster_p50_ms": 0.68158,
+            "foreground_raster_p95_ms": 0.8455,
+            "foreground_upload_p50_ms": 0.20533,
+            "foreground_upload_p95_ms": 0.24138,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 1427712.0
+          },
+          "per_run": {
+            "process_cpu_percent": [3.86059, 3.9093, 3.83803, 3.89641],
+            "event_to_present_p95_ms": [33.8165, 34.06792, 34.29671, 34.38575],
+            "foreground_snapshot_p50_ms": [0.46817, 0.48112, 0.46738, 0.46088],
+            "foreground_upload_p50_ms": [0.20842, 0.205, 0.20254, 0.20758]
+          }
+        },
+        "candidate": {
+          "combined": {
+            "inputs": 240,
+            "rejected_presentation_callbacks": 4,
+            "missing_presentations": 0,
+            "process_cpu_percent": 3.74657,
+            "event_to_draw_start_p50_ms": 5.96546,
+            "event_to_draw_start_p95_ms": 9.74108,
+            "event_to_gpu_p50_ms": 7.31321,
+            "event_to_gpu_p95_ms": 11.159,
+            "event_to_present_p50_ms": 30.28154,
+            "event_to_present_p95_ms": 34.21067,
+            "foreground_snapshot_p50_ms": 0.37854,
+            "foreground_snapshot_p95_ms": 0.48862,
+            "foreground_raster_p50_ms": 0.73762,
+            "foreground_raster_p95_ms": 0.86683,
+            "foreground_upload_p50_ms": 0.07437,
+            "foreground_upload_p95_ms": 0.09779,
+            "foreground_textRows_updates": 240,
+            "foreground_textRows_bytes_per_update": 34032.0
+          },
+          "per_run": {
+            "process_cpu_percent": [3.75698, 3.5827, 3.83209, 3.73617],
+            "event_to_present_p95_ms": [34.27563, 33.86288, 34.21067, 34.31908],
+            "foreground_snapshot_p50_ms": [0.37138, 0.36412, 0.382, 0.38496],
+            "foreground_upload_p50_ms": [0.071, 0.07342, 0.07713, 0.07642]
+          }
+        }
+      }
+    }
+  },
+  "supplemental": {
+    "scope": "Local standalone Swift checks linked to the same release objects and Rust archives. Each pair alternated execution order.",
+    "idle_metal": {
+      "pairs": 12,
+      "method": "Each number is the mean microseconds per call after 25 warmups, except cell-stride in bytes. An offscreen idle presenter updated a 3232x1832 bitmap over 52 scanlines 800 times before and after the text cases. The 200x50 text cases used 500 full frames with 200 instances per row, 4000 single-row updates and 500 full frames with 16 instances per row. No GPU draw was timed.",
+      "results": {
+        "baseline": {
+          "cell-stride": [96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0],
+          "bitmap-row": [22.55448, 22.64469, 22.61224, 23.36734, 22.75511, 22.6087, 22.65818, 22.67219, 23.06818, 22.62052, 22.90849, 22.68849],
+          "text-dense": [53.06442, 52.89975, 53.01233, 53.42617, 53.94133, 53.092, 53.9095, 52.99242, 57.20183, 53.44333, 52.91058, 53.21758],
+          "text-typing": [1.04968, 1.04608, 1.06126, 1.0393, 1.10716, 1.04857, 1.0845, 1.04781, 1.15343, 1.08721, 1.04329, 1.07184],
+          "text-sparse": [30.31267, 30.31108, 30.45633, 30.521, 30.30108, 30.974, 30.36883, 30.52408, 32.16108, 30.81608, 31.16725, 30.5765],
+          "bitmap-repeat": [22.72328, 22.70672, 22.76474, 22.90292, 22.93151, 23.23724, 22.62922, 22.86141, 23.48818, 22.81453, 22.69979, 22.88516]
+        },
+        "candidate": {
+          "cell-stride": [96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0, 96.0],
+          "bitmap-row": [22.63088, 22.66948, 22.79714, 22.6812, 22.64943, 22.58854, 22.70844, 22.63011, 22.72802, 22.95761, 22.68547, 22.76677],
+          "text-dense": [18.65825, 18.48842, 18.74142, 18.81683, 18.43092, 18.49492, 18.7375, 18.535, 18.57692, 18.87958, 18.58492, 18.563],
+          "text-typing": [0.24981, 0.24848, 0.31167, 0.25216, 0.29922, 0.24442, 0.30218, 0.30694, 0.30844, 0.31241, 0.26328, 0.30794],
+          "text-sparse": [1.49517, 1.497, 1.58192, 1.46975, 1.52467, 1.49267, 1.4535, 1.56467, 1.47933, 1.51042, 1.46825, 1.48792],
+          "bitmap-repeat": [22.71141, 23.01932, 22.60766, 22.9987, 22.7562, 22.70661, 22.61969, 23.0251, 23.08729, 22.66609, 22.98682, 22.73411]
+        }
+      }
+    },
+    "unicode_fallback": {
+      "pairs": 10,
+      "method": "Per-run p50 and p95 in microseconds. 83x21 headless scroll with the Unicode background producer text, 680x450 points, 2x Menlo 13, cell 8x20. 30 warmups and 300 measured frames. Render includes atlas rejection and software rasterization, before GPU upload. Final bitmap SHA-256 identical across all runs.",
+      "results": {
+        "raw": {
+          "baseline": {
+            "snapshot_p50": [43.083, 43.917, 44.666, 44.125, 44.625, 43.875, 44.291, 44.083, 44.042, 43.959],
+            "snapshot_p95": [49.292, 50.541, 56.916, 51.292, 55.583, 48.792, 53.917, 52.667, 53.958, 51.084],
+            "render_p50": [1468.791, 1477.333, 1483.75, 1481.417, 1483.333, 1469.041, 1487.667, 1484.0, 1493.625, 1475.625],
+            "render_p95": [1538.625, 1600.709, 1649.584, 1594.5, 1659.042, 1527.625, 1628.583, 1604.291, 1608.75, 1576.875]
+          },
+          "candidate": {
+            "snapshot_p50": [40.0, 37.125, 37.416, 36.125, 36.708, 35.916, 37.167, 36.792, 36.208, 37.25],
+            "snapshot_p95": [59.708, 48.958, 47.625, 40.375, 43.583, 41.292, 46.583, 42.333, 40.584, 47.417],
+            "render_p50": [1606.709, 1496.834, 1489.208, 1477.583, 1490.417, 1473.375, 1489.417, 1480.5, 1486.584, 1501.5],
+            "render_p95": [1816.583, 1659.375, 1660.833, 1528.584, 1600.375, 1538.417, 1632.542, 1550.167, 1545.666, 1629.333]
+          }
+        },
+        "pixels": [
+          "c20ea09f9c0dcbdd9f8029119a49fba7f8c4156d2fb6a8b87b46989da57b1f8e"
+        ]
+      }
+    }
+  }
+}
