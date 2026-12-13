@@ -188,8 +188,9 @@ keeps the shaped line for a style and scalar sequence. Once it fills, further li
 demand until the next layout change.
 
 The CPU path still handles incomplete or oversized joins, unsupported combining sequences,
-decorated joined spans and wide glyphs with decorations, complex underline styles, IME composition,
-Kitty images and unsupported geometry. The atlas supports integral device-pixel grids at 1x–3x.
+decorated joined spans, wide geometric glyphs, wide glyphs with decorations, complex underline
+styles, IME composition, Kitty images and unsupported geometry. The atlas supports integral
+device-pixel grids at 1x–3x.
 A successful full content scan establishes eligibility. A no-scroll incremental frame rechecks
 only its damaged rows, while scrolling, unknown damage,
 layout changes, fallback recovery and resource release require a fresh full scan. Snapshot damage is merged before
@@ -487,11 +488,11 @@ Fixed issues and their regressions are recorded in the release notes.
   dropped frame can leave atlas entries whose bytes were never uploaded, which
   draws invisible glyphs. Changing the default affects 47 test call sites, so
   it belongs in a change about that API.
-- **Spanning colour clusters use the CPU rasterizer.** ZWJ sequences, flags,
-  combining sequences, wide geometric glyphs, and decorations on wide cells keep
-  a frame on the software path. Drawing them from the atlas needs cluster
-  iteration in the composer. `testEveryCellMergeWouldJoinIsRefusedByEligibility`
-  pins the current coupling.
+- **Joined emoji retain their original terminal columns.** Both renderers draw
+  eligible joins in a two-column box without moving the text that follows.
+  A skin-tone modifier can still occupy its own wide cell, so some sequences
+  such as `👩🏽‍💻` can draw in two groups. Atlas support leaves the native
+  terminal's width rules unchanged.
 - **The rasterizer's conservative scroll rule stays.** Rows containing non-ASCII
   text are repainted instead of reusing the retained bitmap. Removing the rule
   fails pixel equivalence at 2x and 3x, and a narrower variant was not adopted

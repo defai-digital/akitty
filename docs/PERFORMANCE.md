@@ -2601,14 +2601,12 @@ Raw records:
 
 ### Correctness and stability qualification
 
-The load-bearing invariant is that the composer may iterate raw cells instead of `GlyphClusters.merge`
-output. It holds because every cluster joiner is itself ineligible: joining needs a ZWJ-terminated lead
-or a regional-indicator pair, and `fittedScalar` refuses ZWJ, regional indicators, variation selectors,
-skin-tone modifiers, tag characters, emoji-presentation scalars and combining or format categories. A
-wide cell that passes the filter is therefore its own `Drawn` with `columns == 2`, and its spacer is a
-separate blank `Drawn` that both paths skip. A debug assert now checks exactly this — that merge is the
-identity and that `item.columns == (cell.wide ? 2 : 1)` — on every eligible frame, so relaxing
-eligibility without re-auditing merge fails loudly.
+At the time of this CJK measurement, the composer iterated raw cells. It rejected
+every ZWJ-terminated lead and regional indicator, so `GlyphClusters.merge` could
+never join cells on an eligible frame. A debug assertion checked that every wide
+cell occupied two columns and that merging preserved every cell. The later
+[joined emoji change](#joined-emoji-and-combining-accents-in-the-metal-atlas)
+gave both renderers the same traversal for cross-cell joins.
 
 The core side was verified against source and against the shared engine: `Cell::spacer()` writes a
 blank, clears the width field and inherits the lead's presentation; the emitter appends no text for a
@@ -2635,9 +2633,9 @@ matches a full encode of the same snapshot; a static CJK screen uploads nothing 
 one mask per glyph after warmup; a ZWJ-led frame is refused without growing the atlas; unsupported
 column counts are rejected rather than clamped; and suspension recovers within one probation interval.
 
-ZWJ and regional-indicator clusters, combining sequences, wide geometric glyphs, decorations on wide
-cells and fractional geometry all still fall back without changing atlas entries or reset counts;
-single-cell colour clusters no longer do, see the next section.
+At this stage ZWJ and regional-indicator clusters, combining sequences, wide geometric glyphs,
+decorations on wide cells and fractional geometry all fell back without changing atlas entries
+or reset counts. The next section covers single-cell colour clusters.
 
 ## Colour emoji from a second atlas page
 
@@ -2645,21 +2643,11 @@ Until this pass a single emoji cell forced its whole frame onto the CPU rasteriz
 alpha coverage only, so any cell whose resolved font was a colour face was refused. Because
 eligibility is per frame, one `😀` in a build log kept every row of that pane on the software path.
 
-This adds the narrowest useful slice of colour support rather than all of it.
-
-- **Scope: single-cell complete colour clusters.** A cell is a candidate when its text is at most
-  eight scalars, contains an emoji-presentation scalar, a variation selector, a skin-tone modifier or
-  a combining enclosing keycap, and contains neither a ZWJ nor a regional indicator. Those two
-  exclusions are the point: they are exactly what `GlyphClusters.merge` joins on, so on an eligible
-  frame merging is the identity and the composer may keep iterating raw cells. The raw-cell loop and
-  its debug assertion that raw cells equal merged clusters are therefore unchanged. Clusters that span
-  cells — `👩🏽‍💻`, `🇯🇵` — need cluster iteration and are deliberately deferred; they still
-  fall back, and `analyse` is never reached for them. The exclusion is a strict superset of merge's
-  trigger set (any ZWJ rather than a trailing one, any indicator rather than a pair), which is the safe
-  direction: every join merge can make starts at a cell carrying one of those scalars, so refusing it
-  sinks the whole frame. A ZWJ sequence's tail on its own does pass, and is harmless only because its
-  leading cell never does and eligibility is per frame — a fact worth remembering before anyone makes
-  eligibility per row.
+- **Single-cell colour clusters.** The first colour atlas accepted up to eight scalars containing
+  an emoji-presentation scalar, a variation selector, a skin-tone modifier or a combining enclosing
+  keycap. A ZWJ or regional indicator anywhere in a cell sent the entire frame to software. That
+  kept the raw-cell loop safe even when a follower would have qualified on its own. Support for
+  [clusters spanning multiple cells](#joined-emoji-and-combining-accents-in-the-metal-atlas) came later.
 - **One extra page, not a new pipeline.** A second `bgra8Unorm` texture of the same bounded 2048 side
   holds whole-cell-box tiles, allocated only for a frame that reports it may sample the page and
   dropped on any atlas reset, so an emoji-free epoch never pays 16 MiB. It rides the existing text draw call and pipeline: the instance's alpha is set
@@ -2757,7 +2745,7 @@ defaults to the value production never uses.
 
 ### Coverage
 
-`MetalTextRenderingTests` grew from 58 cases to 66, and the whole Swift suite is 515 tests, 0 failures.
+`MetalTextRenderingTests` grew from 58 cases to 66. The Swift suite at that point passed 515 tests.
 
 Pixel equivalence against `GridRasterizer` at 1x, 2x and 3x for single-scalar emoji, VS16-promoted text
 scalars (`❤️`, `⚠️`, `✅`, `☑️`), skin-tone modifiers, keycap sequences, a combining mark on an emoji
@@ -2767,18 +2755,16 @@ contract. A second case fills the whole 40x12 grid with colour clusters, because
 identical-pixel fraction mostly measures background and a wrong channel order, a flipped tile or a
 one-cell offset would all pass.
 
-The rest cover: tile packing and disjointness, warm frames uploading nothing on either page, a layout
-change re-uploading every tile, **an emoji-free epoch not allocating the page at all**; refusal of ZWJ,
-flag and over-long clusters without growing either page or burning a reset; all four cursor styles over
-both a narrow and a wide colour tile; scroll translation of emoji rows against a full re-encode; the
-entry cap engaging the bounded rebuild under a distinct-cluster storm; and the resource release now
-proven to drop the 16 MiB page and reallocate it for a frame that needs it.
+The original tests covered tile packing, disjointness, zero uploads on warm frames and
+re-uploading every tile after a layout change. Emoji-free screens allocated no colour page.
+At that stage ZWJ sequences, flags and oversized clusters were refused without growing either
+page or spending a reset. Tests also covered all four cursor styles over narrow and wide tiles,
+translated rows against a full re-encode, bounded rebuilds under a stream of distinct clusters
+and releasing and recreating the 16 MiB page.
 
-`testEveryCellMergeWouldJoinIsRefusedByEligibility` pins the load-bearing coupling from the merge side:
-for both of `GlyphClusters.merge`'s two triggers, over a set of bases and all 26 regional indicators, it
-asserts that merge really would have joined the pair (33 joins, so the property is not vacuous) and that
-eligibility refuses the leading cell. A third trigger added to merge without widening the refusal set
-fails here, and `merge`'s doc comment now points back at it.
+`testJoinableLeadsAlwaysRequireClusterValidation` checks seven ZWJ leads and all
+26 regional indicators. In each case the software renderer joins the pair and
+Metal rejects the lead as an independent glyph. The full span must pass validation.
 
 ## Bitmap texture reuse and backing-scale changes
 
@@ -2890,6 +2876,108 @@ mixed Unicode producer text for 300 frames across ten pairs gave the same
 final bitmap hash in every run. Median snapshot time fell from 44.06 to
 36.96 µs while median software raster time moved from 1.482 to 1.489 ms.
 These controls show no consistent CPU saving for mixed Unicode scrolling.
+
+## Joined emoji and combining accents in the Metal atlas
+
+On 2026-12-14 we compared `ff87d7c` with `58029bb` on an Apple M5 Max
+running macOS 27.2.1. Both release probes used Swift 6.4.2 and the same
+Rust 1.100.1 archive. The [paired results](../benchmarks/results/native-unicode-metal-2026-12-14.json)
+include source and binary hashes and separate runs before and after the commit.
+
+One unsupported cluster could send an entire pane to the bitmap rasterizer.
+Metal and software rendering now share the same row traversal for flags
+and joined emoji. The atlas also accepts a narrow letter with one supported
+combining accent. The terminal assigns the same columns as before. Decorated
+joins, joins over eight scalars and unsupported combining sequences still
+use the bitmap path.
+
+### Preparing a mixed Unicode pane
+
+We replayed the native probe's mix of Japanese, Korean, emoji and accented
+text on an 83×21 grid at 2×. Timing starts at the snapshot request and ends
+after updating Metal resources. It excludes the producer, GPU execution and
+presentation. We ran 10 pairs after a clean rebuild, alternating which version
+went first. Each run warmed up for 30 frames and timed 200 more. The table
+shows the median of the run medians.
+
+| Lines per update | Before | After | Time saved |
+| ---: | ---: | ---: | ---: |
+| 4 | 1,740.69 µs | 97.10 µs | 94.4% |
+| 32 | 1,746.29 µs | 185.23 µs | 89.4% |
+
+Both loads used the atlas for all 200 measured frames, up from zero. Logical
+resource updates fell from 4,896,000 to 26,400 bytes per frame. To reproduce
+the pane measurements, use `HotpathProbe.swift` from `58029bb` on both
+revisions. Run these commands in each checkout from the repository root.
+
+```bash
+source scripts/rust-toolchain.sh
+export MACOSX_DEPLOYMENT_TARGET=27.2
+cargo rustc --release --locked -p akitty-core --lib --crate-type staticlib
+AKITTY_RUST_LIB_DIR="$PWD/target/release" AKITTY_HOTPATH_PROBE=1 \
+  swift test --package-path macos -c release --filter HotpathProbe/testMixedUnicodeScrollProbe
+```
+
+### Process CPU with live PTYs
+
+The mixed Unicode XCTest and the results JSON are in the repository. The
+following PTY and ASCII checks used additional local QA tools. The PTY probe
+attached real terminals to an offscreen AppKit window measuring 1360×900
+points at 2×. The first pane received synthetic scroll events or numbered
+lines. In four-pane scenes, three other PTYs each emitted one line every
+8 ms, or eight lines per tick in burst mode. Each fresh process ran three
+warmups and 60 measured inputs.
+
+Process CPU is 100 times user plus system time divided by elapsed time,
+excluding child processes. We calculate the relative change in each pair
+before taking the median. This can differ from the change between the two
+builds' independent CPU medians.
+
+In the initial six pairs per scene, all 18 mixed Unicode pairs used less
+CPU. Median paired reductions ranged from 53% to 62% across the three
+scenes. Time from input to Metal completion increased by 0.24–0.33 ms
+at p95. The ASCII burst control used less CPU in five pairs. One pair
+used 29% more CPU and the overall median rose from 15.05% to 16.38%.
+Single-pane typing used less CPU in three of six pairs, with a median
+paired change of -0.6%.
+
+We repeated all five scenes in ten more pairs per scene, reversing the
+starting order and rotating each scene through every slot with each build
+first. The p95 column pools 600 inputs per build and scene from this repeat.
+
+| Scene in repeat | Median process CPU | Median paired change | Pairs using less CPU | Input to Metal completion p95 |
+| --- | ---: | ---: | ---: | ---: |
+| `four-unicode-scroll` | 23.98% → 11.31% | -54.8% | 10/10 | 8.88 → 8.99 ms |
+| `four-unicode-burst` | 23.87% → 10.24% | -58.0% | 10/10 | 8.92 → 8.75 ms |
+| `four-unicode-typing` | 18.21% → 7.81% | -54.7% | 10/10 | 8.63 → 8.77 ms |
+| `four-ascii-burst` | 11.20% → 10.37% | -8.9% | 8/10 | 8.41 → 8.69 ms |
+| `single-typing` | 2.29% → 2.09% | -6.1% | 7/10 | 5.12 → 4.84 ms |
+
+All 30 mixed Unicode pairs in the repeat used less CPU. Completion p95
+showed no consistent improvement. The controls varied in both directions.
+One ASCII burst pair in the repeat used 106.8% more CPU on the new build.
+
+A separate test replayed eight ASCII build log lines per update. Median
+time from snapshot through resource update went from 103.25 to 104.60 µs
+in 16 pairs of 400 frames, then from 107.90 to 107.79 µs in 32 more
+pairs of 1,200 frames. Only 15 of the 32 longer pairs ran faster, so the
+small slowdown in the first replay did not repeat consistently.
+
+The standard foreground probe lost focus twice and we discarded both
+attempts. The local probe times the interval from `scrollWheel` or `send`
+to the Metal command-buffer completion callback. The callback records
+`CACurrentMediaTime()` before dispatching to the main thread.
+`NativeInputTrace` matched the draw, commit and GPU frame identity for
+all 3,600 initial inputs and all 6,000 repeat inputs. These timings exclude
+display presentation and physical input latency.
+
+### Rendering checks
+
+Across 3,285 frames at 1×, 2× and 3×, the largest RGB channel difference
+from software was 2/255. Translated Metal rows matched a fresh Metal render
+byte for byte. A separate 900-frame run switched between text and bitmap
+rendering 600 times. A seeded comparison of 100,000 cell sequences matched
+the original software merge output, including positions and raw UTF-8 text.
 
 ## Idle cost
 

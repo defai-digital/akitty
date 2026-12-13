@@ -1,0 +1,750 @@
+{
+  "schema": 1,
+  "local_date": "2026-12-14",
+  "scope": "Native macOS Release renderer only. Host-side replay and an independent unshown PTY test through Metal command-buffer completion. Display presentation and physical latency excluded.",
+  "base_commit": "ff87d7c8b50109eda3f79042a79e6d1dcd914450",
+  "candidate_commit": "58029bbb3cdec0cc3064d62cc0acf1fd5cc8047f",
+  "host": {
+    "cpu": "Apple M5 Max",
+    "arch": "arm64",
+    "os": "Version 27.2.1 (Build 26B131)",
+    "rust": "1.100.1",
+    "swift": "6.4.2",
+    "deployment_target": "27.2"
+  },
+  "candidate_sources_sha256": {
+    "macos/Sources/AkittyKit/Rendering/MetalText.swift": "01881ec7b4103a2803f6ae21a697b9cf2acd9d81953b54ea9ef25ed0861a4fee",
+    "macos/Sources/AkittyKit/Rendering/GlyphClusters.swift": "b03d2480abccd12449ef0388a6623041a2615c1bc83f43bcde6364d0c6308b5f"
+  },
+  "shared_probe_sources_sha256": {
+    "macos/Tests/AkittyKitTests/HotpathProbe.swift": "6a98d1d04ad77205b6879ead3d759443603bf34722f6dc2dc366636e1f87c93e",
+    "benchmarks/native-pipeline.swift": "50858be080f4630d805fcb05a46a8864c8d68f4f9c405074f2c7277cfa61292d",
+    "benchmarks/native-input-trace.swift": "c5092ae9021a459e1038f2630446be201acd08d4dbcd970004daa77acf242a5a"
+  },
+  "artifacts_sha256": {
+    "baseline": {
+      "archive": "6bf552a4b231d2eecdc426e84506752f41e998c902db48fd0dc2f2dd33475197",
+      "xctest": "f1746936cfaed22d774c3c24bf70b10960c457444ca3943c20cd81955f8c8d67"
+    },
+    "candidate": {
+      "archive": "6bf552a4b231d2eecdc426e84506752f41e998c902db48fd0dc2f2dd33475197",
+      "xctest": "0e6ba5c4316e9830b9b9d2d30998f1e4bb6b8177c0de237101ac477fedfb127f"
+    }
+  },
+  "differential_qa": {
+    "glyph_merge": {
+      "seed": 20261214,
+      "cases": 100000,
+      "input_cells": 2907289,
+      "output_items": 2042008,
+      "matching_sha256": "e700dbb8cc4d326b2a06ecc48d8ff86cd5f6ec239957308d6df46d25dfac074e",
+      "scope": "Per-case output count, source ordinal, row and column, width and raw UTF-8 text."
+    },
+    "matrix": {
+      "configurations": 375,
+      "frames": 1125,
+      "max_rgb_channel_error": 2,
+      "translated_vs_fresh_metal_mismatches": 0
+    },
+    "marks": {
+      "configurations": 1080,
+      "frames": 2160,
+      "max_rgb_channel_error": 2,
+      "translated_vs_fresh_metal_mismatches": 0
+    },
+    "transitions": {
+      "frames": 900,
+      "renderer_switches": 600,
+      "max_channel_error": 1
+    },
+    "cache_pressure": {
+      "foregrounds": 4500,
+      "reset_count_at_suspension": 3,
+      "frames_to_recovery": 600,
+      "max_channel_error": 1
+    }
+  },
+  "swift": {
+    "scope": "HotpathProbe/testMixedUnicodeScrollProbe from candidate on both builds. 83x21 at 2x. Warm 30 frames then time 200 from snapshot through resource update, excluding feed, GPU execution and presentation. The ASCII controls report 200-frame mean composer cost from testScrollProbe at 200x50. Baseline first for odd-numbered pairs.",
+    "before_commit": {
+      "pairs": 10,
+      "cases": {
+        "unicode_4": {
+          "baseline_run_medians_us": [2184.959, 1901.042, 2237.208, 1937.166, 1972.875, 1865.917, 1915.833, 1876.125, 1888.792, 1892.458],
+          "candidate_run_medians_us": [100.583, 98.042, 100.208, 100.167, 100.625, 101.125, 99.292, 102.666, 99.833, 100.667],
+          "baseline_median_us": 1908.4375,
+          "candidate_median_us": 100.3955,
+          "baseline_mean_bytes_per_frame": 4896000,
+          "candidate_mean_bytes_per_frame": 26400,
+          "baseline_atlas_frames_per_run": 0,
+          "candidate_atlas_frames_per_run": 200,
+          "candidate_faster_pairs": 10
+        },
+        "unicode_32": {
+          "baseline_run_medians_us": [2144.917, 1891.584, 2131.917, 1927.959, 1910.709, 1936.042, 1970.083, 2023.416, 1908.083, 1922.375],
+          "candidate_run_medians_us": [185.5, 185.0, 191.5, 188.541, 188.833, 193.666, 193.375, 189.5, 191.791, 189.292],
+          "baseline_median_us": 1932.0005,
+          "candidate_median_us": 189.396,
+          "baseline_mean_bytes_per_frame": 4896000,
+          "candidate_mean_bytes_per_frame": 26400,
+          "baseline_atlas_frames_per_run": 0,
+          "candidate_atlas_frames_per_run": 200,
+          "candidate_faster_pairs": 10
+        },
+        "ascii_1": {
+          "baseline_mean_compose_ms_by_run": [0.07, 0.07, 0.07, 0.07, 0.07, 0.07, 0.08, 0.07, 0.07, 0.06],
+          "candidate_mean_compose_ms_by_run": [0.05, 0.05, 0.06, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05]
+        },
+        "ascii_3": {
+          "baseline_mean_compose_ms_by_run": [0.12, 0.1, 0.1, 0.1, 0.1, 0.1, 0.11, 0.1, 0.11, 0.1],
+          "candidate_mean_compose_ms_by_run": [0.09, 0.09, 0.09, 0.09, 0.09, 0.09, 0.09, 0.09, 0.09, 0.09]
+        }
+      }
+    },
+    "after_commit": {
+      "pairs": 10,
+      "cases": {
+        "unicode_4": {
+          "baseline_run_medians_us": [1731.583, 1728.167, 1759.667, 1734.5, 1730.333, 1756.167, 1744.041, 1771.792, 1737.667, 1743.709],
+          "candidate_run_medians_us": [96.917, 96.917, 96.5, 96.834, 95.625, 98.334, 97.292, 97.75, 99.583, 98.041],
+          "baseline_median_us": 1740.688,
+          "candidate_median_us": 97.1045,
+          "baseline_mean_bytes_per_frame": 4896000,
+          "candidate_mean_bytes_per_frame": 26400,
+          "baseline_atlas_frames_per_run": 0,
+          "candidate_atlas_frames_per_run": 200,
+          "candidate_faster_pairs": 10
+        },
+        "unicode_32": {
+          "baseline_run_medians_us": [1768.541, 1741.375, 1744.958, 1758.292, 1743.25, 1747.292, 1745.292, 1754.375, 1738.542, 1752.25],
+          "candidate_run_medians_us": [183.166, 183.083, 185.333, 185.333, 182.958, 187.167, 185.125, 182.375, 192.5, 187.459],
+          "baseline_median_us": 1746.292,
+          "candidate_median_us": 185.229,
+          "baseline_mean_bytes_per_frame": 4896000,
+          "candidate_mean_bytes_per_frame": 26400,
+          "baseline_atlas_frames_per_run": 0,
+          "candidate_atlas_frames_per_run": 200,
+          "candidate_faster_pairs": 10
+        },
+        "ascii_1": {
+          "baseline_mean_compose_ms_by_run": [0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06, 0.06],
+          "candidate_mean_compose_ms_by_run": [0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05]
+        },
+        "ascii_3": {
+          "baseline_mean_compose_ms_by_run": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.09],
+          "candidate_mean_compose_ms_by_run": [0.09, 0.08, 0.08, 0.09, 0.08, 0.09, 0.09, 0.09, 0.08, 0.09]
+        }
+      }
+    }
+  },
+  "additional_replay": {
+    "scope": "Separate local 83x21 producer replay. Median of per-run median microseconds across 200 frames after 30 warmups, same host stages. Micro, burst and all other scenes feed 1, 32 and 4 lines per update respectively. Every pair matched the final CPU bitmap hash and shift count. Channel error compares final readback to the software reference.",
+    "pairs": 10,
+    "cases": {
+      "micro": {
+        "baseline_us": 1732.1665,
+        "candidate_us": 76.708,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "scroll": {
+        "baseline_us": 1751.0415,
+        "candidate_us": 98.6875,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "burst": {
+        "baseline_us": 1770.4995,
+        "candidate_us": 190.354,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "accent": {
+        "baseline_us": 1561.354,
+        "candidate_us": 108.188,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "flag": {
+        "baseline_us": 1884.896,
+        "candidate_us": 92.3125,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "ascii": {
+        "baseline_us": 78.1455,
+        "candidate_us": 77.375,
+        "faster_pairs": 8,
+        "max_channel_error": 1
+      },
+      "cjk": {
+        "baseline_us": 130.6875,
+        "candidate_us": 120.875,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "emoji": {
+        "baseline_us": 88.2915,
+        "candidate_us": 81.6875,
+        "faster_pairs": 10,
+        "max_channel_error": 1
+      },
+      "fallback": {
+        "baseline_us": 1676.5415,
+        "candidate_us": 1660.4585,
+        "faster_pairs": 7,
+        "max_channel_error": 0
+      }
+    },
+    "source_sha256": "19961be9dd1992d44c2880b0927e82f0f8ec6a075a2bd6cac5d7e59b923d9fff",
+    "binary_sha256": {
+      "baseline": "cb44cccf95c72aeb16f6f36110d7514c4380c1192d89b60996f6cce657a06ce7",
+      "candidate": "e7e9e85bd7418f68573f83f0f426a9859a05abe29f95225090497194edb3ee2e"
+    }
+  },
+  "unshown_pty": {
+    "scope": "Independent, never-shown AppKit host with real PTYs. The window never became visible or key. Timing starts at direct scrollWheel or TerminalView.send of a numbered line. Endpoints are host handoff and Metal command-buffer completion. No foreground focus or presentation timing.",
+    "cpu_scope": "Median across runs of process user plus system seconds divided by wall seconds, times 100. Child processes excluded. CPU change compares run medians. Paired change compares candidate to baseline within each pair. Percentiles use pooled nearest rank.",
+    "source_sha256": "c066214215ccf2e3cfe823aa24c080cdc319b524b93bfaf5cffb93a86ac10784",
+    "binary_sha256": {
+      "baseline": "a18ff2ffde97ac7542dd693375a5b9b6f75d92cf29394a1764783ea30490f053",
+      "candidate": "0338f75a996fe454e2a854fff7498aa0ded98527bc5012347f7b7caec71799c8"
+    },
+    "input_trace_sha256": "c5092ae9021a459e1038f2630446be201acd08d4dbcd970004daa77acf242a5a",
+    "geometry_points": [1360, 900],
+    "scale": 2,
+    "font": "Menlo 13",
+    "grid_single": [168, 44],
+    "grid_four": [83, 21],
+    "producer_interval_ms": 8,
+    "normal_lines_per_tick": 1,
+    "burst_lines_per_tick": 8,
+    "warmups": 3,
+    "inputs_per_run": 60,
+    "pairs_per_scene": 6,
+    "order": "Fresh process per version and scene. Baseline first on odd-numbered pairs. Candidate first on even-numbered pairs.",
+    "results": {
+      "four-unicode-scroll": {
+        "baseline": {
+          "process_cpu_percent": 35.66798,
+          "cpu_percent_by_run": [41.0454, 34.19617, 37.13978, 39.24, 29.43011, 17.01987],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.57396,
+          "handoff_p95_ms": 1.26146,
+          "gpu_completion_p50_ms": 2.53067,
+          "gpu_completion_p95_ms": 8.71188,
+          "gpu_p50_ms_by_run": [3.256, 2.5225, 2.78417, 3.48433, 2.21617, 1.44787],
+          "gpu_p95_ms_by_run": [8.75863, 8.589, 8.93, 8.98342, 7.30113, 5.95392],
+          "background_text_handoffs": 0,
+          "background_bitmap_handoffs": 2980,
+          "background_gpu_completions": 2982,
+          "background_raster_p50_ms": 2.08375,
+          "background_bytes_per_handoff": 4896000.0
+        },
+        "candidate": {
+          "process_cpu_percent": 14.0701,
+          "cpu_percent_by_run": [16.1104, 15.62796, 13.46422, 14.67599, 10.63758, 7.28553],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.61079,
+          "handoff_p95_ms": 1.05442,
+          "gpu_completion_p50_ms": 2.53396,
+          "gpu_completion_p95_ms": 9.04438,
+          "gpu_p50_ms_by_run": [2.64258, 3.16575, 1.97821, 2.59529, 2.3655, 2.37883],
+          "gpu_p95_ms_by_run": [8.815, 9.24633, 8.12729, 9.08821, 9.11629, 8.36683],
+          "background_text_handoffs": 2988,
+          "background_bitmap_handoffs": 0,
+          "background_gpu_completions": 2988,
+          "background_raster_p50_ms": 0.23717,
+          "background_bytes_per_handoff": 25152.0
+        },
+        "cpu_change_percent": -60.553,
+        "lower_cpu_pairs": 6,
+        "cpu_change_percent_by_pair": [-60.75, -54.299, -63.747, -62.599, -63.855, -57.194],
+        "median_paired_cpu_change_percent": -61.675
+      },
+      "four-unicode-burst": {
+        "baseline": {
+          "process_cpu_percent": 33.05927,
+          "cpu_percent_by_run": [42.00715, 34.35314, 31.7654, 38.1478, 19.85925, 18.40473],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.48675,
+          "handoff_p95_ms": 1.10317,
+          "gpu_completion_p50_ms": 2.40367,
+          "gpu_completion_p95_ms": 8.55463,
+          "gpu_p50_ms_by_run": [2.41721, 2.51079, 2.39054, 2.20683, 2.18158, 2.17871],
+          "gpu_p95_ms_by_run": [9.058, 8.38242, 7.30054, 7.89675, 8.65346, 8.33629],
+          "background_text_handoffs": 0,
+          "background_bitmap_handoffs": 2983,
+          "background_gpu_completions": 2988,
+          "background_raster_p50_ms": 1.71238,
+          "background_bytes_per_handoff": 4569600.0
+        },
+        "candidate": {
+          "process_cpu_percent": 17.34702,
+          "cpu_percent_by_run": [17.55989, 17.13416, 18.05896, 17.98844, 8.0476, 8.72872],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.53225,
+          "handoff_p95_ms": 1.06058,
+          "gpu_completion_p50_ms": 2.41887,
+          "gpu_completion_p95_ms": 8.79025,
+          "gpu_p50_ms_by_run": [2.01646, 3.29667, 3.37183, 2.88492, 1.27133, 1.38967],
+          "gpu_p95_ms_by_run": [9.29188, 8.79025, 9.44888, 8.94608, 7.6745, 7.75867],
+          "background_text_handoffs": 2981,
+          "background_bitmap_handoffs": 0,
+          "background_gpu_completions": 2979,
+          "background_raster_p50_ms": 0.32117,
+          "background_bytes_per_handoff": 25152.0
+        },
+        "cpu_change_percent": -47.528,
+        "lower_cpu_pairs": 6,
+        "cpu_change_percent_by_pair": [-58.198, -50.123, -43.149, -52.845, -59.477, -52.573],
+        "median_paired_cpu_change_percent": -52.709
+      },
+      "four-unicode-typing": {
+        "baseline": {
+          "process_cpu_percent": 34.85514,
+          "cpu_percent_by_run": [31.87801, 37.83226, 38.82043, 39.41849, 16.87523, 18.26467],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.54733,
+          "handoff_p95_ms": 1.04096,
+          "gpu_completion_p50_ms": 2.34,
+          "gpu_completion_p95_ms": 8.70387,
+          "gpu_p50_ms_by_run": [2.02092, 2.59825, 2.31554, 2.8275, 1.61096, 2.28175],
+          "gpu_p95_ms_by_run": [8.93442, 9.10492, 8.85175, 6.74592, 7.34633, 7.98367],
+          "background_text_handoffs": 0,
+          "background_bitmap_handoffs": 2979,
+          "background_gpu_completions": 2983,
+          "background_raster_p50_ms": 1.77392,
+          "background_bytes_per_handoff": 4896000.0
+        },
+        "candidate": {
+          "process_cpu_percent": 13.27456,
+          "cpu_percent_by_run": [12.38885, 14.52904, 15.24775, 14.16027, 7.31826, 7.84245],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.54529,
+          "handoff_p95_ms": 1.0665,
+          "gpu_completion_p50_ms": 2.76354,
+          "gpu_completion_p95_ms": 8.96796,
+          "gpu_p50_ms_by_run": [2.97646, 3.04783, 2.95621, 2.61387, 1.78108, 2.33496],
+          "gpu_p95_ms_by_run": [9.12354, 9.10225, 7.39154, 8.58837, 8.95746, 8.88229],
+          "background_text_handoffs": 2984,
+          "background_bitmap_handoffs": 0,
+          "background_gpu_completions": 2983,
+          "background_raster_p50_ms": 0.19462,
+          "background_bytes_per_handoff": 25152.0
+        },
+        "cpu_change_percent": -61.915,
+        "lower_cpu_pairs": 6,
+        "cpu_change_percent_by_pair": [-61.137, -61.596, -60.722, -64.077, -56.633, -57.062],
+        "median_paired_cpu_change_percent": -60.93
+      },
+      "four-ascii-burst": {
+        "baseline": {
+          "process_cpu_percent": 15.04512,
+          "cpu_percent_by_run": [13.35656, 16.73368, 18.6834, 16.80862, 8.83243, 9.95001],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.5045,
+          "handoff_p95_ms": 1.04633,
+          "gpu_completion_p50_ms": 2.55062,
+          "gpu_completion_p95_ms": 8.80708,
+          "gpu_p50_ms_by_run": [2.34363, 2.58117, 3.20517, 3.22242, 2.12925, 1.99054],
+          "gpu_p95_ms_by_run": [7.95983, 7.94, 9.32438, 8.75688, 8.26738, 6.71417],
+          "background_text_handoffs": 2982,
+          "background_bitmap_handoffs": 0,
+          "background_gpu_completions": 2982,
+          "background_raster_p50_ms": 0.30679,
+          "background_bytes_per_handoff": 50112.0
+        },
+        "candidate": {
+          "process_cpu_percent": 16.3845,
+          "cpu_percent_by_run": [17.2604, 16.17635, 17.2492, 16.59265, 8.71883, 9.52997],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 0.51254,
+          "handoff_p95_ms": 1.07008,
+          "gpu_completion_p50_ms": 2.48496,
+          "gpu_completion_p95_ms": 9.02971,
+          "gpu_p50_ms_by_run": [2.17254, 2.41954, 2.37829, 3.52733, 2.29146, 2.34471],
+          "gpu_p95_ms_by_run": [9.02988, 9.02971, 6.82525, 9.53125, 8.04783, 8.13817],
+          "background_text_handoffs": 2980,
+          "background_bitmap_handoffs": 0,
+          "background_gpu_completions": 2982,
+          "background_raster_p50_ms": 0.28488,
+          "background_bytes_per_handoff": 50112.0
+        },
+        "cpu_change_percent": 8.902,
+        "lower_cpu_pairs": 5,
+        "cpu_change_percent_by_pair": [29.228, -3.331, -7.676, -1.285, -1.286, -4.222],
+        "median_paired_cpu_change_percent": -2.308
+      },
+      "single-typing": {
+        "baseline": {
+          "process_cpu_percent": 2.6723,
+          "cpu_percent_by_run": [2.92281, 2.75941, 2.78892, 2.58519, 1.5506, 1.96512],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 1.15488,
+          "handoff_p95_ms": 1.814,
+          "gpu_completion_p50_ms": 2.94825,
+          "gpu_completion_p95_ms": 5.41662,
+          "gpu_p50_ms_by_run": [3.21879, 3.02067, 3.16612, 3.21646, 2.15875, 2.3915],
+          "gpu_p95_ms_by_run": [5.41662, 5.22242, 5.90608, 4.65908, 5.16021, 5.56454]
+        },
+        "candidate": {
+          "process_cpu_percent": 2.73017,
+          "cpu_percent_by_run": [3.12218, 2.81946, 2.69365, 2.76669, 1.40607, 1.89531],
+          "matched_gpu_frames": 360,
+          "handoff_p50_ms": 1.12904,
+          "handoff_p95_ms": 1.81429,
+          "gpu_completion_p50_ms": 2.88108,
+          "gpu_completion_p95_ms": 5.85704,
+          "gpu_p50_ms_by_run": [2.94421, 3.27929, 3.01117, 3.25021, 2.05496, 2.37087],
+          "gpu_p95_ms_by_run": [4.13538, 5.85704, 6.08529, 6.82496, 3.72004, 6.45888]
+        },
+        "cpu_change_percent": 2.166,
+        "lower_cpu_pairs": 3,
+        "cpu_change_percent_by_pair": [6.821, 2.176, -3.416, 7.021, -9.321, -3.552],
+        "median_paired_cpu_change_percent": -0.62
+      }
+    },
+    "repeat": {
+      "order": "Fresh process per version and scene. Candidate first on odd-numbered pairs. Baseline first on even-numbered pairs. Rotate scenes left one place per pair, starting with the original order.",
+      "pairs_per_scene": 10,
+      "results": {
+        "four-unicode-scroll": {
+          "baseline": {
+            "process_cpu_percent": 23.98165,
+            "cpu_percent_by_run": [30.33263, 22.09219, 15.52498, 33.29254, 34.15101, 23.25017, 24.71312, 25.99635, 19.32744, 17.89641],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.38946,
+            "handoff_p95_ms": 1.00929,
+            "gpu_completion_p50_ms": 2.07783,
+            "gpu_completion_p95_ms": 8.88025,
+            "gpu_p50_ms_by_run": [2.15562, 2.19087, 2.52121, 2.65608, 2.58858, 1.88221, 1.93454, 1.74, 1.43546, 1.49017],
+            "gpu_p95_ms_by_run": [7.6065, 8.66271, 6.79687, 8.95513, 9.16817, 8.69004, 8.92462, 8.22946, 9.07233, 8.73783],
+            "background_text_handoffs": 0,
+            "background_bitmap_handoffs": 4969,
+            "background_gpu_completions": 4974,
+            "background_raster_p50_ms": 1.41087,
+            "background_bytes_per_handoff": 4896000.0
+          },
+          "candidate": {
+            "process_cpu_percent": 11.30738,
+            "cpu_percent_by_run": [13.08993, 10.09665, 10.26417, 14.95701, 14.31823, 11.48071, 11.26, 11.35477, 10.15127, 6.69657],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.41783,
+            "handoff_p95_ms": 1.04154,
+            "gpu_completion_p50_ms": 2.41625,
+            "gpu_completion_p95_ms": 8.99288,
+            "gpu_p50_ms_by_run": [2.25588, 2.56883, 2.59858, 3.60346, 3.28642, 2.02379, 1.93329, 2.07579, 3.0785, 2.08204],
+            "gpu_p95_ms_by_run": [8.71633, 9.13937, 8.71746, 9.16013, 8.97392, 8.87554, 9.27317, 8.40454, 8.89613, 7.17996],
+            "background_text_handoffs": 4968,
+            "background_bitmap_handoffs": 0,
+            "background_gpu_completions": 4967,
+            "background_raster_p50_ms": 0.17458,
+            "background_bytes_per_handoff": 25152.0
+          },
+          "cpu_change_percent": -52.85,
+          "lower_cpu_pairs": 10,
+          "cpu_change_percent_by_pair": [-56.845, -54.298, -33.886, -55.074, -58.074, -50.621, -54.437, -56.322, -47.477, -62.581],
+          "median_paired_cpu_change_percent": -54.756
+        },
+        "four-unicode-burst": {
+          "baseline": {
+            "process_cpu_percent": 23.87321,
+            "cpu_percent_by_run": [22.04306, 33.46485, 19.03344, 35.16279, 22.46349, 25.28293, 25.90741, 29.41121, 17.34454, 19.15899],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.42079,
+            "handoff_p95_ms": 1.10467,
+            "gpu_completion_p50_ms": 2.22004,
+            "gpu_completion_p95_ms": 8.91567,
+            "gpu_p50_ms_by_run": [2.21883, 2.55575, 2.05342, 3.28979, 1.75396, 1.75096, 2.15575, 2.01238, 1.3035, 2.62213],
+            "gpu_p95_ms_by_run": [8.59138, 8.31729, 8.75567, 8.99296, 9.01883, 8.75321, 8.41179, 8.04796, 6.76925, 8.98475],
+            "background_text_handoffs": 0,
+            "background_bitmap_handoffs": 4956,
+            "background_gpu_completions": 4953,
+            "background_raster_p50_ms": 1.36021,
+            "background_bytes_per_handoff": 4569600.0
+          },
+          "candidate": {
+            "process_cpu_percent": 10.24317,
+            "cpu_percent_by_run": [13.24359, 10.01413, 10.78448, 10.69202, 14.48701, 8.24012, 10.47221, 8.12341, 9.10297, 8.34124],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.33904,
+            "handoff_p95_ms": 0.89267,
+            "gpu_completion_p50_ms": 2.02246,
+            "gpu_completion_p95_ms": 8.74617,
+            "gpu_p50_ms_by_run": [2.65163, 2.04375, 2.23858, 2.40925, 3.25117, 1.30846, 1.60092, 2.86058, 1.30863, 1.577],
+            "gpu_p95_ms_by_run": [9.16733, 8.48158, 7.95004, 8.42971, 9.10246, 8.39521, 8.53825, 8.93796, 7.39938, 7.87367],
+            "background_text_handoffs": 4962,
+            "background_bitmap_handoffs": 0,
+            "background_gpu_completions": 4967,
+            "background_raster_p50_ms": 0.18971,
+            "background_bytes_per_handoff": 25152.0
+          },
+          "cpu_change_percent": -57.093,
+          "lower_cpu_pairs": 10,
+          "cpu_change_percent_by_pair": [-39.919, -70.076, -43.339, -69.593, -35.509, -67.408, -59.578, -72.38, -47.517, -56.463],
+          "median_paired_cpu_change_percent": -58.021
+        },
+        "four-unicode-typing": {
+          "baseline": {
+            "process_cpu_percent": 18.20611,
+            "cpu_percent_by_run": [37.5744, 30.21954, 20.37622, 16.03601, 15.56742, 14.96739, 23.04817, 25.72525, 15.3571, 15.04545],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.35796,
+            "handoff_p95_ms": 0.90162,
+            "gpu_completion_p50_ms": 2.34042,
+            "gpu_completion_p95_ms": 8.63154,
+            "gpu_p50_ms_by_run": [3.19425, 3.47092, 2.0275, 2.37446, 2.38117, 2.59629, 1.90046, 1.95417, 1.33742, 2.02758],
+            "gpu_p95_ms_by_run": [8.66021, 9.47954, 8.32575, 8.78217, 7.71283, 8.97237, 7.54513, 6.23779, 8.50425, 8.68033],
+            "background_text_handoffs": 0,
+            "background_bitmap_handoffs": 4967,
+            "background_gpu_completions": 4962,
+            "background_raster_p50_ms": 1.11054,
+            "background_bytes_per_handoff": 4896000.0
+          },
+          "candidate": {
+            "process_cpu_percent": 7.80658,
+            "cpu_percent_by_run": [13.62546, 15.06455, 7.81938, 6.69902, 7.79378, 6.78485, 11.31217, 11.72357, 6.95512, 6.6975],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.34625,
+            "handoff_p95_ms": 1.03254,
+            "gpu_completion_p50_ms": 2.37179,
+            "gpu_completion_p95_ms": 8.76996,
+            "gpu_p50_ms_by_run": [2.48442, 2.515, 2.33633, 2.45842, 2.61887, 1.46996, 2.32521, 2.2185, 1.23875, 2.86433],
+            "gpu_p95_ms_by_run": [9.10837, 8.19933, 8.13971, 8.98796, 8.58442, 7.54633, 8.86054, 9.20883, 7.2575, 8.80037],
+            "background_text_handoffs": 4971,
+            "background_bitmap_handoffs": 0,
+            "background_gpu_completions": 4979,
+            "background_raster_p50_ms": 0.11888,
+            "background_bytes_per_handoff": 25152.0
+          },
+          "cpu_change_percent": -57.121,
+          "lower_cpu_pairs": 10,
+          "cpu_change_percent_by_pair": [-63.737, -50.15, -61.625, -58.225, -49.935, -54.669, -50.919, -54.428, -54.711, -55.485],
+          "median_paired_cpu_change_percent": -54.69
+        },
+        "four-ascii-burst": {
+          "baseline": {
+            "process_cpu_percent": 11.19824,
+            "cpu_percent_by_run": [8.66209, 16.94818, 11.37743, 11.01905, 13.07066, 12.78064, 13.90662, 7.17266, 9.65422, 7.11598],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.33671,
+            "handoff_p95_ms": 0.98529,
+            "gpu_completion_p50_ms": 2.20554,
+            "gpu_completion_p95_ms": 8.41392,
+            "gpu_p50_ms_by_run": [1.97904, 2.56137, 2.26379, 2.616, 2.27487, 2.08712, 2.15508, 1.75821, 1.52412, 1.96779],
+            "gpu_p95_ms_by_run": [7.76825, 8.17733, 7.91775, 9.13112, 9.01904, 7.56171, 9.01558, 8.10133, 7.53825, 8.41392],
+            "background_text_handoffs": 4968,
+            "background_bitmap_handoffs": 0,
+            "background_gpu_completions": 4971,
+            "background_raster_p50_ms": 0.21438,
+            "background_bytes_per_handoff": 50112.0
+          },
+          "candidate": {
+            "process_cpu_percent": 10.37187,
+            "cpu_percent_by_run": [17.91319, 14.11034, 9.72505, 12.98516, 11.01868, 8.14503, 12.13369, 6.93332, 9.16627, 7.09094],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.33683,
+            "handoff_p95_ms": 1.03504,
+            "gpu_completion_p50_ms": 2.19983,
+            "gpu_completion_p95_ms": 8.68908,
+            "gpu_p50_ms_by_run": [2.47067, 2.64304, 2.608, 2.18596, 1.86021, 2.2505, 1.98933, 1.23408, 1.48942, 1.66854],
+            "gpu_p95_ms_by_run": [8.843, 8.35363, 10.37617, 8.3385, 6.80087, 7.22375, 9.68388, 7.43496, 9.22896, 7.59696],
+            "background_text_handoffs": 4957,
+            "background_bitmap_handoffs": 0,
+            "background_gpu_completions": 4952,
+            "background_raster_p50_ms": 0.17337,
+            "background_bytes_per_handoff": 50112.0
+          },
+          "cpu_change_percent": -7.379,
+          "lower_cpu_pairs": 8,
+          "cpu_change_percent_by_pair": [106.8, -16.744, -14.523, 17.843, -15.699, -36.271, -12.749, -3.337, -5.054, -0.352],
+          "median_paired_cpu_change_percent": -8.902
+        },
+        "single-typing": {
+          "baseline": {
+            "process_cpu_percent": 2.2876,
+            "cpu_percent_by_run": [2.77552, 2.62375, 2.2695, 2.74514, 2.48509, 2.30571, 1.95201, 2.23193, 1.49047, 1.34271],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 1.0335,
+            "handoff_p95_ms": 1.76604,
+            "gpu_completion_p50_ms": 2.73429,
+            "gpu_completion_p95_ms": 5.11658,
+            "gpu_p50_ms_by_run": [3.25842, 3.16975, 2.77579, 3.28492, 3.09571, 2.56787, 2.44696, 2.82675, 1.69363, 1.66721],
+            "gpu_p95_ms_by_run": [5.33408, 5.11787, 4.95179, 5.85758, 5.19554, 3.77063, 4.47892, 3.78325, 3.17463, 3.50637]
+          },
+          "candidate": {
+            "process_cpu_percent": 2.09138,
+            "cpu_percent_by_run": [2.25232, 2.02048, 2.10578, 2.76073, 1.7122, 2.07699, 2.30599, 2.36809, 1.48397, 1.27603],
+            "matched_gpu_frames": 600,
+            "handoff_p50_ms": 0.79942,
+            "handoff_p95_ms": 1.75621,
+            "gpu_completion_p50_ms": 2.53133,
+            "gpu_completion_p95_ms": 4.838,
+            "gpu_p50_ms_by_run": [2.6705, 2.62671, 2.69917, 3.16054, 1.69058, 2.55454, 2.66313, 2.84183, 1.73208, 1.56854],
+            "gpu_p95_ms_by_run": [5.109, 4.88967, 4.73533, 4.87637, 4.63254, 4.32233, 4.23408, 4.20638, 3.13542, 3.57979]
+          },
+          "cpu_change_percent": -8.578,
+          "lower_cpu_pairs": 7,
+          "cpu_change_percent_by_pair": [-18.851, -22.993, -7.214, 0.568, -31.101, -9.92, 18.134, 6.101, -0.436, -4.966],
+          "median_paired_cpu_change_percent": -6.09
+        }
+      }
+    }
+  },
+  "ascii_control": {
+    "scope": "Separate 83x21 replay of the native ASCII build log in green. The number is lines per update. Total is wall time from snapshot through Metal resource update. Snap covers snapshot and damage, raster covers composition and upload covers the resource update. The process CPU mean also includes the producer. All metrics are medians of per-run medians or CPU means. A follow-up repeated the eight-line case with longer runs after inspecting the first measurements.",
+    "source_sha256": "f14ae55f764e0fc52a2eb05e42ba477d9e48560b084ecd7bd8c02a338ea3076c",
+    "binary_sha256": {
+      "baseline": "dd1754eb03ea9911ce634409936ee1158cdac7a35bcc04b015bd78e02e048488",
+      "candidate": "1258b2404df6340c0c0519dada2a0ab574cf8a8413dea3b39972123a3be2ea56"
+    },
+    "warmups": 30,
+    "frames": 400,
+    "pairs": 16,
+    "cases": {
+      "ascii1": {
+        "total": {
+          "baseline_us": 52.5835,
+          "candidate_us": 50.9585,
+          "lower_pairs": 15
+        },
+        "snap": {
+          "baseline_us": 36.7915,
+          "candidate_us": 36.521,
+          "lower_pairs": 10
+        },
+        "raster": {
+          "baseline_us": 13.3955,
+          "candidate_us": 11.8755,
+          "lower_pairs": 16
+        },
+        "upload": {
+          "baseline_us": 2.333,
+          "candidate_us": 2.292,
+          "lower_pairs": 11
+        },
+        "process_us": {
+          "baseline_us": 60.7838,
+          "candidate_us": 59.15,
+          "lower_pairs": 15
+        }
+      },
+      "ascii4": {
+        "total": {
+          "baseline_us": 74.9585,
+          "candidate_us": 74.375,
+          "lower_pairs": 13
+        },
+        "snap": {
+          "baseline_us": 46.375,
+          "candidate_us": 46.8335,
+          "lower_pairs": 6
+        },
+        "raster": {
+          "baseline_us": 26.208,
+          "candidate_us": 24.9795,
+          "lower_pairs": 16
+        },
+        "upload": {
+          "baseline_us": 2.3335,
+          "candidate_us": 2.333,
+          "lower_pairs": 10
+        },
+        "process_us": {
+          "baseline_us": 87.115,
+          "candidate_us": 86.365,
+          "lower_pairs": 13
+        }
+      },
+      "ascii8": {
+        "total": {
+          "baseline_us": 103.2505,
+          "candidate_us": 104.604,
+          "lower_pairs": 6
+        },
+        "snap": {
+          "baseline_us": 58.021,
+          "candidate_us": 59.667,
+          "lower_pairs": 2
+        },
+        "raster": {
+          "baseline_us": 42.188,
+          "candidate_us": 42.1665,
+          "lower_pairs": 10
+        },
+        "upload": {
+          "baseline_us": 2.375,
+          "candidate_us": 2.416,
+          "lower_pairs": 6
+        },
+        "process_us": {
+          "baseline_us": 119.3112,
+          "candidate_us": 120.4863,
+          "lower_pairs": 7
+        }
+      },
+      "ascii32": {
+        "total": {
+          "baseline_us": 172.354,
+          "candidate_us": 170.75,
+          "lower_pairs": 10
+        },
+        "snap": {
+          "baseline_us": 75.333,
+          "candidate_us": 75.354,
+          "lower_pairs": 8
+        },
+        "raster": {
+          "baseline_us": 93.9375,
+          "candidate_us": 93.146,
+          "lower_pairs": 10
+        },
+        "upload": {
+          "baseline_us": 2.5,
+          "candidate_us": 2.4585,
+          "lower_pairs": 9
+        },
+        "process_us": {
+          "baseline_us": 212.2788,
+          "candidate_us": 209.995,
+          "lower_pairs": 11
+        }
+      }
+    },
+    "followup": {
+      "warmups": 30,
+      "frames": 1200,
+      "pairs": 32,
+      "cases": {
+        "ascii8": {
+          "total": {
+            "baseline_us": 107.896,
+            "candidate_us": 107.792,
+            "lower_pairs": 15
+          },
+          "snap": {
+            "baseline_us": 60.396,
+            "candidate_us": 60.9795,
+            "lower_pairs": 9
+          },
+          "raster": {
+            "baseline_us": 44.479,
+            "candidate_us": 44.0,
+            "lower_pairs": 21
+          },
+          "upload": {
+            "baseline_us": 2.583,
+            "candidate_us": 2.542,
+            "lower_pairs": 17
+          },
+          "process_us": {
+            "baseline_us": 123.6933,
+            "candidate_us": 123.8521,
+            "lower_pairs": 15
+          }
+        }
+      }
+    }
+  }
+}
