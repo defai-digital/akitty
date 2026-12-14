@@ -2197,6 +2197,32 @@ comparison adapters were built locally outside the product build.
 
 ## macOS PTY throughput
 
+### 2026-12-14 five-app rerun
+
+The public AkiTTY 2.5.5 ZIP (build 20505, commit
+`21f9e028854a95a21c8171730be2d86350e08f3f`) was downloaded from the release
+gateway. The harness verified the archive digest, notarization, signature,
+and source build stamp. Ghostty, Alacritty, Kitty, and cmux used the same
+released builds as the November 19 comparison below. Their archive and
+executable SHA-256 hashes matched the previous record.
+
+The harness rotated the five apps over five rounds on the same Apple M3 Max
+and macOS 27.2.1 (26B131). Every launch used a fresh process and isolated home,
+hidden windows, zero scrollback, and a 98×25 PTY. Menlo was 16 pt in AkiTTY
+and 12 pt in the other apps. AkiTTY restored a calibrated window frame before
+timing, and the harness recorded the accepted Ghostty window dimensions.
+The workload order within each round matched the original comparison. Each workload used the original payload of about
+8 MiB, three warmups, and nine timed writes per launch. The timer stopped
+when the terminal replied to the trailing cursor-position request. Payload
+hashes, geometry, and cursor checks qualified each run.
+
+The raw record lists 27 rejected startup or visibility attempts (AkiTTY 7, Ghostty 20).
+Only qualified launches contribute timings.
+
+[README chart and medians](../README.md#performance) ·
+[Raw timings and app hashes](../benchmarks/results/macos-pty-throughput-v2.5.5-2026-12-14.json) ·
+[AkiTTY 2.5.5 release](https://github.com/defai-digital/akitty/releases/tag/v2.5.5)
+
 ### AkiTTY 2.3.1 rerun
 
 On 2026-11-23, the public AkiTTY 2.3.1 arm64 app (build 20301, commit

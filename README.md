@@ -114,28 +114,25 @@ authentication. [Siri and Shortcuts guide](docs/SIRI.md)
 
 ## Performance
 
-Each app below wrote the same payloads through a PTY 45 times per workload,
-timed from the first write to the terminal's reply to a trailing
-cursor-position request. The table reports median MiB/s; higher is better.
-AkiTTY 2.3.1 was measured on 2026-11-23 and the other apps on 2026-11-19, on
-the same Apple M3 Max with macOS 27.2.1, hidden windows, a 98×25 grid, and
-scrollback set to zero.
+On 2026-12-14, all five released macOS apps ran the same four payloads
+through a PTY in 45 timed samples per workload. The timer starts with the
+first payload write and ends at the reply to a trailing cursor-position
+request. The table reports median MiB/s. All runs used an Apple M3 Max with
+macOS 27.2.1, hidden windows, a 98×25 grid, and zero scrollback.
 
-<img src="docs/images/macos-pty-throughput.png" width="840" alt="Box plots of PTY throughput in MiB/s for five apps across four workloads. Dots show individual samples. Red lines label the highest median in each workload. The table lists all medians.">
+<img src="docs/images/macos-pty-throughput.png" width="840" alt="Box plots of PTY throughput in MiB/s for five apps across four workloads. Dots show individual samples, solid lines show medians, and dashed lines show means. Each red line labels the highest median in its workload.">
 
-| Workload (median MiB/s) | AkiTTY 2.3.1 | Ghostty 1.4.0 | Alacritty 0.17.0 | Kitty 0.51.0 | cmux 0.65.2.2 |
+| Workload (median MiB/s) | AkiTTY 2.5.5 | Ghostty 1.4.0 | Alacritty 0.17.0 | Kitty 0.51.0 | cmux 0.65.2.2 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ASCII | 252.8 | 176.5 | 102.9 | 115.0 | 169.1 |
-| ANSI color | 252.1 | 167.0 | 114.3 | 106.2 | 176.7 |
-| CJK and combining text | 232.9 | 163.7 | 112.8 | 97.2 | 161.2 |
-| Long lines | 240.4 | 166.5 | 99.3 | 112.7 | 182.6 |
+| ASCII | 338.4 | 308.0 | 142.2 | 139.4 | 330.3 |
+| ANSI color | 303.2 | 310.6 | 141.8 | 122.2 | 192.8 |
+| CJK and combining text | 235.9 | 223.9 | 135.9 | 104.3 | 171.0 |
+| Long lines | 355.1 | 313.6 | 142.2 | 151.1 | 328.2 |
 
-Throughput is one measure. This table is the latest comparison against other
-terminal apps, using the versions and dates above. It does not include later
-rendering changes. Key-to-paint latency, idle power, and memory are measured
-separately. [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
+Key-to-paint latency, idle power, and memory are measured separately.
+[Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
 [Headless engine comparison](docs/PERFORMANCE.md#reference-engine-throughput) ·
-[Later snapshot and scrolling measurements](docs/PERFORMANCE.md#native-scrolling-cell-decoding-and-metal-uploads)
+[Native rendering measurements](docs/PERFORMANCE.md#native-scrolling-cell-decoding-and-metal-uploads)
 
 ## Windows and Linux
 
