@@ -24,7 +24,7 @@ preferences. [Agent contracts](AGENT_NATIVE.md) ·
 
 - [Components](#components)
 - [Design decisions](#design-decisions)
-- [Terminal engine](#terminal-engine) · [PTY pipeline](#pty-pipeline) · [Native rendering](#native-rendering) · [Kitty graphics](#kitty-graphics)
+- [Terminal engine](#terminal-engine) · [PTY pipeline](#pty-pipeline) · [Persistent workspaces](#persistent-workspaces) · [Native rendering](#native-rendering) · [Kitty graphics](#kitty-graphics)
 - [Compatibility scope](#compatibility-scope)
 - [macOS app surface](#macos-app-surface) · [AkiTTY Web](#akitty-web) · [macOS folder opening](#macos-folder-opening)
 - [Named window layouts](#named-window-layouts) · [zsh command history](#zsh-command-history) · [Selection and input state](#selection-and-input-state)
@@ -36,6 +36,7 @@ preferences. [Agent contracts](AGENT_NATIVE.md) ·
 | Component | Technology |
 | --- | --- |
 | AkiTTY native Mac app | `akitty-vt` engine + Rust PTYs + Swift/AppKit/CoreText/Metal |
+| Persistent workspace helper | `akitty-workspace` in `akitty-core`: a per-account daemon, a local socket, and an SSH stdio relay |
 | AkiTTY Web | The same Rust engine compiled to WebAssembly + DOM/Canvas |
 
 `akitty-core` composes `akitty-vt` with the shared protocols, authority
@@ -137,17 +138,23 @@ a Unix socket in a private user directory. The daemon verifies peer ownership
 and reserves the socket with a process lock. Workspaces use the same VT and
 native renderer as ordinary terminals.
 
-One attached connection owns terminal input and resize. The existing core
-continues to drain the PTY, handle terminal replies, and retain bounded
-scrollback while detached. Reattaching starts with a full snapshot and then
-uses the core's revision-based updates. EOF or a transport timeout releases
-the connection. Only ending a workspace closes its PTY. The daemon retains
-shell exit status until the workspace is ended.
+One attached connection owns terminal input and resize. The window holds one
+pane: another tab or split is refused. The existing core continues to drain
+the PTY, handle terminal replies, and retain scrollback while detached.
+Scrollback is fixed when the workspace is created, from the client's Sessions
+setting or 5,000 lines, and is not changed on attach. The daemon keeps at
+most 32 workspaces per account. Reattaching starts with a full snapshot and
+then uses the core's revision-based updates. EOF or a transport timeout
+releases the connection. Only ending a workspace closes its PTY. The daemon
+retains shell exit status until the workspace is ended, and the window stays
+open so that output can be reviewed and resized.
 
-The attach protocol exposes terminal rendering and interaction operations.
-Local agent approval, local shell identity and filesystem operations stay
-with ordinary panes. The app discards terminal clipboard escape requests from
-workspaces. [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)
+The attach protocol is version 1. It exposes terminal rendering and
+interaction operations, including per-pane find, and rejects agent control,
+shell identity, `notify_fd`, `find_matches`, and `find_reveal`. Local agent approval,
+local shell identity and filesystem operations stay with ordinary panes. The
+app discards terminal clipboard escape requests from workspaces.
+[Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)
 
 ## Native rendering
 
@@ -160,8 +167,11 @@ decorated text. Coalesced updates relocate their pending dirty rows too. Images,
 and fractional geometry retain the full repaint path. Metal receives the moved pixel rows as well.
 Automatic refreshes of visible unfocused panes coalesce at 30 Hz, retaining one trailing update. Focused panes,
 recent local input and grid resizing bypass this pacing; explicit scroll/selection refreshes remain immediate.
-Hidden panes retain their 4 Hz cadence. Live PTY panes are driven primarily by the core notification pipe, while
-the display link remains active for animation ticks and sessions without a notification descriptor. Panes that
+Hidden panes retain their 4 Hz cadence. Live local PTY panes are driven primarily by the core notification pipe.
+An attached workspace has no notification descriptor, so its timer polls
+every 0.25 seconds. An ordinary pane's safety timer is one second. The
+display link stays active for animation ticks, and for one second after a
+change when the pane has no wake source. Panes that
 become hidden, occluded, minimized, or detached stop rasterizing, release window-sized bitmap/texture retention,
 and force a full repaint when they become visible again. Focus/visibility changes re-evaluate the pending deadline,
 and shutdown invalidates it before closing the session.
@@ -247,7 +257,9 @@ the single CPU bitmap; frames with images render the text as two transparent lay
 as its own texture in Kitty's three z bands around them, re-uploading a texture only when
 its generation changes (an image wider or taller than Metal's 16384-pixel texture side is skipped, not a
 renderer failure); an image-only update skips the CPU raster entirely. A display
-link polls while `animating` is set or images changed in the last second. The software
+link polls while `animating` is set. It also polls for one second after a
+change when the pane has no notification pipe. A live PTY that already has a
+wake source does not fast-poll only because something changed. The software
 fallback still composites images in the CPU bitmap.
 
 ## Compatibility scope
@@ -284,7 +296,8 @@ window by any title-bar point AppKit does not report as a control, so a plain
 view there would drag the window instead of the tab. Tabs fill the row's
 height and touch their neighbours, drawing an inset face, so no point of the
 strip is left to the window server. Shell exit with a
-reported status closes the pane and any empty tab or window. Failed startup
+reported status closes an ordinary pane and any empty tab or window. An
+exited workspace stays open until it is ended. Failed startup
 remains visible.
 
 Within the source window, reordering is confined to the title-bar row.
@@ -299,7 +312,8 @@ divider shares, and focuses the moved tab's remembered pane. An active Find
 target in the moved tab takes precedence. The source window restores focus in
 the tab it reveals or closes when empty. Escape and app deactivation cancel
 the drag. Quick terminals keep vertical slack for reordering and block
-transfers. Sheets, modal sessions, and app termination also block transfers.
+transfers. Workspace windows also block transfers, and they refuse another
+tab or split. Sheets, modal sessions, and app termination also block transfers.
 Custom tabs disable AppKit's native window tab groups.
 
 Sparkle owns signed update verification and installation. A gentle titlebar reminder

@@ -28,6 +28,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Separate bell and error sounds, both off by default; tab marks for working, waiting, and finished turns | 2.5.0 | [Sounds](USER_GUIDE.md#sounds) · [Turn marks](AGENT_NATIVE.md#see-what-each-agent-is-doing) |
 | Remembered Bash approvals (**Always Allow**) | 2.5.2 | [Bash approvals](AGENT_NATIVE.md#claude-code-permission-prompts) |
 | Agent Overview filters, Quick Start, and Git worktree agent tasks | 2.5.3 | [User guide](USER_GUIDE.md#work-with-an-agent) |
+| Persistent workspaces: one live shell on this Mac or over SSH | 2.6.0 | [User guide](USER_GUIDE.md#keep-a-workspace-running) |
 
 See the [release notes](releases/) for the exact version of each change.
 
@@ -87,8 +88,9 @@ scrollback, and behavior during sustained output. See
 1. Command navigation and output inspection across ordinary panes using the existing bounded shell
    observations. Letting agents read output would need its own explicit
    permission and retention contract.
-2. Recovery from corrupt saved layouts. Expand persistent workspaces with
-   multiple panes and host-aware agent task workflows.
+2. Recovery from corrupt saved layouts. A persistent workspace is one shell.
+   Still open: several panes in one workspace, and host-aware agent task
+   workflows on that host.
 3. Reusable project presets for worktree task layouts and user-selected startup commands.
 4. Follow-up agent areas: UTCP, optional policy and evidence adapters, remote
    multiplexing, and result attestation.

@@ -83,9 +83,9 @@ not generate announcements. Assistive technology controls how notifications are 
 
 Automated checks cover Overview membership and selection, accessible cell identity,
 Unicode line reads and invalid indices, state-transition messages, and command and
-permission sheet labels. The Agents settings audit exercises the system accessibility
-tree when the test process has macOS Accessibility permission. Manual VoiceOver
-sessions cover the spoken behavior.
+permission sheet labels. The Agents settings audit walks the system accessibility tree when the test
+process has macOS Accessibility permission. That audit is not a VoiceOver user
+session. Spoken behavior still needs one.
 
 Keyboard/VoiceOver sessions still need to validate reading order, focus restoration,
 tabs and split panes, Settings, exact command pronunciation, selection, scrollback,

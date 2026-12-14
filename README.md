@@ -44,9 +44,10 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | When you want to… | Use… |
 | --- | --- |
 | Keep several tasks in view | Split a tab into side-by-side panes. Switching tabs returns you to the last focused pane. Drag a tab onto another window's title bar to move its running shells. [Organize a project](docs/USER_GUIDE.md#organize-a-project) |
-| Find output you saw earlier | **⌘F** searches the current pane. **⌥⌘F** searches retained output across open terminals and jumps to a match. |
-| Open a shell with project settings | Save a profile with its own font, colours, shell, starting folder, and scrollback under **Settings → Profiles**. |
-| Return to a workspace | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
+| Find output you saw earlier | **⌘F** searches the current pane, including a persistent workspace. **⌥⌘F** searches retained output across open ordinary terminals and skips persistent workspaces. |
+| Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
+| Leave a shell running after you close its window | **Shell → New Workspace…** starts one named shell on this Mac, or on a Linux host over SSH. Closing the window detaches it. **Attach Workspace…** reconnects to the same shell. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
+| Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
 | Open Unix executables from Finder | Choose **AkiTTY → Make AkiTTY the Default Terminal**. AkiTTY asks before it runs a program. [Open folders and programs](docs/USER_GUIDE.md#open-folders-and-programs) |
@@ -82,7 +83,8 @@ shows which CLIs it found and installs the integration for each one.
    configuration change.
 2. **Observe.** Open **Window → Agent Overview** (**⌥⌘A**) to see reported
    activity, who controls each pane's input, and queued approvals. Filter
-   for input requests, failures, completed turns, or unread reports.
+   for **Needs Input** (a waiting approval or a waiting agent), **Failed**,
+   or **Completed**, or turn on **Unread Only**.
    **⌥⇧⌘A** jumps to the next pane that needs attention.
 3. **Approve or deny.** Review the exact command and its target pane in the
    native sheet. **Deny** is selected by default. An eligible Claude Code or
@@ -133,12 +135,14 @@ Key-to-paint latency, idle power, and memory are measured separately.
 [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
 [Native rendering measurements](docs/PERFORMANCE.md#native-scrolling-cell-decoding-and-metal-uploads)
 
-In a separate [headless engine test](docs/PERFORMANCE.md#reference-engine-throughput)
-on an Apple M5 Max, the unreleased AkiTTY engine had higher median throughput
-on all six workloads than libghostty-vt 1.0.1 and 1.0.2-dev at `f3e1f65bb`.
-The lead over the faster Ghostty build ranged from 4.5% to 74.9%. This test
-covers parsing, grid updates and scrollback growth. It excludes PTY transport
-and rendering.
+The app comparison above is the AkiTTY 2.6.0 candidate. It does not include
+the later engine change. In a separate [headless engine test](docs/PERFORMANCE.md#reference-engine-throughput)
+on 2026-12-15, on an Apple M5 Max, the unreleased engine had a higher median
+on all six workloads than the AkiTTY 2.6.0 engine at `b11a2f4` and than
+libghostty-vt 1.0.1 and 1.0.2-dev at `f3e1f65bb`. The gain over AkiTTY 2.6.0
+was 2.8% to 71.1%. The lead over the faster Ghostty build was 4.5% to 74.9%.
+This test covers parsing, grid updates and scrollback growth. It excludes
+PTY transport and rendering.
 
 ## Windows and Linux
 

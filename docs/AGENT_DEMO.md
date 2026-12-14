@@ -1,7 +1,9 @@
 # Reproducible local agent approval demo
 
 Build the app (`bash scripts/build-app.sh debug`) and open it. Choose **AkiTTY → Enable Local Agent Requests**,
-then leave a local integrated bash/zsh pane at an unedited prompt. The service is off again after app restart.
+then leave a local integrated bash/zsh pane at an unedited prompt. The menu
+switch is off again after a restart unless **Settings → Agents → Turn on when
+AkiTTY starts** is on.
 
 Find the target explicitly:
 

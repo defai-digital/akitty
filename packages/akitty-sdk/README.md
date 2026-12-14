@@ -67,9 +67,10 @@ inherited environment marker. It never grants Kitty graphics capability.
 - `setStatus`, `setProgress`, `setMark`, `setSprite` and `updateChrome` merge into
   one immutable document and emit the complete replacement. Omitted patch fields
   preserve state; `null` removes a field. `clearChrome` clears the whole document.
-- Status is at most 128 Unicode scalars, with control characters removed. Title
-  controls become spaces and titles are capped at 128 scalars. Status tones are
-  `info`, `warn`, `error`; optional `expires` is Unix milliseconds.
+- Status text longer than 65,536 characters is rejected before sanitizing.
+  Sanitizing removes control characters and keeps at most 128 Unicode scalars.
+  Title controls become spaces and titles are capped at 128 scalars. Status
+  tones are `info`, `warn`, `error`; optional `expires` is Unix milliseconds.
 - Progress is 0..1 or `indeterminate`. Marks are `idle`, `busy`, `error`, or a
   frame index 0..3. Sprite edges are 1..32 pixels, with 1..4 inline base64 RGBA8
   frames. Paths, URLs, unknown fields and malformed payloads are rejected.
@@ -163,6 +164,12 @@ human typing/paste/drop until release or **Edit → Reclaim Terminal Control**.
 Approvals bind the exact command, session lease and displayed directory, expire
 after 30 seconds and can be consumed only once. An integrated, unedited local
 bash/zsh prompt is required. Shell completion never grants another approval.
+
+`execute` rejects an actor name that is empty, longer than 64 UTF-8 bytes,
+or contains a control or invisible formatting character. It rejects a command
+on the same rules at 4,096 UTF-8 bytes. The shell working directory may be
+null. When present it is at most 4,096 characters and cannot contain a
+control or invisible formatting character.
 
 The host policy callback can call an authenticated ax-trust adapter; none is
 configured or deployed by this SDK. Never expose the transport directly to

@@ -55,7 +55,8 @@ receive it. Typing or pasting into the new pane first cancels the pending launch
   terminal. Drag empty title-bar space to move the window itself, even when
   it is in the background.
 - **Use project defaults.** In **Settings → Profiles**, click **+** and
-  set the desired font, colours, shell, starting directory, and scrollback.
+  set the desired font, font size, colours, cursor, shell, starting directory,
+  and scrollback.
   Click **Apply**, then pick the profile under **Shell → New Window with
   Profile** or **New Tab with Profile**. Tabs and splits opened from a
   profiled pane inherit its profile. An ordinary new tab uses the pane's
@@ -69,8 +70,10 @@ Press **⌘F** to search the focused pane's scrollback, then **⌘G** or **⇧�
 to move between matches. If you remember the output but forgot which pane
 printed it, press **⌥⌘F**. Pick **This Window** or **All Terminals**, enter
 the text, and double-click a result or select it and press **Return** to open
-its pane at that match. Search covers retained output in open terminals; a
-result can expire as old output scrolls out.
+its pane at that match. Search covers retained output in open ordinary
+terminals. **Find in All Terminals** skips persistent workspaces. A result
+can expire as old output scrolls out. **⌘F** in a workspace still searches
+that pane.
 
 While the find field has focus, **⌘C** and **⌘V** edit the query. Pane commands
 such as **Close Pane**, **Restart Terminal**, and font size changes act on the
@@ -87,39 +90,58 @@ the prompt. Review the command line and press **Return** when ready.
 Use **Settings → Sessions → Clipboard** to manage confirmation for
 multiline pastes and clipboard writes requested by terminal programs.
 
-## Save and reopen a workspace
+<a id="save-and-reopen-a-workspace"></a>
+
+## Save and reopen window layouts
+
+Named layouts restore regular windows, tabs, and splits. They start fresh
+shells. To keep the same shell running after you close the window, use a
+[persistent workspace](#keep-a-workspace-running) instead.
 
 | To… | Choose this under **Shell → Window Layouts** | What opens |
 | --- | --- | --- |
-| Save a workspace by name for later | **Save Windows as Layout…**, then choose the saved name from the same menu | The saved regular windows, tabs, and splits with fresh shells and the recorded folders and profiles. You can select **Include recent scrollback** when saving to keep a short text excerpt. |
-| Reopen your workspace automatically | **Reopen Windows and Agent Conversations at Launch** | The last saved regular windows with fresh shells. Each pane that has a reported conversation can offer to resume it. |
+| Save an arrangement by name | **Save Windows as Layout…**, then choose the saved name from the same menu | The saved regular windows, tabs, and splits with fresh shells and the recorded folders and profiles. You can select **Include recent scrollback** when saving to keep a short text excerpt. |
+| Reopen your windows automatically | **Reopen Windows and Agent Conversations at Launch** | The last saved regular windows with fresh shells. Each pane that has a reported conversation can offer to resume it. Persistent workspaces are not included. |
 
 To continue a reported conversation, focus its pane at an empty integrated
 shell prompt and choose **Shell → Resume Agent Conversation**, or select
 that pane in **Agent Overview** and choose **Resume Conversation**.
 The agent starts a new process using its saved conversation ID.
-**Remove Stored Scrollback** clears an excerpt from a named layout.
-**Clear Saved Workspace** clears the automatic restore and turns it off.
+AkiTTY stores at most 20 named layouts. **Remove Stored Scrollback** clears
+an excerpt from a named layout. **Delete Layout** removes a saved layout and
+leaves open windows alone. **Clear Saved Workspace** clears the automatic
+restore and turns it off.
 [Agent resume setup and states](AGENT_NATIVE.md#reopen-windows-and-resume-agent-conversations)
 
 ## Keep a workspace running
 
-Choose **Shell → New Workspace…** and name the workspace. Leave the SSH host
-blank to run it on this Mac. Closing its window or quitting AkiTTY detaches the
-window while the shell and its jobs keep running. Use **Shell → Attach
-Workspace…** to pick the machine and reconnect, including after an SSH
-disconnect. An attached workspace accepts one client at a time.
+Choose **Shell → New Workspace…** and name the workspace. A name is 1–64
+letters, digits, dots, hyphens, or underscores, and starts with a letter or
+digit. Leave the SSH host blank to run it on this Mac. An optional starting
+directory must be an absolute path on that machine. On this Mac, a
+non-empty shell from Settings is sent. Otherwise, and on an SSH host, the
+helper uses its `SHELL`, or `/bin/sh`.
+
+The window holds one pane. A new tab or split is refused. Open a separate
+window for another terminal. Closing the workspace window, or quitting
+AkiTTY, detaches it while the shell and its jobs keep running. Use **Shell → Attach Workspace…** to pick the machine and reconnect, including after an SSH
+disconnect. An attached workspace accepts one client at a time. If the shell
+has already exited, attach again and resize the window to review the retained
+output. The workspace is not restarted.
 
 Choose **Shell → End Workspace…** to stop the shell and remove the workspace.
 A workspace whose shell exited stays listed until you end it. The daemon
-retains up to 32 workspaces per account and keeps bounded terminal scrollback in
-memory. The host and daemon must stay running. A daemon restart or host reboot
-ends live sessions.
+retains up to 32 workspaces per account. Scrollback is the length from
+**Settings → Sessions** at the moment you create the workspace: 0–20,000
+lines, and 5,000 when you have not changed it. Attaching later does not
+change that length. The host and daemon must stay running. A daemon restart
+or host reboot ends live sessions.
 
 ### Use an SSH host
 
-On a Linux SSH host, build the matching helper from the same AkiTTY source
-revision and install it where noninteractive SSH commands can find it.
+On a Linux SSH host, install a helper that speaks workspace protocol 1.
+Build it from this repository and put it where noninteractive SSH commands
+can find it.
 
 ```sh
 cargo build --release --locked -p akitty-core --bin akitty-workspace
@@ -135,9 +157,10 @@ custom ports, jump hosts, and IPv6 addresses in your OpenSSH configuration.
 The helper starts the per-account daemon on demand. Hosts configured to end
 user services on SSH logout need a persistent user service running
 `akitty-workspace serve` under the same account. Each optional starting directory
-belongs to the selected machine. Per-pane Find works in workspaces. Native
-agent commands, local approval and hooks, clipboard escape requests, and saved
-window layouts continue to use ordinary terminals.
+belongs to the selected machine. **⌘F** searches the workspace pane. **Find
+in All Terminals**, Agent Overview, Siri, local approval, shell integration,
+clipboard escape requests, the Dock's **New Tab**, and saved window layouts
+stay on ordinary terminals.
 
 ## Keep a shell within reach
 
@@ -152,7 +175,7 @@ shells, tabs, and scrollback available next time you show it.
 | Setting | Where to find it |
 | --- | --- |
 | Default font, CJK font, size, colours, and cursor | **Settings → Appearance**. **Match System** uses AkiTTY Light or Dark to follow macOS. Use **⌘+**, **⌘−**, and **⌘0** for the current pane's zoom. |
-| Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals** |
+| Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals**. Scrollback is 0–20,000 lines. |
 | Shell integration and folder-aware command suggestions | **Settings → Sessions → New Terminals**. Shell integration supports bash and zsh. |
 | Bell and error sounds (all off by default) | **Settings → Sound**, **AkiTTY → Sound Settings…**, or type `sound`, `bell` or `beep` in the command palette |
 | Clipboard prompts | **Settings → Sessions → Clipboard** |

@@ -44,7 +44,9 @@ free it with another allocator, change its length, use it after freeing, or free
 it twice. Null output indicates failure to produce a response.
 
 Every response is `{ "version": 1, "ok": true, "data": ... }` or
-`{ "version": 1, "ok": false, "error": "..." }`. An oversized snapshot returns
+`{ "version": 1, "ok": false, "error": "..." }`. A binary cell snapshot is the
+exception: the JSON envelope is followed by a NUL and the cell block described
+with compact cells below. An oversized snapshot returns
 an error, never truncated terminal data. Inputs reject unknown fields. `op`
 selects the request. Session operations use the nonreused integer `id` returned by `create`.
 
@@ -54,7 +56,8 @@ selects the request. Session operations use the nonreused integer `id` returned 
 | command_palette | query | Rank native command descriptors without a session; see below |
 | create | cols, rows; optional shell, cwd, headless, scrollback, shell_integration_dir, folder_history | Create session; absolute shell path; default login shell |
 | close | id | Stop/reap the child; idempotent |
-| snapshot | id; optional since, compact, allow_shift | Current snapshot, changed=false, or a partial snapshot (below) |
+| snapshot | id; optional since, compact, allow_shift, cells | Current snapshot, changed=false, or a partial snapshot (below). `cells` is `"binary"` only together with `compact: true` |
+| notify_fd | id | `{fd}` for the read end of the session's notification pipe. The core owns the descriptor and closes it with the session; the host duplicates it before close. Headless sessions return `headless session has no notification pipe`. Workspace connections reject this operation |
 | input | id, text; optional paste | UTF-8 input with optional bracketed-paste protection |
 | input_bytes | id, bytes | Raw byte input for terminal protocols, bounded to 64 KiB + delimiters |
 | resize | id, cols, rows | Resize kernel PTY and terminal state in worker order |
@@ -251,6 +254,18 @@ underline bit stays set for any style. Two optional elements follow only when se
 `link`. Omitting `compact` or setting it to false always selects keyed cells,
 including in partial snapshots.
 
+With `compact: true` and `cells: "binary"`, `akitty_request_v1` appends a NUL
+and a version-1 cell block after the JSON. In that JSON, `cells` is empty and
+`cells_binary` is `{ "version": 1, "count", "bytes" }`. The block is
+little-endian and follows the compact fields: row as i32, column as u16,
+foreground and background as three bytes each, attributes as u16, a presence
+byte, an optional underline colour and link, then a one-byte text length and
+UTF-8 text. If any cell text is longer than 255 bytes, or a column or link
+index does not fit, the core keeps JSON cells for the whole snapshot and
+sends no block. The in-process `request()` helper cannot carry the block and
+returns `binary cells require the C ABI response path`. Workspace connections
+do not accept this negotiation.
+
 `link` indexes the complete snapshot `links` array, which is present even when empty.
 It holds at most 256 unique OSC 8 targets of at most 2,048 bytes with no control
 characters; others are dropped. The core does not judge schemes: Swift opens only
@@ -276,8 +291,11 @@ scrolling the viewport or consuming snapshot events.
 Snapshots add `alternate_scroll`, the current DEC mode 1007 flag. Native scrolling
 in the alternate screen emits cursor keys only while this flag is enabled; mouse
 reporting retains priority and Option bypasses program input.
-Normal PTY termination reports the child exit code; the native UI closes sessions
-with any reported exit code and leaves engine/PTY failures visible for restart.
+Normal PTY termination reports the child exit code. The native UI closes an
+ordinary pane on any reported exit code and leaves engine or PTY failures
+visible for restart. A persistent workspace stays open after its shell exits
+so the retained output can be reviewed; ending the workspace is what closes
+that session.
 
 ## Shell observations and host command control (added in 1.1.0)
 

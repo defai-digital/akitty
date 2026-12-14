@@ -30,7 +30,7 @@ command-line client, and `AkittyMCP` adapts it to MCP. Their tests live under
 
 Within `macos/Sources/AkittyKit/`, organize files by responsibility.
 
-- `Application/` owns app lifecycle, menus, windows, panes, tabs, Find, and the command palette.
+- `Application/` owns app lifecycle, menus, windows, panes, tabs, Find, the command palette, and persistent workspaces.
 - `Agents/` owns native agent integration, approvals, Overview, event history, and conversation restore.
 - `Rendering/` owns glyphs, frame pacing, damage tracking, the Metal atlas, and the software renderer.
 - Top-level files hold the terminal view, the Rust bridge, preferences, profiles,

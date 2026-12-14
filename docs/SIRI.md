@@ -72,7 +72,9 @@ output and command history are not needed for a discovery report.
 ## Command requests
 
 Request Command always requires approval of the exact command and target in
-AkiTTY. Deny is the default. It uses the same command validation, integrated
+AkiTTY. The command is one line of at most 4,096 UTF-8 bytes, without line
+breaks or invisible control characters. Deny is the default. It uses the same
+command validation, integrated
 shell readiness check, input lease, one-shot authorization, bounded approval
 lifetime, and event recording as local agent requests. Requests share the
 [per-pane approval queue](AGENT_NATIVE.md#several-agents-at-once) and expire
