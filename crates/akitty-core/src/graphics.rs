@@ -9,6 +9,7 @@
 //! supported with Kitty's rules: files are read only as regular files outside
 //! /dev, /proc and /sys, and every read is bounded by what the format needs.
 //! Every size is bounded; see the constants below.
+use akitty_agent_core::chrome::next_escape;
 use base64::Engine;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
@@ -134,16 +135,17 @@ impl ApcFilter {
         // `contains` is std's vectorized byte search; most output has no escape at all.
         if !bytes.contains(&0x1b) { return true; }
         let mut at = 0;
-        while let Some(offset) = bytes[at..].iter().position(|&byte| byte == 0x1b) {
+        while let Some(offset) = next_escape(&bytes[at..]) {
             let esc = at + offset;
             match bytes.get(esc + 1) {
                 Some(b'_') | Some(0x1b) | None => return false,
                 Some(b'[') => {
-                    let matched = bytes[esc..].iter().zip(CSI16).take_while(|(byte, query)| *byte == query).count();
-                    // A full match is the query; a match running to the end leaves the filter mid-sequence.
-                    if matched == CSI16.len() || esc + matched == bytes.len() { return false; }
-                    // The diverging byte is parsed from ground, so it may itself be the next escape.
-                    at = esc + matched;
+                    let body = &bytes[esc + 2..];
+                    let query = &CSI16[2..];
+                    if body.starts_with(query) || query.starts_with(body) { return false; }
+                    // The matched prefix contains no escape. Scan the whole body to
+                    // catch any escape that diverged from the cell-size query.
+                    at = esc + 2;
                 }
                 Some(_) => at = esc + 2,
             }
@@ -157,7 +159,7 @@ impl ApcFilter {
         while at < bytes.len() {
             // Ground runs are copied whole; only escapes, CSI lookalikes and APC bodies are handled byte by byte.
             if self.state == ApcState::Ground {
-                let end = bytes[at..].iter().position(|&byte| byte == 0x1b).map_or(bytes.len(), |esc| at + esc);
+                let end = next_escape(&bytes[at..]).map_or(bytes.len(), |esc| at + esc);
                 pass.extend_from_slice(&bytes[at..end]);
                 at = end;
                 if at == bytes.len() { break; }

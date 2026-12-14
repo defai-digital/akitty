@@ -1931,6 +1931,12 @@ impl Terminal {
         }
     }
     fn csi(&mut self, c: &Csi, emit: &mut impl FnMut(Event)) {
+        // SGR changes future writes only. A row pending after a scroll already
+        // holds its erase background and can still be filled around the next write.
+        if c.final_byte == b'm' && c.prefix.is_none() && c.intermediates.is_empty() {
+            self.sgr(&c.params);
+            return;
+        }
         self.materialize();
         let n = c.count(0);
         let pos = self.cursor();
@@ -2049,7 +2055,6 @@ impl Terminal {
                 3 => self.screen_mut().tabs.fill(false),
                 _ => {}
             },
-            (None, b'm') => self.sgr(&c.params),
             (Some(b'>'), b'm') if c.value(0, 0) == 4 => {
                 self.modes.modify_other_keys = c.value(1, 0).min(2) as u8
             }

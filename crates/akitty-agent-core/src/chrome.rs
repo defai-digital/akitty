@@ -311,6 +311,23 @@ fn osc_is_intercepted(body: &[u8]) -> bool {
     [CHROME_OSC, b"133;", b"7;", b"772;", b"7501;"].iter().any(|prefix| body.starts_with(prefix) || prefix.starts_with(body))
 }
 
+/// Finds the first ESC in a terminal byte stream.
+#[inline]
+pub fn next_escape(bytes: &[u8]) -> Option<usize> {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+    let (words, tail) = bytes.as_chunks::<8>();
+    for (index, word) in words.iter().enumerate() {
+        let difference = u64::from_le_bytes(*word) ^ (ONES * 0x1b);
+        // A borrow can flag a higher byte, but the first flagged byte is exact.
+        let matches = difference.wrapping_sub(ONES) & !difference & HIGH_BITS;
+        if matches != 0 {
+            return Some(index * 8 + matches.trailing_zeros() as usize / 8);
+        }
+    }
+    tail.iter().position(|&byte| byte == 0x1b).map(|offset| words.len() * 8 + offset)
+}
+
 impl Filter {
     /// True when `feed` would hand every byte through unchanged and end in ground state. That holds
     /// from ground when every escape in `bytes` is followed, inside `bytes`, by a byte that neither
@@ -322,7 +339,7 @@ impl Filter {
         // `contains` is std's vectorized byte search; most output has no escape at all.
         if !bytes.contains(&0x1b) { return true; }
         let mut at = 0;
-        while let Some(offset) = bytes[at..].iter().position(|&byte| byte == 0x1b) {
+        while let Some(offset) = next_escape(&bytes[at..]) {
             let esc = at + offset;
             match bytes.get(esc + 1) {
                 Some(b']') | Some(0x1b) | None => return false,
@@ -338,7 +355,7 @@ impl Filter {
         while at < bytes.len() {
             // Ground runs are copied whole; only escapes and string bodies are handled byte by byte.
             if self.state == State::Ground {
-                let end = bytes[at..].iter().position(|&byte| byte == 0x1b).map_or(bytes.len(), |esc| at + esc);
+                let end = next_escape(&bytes[at..]).map_or(bytes.len(), |esc| at + esc);
                 pass.extend_from_slice(&bytes[at..end]);
                 at = end;
                 if at == bytes.len() { break; }
@@ -505,6 +522,21 @@ impl Filter {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn escape_search_returns_the_first_match_across_words_and_tail() {
+        for index in 0..31 {
+            let mut bytes = [0x1a; 32];
+            bytes[index] = 0x1b;
+            bytes[index + 1] = 0x1b;
+            for start in 0..=index + 1 {
+                for end in start..=bytes.len() {
+                    let slice = &bytes[start..end];
+                    assert_eq!(next_escape(slice), slice.iter().position(|&byte| byte == 0x1b));
+                }
+            }
+        }
+    }
+
     /// Every input the widened `passes_through` accepts must come back from `feed` unchanged, as
     /// one pass segment, with the filter left in ground state. Exhaustive over short strings of the
     /// bytes that drive the state machine, plus longer realistic runs.
