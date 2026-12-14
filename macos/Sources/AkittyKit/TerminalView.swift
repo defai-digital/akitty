@@ -139,6 +139,8 @@ struct RenderReuse: Equatable {
     private var workspaceRequests = 0
     private var workspaceDisconnectReported = false
     private var selectionRequest = 0
+    private var selectionInFlight = false
+    private var pendingSelection: (start: (Int, Int), end: (Int, Int))?
     /// Idle backstop for a missed wakeup; the core drives refreshes in between.
     static let safetyPollInterval: TimeInterval = 1
     private var timer: Timer?
@@ -1216,6 +1218,7 @@ struct RenderReuse: Equatable {
         let hadMarks = snapshot?.cells.contains(where: \.selected) == true
         let hadSelection = hadMarks || !selectedText.isEmpty || selectionStart != nil || selectionEnd != nil
         selectionRequest &+= 1
+        pendingSelection = nil
         selectionStart = nil; selectionEnd = nil; selectedText = ""
         if hadMarks {
             snapshot?.clearSelectionMarks()
@@ -1232,10 +1235,24 @@ struct RenderReuse: Equatable {
     /// exercise selection without synthesising drag events.
     func selectCells(from start: (Int, Int), to end: (Int, Int)) {
         guard !stopped else { return }
+        // Drag events can outpace an SSH round trip. Keep just the latest
+        // coordinates so intermediate selections cannot fill the input queue.
+        if selectionInFlight {
+            pendingSelection = (start, end)
+            return
+        }
+        selectionInFlight = true
         selectionRequest &+= 1
         let request = selectionRequest
         terminalRequest("select", ["start_row": start.0, "start_col": start.1, "end_row": end.0, "end_col": end.1]) { [weak self] result in
-            guard let self, self.selectionRequest == request else { return }
+            guard let self else { return }
+            self.selectionInFlight = false
+            if let pending = self.pendingSelection {
+                self.pendingSelection = nil
+                self.selectCells(from: pending.start, to: pending.end)
+                return
+            }
+            guard self.selectionRequest == request else { return }
             do {
                 self.selectedText = (try JSONSerialization.jsonObject(with: result.get()) as? [String: Any])?["text"] as? String ?? ""
                 NSAccessibility.post(element: self, notification: .selectedTextChanged)

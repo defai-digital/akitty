@@ -184,6 +184,35 @@ fn detach_keeps_live_process_and_modes_then_end_removes_name() {
 }
 
 #[test]
+fn reattached_exited_workspace_can_resize_for_review_without_restarting() {
+    let daemon = Daemon::start();
+    let mut client = daemon.create("finished");
+    client.input("printf '\\nresult=%d\\n' 42; exit 7\n");
+    drop(client);
+
+    let mut review = daemon.connect();
+    wait(|| {
+        let entries = ok(review.rpc(json!({"op":"list"})));
+        (entries[0]["exited"] == true && entries[0]["attached"] == false).then_some(())
+    });
+    ok(review.rpc(json!({"op":"attach","name":"finished"})));
+    let before = review.snapshot();
+    assert_eq!(before["exit_code"], 7);
+    review.call(json!({"op":"cell_size","width":10,"height":18}));
+    review.call(json!({"op":"resize","cols":72,"rows":20}));
+    let after = review.call(json!({"op":"snapshot","since":before["revision"],"compact":true}));
+    assert_eq!(after["cols"], 72);
+    assert_eq!(after["rows"], 20);
+    assert_eq!(after["exit_code"], 7);
+    assert_eq!(line_with(&after, "result="), Some("42"));
+    assert_eq!(
+        review.rpc(json!({"op":"call","request":{"op":"input","id":0,"text":"x"}}))["ok"],
+        false
+    );
+    ok(review.rpc(json!({"op":"end"})));
+}
+
+#[test]
 fn relay_death_drops_writer_and_thirty_sessions_remain_attachable() {
     let daemon = Daemon::start();
     let mut relay = Command::new(HELPER)

@@ -173,13 +173,17 @@ fn attach<'a>(sessions: &'a Sessions, name: String) -> Result<Attachment<'a>, St
     if entry.attached {
         return Err("Workspace is already attached. Detach the other client and try again.".into());
     }
-    entry.session.prepare_workspace_attach()?;
     entry.attached = true;
-    Ok(Attachment {
+    let attachment = Attachment {
         sessions,
         name,
         session: Arc::clone(&entry.session),
-    })
+    };
+    drop(entries);
+    // Reserve the writer before waiting for the model. On failure the
+    // attachment's Drop releases the slot for a later attempt.
+    attachment.session.prepare_workspace_attach()?;
+    Ok(attachment)
 }
 
 fn handle_action<'a>(
@@ -190,10 +194,18 @@ fn handle_action<'a>(
     let data = match action {
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION")}),
         Action::List => {
-            let entries = sessions.lock().unwrap();
-            let items = entries.iter().filter_map(|(name, entry)| {
-                let entry = entry.as_ref()?;
-                Some(json!({"name": name, "attached": entry.attached, "exited": entry.session.workspace_exited()}))
+            // Never wait for a terminal model under the shared registry lock.
+            let entries = sessions
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|(name, entry)| {
+                    let entry = entry.as_ref()?;
+                    Some((name.clone(), entry.attached, Arc::clone(&entry.session)))
+                })
+                .collect::<Vec<_>>();
+            let items = entries.into_iter().map(|(name, attached, session)| {
+                json!({"name": name, "attached": attached, "exited": session.workspace_exited()})
             }).collect::<Vec<_>>();
             json!(items)
         }
@@ -246,11 +258,31 @@ fn handle_action<'a>(
     Ok(Reply::Value(data))
 }
 
+enum Response {
+    Payload(Vec<u8>),
+    Image(Arc<Vec<u8>>),
+}
+
+impl Response {
+    fn write_to(&self, writer: &mut impl Write) -> io::Result<()> {
+        match self {
+            Self::Payload(bytes) => write_frame(writer, bytes),
+            Self::Image(pixels) => {
+                // The zero byte distinguishes raw pixels from a JSON error.
+                writer.write_all(&((1 + pixels.len()) as u32).to_be_bytes())?;
+                writer.write_all(&[0])?;
+                writer.write_all(pixels)?;
+                writer.flush()
+            }
+        }
+    }
+}
+
 fn respond_to_frame<'a>(
     bytes: &[u8],
     sessions: &'a Sessions,
     attached: &mut Option<Attachment<'a>>,
-) -> Vec<u8> {
+) -> Response {
     let result = (|| {
         let frame: Frame =
             serde_json::from_slice(bytes).map_err(|_| "Invalid workspace request.")?;
@@ -268,19 +300,16 @@ fn respond_to_frame<'a>(
             if bytes == 0 || bytes > MAX_IMAGE {
                 return Err("Invalid workspace image size.".into());
             }
-            let mut result = vec![0; 1 + bytes];
-            if session.read_image(image, &mut result[1..]) != bytes {
-                return Err("Workspace image no longer available.".into());
-            }
-            return Ok(result);
+            let pixels = session
+                .image_pixels(image)
+                .filter(|pixels| pixels.len() == bytes)
+                .ok_or("Workspace image no longer available.")?;
+            return Ok(Response::Image(pixels));
         }
-        Ok(response_bytes(handle_action(
-            frame.action,
-            sessions,
-            attached,
-        )))
+        let reply = handle_action(frame.action, sessions, attached);
+        Ok(Response::Payload(response_bytes(reply)))
     })();
-    result.unwrap_or_else(|error| response_bytes(Err(error)))
+    result.unwrap_or_else(|error| Response::Payload(response_bytes(Err(error))))
 }
 
 fn read_frame(
@@ -324,7 +353,7 @@ fn serve_client(stream: UnixStream, sessions: &Sessions) -> io::Result<()> {
     let mut attached = None;
     while let Some(request) = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)? {
         let response = respond_to_frame(&request, sessions, &mut attached);
-        write_frame(&mut TimedFd::frame(fd), &response)?;
+        response.write_to(&mut TimedFd::frame(fd))?;
     }
     Ok(())
 }
@@ -651,6 +680,88 @@ pub fn run() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_response_pins_the_displayed_frame_and_checks_its_size() {
+        let sessions = Sessions::default();
+        let session = Arc::new(Session::new(20, 3, None, None, true, 0, None).unwrap());
+        session
+            .feed(b"\x1b_Ga=t,f=32,s=2,v=1,i=1,q=2;/wAA/wD/AP8=\x1b\\")
+            .unwrap();
+        let mut attached = Some(Attachment {
+            sessions: &sessions,
+            name: "image".into(),
+            session: Arc::clone(&session),
+        });
+        let request = |bytes| {
+            serde_json::to_vec(&json!({
+                "version": VERSION, "op":"image", "image":1, "bytes":bytes
+            }))
+            .unwrap()
+        };
+        let response = respond_to_frame(&request(8), &sessions, &mut attached);
+        let Response::Image(pixels) = &response else {
+            panic!("expected raw image")
+        };
+        assert!(Arc::ptr_eq(pixels, &session.image_pixels(1).unwrap()));
+        let mut wire = Vec::new();
+        response.write_to(&mut wire).unwrap();
+        assert_eq!(wire, [0, 0, 0, 9, 0, 255, 0, 0, 255, 0, 255, 0, 255]);
+        let Response::Payload(error) =
+            respond_to_frame(&request(MAX_IMAGE), &sessions, &mut attached)
+        else {
+            panic!("expected a size mismatch");
+        };
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&error).unwrap()["ok"],
+            false
+        );
+    }
+
+    #[test]
+    fn busy_workspace_does_not_hold_registry_during_list_or_attach() {
+        let session = Arc::new(Session::new(20, 3, None, None, true, 0, None).unwrap());
+        let sessions = Sessions::default();
+        sessions.lock().unwrap().insert(
+            "busy".into(),
+            Some(Entry {
+                session: Arc::clone(&session),
+                attached: false,
+            }),
+        );
+        for action in [
+            Action::List,
+            Action::Attach {
+                name: "busy".into(),
+            },
+        ] {
+            let held = session.hold_model();
+            std::thread::scope(|scope| {
+                let registry = &sessions;
+                let worker = scope.spawn(move || {
+                    handle_action(action, registry, &mut None).unwrap();
+                });
+                // A cloned session means the worker has looked up the entry.
+                // It cannot finish its model access until we release the guard.
+                let deadline = Instant::now() + Duration::from_secs(2);
+                let available = loop {
+                    if Arc::strong_count(&session) > 2 && sessions.try_lock().is_ok() {
+                        break true;
+                    }
+                    if Instant::now() >= deadline {
+                        break false;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                };
+                drop(held);
+                worker.join().unwrap();
+                assert!(
+                    available,
+                    "busy model blocked unrelated registry operations"
+                );
+            });
+        }
+    }
 
     #[test]
     fn time_until_first_byte_is_independent_of_frame_transfer() {

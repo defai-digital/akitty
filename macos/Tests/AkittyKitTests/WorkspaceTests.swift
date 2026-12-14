@@ -24,7 +24,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
-    @MainActor func testWindowCloseDetachesAndNativePaneReattaches() async throws {
+    @MainActor private func newWorkspace() async throws -> (AkittyApplication, URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
             ?? URL(fileURLWithPath: #filePath)
@@ -40,7 +40,7 @@ final class WorkspaceTests: XCTestCase {
         daemon.arguments = ["serve"]
         daemon.environment = testEnv
         try daemon.run()
-        defer {
+        addTeardownBlock {
             if daemon.isRunning { daemon.terminate(); daemon.waitUntilExit() }
             try? FileManager.default.removeItem(atPath: directory)
         }
@@ -56,6 +56,11 @@ final class WorkspaceTests: XCTestCase {
             return TerminalSession(workspace: target, connection: connection)
         }.value
         try app.showWorkspaceTerminal(first)
+        return (app, helper, testEnv)
+    }
+
+    @MainActor func testWindowCloseDetachesAndNativePaneReattaches() async throws {
+        let (app, helper, testEnv) = try await newWorkspace()
         let window = try XCTUnwrap(app.windows.last)
         defer { window.window?.close() }
         let pane = try XCTUnwrap(window.active)
@@ -63,6 +68,8 @@ final class WorkspaceTests: XCTestCase {
         pane.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
         let initial = try await waitForScreen(pane) { Self.pid($0) != nil }
         let pid = try XCTUnwrap(Self.pid(initial))
+        let first = pane.session
+        let target = try XCTUnwrap(first.workspace)
         XCTAssertNil(pane.appEntityIdentifier)
         XCTAssertNil(app.intentWindow(), "a named workspace cannot receive a local Siri or Agent action")
         XCTAssertTrue(try app.terminalEntities().isEmpty)
@@ -87,7 +94,57 @@ final class WorkspaceTests: XCTestCase {
         let restoredPane = try XCTUnwrap(restored.active)
         let restoredScreen = try await waitForScreen(restoredPane) { Self.pid($0) == pid }
         XCTAssertEqual(Self.pid(restoredScreen), pid)
+
         try await Task.detached { try second.endWorkspace() }.value
+    }
+
+    @MainActor func testFindNextWhileInitialSearchIsPending() async throws {
+        let (app, _, _) = try await newWorkspace()
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let pane = try XCTUnwrap(window.active)
+        _ = try await waitForScreen(pane) { _ in true }
+        // Keep the search term out of the echoed command. Latest starts at
+        // the second hit, so the immediately queued Next wraps to column 0.
+        pane.send("printf '\\nnee%s nee%s\\n' dle dle\r")
+        _ = try await waitForScreen(pane) { $0.lines.contains { $0.hasPrefix("needle needle") } }
+        window.showFind(pane)
+        window.findQuery = "needle"
+        window.runSearch("latest")
+        window.perform(.findNext)
+        let screen = try await waitForScreen(pane) {
+            $0.cells.contains { $0.activeSearch && $0.col == 0 } && !window.findStatus.isEmpty
+        }
+        XCTAssertEqual(window.findStatus, "Wrapped")
+        XCTAssertEqual(screen.cells.filter(\.activeSearch).map(\.col), Array(0..<6))
+    }
+
+    @MainActor func testLongDragKeepsFinalWorkspaceSelection() async throws {
+        let (app, _, _) = try await newWorkspace()
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let pane = try XCTUnwrap(window.active)
+        _ = try await waitForScreen(pane) { _ in true }
+        pane.send("printf '\\nselected\\n'\r")
+        let screen = try await waitForScreen(pane) { $0.lines.contains { $0.hasPrefix("selected") } }
+        let row = try XCTUnwrap(screen.lines.firstIndex { $0.hasPrefix("selected") })
+        // Simulate drag events arriving faster than the relay can reply.
+        for i in 0..<80 { pane.selectCells(from: (row, 0), to: (row, i % 7)) }
+        pane.selectCells(from: (row, 0), to: (row, 7))
+        for _ in 0..<200 where pane.accessibilitySelectedText() != "selected" {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(pane.accessibilitySelectedText(), "selected")
+
+        // A plain click cancels both the outstanding and trailing drag.
+        pane.selectCells(from: (row, 0), to: (row, 3))
+        pane.selectCells(from: (row, 0), to: (row, 5))
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        pane.mouseDown(with: click)
+        pane.send("printf '\\ndrag-complete\\n'\r")
+        _ = try await waitForScreen(pane) { $0.lines.contains { $0.hasPrefix("drag-complete") } }
+        XCTAssertEqual(pane.accessibilitySelectedText(), "")
     }
 
     private static func pid(_ snapshot: Snapshot) -> Int? {

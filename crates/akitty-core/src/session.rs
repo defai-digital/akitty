@@ -389,6 +389,10 @@ impl Session {
         if stale { self.notify_host(); }
         Ok((json, binary))
     }
+    #[cfg(test)]
+    pub(crate) fn hold_model(&self) -> impl Drop + '_ {
+        self.model.lock().unwrap()
+    }
     pub(crate) fn workspace_exited(&self) -> bool {
         self.state().is_ok_and(|model| model.exited)
     }
@@ -562,7 +566,9 @@ impl Session {
     pub fn resize(&self, cols: usize, rows: usize) -> Result<(), String> {
         let size = Size::validate(cols, rows)?;
         let mut model = self.state()?;
-        if let Some(sender) = &self.commands {
+        // A retained workspace can be viewed at a new size after shell exit.
+        // No worker will apply a queued resize once it has published the exit.
+        if let Some(sender) = &self.commands && !model.exited {
             // Record the grid before the send so a concurrent pixel-size push repeats
             // this request instead of the worker's still-stale applied size.
             let previous = model.requested_size;
@@ -591,8 +597,8 @@ impl Session {
         let size = model.requested_size;
         model.cell_px = (width, height);
         // Push a PTY resize so TIOCGWINSZ reports the new pixel size even
-        // though the grid itself did not change. Headless sessions just store it.
-        if let Some(sender) = &self.commands {
+        // though the grid itself did not change. Headless and exited sessions just store it.
+        if let Some(sender) = &self.commands && !model.exited {
             if let Err(error) = sender.try_send(Command::Resize(size)) {
                 // The PTY did not accept the resize, so keep the grid's geometry
                 // consistent: restore the old pixel size and leave the revision alone.
@@ -606,15 +612,15 @@ impl Session {
         model.revision += 1;
         Ok(())
     }
+    // Pin the displayed frame so neither a native copy nor a workspace socket
+    // write holds the model lock for a transfer of up to 32 MiB.
+    pub(crate) fn image_pixels(&self, image: u32) -> Option<Arc<Vec<u8>>> {
+        let model = self.state().ok()?;
+        Some(Arc::clone(&model.graphics.images.get(&image)?.rgba))
+    }
     pub fn read_image(&self, image: u32, out: &mut [u8]) -> usize {
-        // Hold the pixels by reference count under the lock, then copy outside it: a frame can be tens of MiB
-        // and the worker must not wait for the copy. The held buffer is the frame that was on display.
-        let pixels = {
-            let Ok(model) = self.state() else { return 0 };
-            let Some(found) = model.graphics.images.get(&image) else { return 0 };
-            if found.rgba.len() > out.len() { return 0; }
-            Arc::clone(&found.rgba)
-        };
+        let Some(pixels) = self.image_pixels(image) else { return 0 };
+        if pixels.len() > out.len() { return 0; }
         out[..pixels.len()].copy_from_slice(&pixels);
         pixels.len()
     }

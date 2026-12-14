@@ -125,11 +125,7 @@ import AppKit
         dragMinimum.isActive = true
         findBar.isHidden = true
         findBar.onChange = { [weak self] in self?.runSearch("latest") }
-        findBar.onSubmit = { [weak self] shift in
-            guard let self else { return }
-            let direction = if shift { "previous" } else if self.findBar.query == self.searchedQuery { "next" } else { "latest" }
-            self.runSearch(direction)
-        }
+        findBar.onSubmit = { [weak self] shift in self?.runSearch(shift ? "previous" : "next") }
         findBar.onStep = { [weak self] previous in self?.runSearch(previous ? "previous" : "next") }
         findBar.onCancel = { [weak self] in self?.closeFind() }
         for view in [bar, findBar, tabs] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
@@ -826,7 +822,7 @@ import AppKit
             case .copy: if self.editingFind { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil) } else { terminal?.copy(nil) }
             case .paste: if self.editingFind { NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) } else { terminal?.paste(nil) }
             case .find: showFind(target)
-            case .findNext: showFind(target); runSearch(findBar.query == searchedQuery ? "next" : "latest")
+            case .findNext: showFind(target); runSearch("next")
             case .findPrevious: showFind(target); runSearch("previous")
             case .findAll: app?.showGlobalFind(anchor: self)
             case .fontIncrease: terminal?.changeFont(1)
@@ -978,6 +974,9 @@ import AppKit
             clearFindHighlights(); findBar.status.stringValue = ""; return
         }
         let direction = direction == "previous" || text == searchedQuery ? direction : "latest"
+        // Workspace searches run in order. A following Find Next can arrive
+        // before the first reply, so track the query as soon as it is queued.
+        searchedQuery = text
         searchRequest &+= 1
         let request = searchRequest
         terminal.terminalRequest("find", ["text": text, "direction": direction]) { [weak self, weak terminal] result in
@@ -986,9 +985,11 @@ import AppKit
                 let object = try JSONSerialization.jsonObject(with: result.get()) as? [String: Any]
                 let found = object?["found"] as? Bool ?? false
                 self.findBar.status.stringValue = found ? ((object?["wrapped"] as? Bool == true) ? "Wrapped" : "") : "Not found"
-                self.searchedQuery = text
                 terminal.poll()
-            } catch { self.findBar.status.stringValue = error.localizedDescription }
+            } catch {
+                self.searchedQuery = nil
+                self.findBar.status.stringValue = error.localizedDescription
+            }
         }
     }
     func windowDidEnterFullScreen(_ notification: Notification) { layoutTitlebar() }
