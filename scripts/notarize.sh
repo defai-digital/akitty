@@ -44,8 +44,10 @@ if [[ -d "$framework" ]]; then
     done < <(find "$framework/Versions/B" -depth -type d \( -name '*.xpc' -o -name '*.app' \) -print0)
     codesign --force --options runtime --sign "$AKITTY_SIGNING_IDENTITY" --timestamp "$framework"
 fi
-# The plain CLI is nested code too; signing only the outer app preserves its ad-hoc signature.
-codesign --force --options runtime --sign "$AKITTY_SIGNING_IDENTITY" --timestamp "$app/Contents/MacOS/akitty-agent"
+# Sign the CLI helpers before sealing the outer bundle.
+for helper in akitty-agent akitty-workspace; do
+    codesign --force --options runtime --sign "$AKITTY_SIGNING_IDENTITY" --timestamp "$app/Contents/MacOS/$helper"
+done
 codesign --force --options runtime --entitlements macos/Release.entitlements --sign "$AKITTY_SIGNING_IDENTITY" --timestamp "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 python3 scripts/release_signatures.py "$app"

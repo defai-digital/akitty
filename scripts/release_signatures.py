@@ -19,9 +19,11 @@ def signature(path):
 
 def verify(app, inspect=signature):
     app = Path(app)
-    helper = app / "Contents/MacOS/akitty-agent"
-    if not helper.is_file() or not helper.stat().st_mode & 0o111:
-        raise ValueError("Release bundle is missing its executable akitty-agent helper")
+    executables = {"Contents/MacOS/Akitty", "Contents/MacOS/akitty-agent", "Contents/MacOS/akitty-workspace"}
+    for executable in sorted(executables):
+        path = app / executable
+        if not path.is_file() or not path.stat().st_mode & 0o111:
+            raise ValueError("Release bundle is missing an executable: " + executable)
     found = set()
     for path in app.rglob("*"):
         if path.is_symlink() or not path.is_file():
@@ -35,8 +37,8 @@ def verify(app, inspect=signature):
                 or "runtime" not in details or "Timestamp=" not in details):
             raise ValueError("Nested code lacks a timestamped Developer ID runtime signature: " + str(path.relative_to(app)))
         found.add(path.relative_to(app).as_posix())
-    if not {"Contents/MacOS/Akitty", "Contents/MacOS/akitty-agent"}.issubset(found):
-        raise ValueError("Release app and CLI helper must be Mach-O executables")
+    if not executables.issubset(found):
+        raise ValueError("Release app and CLI helpers must be Mach-O executables")
     return len(found)
 
 

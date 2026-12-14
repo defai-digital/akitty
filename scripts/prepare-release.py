@@ -82,8 +82,9 @@ def verify_package(archive, expected, version, private, run=run):
         run("xcrun", "stapler", "validate", str(app))
         if run("lipo", "-archs", str(app / "Contents/MacOS/Akitty")) != "arm64":
             raise ReleaseError("This release lane expects an Apple Silicon package")
-        if run("lipo", "-archs", str(app / "Contents/MacOS/akitty-agent")) != "arm64":
-            raise ReleaseError("CLI helper must match the Apple Silicon release lane")
+        for helper in ("akitty-agent", "akitty-workspace"):
+            if run("lipo", "-archs", str(app / "Contents/MacOS" / helper)) != "arm64":
+                raise ReleaseError(f"{helper} must match the Apple Silicon release lane")
         return actual, stamp
 
 
