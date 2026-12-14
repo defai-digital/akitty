@@ -112,11 +112,17 @@ impl Drop for Attachment<'_> {
         // Revoke before making the name attachable. Never wait for a PTY
         // model while holding the registry lock.
         #[cfg(target_os = "macos")]
-        drop(self.binding.take());
+        let retired = self.binding.take().and_then(|binding| binding.revoke());
         if let Some(Some(entry)) = self.sessions.lock().unwrap().get_mut(&self.name)
             && Arc::ptr_eq(&entry.session, &self.session)
         {
             entry.attached = false;
+        }
+        // The client can reattach as soon as it sees the paired control EOF.
+        // Only close the old socket, even if a new owner is already bound.
+        #[cfg(target_os = "macos")]
+        if let Some(control) = retired {
+            let _ = control.shutdown(std::net::Shutdown::Both);
         }
     }
 }

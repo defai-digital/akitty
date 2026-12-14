@@ -136,16 +136,24 @@ pub(super) struct Binding {
     attachment: String,
 }
 
+impl Binding {
+    /// Retire authority under the state lock. The data worker must publish
+    /// the vacant writer slot before it shuts down the returned socket.
+    pub(super) fn revoke(&self) -> Option<UnixStream> {
+        let mut state = self.workspace.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.owner.as_ref()?.attachment != self.attachment {
+            return None;
+        }
+        let _ = state.release(&self.workspace.session, "cancelled");
+        state.owner.take()?.control
+    }
+}
+
 impl Drop for Binding {
     fn drop(&mut self) {
-        let mut state = self.workspace.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.owner.as_ref().is_some_and(|owner| owner.attachment == self.attachment) {
-            let _ = state.release(&self.workspace.session, "cancelled");
-            // Do not let a stale control client retain the old PTY, scrollback
-            // or connection slot after the data connection is gone.
-            if let Some(control) = state.owner.take().and_then(|owner| owner.control) {
-                let _ = control.shutdown(Shutdown::Both);
-            }
+        // A control disconnect or an explicit End has no slot to publish.
+        if let Some(control) = self.revoke() {
+            let _ = control.shutdown(Shutdown::Both);
         }
     }
 }
@@ -494,4 +502,56 @@ pub(super) fn handshake<'a>(
         send(stream, binding.handle(stream, operation))?;
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::time::Instant;
+
+    #[test]
+    fn data_detach_does_not_signal_control_eof_before_freeing_the_writer() {
+        let sessions = Sessions::default();
+        let launch = Launch { shell: Some("/bin/sh".into()), cwd: Some("/tmp".into()), scrollback: Some(0) };
+        let mut attached = create(&sessions, "handoff".into(), launch, None).unwrap();
+        let (data, _data_client) = UnixStream::pair().unwrap();
+        let (control, mut client) = UnixStream::pair().unwrap();
+        let owner = Owner {
+            attachment: "first".into(),
+            peer: Default::default(),
+            secret: None,
+            data,
+            control: Some(control.try_clone().unwrap()),
+            pending: None,
+            lease: None,
+        };
+        let workspace = Arc::new(Workspace {
+            instance: "instance".into(),
+            shell: shell::Shell::new(&attached.session, Path::new("/bin/sh")).unwrap(),
+            session: Arc::clone(&attached.session),
+            state: Mutex::new(State { owner: Some(owner), ..State::default() }),
+        });
+        attached.binding = Some(Binding { workspace: Arc::clone(&workspace), attachment: "first".into() });
+        // Hold exactly the lock needed to publish the vacant slot. The old
+        // authority must already be revoked, but the client must not see EOF yet.
+        client.set_nonblocking(true).unwrap();
+        let before = std::thread::scope(|scope| {
+            let registry = sessions.lock().unwrap();
+            let worker = scope.spawn(move || drop(attached));
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while workspace.state.lock().unwrap().owner.is_some() {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let before = client.read(&mut [0]);
+            drop(registry);
+            worker.join().unwrap();
+            before
+        });
+        assert!(matches!(before, Err(ref e) if e.kind() == io::ErrorKind::WouldBlock), "{before:?}");
+        assert_eq!(client.read(&mut [0]).unwrap(), 0);
+        assert!(!sessions.lock().unwrap()["handoff"].as_ref().unwrap().attached);
+        workspace.session.close().unwrap();
+    }
 }

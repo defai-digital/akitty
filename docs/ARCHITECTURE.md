@@ -179,16 +179,19 @@ The app shares one queue, review UI and event store across ordinary panes
 and opted-in local workspaces. The daemon owns the pending command, input
 lease and one-shot authorization. A decision names a fresh random ticket
 and cannot replace the command. Identical request IDs and lease counters in
-different workspaces still produce different tickets. At dispatch, the daemon checks the deadline, socket
-liveness, original shell process and executable, foreground process group,
+different workspaces still produce different tickets. At dispatch, the
+daemon checks the deadline, socket liveness, original shell process and
+executable, foreground process group,
 terminal device, kernel directory identity and path, and the integrated
 prompt under the model lock. The prompt and shell-reported path alone
 confer no authority. A hook decision instead goes back to the calling agent
 without PTY input.
 
 Either socket closing revokes the lease before another attachment can take
-over. Reclaim also cancels queued requests in the app. A late close or
-decision cannot revoke or use a newer lease. The daemon retains bounded
+over. When the data socket disconnects, the daemon frees the writer slot
+before closing its paired control socket. A new attachment still competes
+for the single writer. Reclaim also cancels queued requests in the app.
+A late close or decision cannot revoke or use a newer lease. The daemon retains bounded
 in-memory outcomes to reconcile lost replies. The app records queue
 acceptance separately from untrusted completion reports.
 [Local protocol](ABI.md#local-workspace-control-protocol) ·

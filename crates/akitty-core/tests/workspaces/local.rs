@@ -355,13 +355,7 @@ fn full_daemon_reattachment_does_not_leak_sessions_descriptors_or_threads() {
         drop(data);
         assert_eq!(channel.0.read(&mut [0]).unwrap(), 0);
         drop(channel);
-        wait(|| {
-            ok(observer.rpc(json!({"op":"list"})))
-                .as_array()?
-                .iter()
-                .any(|item| item["name"] == name && item["attached"] == false)
-                .then_some(())
-        });
+        // A registry poll or retry here would hide early control EOF.
         let (mut fresh, mut current, current_instance, current_device) =
             channels(&name, json!({"op":"attach","name":name,"instance":instance}));
         assert_eq!((current_instance, current_device), (instance.clone(), device.clone()));
