@@ -3,9 +3,9 @@
 //! An ordinary cell is 16 bytes: the character, one packed word holding the common
 //! presentation plus the width and written flags, and an optional shared side record.
 //! Combining marks, hyperlinks and presentation the packed word cannot represent
-//! (RGB colours, underline colours) live in that record. Cells written in one run
-//! share a prepared [`CellStyle`], so ordinary text owns no per-cell heap and an
-//! RGB or hyperlinked run costs one record instead of one allocation per cell.
+//! (RGB backgrounds, underline colours) live in that record. Cells written in one run
+//! share a prepared [`CellStyle`], so ordinary text owns no per-cell heap and a
+//! styled or hyperlinked run costs at most one record for its presentation.
 //!
 //! Callers read values through accessors (`style`, `width`, `written`, `combining`);
 //! `ch` stays a plain character field because every consumer reads it as one.
@@ -83,7 +83,11 @@ pub struct Link {
 /// | 25..=27 | underline style                                            |
 /// | 28..=29 | column width: 0 trailing half, 1, 2                         |
 /// | 30      | written                                                    |
-/// | 31      | unused, kept clear                                         |
+/// | 31      | inline RGB foreground with otherwise default presentation  |
+///
+/// With bit 31 set, bits 0..=23 hold RRGGBB and bits 24..=27 are zero.
+/// Width and written flags stay in place for both encodings.
+const INLINE_RGB: u32 = 1 << 31;
 const FG_MASK: u32 = 0x1ff;
 const BG_SHIFT: u32 = 9;
 const BG_MASK: u32 = 0x1ff << BG_SHIFT;
@@ -243,8 +247,8 @@ fn cell_image(cell: &Cell) -> u128 {
 /// group of four characters is zipped with the packed word and then with zero into
 /// four whole cells. Returns the number of cells stored; with another layout, none.
 #[cfg(target_arch = "aarch64")]
-#[inline]
-fn store_ascii_vectors(cells: &mut [Cell], bytes: &[u8], packed: u32, base: u128, unit: u128) -> usize {
+#[inline(always)]
+fn store_ascii_vectors(cells: &mut [std::mem::MaybeUninit<Cell>], bytes: &[u8], packed: u32, base: u128, unit: u128) -> usize {
     use std::arch::aarch64::{
         vdupq_n_u32, vdupq_n_u64, vget_low_u8, vget_low_u16, vld1q_u8, vmovl_high_u8, vmovl_high_u16, vmovl_u8,
         vmovl_u16, vreinterpretq_u64_u32, vst1q_u64, vzip1q_u32, vzip1q_u64, vzip2q_u32, vzip2q_u64,
@@ -256,7 +260,7 @@ fn store_ascii_vectors(cells: &mut [Cell], bytes: &[u8], packed: u32, base: u128
     let out = cells.as_mut_ptr().cast::<u64>();
     // SAFETY: NEON is part of the aarch64 baseline. Every load reads sixteen bytes of
     // `bytes` and every store writes whole cells of `cells`, both inside the `groups`
-    // full groups. The caller guarantees that no target owns a side record, so the
+    // full groups. Each target is uninitialized or owns no side record, so the
     // overwritten cells leak nothing, and each stored image is exactly
     // `from_packed(byte, packed)` by the layout check above.
     unsafe {
@@ -320,6 +324,46 @@ impl Cell {
         });
         let packed = u32::from(PACKED_FOREGROUND) | u32::from(encoded) << BG_SHIFT | 1 << WIDTH_SHIFT;
         Self { ch: ' ', packed, extras }
+    }
+    /// Initialize fresh storage in whole-cell stores, without inspecting old cells.
+    pub(crate) fn blank_row(bg: Color, cols: usize) -> Vec<Self> {
+        Self::ascii_row(bg, cols, &[], 0)
+    }
+    /// Initialize a row once, with a packed ASCII prefix and a blank suffix.
+    #[inline(always)]
+    pub(crate) fn ascii_row(bg: Color, cols: usize, bytes: &[u8], packed: u32) -> Vec<Self> {
+        debug_assert!(bytes.is_ascii() && bytes.len() <= cols);
+        let blank = Self::blank(bg);
+        #[cfg(target_pointer_width = "64")]
+        if blank.extras.is_none() {
+            let image = cell_image(&blank);
+            let mut cells = Vec::<Self>::with_capacity(cols);
+            let (prefix, suffix) = cells.spare_capacity_mut()[..cols].split_at_mut(bytes.len());
+            #[cfg(target_arch = "aarch64")]
+            let done = {
+                let base = cell_image(&Cell::from_packed('\0', packed));
+                let unit = cell_image(&Cell::from_packed('\u{1}', packed)) ^ base;
+                store_ascii_vectors(prefix, bytes, packed, base, unit)
+            };
+            #[cfg(not(target_arch = "aarch64"))]
+            let done = 0;
+            for (slot, &byte) in prefix[done..].iter_mut().zip(&bytes[done..]) {
+                slot.write(Self::from_packed(char::from(byte), packed));
+            }
+            for slot in suffix {
+                // SAFETY: this is a complete image of a blank with no owned record.
+                unsafe { slot.as_mut_ptr().cast::<u128>().write_unaligned(image) };
+            }
+            // SAFETY: the vector stores and scalar tail cover exactly the
+            // prefix. Every remaining slot received a complete blank image.
+            unsafe { cells.set_len(cols) };
+            return cells;
+        }
+        let mut cells = vec![blank; cols];
+        for (cell, &byte) in cells.iter_mut().zip(bytes) {
+            *cell = Self::from_packed(char::from(byte), packed);
+        }
+        cells
     }
     /// Whether [`Cell::blank`] of `bg` owns a side record. An RGB background cannot be
     /// packed, so blank cells of that colour hold heap and their row must keep counting
@@ -390,6 +434,7 @@ impl Cell {
     /// just cleared). On 64-bit targets each cell is one 16-byte store of an image whose
     /// character field is filled in arithmetically; the field's position is taken from
     /// two reference cells, so no field order is assumed.
+    #[inline]
     pub(crate) fn store_ascii_heap_free(cells: &mut [Cell], bytes: &[u8], packed: u32) {
         debug_assert!(cells.iter().all(|cell| cell.extras.is_none()), "heap-free store over a side record");
         debug_assert!(bytes.is_ascii());
@@ -399,7 +444,9 @@ impl Cell {
             let unit = cell_image(&Cell::from_packed('\u{1}', packed)) ^ base;
             #[cfg(target_arch = "aarch64")]
             let (cells, bytes) = {
-                let done = store_ascii_vectors(cells, bytes, packed, base, unit);
+                // SAFETY: the stores below initialize whole cells and leave the rest intact.
+                let slots = unsafe { std::slice::from_raw_parts_mut(cells.as_mut_ptr().cast(), cells.len()) };
+                let done = store_ascii_vectors(slots, bytes, packed, base, unit);
                 (&mut cells[done..], &bytes[done.min(bytes.len())..])
             };
             for (cell, &byte) in cells.iter_mut().zip(bytes) {
@@ -436,6 +483,10 @@ impl Cell {
             return style;
         }
         let word = self.packed;
+        if word & INLINE_RGB != 0 {
+            let [_, r, g, b] = word.to_be_bytes();
+            return Style { fg: Color::rgb(r, g, b), ..Style::default() };
+        }
         Style {
             fg: unpack_color((word & FG_MASK) as u16),
             bg: unpack_color(((word & BG_MASK) >> BG_SHIFT) as u16),
@@ -641,6 +692,15 @@ pub(crate) struct CellStyle {
 
 impl CellStyle {
     pub(crate) fn new(style: &Style, link: Option<&Arc<Link>>) -> Self {
+        if let Color::Rgb(rgb) = style.fg
+            && link.is_none()
+            && style.bg == Color::Background
+            && style.attrs == 0
+            && style.underline == 0
+            && style.underline_color.is_none()
+        {
+            return Self { packed: INLINE_RGB | Color::pack(rgb), extras: None };
+        }
         let fg = pack_color(style.fg);
         let bg = pack_color(style.bg);
         let rare = fg == PACKED_RARE
@@ -879,12 +939,13 @@ mod tests {
         }
         // Anything the packed word cannot hold keeps the whole style in the side record.
         for style in [
-            Style { fg: Color::rgb(1, 2, 3), ..Style::default() },
+            Style { fg: Color::rgb(1, 2, 3), attrs: 1, ..Style::default() },
             Style { bg: Color::rgb(250, 0, 9), ..Style::default() },
             Style { underline_color: Some(Color::rgb(4, 5, 6)), underline: 3, ..Style::default() },
             Style { underline_color: Some(Color::Indexed(9)), ..Style::default() },
         ] {
             let cell = template(&style);
+            assert!(cell.side_bytes() > 0);
             assert_eq!(cell.style(), style, "{style:?} must survive the side record");
         }
     }
@@ -946,6 +1007,29 @@ mod tests {
         template.overwrite(&mut cell, 'c', 1, true);
         assert_eq!(cell, template.cell('c', 1, true));
         assert!(cell.combining().is_empty(), "the template never carries old marks");
+    }
+
+    #[test]
+    fn inline_rgb_survives_marks_width_changes_and_row_initialization() {
+        for rgb in [[0, 0, 0], [255, 255, 255], [128, 1, 254]] {
+            let style = Style { fg: Color::Rgb(rgb), ..Style::default() };
+            let template = CellStyle::new(&style, None);
+            assert!(!template.has_side_data());
+            let mut lead = template.cell('中', 2, true);
+            assert!(lead.push_combining('\u{301}'));
+            assert_eq!(lead.style(), style);
+            assert_eq!(lead.spacer().style(), style);
+            assert_eq!(lead.spacer().side_bytes(), 0);
+            for cols in [0, 1, 15, 16, 17, 33, 120] {
+                for len in 0..=cols {
+                    let bytes = vec![b'x'; len];
+                    let row = Cell::ascii_row(Color::Indexed(7), cols, &bytes, template.packed_written_column());
+                    assert_eq!(row.len(), cols);
+                    assert!(row[..len].iter().all(|c| *c == template.cell('x', 1, true)));
+                    assert!(row[len..].iter().all(|c| *c == Cell::blank(Color::Indexed(7))));
+                }
+            }
+        }
     }
 
     #[test]
@@ -1107,8 +1191,8 @@ mod tests {
         assert!(spacer.side_bytes() > 0, "the link must survive on the trailing half");
         assert!(spacer.combining().is_empty());
         assert_eq!(spacer.style(), linked.style());
-        // Rare presentation (an RGB colour) also lives in the record, not the packed word.
-        let rare = Style { fg: Color::rgb(1, 2, 3), ..Style::default() };
+        // Rare presentation (an RGB background) also lives in the record, not the packed word.
+        let rare = Style { bg: Color::rgb(1, 2, 3), ..Style::default() };
         let mut rare_lead = CellStyle::new(&rare, None).cell('中', 2, true);
         assert!(rare_lead.push_combining('\u{301}'));
         let spacer = rare_lead.spacer();

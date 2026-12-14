@@ -131,8 +131,13 @@ fn build_blank(spare: &mut Spare, next_row_id: &mut u64, cols: usize, background
             refill_blank(&mut cells[..end], heap, background, pool);
             cells
         }
-        _ => vec![Cell::blank(background); cols],
+        _ => Cell::blank_row(background, cols),
     };
+    fresh_row(id, cells, background)
+}
+
+#[inline(always)]
+fn fresh_row(id: u64, cells: Vec<Cell>, background: Color) -> Row {
     Row {
         id,
         cells,
@@ -292,11 +297,15 @@ impl Row {
             .map(Cell::text)
             .collect()
     }
+    #[inline]
+    fn storage_bytes(&self) -> usize {
+        self.cells.capacity() * std::mem::size_of::<Cell>()
+    }
     /// Bytes this row is charged in the history budget: its cell storage plus the side
     /// records it owns. Records shared by a whole run are counted once; a record shared
     /// with another row is charged in each of them (never an under-count).
     fn bytes(&self) -> usize {
-        let base = self.cells.capacity() * std::mem::size_of::<Cell>();
+        let base = self.storage_bytes();
         if !self.has_heap {
             return base;
         }
@@ -321,6 +330,7 @@ impl Row {
         }
     }
     /// Account for `count` cells written at `col` with the side record `side`.
+    #[inline(always)]
     pub(crate) fn charge_write(&mut self, col: usize, count: usize, side: Option<(usize, usize)>) {
         let Some(charge) = &mut self.charge else { return };
         if count == 0 || col < charge.prefix || col + count > self.cells.len() {
@@ -572,7 +582,7 @@ impl Screen {
     pub fn new(cols: usize, rows: usize, history: usize, alternate: bool) -> Self {
         validate_size(cols, rows);
         let mut screen = Self {
-            rows: VecDeque::new(),
+            rows: VecDeque::with_capacity(rows),
             history: VecDeque::new(),
             cursor: Cursor::default(),
             saved_cursor: Cursor::default(),
@@ -682,17 +692,26 @@ impl Screen {
             self.spare = Some((row.cells, end, row.blank_bg, row.has_heap));
         }
     }
-    fn remember(&mut self, mut row: Row) {
-        if self.history_limit == 0 {
-            self.recycle(row);
-            return;
+    #[inline(always)]
+    fn push_history(&mut self, mut row: Row, cost: usize) {
+        row.history_cost = cost;
+        self.history_bytes += cost;
+        if self.history.capacity() == 0 {
+            // Reserve a small batch only once scrollback actually starts growing.
+            self.history.reserve(self.history_limit.min(128));
         }
-        row.history_cost = row.bytes();
-        self.history_bytes += row.history_cost;
         self.history.push_back(row);
         if self.offset != 0 {
             self.offset += 1;
         }
+    }
+    fn remember(&mut self, row: Row) {
+        if self.history_limit == 0 {
+            self.recycle(row);
+            return;
+        }
+        let cost = row.bytes();
+        self.push_history(row, cost);
         while self.history.len() > self.history_limit || self.history_bytes > MAX_HISTORY_BYTES {
             if let Some(old) = self.history.pop_front() {
                 self.history_bytes = self.history_bytes.saturating_sub(old.history_cost);
@@ -732,6 +751,34 @@ impl Screen {
         if let Some((cells, end, _, heap)) = &mut self.spare { *end = cells.len(); *heap = true; }
     }
 
+    /// A full-screen scroll during history growth. Leave recycling and
+    /// eviction to the general path.
+    #[inline(always)]
+    pub(crate) fn append_ascii(&mut self, bytes: &[u8], packed: u32, bg: Color) -> bool {
+        if self.history.len() >= self.history_limit || self.pending.is_some() || self.spare.is_some() {
+            return false;
+        }
+        let first = &self.rows[0];
+        if !first.heap_free() {
+            return false;
+        }
+        let cost = first.storage_bytes();
+        if self.history_bytes + cost > MAX_HISTORY_BYTES {
+            return false;
+        }
+        let top = self.rows.pop_front().expect("a screen has rows");
+        self.push_history(top, cost);
+        let cells = Cell::ascii_row(bg, self.cols, bytes, packed);
+        let mut row = fresh_row(self.next_row_id, cells, bg);
+        self.next_row_id = self.next_row_id.wrapping_add(1);
+        if !bytes.is_empty() {
+            row.record_write(bytes.len(), bytes.len() as u64);
+            row.charge_write(0, bytes.len(), None);
+        }
+        self.rows.push_back(row);
+        true
+    }
+
     /// Rotate a region. Positive counts move text up; only a top-anchored region
     /// can add history. The returned count is the movement actually performed.
     pub fn scroll(
@@ -761,6 +808,16 @@ impl Screen {
         for _ in 0..count {
             if lines > 0 {
                 let remember = history && region.start == 0 && self.history_limit != 0;
+                if remember && region.end == self.rows.len() {
+                    if self.append_ascii(&[], 0, bg) {
+                        continue;
+                    }
+                    let top = self.rows.pop_front().expect("validated scroll region");
+                    self.remember(top);
+                    let blank = self.blank(bg);
+                    self.rows.push_back(blank);
+                    continue;
+                }
                 if !remember && region.start == 0 && region.end == self.rows.len() {
                     // The whole screen: rotate the top row to the bottom and blank it
                     // where it lands, instead of removing and inserting a row.

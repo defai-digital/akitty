@@ -131,8 +131,14 @@ trailing cursor-position request. Higher median MiB/s is better.
 
 Key-to-paint latency, idle power, and memory are measured separately.
 [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
-[Headless engine comparison](docs/PERFORMANCE.md#reference-engine-throughput) ·
 [Native rendering measurements](docs/PERFORMANCE.md#native-scrolling-cell-decoding-and-metal-uploads)
+
+In a separate [headless engine test](docs/PERFORMANCE.md#reference-engine-throughput)
+on an Apple M5 Max, the unreleased AkiTTY engine had higher median throughput
+on all six workloads than libghostty-vt 1.0.1 and 1.0.2-dev at `f3e1f65bb`.
+The lead over the faster Ghostty build ranged from 4.5% to 74.9%. This test
+covers parsing, grid updates and scrollback growth. It excludes PTY transport
+and rendering.
 
 ## Windows and Linux
 

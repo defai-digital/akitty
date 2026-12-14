@@ -69,7 +69,10 @@ pub(crate) enum Input<'a> {
     /// receives it as `&str` and never revalidates it. The flag says the run is all
     /// ASCII, which the scan learns for free.
     Text(&'a str, bool),
-    Csi(&'a mut Csi),
+    /// CR LF followed by a nonempty printable ASCII run.
+    NextLine(&'a str),
+    /// Offset after a complete CSI, or None on the incremental byte path.
+    Csi(&'a mut Csi, Option<usize>),
     /// A C0 control from the text fast path, the same as `Action(Action::Control(_))`
     /// but owning nothing, so dispatching it needs no drop check.
     Control(u8),
@@ -86,6 +89,17 @@ enum State {
     StringEscape(StringKind),
 }
 
+// Repeated colours, cursor moves and mode switches can borrow the parsed
+// parameters directly. Only complete, ordinary CSI bodies are cached, so an
+// exact match from Text always ends at the same final byte.
+const CSI_SLOTS: usize = 8;
+const CSI_BYTES: usize = 24;
+struct CachedCsi {
+    body: [u8; CSI_BYTES],
+    len: usize,
+    csi: Csi,
+}
+
 #[derive(Default)]
 pub struct Parser {
     state: State,
@@ -95,6 +109,8 @@ pub struct Parser {
     // A CSI callback borrows parameters. Keep their bounded allocations for the
     // next sequence; owned actions and synchronized queues take that storage.
     param_pool: Vec<Vec<Option<u16>>>,
+    recent: Vec<CachedCsi>,
+    next_slot: usize,
     payload: Vec<u8>,
     discard: bool,
     utf8: [u8; 4],
@@ -335,10 +351,15 @@ impl Parser {
 
     pub fn feed(&mut self, input: &[u8], mut emit: impl FnMut(Action)) {
         self.feed_runs(input, |item| match item {
+            Input::NextLine(text) => {
+                emit(Action::Control(13));
+                emit(Action::Control(10));
+                for ch in text.chars() { emit(Action::Print(ch)); }
+            }
             Input::Text(text, _) => {
                 for ch in text.chars() { emit(Action::Print(ch)); }
             }
-            Input::Csi(csi) => emit(Action::Csi(std::mem::take(csi))),
+            Input::Csi(csi, _) => emit(Action::Csi(std::mem::take(csi))),
             Input::Control(byte) => emit(Action::Control(byte)),
             Input::Action(action) => emit(action),
         });
@@ -348,13 +369,19 @@ impl Parser {
         let mut index = 0;
         while index < input.len() {
             if matches!(self.state, State::Text) && self.utf8_len == 0 {
+                // Keep CRLF and the next run together so a scrolling host can
+                // populate a new line without first blanking its written prefix.
+                let crlf = input[index..].starts_with(b"\r\n");
+                if crlf { index += 2; }
                 let start = index;
                 let mut ascii = true;
                 // Printable ASCII is skipped a word at a time where a run opens and
                 // after each multi-byte scalar, up to the exact first other byte. The
                 // byte loop takes a short tail and the rest, and a complete multi-byte scalar
                 // extends the same run so hosts decode it once.
-                index += printable_words(&input[index..]);
+                if index < input.len() && input[index] >= 0x20 {
+                    index += printable_words(&input[index..]);
+                }
                 while index < input.len() {
                     if (0x20..=0x7e).contains(&input[index]) {
                         index += 1;
@@ -369,6 +396,10 @@ impl Parser {
                         None => break,
                     }
                 }
+                if crlf && (!ascii || index == start) {
+                    emit(Input::Control(b'\r'));
+                    emit(Input::Control(b'\n'));
+                }
                 if index > start {
                     // SAFETY: every byte in `start..index` was accepted either as
                     // printable ASCII or as a complete scalar sequence that
@@ -378,7 +409,11 @@ impl Parser {
                     // input never reaches this point: the scan stops and the byte state
                     // machine consumes it instead.
                     let text = unsafe { std::str::from_utf8_unchecked(&input[start..index]) };
-                    emit(Input::Text(text, ascii));
+                    if crlf && ascii {
+                        emit(Input::NextLine(text));
+                    } else {
+                        emit(Input::Text(text, ascii));
+                    }
                 }
                 if index == input.len() {
                     break;
@@ -386,6 +421,9 @@ impl Parser {
                 // A C0 control other than the cancels and ESC is the byte machine's
                 // Text-state control action; skip its general dispatch.
                 if input[index] < 0x20 && !matches!(input[index], 0x18 | 0x1a | 0x1b) {
+                    if input[index..].starts_with(b"\r\n") {
+                        continue;
+                    }
                     emit(Input::Control(input[index]));
                     index += 1;
                     continue;
@@ -393,6 +431,22 @@ impl Parser {
                 // ESC [ with the whole introducer in this chunk: the byte machine would
                 // begin a CSI; collect its ordinary body here instead.
                 if input[index] == 0x1b && input.get(index + 1) == Some(&b'[') {
+                    let rest = &input[index + 2..];
+                    let head = rest.first_chunk::<8>().copied().map(u64::from_le_bytes);
+                    if let Some(hit) = self.recent.iter_mut().find(|entry| {
+                        if entry.csi.final_byte == 0 { return false; }
+                        if let Some(head) = head && entry.len <= 8 {
+                            let mask = u64::MAX >> (64 - 8 * entry.len);
+                            return head & mask == u64::from_le_bytes(*entry.body.first_chunk().unwrap());
+                        }
+                        rest.starts_with(&entry.body[..entry.len])
+                    }) {
+                        // A callback taking the owned CSI leaves its default
+                        // (zero) final byte, invalidating the cache entry.
+                        index += 2 + hit.len;
+                        emit(Input::Csi(&mut hit.csi, Some(index)));
+                        continue;
+                    }
                     self.begin_from_text(State::Csi);
                     index = self.csi_body(input, index + 2, &mut emit);
                     continue;
@@ -422,6 +476,7 @@ impl Parser {
     /// the parser state the byte machine would have, and returns the index of the first
     /// byte it has not consumed.
     fn csi_body(&mut self, input: &[u8], mut index: usize, emit: &mut impl FnMut(Input<'_>)) -> usize {
+        let start = index;
         if let Some(&prefix @ 0x3c..=0x3f) = input.get(index) {
             self.prefix = Some(prefix);
             index += 1;
@@ -456,7 +511,25 @@ impl Parser {
                         intermediates: std::mem::take(&mut self.intermediates),
                         final_byte: byte,
                     };
-                    emit(Input::Csi(&mut csi));
+                    emit(Input::Csi(&mut csi, Some(index + 1)));
+                    if csi.final_byte != 0 && index - start < CSI_BYTES {
+                        let len = index + 1 - start;
+                        let mut body = [0; CSI_BYTES];
+                        body[..len].copy_from_slice(&input[start..=index]);
+                        if self.recent.len() < CSI_SLOTS {
+                            self.recent.push(CachedCsi { body, len, csi: csi.clone() });
+                        } else {
+                            let slot = &mut self.recent[self.next_slot];
+                            slot.body = body;
+                            slot.len = len;
+                            // Reuse the nested vectors even for streams of changing SGRs.
+                            slot.csi.prefix = csi.prefix;
+                            slot.csi.final_byte = csi.final_byte;
+                            slot.csi.params.clone_from(&csi.params);
+                            slot.csi.intermediates.clone_from(&csi.intermediates);
+                            self.next_slot = (self.next_slot + 1) % CSI_SLOTS;
+                        }
+                    }
                     self.params = csi.params;
                     self.intermediates = csi.intermediates;
                     self.begin(State::Text);
@@ -652,7 +725,7 @@ impl Parser {
                             intermediates: std::mem::take(&mut self.intermediates),
                             final_byte: byte,
                         };
-                        emit(Input::Csi(&mut csi));
+                        emit(Input::Csi(&mut csi, None));
                         self.params = csi.params;
                         self.intermediates = csi.intermediates;
                     }
@@ -752,14 +825,34 @@ impl Parser {
 /// tail shorter than a word is left to the caller's byte loop.
 #[inline(always)]
 fn printable_words(input: &[u8]) -> usize {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let offset = {
+        use std::arch::aarch64::*;
+        let mut offset = 0;
+        while let Some(chunk) = input[offset..].first_chunk::<16>() {
+            // SAFETY: NEON is part of the AArch64 baseline. Each load reads
+            // exactly this chunk. Narrowing keeps four flag bits per byte.
+            let bits = unsafe {
+                let bytes = vld1q_u8(chunk.as_ptr());
+                let invalid = vcgtq_u8(vsubq_u8(bytes, vdupq_n_u8(32)), vdupq_n_u8(94));
+                vget_lane_u64::<0>(vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(invalid))))
+            };
+            if bits != 0 { return offset + bits.trailing_zeros() as usize / 4; }
+            offset += 16;
+        }
+        offset
+    };
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    let offset = 0;
+    let input = &input[offset..];
     let (words, _) = input.as_chunks::<8>();
     for (index, word) in words.iter().enumerate() {
         let flagged = non_printable(u64::from_le_bytes(*word));
         if flagged != 0 {
-            return index * 8 + (flagged.trailing_zeros() / 8) as usize;
+            return offset + index * 8 + (flagged.trailing_zeros() / 8) as usize;
         }
     }
-    words.len() * 8
+    offset + words.len() * 8
 }
 
 /// The length of the leading whole eight-byte words of printable ASCII in `input`.
@@ -812,7 +905,11 @@ mod tests {
                             assert_eq!(ascii, text.is_ascii());
                             actions.extend(text.chars().map(Action::Print));
                         }
-                        Input::Csi(csi) => actions.push(Action::Csi(csi.clone())),
+                        Input::Csi(csi, _) => actions.push(Action::Csi(csi.clone())),
+                        Input::NextLine(text) => {
+                            actions.extend([Action::Control(13), Action::Control(10)]);
+                            actions.extend(text.chars().map(Action::Print));
+                        }
                         Input::Control(byte) => actions.push(Action::Control(byte)),
                         Input::Action(action) => actions.push(action),
                     }
@@ -1152,6 +1249,34 @@ mod tests {
     }
 
     #[test]
+    fn cached_sequences_survive_collisions_splits_and_owned_dispatch() {
+        let mut parser = Parser::default();
+        let mut sequences = vec![b"\x1b[H".to_vec(), b"\x1b[38;2;12;34;56m".to_vec()];
+        for n in 1..=CSI_SLOTS * 2 {
+            sequences.push(format!("\x1b[{n};1H").into_bytes());
+        }
+        for bytes in sequences {
+            let expected = parse(&[&bytes]);
+            for split in (0..=bytes.len()).chain([0, 0]) {
+                let mut actions = Vec::new();
+                for part in [&bytes[..split], &bytes[split..]] {
+                    parser.feed_runs(part, |input| {
+                        let Input::Csi(csi, _) = input else { panic!("expected CSI") };
+                        actions.push(Action::Csi(csi.clone()));
+                    });
+                }
+                assert_eq!(actions, expected);
+                assert!(parser.recent.len() <= CSI_SLOTS);
+            }
+            for _ in 0..2 {
+                let mut actions = Vec::new();
+                parser.feed(&bytes, |action| actions.push(action));
+                assert_eq!(actions, expected);
+            }
+        }
+    }
+
+    #[test]
     fn borrowed_csi_and_owned_actions_agree_across_reuse_overflow_and_cancellation() {
         let maximal = format!("\x1b[{}m", (0..MAX_PARAMETERS).map(|_| {
             (0..MAX_SUBPARAMETERS).map(|n| n.to_string()).collect::<Vec<_>>().join(":")
@@ -1169,7 +1294,11 @@ mod tests {
                             assert_eq!(ascii, text.is_ascii());
                             actual.extend(text.chars().map(Action::Print));
                         }
-                        Input::Csi(csi) => actual.push(Action::Csi(csi.clone())),
+                        Input::Csi(csi, _) => actual.push(Action::Csi(csi.clone())),
+                        Input::NextLine(text) => {
+                            actual.extend([Action::Control(13), Action::Control(10)]);
+                            actual.extend(text.chars().map(Action::Print));
+                        }
                         Input::Control(byte) => actual.push(Action::Control(byte)),
                         Input::Action(action) => actual.push(action),
                     });
@@ -1186,7 +1315,11 @@ mod tests {
         fn collect(actions: &mut Vec<Action>) -> impl FnMut(Input<'_>) + '_ {
             move |input| match input {
                 Input::Text(text, _) => actions.extend(text.chars().map(Action::Print)),
-                Input::Csi(csi) => actions.push(Action::Csi(csi.clone())),
+                Input::Csi(csi, _) => actions.push(Action::Csi(csi.clone())),
+                Input::NextLine(text) => {
+                    actions.extend([Action::Control(13), Action::Control(10)]);
+                    actions.extend(text.chars().map(Action::Print));
+                }
                 Input::Control(byte) => actions.push(Action::Control(byte)),
                 Input::Action(action) => actions.push(action),
             }

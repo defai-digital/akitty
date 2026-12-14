@@ -451,13 +451,23 @@ impl Terminal {
     pub fn feed(&mut self, bytes: &[u8], now_ms: u64, mut emit: impl FnMut(Event)) {
         self.expire_sync(now_ms, &mut emit);
         let mut parser = std::mem::take(&mut self.parser);
-        // Exact synchronized-output ends (`ESC [ ? 2026 l`) in this chunk, counted when
-        // first needed, and how many of them have been dispatched so far.
-        let mut sync_ends: Option<usize> = None;
-        let mut sync_ends_seen = 0usize;
+        let mut last_end = None;
         parser.feed_runs(bytes, |input| match input {
+            Input::NextLine(text) => {
+                if self.sync_deadline.is_some() {
+                    // The first control may itself flush a full queue.
+                    self.dispatch(Action::Control(b'\r'), now_ms, &mut emit);
+                    self.dispatch(Action::Control(b'\n'), now_ms, &mut emit);
+                    self.print_text(text, true, &mut emit);
+                } else if !self.append_ascii(text.as_bytes(), &mut emit) {
+                    self.grapheme_target = None;
+                    self.screen_mut().cursor.position.col = 0;
+                    self.linefeed_deferring(&mut emit);
+                    self.print_text(text, true, &mut emit);
+                }
+            }
             Input::Text(text, ascii) => self.print_text(text, ascii, &mut emit),
-            Input::Csi(csi) => {
+            Input::Csi(csi, after) => {
                 let sync_control = csi.prefix == Some(b'?') && csi.intermediates.is_empty()
                     && matches!(csi.final_byte, b'h' | b'l')
                     && csi.params.iter().any(|p| p.first() == Some(&Some(2026)));
@@ -465,25 +475,16 @@ impl Terminal {
                     // Start (or re-arm) or end synchronized output, as `dispatch` does,
                     // without taking the parser's parameter storage.
                     if csi.final_byte == b'h' {
-                        // A frame that also ends in this chunk is applied as it arrives.
-                        // The host cannot look at the terminal inside one `feed`, and
-                        // queued actions replay with synchronized output already off, in
-                        // order, so the result and every event are the same. Every
-                        // literal end parses as one (ESC always starts a new sequence),
-                        // so ends ahead are the chunk's ends less those dispatched; an
-                        // end the count misses (eight-bit, or begun in an earlier chunk)
-                        // only makes the frame queue. With a frame already queued from an
-                        // earlier chunk, skipping the re-arm is equally unobservable: that
-                        // end flushes the queue before anything reads the deadline.
-                        let frame_closes =
-                            *sync_ends.get_or_insert_with(|| count_sync_ends(bytes)) > sync_ends_seen;
+                        // An exact end ahead makes the entire frame observable
+                        // within this feed. A split introducer has no offset, so
+                        // conservatively queue it until the ordinary end dispatch.
+                        let frame_closes = after.is_some_and(|offset| {
+                            offset <= *last_end.get_or_insert_with(|| last_sync_end(bytes))
+                        });
                         if !frame_closes {
                             self.sync_deadline = Some(now_ms.saturating_add(SYNC_TIMEOUT_MS));
                         }
                     } else {
-                        if csi.params[0].len() == 1 {
-                            sync_ends_seen += 1;
-                        }
                         self.flush_sync(&mut emit);
                     }
                 } else if sync_control {
@@ -788,6 +789,35 @@ impl Terminal {
             line.put_blank(col + 1, bg);
         }
         line.put_blank(col, bg);
+    }
+    /// CRLF and a run that fits on the new bottom row. All other cases
+    /// follow the usual line feed and text paths, including synchronized input.
+    #[inline(always)]
+    fn append_ascii(&mut self, bytes: &[u8], emit: &mut impl FnMut(Event)) -> bool {
+        if self.modes.alternate || self.modes.insert || self.charsets[self.charset] || self.single_shift.is_some()
+            || self.main.cursor.position.row + 1 != self.main.rows.len() || bytes.len() >= self.main.cols
+            || self.main.region != (0..self.main.rows.len()) {
+            return false;
+        }
+        let Some(slot) = self.current_slot else { return false };
+        let Some(style) = &self.style_cache[slot] else { return false };
+        if style.template.has_side_data()
+            || !self.main.append_ascii(bytes, style.template.packed_written_column(), self.style.bg) {
+            return false;
+        }
+        self.main.cursor.pending_wrap = false;
+        self.main.cursor.position.col = bytes.len();
+        self.last_printed = Some(char::from(bytes[bytes.len() - 1]));
+        self.grapheme_target = Some(Position { row: self.main.rows.len() - 1, col: bytes.len() - 1 });
+        emit(Event::Scroll {
+            alternate: false,
+            top: 0,
+            bottom: self.main.rows.len(),
+            lines: 1,
+            history: self.main.history.len(),
+            to_history: true,
+        });
+        true
     }
     /// Write printable text a row at a time. Each run prepares one presentation
     /// template and writes the cells in a single pass, so an ordinary character costs
@@ -1930,6 +1960,7 @@ impl Terminal {
             }
         }
     }
+    #[inline(always)]
     fn csi(&mut self, c: &Csi, emit: &mut impl FnMut(Event)) {
         // SGR changes future writes only. A row pending after a scroll already
         // holds its erase background and can still be filled around the next write.
@@ -1938,6 +1969,9 @@ impl Terminal {
             return;
         }
         self.materialize();
+        self.csi_other(c, emit);
+    }
+    fn csi_other(&mut self, c: &Csi, emit: &mut impl FnMut(Event)) {
         let n = c.count(0);
         let pos = self.cursor();
         if c.intermediates == b"$" && c.final_byte == b'p' && matches!(c.prefix, None | Some(b'?')) {
@@ -2613,38 +2647,11 @@ impl Terminal {
     }
 }
 
-/// Width of one printed character, matching the scalar path's clamp exactly.
-#[inline]
-/// The number of exact synchronized-output ends, `ESC [ ? 2026 l`, in `bytes`. The
-/// search stops at each `?`, which is rarer than ESC in escape-dense output.
-fn count_sync_ends(bytes: &[u8]) -> usize {
-    let mut count = 0;
-    let mut index = 2;
-    while index < bytes.len() {
-        let Some(offset) = find_byte(&bytes[index..], b'?') else { break };
-        let at = index + offset;
-        if bytes[at - 2..at] == *b"\x1b[" && bytes[at..].starts_with(b"?2026l") {
-            count += 1;
-        }
-        index = at + 1;
-    }
-    count
-}
-
-/// The offset of the first `needle` in `bytes`, eight bytes at a time.
-fn find_byte(bytes: &[u8], needle: u8) -> Option<usize> {
-    const ONES: u64 = 0x0101_0101_0101_0101;
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    let (words, tail) = bytes.as_chunks::<8>();
-    for (index, word) in words.iter().enumerate() {
-        let diff = u64::from_le_bytes(*word) ^ (ONES * u64::from(needle));
-        // The lowest flagged byte is exact: a borrow only reaches bytes above a zero.
-        let zero = diff.wrapping_sub(ONES) & !diff & HIGH;
-        if zero != 0 {
-            return Some(index * 8 + (zero.trailing_zeros() / 8) as usize);
-        }
-    }
-    tail.iter().position(|&byte| byte == needle).map(|offset| words.len() * 8 + offset)
+/// Only the last literal end matters, even in a chunk with many frames.
+/// Offset zero also represents no match: a start always consumes at least one byte.
+fn last_sync_end(bytes: &[u8]) -> usize {
+    let end = b"\x1b[?2026l";
+    bytes.windows(end.len()).rposition(|window| window == end).unwrap_or(0)
 }
 
 /// Grow the plain one-column regional indicator at `col` of `row` into a flag with
@@ -3104,6 +3111,34 @@ mod tests {
                 assert_eq!(row.cells[0].ch, 'X');
                 assert_eq!(row.cells[0].style().bg, Color::Background);
                 assert_eq!(row.cells[1].style().bg, Color::Indexed(4), "setup {setup:?}, split {split}");
+            }
+        }
+    }
+
+    #[test]
+    fn scrolling_ascii_preserves_a_scrolled_back_viewport() {
+        let mut fast = Terminal::new(40, 2, 8).unwrap();
+        let mut scalar = Terminal::new(40, 2, 8).unwrap();
+        for text in ["start\r\nline 2\r\nline 3", "\r\nnext\r\nmore", "\r\nlast\r\nend"] {
+            fast.main.scroll_display(1);
+            scalar.main.scroll_display(1);
+            assert_eq!(feed_at(&mut fast, text.as_bytes(), 0), feed_scalar(&mut scalar, text.as_bytes(), 0));
+            assert_eq!(state(&fast), state(&scalar));
+        }
+    }
+
+    #[test]
+    fn scrolling_ascii_matches_scalar_through_eviction_and_pending_frames() {
+        let corpus = [
+            "start\r\nshort\r\n0123456789abcdefghijklmnop\r\nwith space ",
+            "\x1b[38;2;17;33;250mred\r\ncolored\r\nnext", "\u{301}\x1b[2b",
+            "\x1b[48;2;1;2;3mRGB background\r\nmore\x1b[0m\r\nplain",
+            "\r\n\r\n\x1b[?2026hframe\r\nqueued", "\r\nend\x1b[?2026l",
+            "\r\nlast\r\nmore\r\nend\r\n",
+        ];
+        for history in [0, 1, 6, 100] {
+            for chunk in [1, 3, 19, 128] {
+                assert_corpus_matches_scalar(32, 2, history, true, &corpus, chunk);
             }
         }
     }
@@ -3989,7 +4024,7 @@ mod tests {
         }
     }
     #[test]
-    fn sync_end_counts_match_a_byte_search() {
+    fn last_sync_end_matches_a_forward_search() {
         // Ends among near misses: other finals, introducers, a cut-off end, `?` at the
         // very start, repeated `?`, with every split of a pseudo-random concatenation.
         let end = b"\x1b[?2026l";
@@ -4003,10 +4038,10 @@ mod tests {
                 bytes.extend_from_slice(fragments[(seed >> 24) as usize % fragments.len()]);
             }
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let naive = bytes.windows(end.len()).filter(|window| window == end).count();
-            assert_eq!(count_sync_ends(&bytes), naive, "{bytes:?}");
-            for start in 0..bytes.len() {
-                assert_eq!(find_byte(&bytes[start..], b'?'), bytes[start..].iter().position(|&b| b == b'?'));
+            for start in 0..=bytes.len() {
+                let input = &bytes[start..];
+                let expected = (0..input.len()).rfind(|&i| input[i..].starts_with(end));
+                assert_eq!(last_sync_end(input), expected.unwrap_or(0));
             }
         }
     }
@@ -5252,7 +5287,7 @@ mod tests {
 
         // The same invariant for a truecolor text row written as one run.
         let mut term = Terminal::new(40, 2, 100).unwrap();
-        feed(&mut term, b"\x1b[38;2;9;8;7m");
+        feed(&mut term, b"\x1b[1;38;2;9;8;7m");
         feed(&mut term, b"truecolor text on one row");
         let row = &term.screen().rows[0];
         let base = row.cells.capacity() * std::mem::size_of::<Cell>();
@@ -5265,7 +5300,7 @@ mod tests {
     fn distinct_side_records_are_each_charged_once() {
         // One row holding: a shared RGB run, a combining-mark cell and a linked cell.
         let mut term = Terminal::new(40, 2, 100).unwrap();
-        feed(&mut term, b"\x1b[38;2;1;2;3mab");
+        feed(&mut term, b"\x1b[1;38;2;1;2;3mab");
         feed(&mut term, "\u{1b}[0me\u{301}".as_bytes());
         feed(&mut term, b"\x1b]8;;https://example.test\x1b\\L\x1b]8;;\x1b\\");
         feed(&mut term, b"cd");
@@ -5305,7 +5340,7 @@ mod tests {
         let mut styled = Terminal::new(60, 2, 100).unwrap();
         let mut plain = Terminal::new(60, 2, 100).unwrap();
         for line in 0..30 {
-            let text = format!("\x1b[38;2;1;2;3mrow {line} styled text\x1b[0m\r\n");
+            let text = format!("\x1b[1;38;2;1;2;3mrow {line} styled text\x1b[0m\r\n");
             feed(&mut styled, text.as_bytes());
             feed(&mut plain, format!("row {line} styled text\r\n").as_bytes());
         }

@@ -2130,6 +2130,60 @@ In that zero-history run, AkiTTY recorded the higher median on each workload.
 
 ## Reference engine throughput
 
+### Scrollback growth on Apple M5 Max, 2026-12-15
+
+The unreleased engine led both libghostty-vt builds on all six medians.
+The largest gains over the AkiTTY baseline were 71.1% for ASCII and 64.8%
+for ANSI color. On this host the baseline trailed both reference builds
+on those workloads, alternate screen and synchronized screen.
+
+| Median MiB/s | AkiTTY 2.6.0 (`b11a2f4`) | AkiTTY after | Ghostty 1.0.1 | Ghostty 1.0.2-dev | Gain over baseline | Lead over faster Ghostty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 626.0 | 1071.3 | 994.0 | 1014.7 | +71.1% | +5.6% |
+| ANSI color | 368.2 | 606.8 | 568.3 | 580.8 | +64.8% | +4.5% |
+| Unicode | 216.6 | 222.8 | 187.6 | 186.0 | +2.8% | +18.8% |
+| Long lines | 855.6 | 998.1 | 566.3 | 570.8 | +16.7% | +74.9% |
+| Alternate screen | 203.2 | 233.7 | 209.0 | 215.8 | +15.0% | +8.3% |
+| Synchronized screen | 940.6 | 1306.9 | 1133.1 | 1146.8 | +38.9% | +14.0% |
+
+AkiTTY now writes an ASCII prefix directly into a new row when a line feed
+grows history. It initializes just the unwritten suffix with blanks. Plain
+RGB foregrounds fit in the existing cell word. The parser scans printable
+ASCII with NEON on little-endian ARM64 and caches up to eight complete CSI
+sequences. Synchronized frames can use the position of the last literal end
+in a feed to avoid counting every end in the buffer.
+
+All four builds ran on the same Mac with macOS 27.2.1 (26B131). Both AkiTTY
+builds used Rust 1.100.1, thin LTO and one codegen unit. The reference builds
+were the official 1.0.1 XCFramework and a local build of
+[`f3e1f65bb`](https://github.com/ghostty-org/ghostty/commit/f3e1f65bb602ac3d441ffdd5f9645bef66a39648)
+with Zig 0.17.1 targeting baseline ARM64. Both reported ReleaseFast and SIMD.
+
+Each sample timed four feeds on each of 32 new 120×40 grids with grapheme
+clustering and a 1,000-row history limit. The [fixtures](../benchmarks/workloads.json)
+repeat whole patterns up to 8 KiB. Each of two runs covered all 24 execution
+orders per workload. Each pass discarded three warmups and divided bytes by
+the median duration of 24 samples. The table uses the median of all 48 pass
+rates and computes percentages before rounding. AkiTTY led on all six combined
+medians. The first run showed substantial variation across all four builds
+on the final two workloads. On alternate screen the development build led
+AkiTTY by 0.6% in that run. AkiTTY led by 5.7% in the repeat and won 38
+of the 48 passes against that build. Both runs are included in full.
+
+The last grid of each sample matched across all builds for visible text and
+foreground colors, cursor, history length and active screen. Separate probes
+checked RGB, alternate screen entry and Unicode cursor advance. The timer
+excludes setup, teardown and validation. These results cover headless feeds
+before eviction. They do not measure sustained output with full history,
+PTY transport, drawing or input latency. The November measurements below
+used a different machine.
+
+[First run](../benchmarks/results/reference-engine-throughput-2026-12-15.json)
+· [Repeat](../benchmarks/results/reference-engine-throughput-2026-12-15-repeat.json)
+· [Reproduction instructions](../benchmarks/README.md#headless-comparison-with-libghostty-vt)
+
+### Five-engine comparison on Apple M3 Max, 2026-11-19
+
 On 2026-11-19, five arm64 engine builds processed identical fixtures from
 `benchmarks/workloads.json` on an Apple M3 Max running macOS 27.2.1 (26B131).
 
