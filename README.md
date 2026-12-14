@@ -105,6 +105,23 @@ windows and offer to resume the conversation last reported in each pane.
 [Resume conversations](docs/AGENT_NATIVE.md#reopen-windows-and-resume-agent-conversations) ·
 [Try an approval](docs/AGENT_DEMO.md)
 
+## Components and workflow
+
+[![The macOS app and AkiTTY Web share akitty-vt. The app adds akitty-core, akitty-agent-core, and the workspace daemon.](docs/images/akitty-components.svg)](docs/images/akitty-components.svg)
+
+The Mac app and AkiTTY Web both run `akitty-vt`. The app adds PTY sessions,
+Metal drawing, and approvals through `akitty-core`. Web leaves the shell to
+the program that embeds it. A program SDK talks to the pane it is already
+running in. `akitty-agent` and the MCP bridge stop at the approval sheet.
+[Architecture](docs/ARCHITECTURE.md)
+
+[![A native frame is read, parsed, snapshotted, and drawn. An agent command is reviewed before it runs. A workspace survives after its window closes.](docs/images/akitty-workflows.svg)](docs/images/akitty-workflows.svg)
+
+A native frame is read, parsed, snapshotted, and drawn. An agent command is
+reviewed before anything runs. A workspace keeps one shell after the window
+closes. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
+[Agent approvals](docs/AGENT_NATIVE.md)
+
 ## Siri and Shortcuts
 
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**

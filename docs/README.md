@@ -29,7 +29,7 @@ on `main` since then are in [unreleased](releases/unreleased.md).
 | Guide | Covers |
 | --- | --- |
 | [Contributing](../CONTRIBUTING.md) | Repository map, build and test commands, generated files, and local file policy. |
-| [Architecture](ARCHITECTURE.md) | Component ownership, engine, PTY pipeline, rendering, and known limitations. |
+| [Architecture](ARCHITECTURE.md) | Component ownership, engine, PTY pipeline, rendering, and known limitations. The [project README](../README.md#components-and-workflow) has the system and workflow diagrams. |
 | [Compatibility](COMPATIBILITY.md) | What each capability is tested against and where qualification stops. |
 | [Roadmap](ROADMAP.md) | Current priorities and feature candidates. |
 | [Performance](PERFORMANCE.md) · [Benchmarks](../benchmarks/README.md) | Measurement history, methods, raw data, and how to reproduce them. |

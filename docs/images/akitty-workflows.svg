@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" width="960" height="620" role="img" aria-labelledby="title desc">
+  <title id="title">AkiTTY workflows</title>
+  <desc id="desc">A native frame reads PTY bytes, parses them in akitty-vt, snapshots changed rows, and draws with Metal or the software renderer. An agent command is reviewed on the approval sheet, where Deny is the default, before a decision is returned or the command is queued. A workspace creates one shell, keeps it after the window closes, reattaches with a snapshot, and stops the shell only when the workspace ends.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>
+    </marker>
+    <style>
+      text { font-family: Helvetica, Arial, sans-serif; }
+      .heading { fill: #142033; font-size: 28px; font-weight: 700; }
+      .subhead { fill: #142033; font-size: 16px; font-weight: 700; }
+      .body { fill: #3d4c5c; font-size: 14px; }
+      .section { fill: #1b3a4b; font-size: 14px; font-weight: 700; letter-spacing: 1.2px; }
+      .edge { fill: none; stroke: #70869c; stroke-width: 2; }
+      .note { fill: #3d4c5c; font-size: 14px; }
+    </style>
+  </defs>
+  <rect width="960" height="620" rx="16" fill="#f5f8fc"/>
+  <text class="heading" x="40" y="46">AkiTTY workflows</text>
+
+  <text class="section" x="40" y="84">A NATIVE FRAME</text>
+  <rect x="40" y="98" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="56" y="128">1  Read</text>
+  <text class="body" x="56" y="154">PTY bytes enter</text>
+  <text class="body" x="56" y="174">the session.</text>
+  <rect x="266" y="98" width="202" height="92" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="subhead" x="282" y="128">2  Parse</text>
+  <text class="body" x="282" y="154">akitty-vt updates</text>
+  <text class="body" x="282" y="174">the grid.</text>
+  <rect x="492" y="98" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="508" y="128">3  Snapshot</text>
+  <text class="body" x="508" y="154">Changed rows</text>
+  <text class="body" x="508" y="174">and the cursor.</text>
+  <rect x="718" y="98" width="202" height="92" rx="10" fill="#e8f1fb" stroke="#c5d4ea"/>
+  <text class="subhead" x="734" y="128">4  Draw</text>
+  <text class="body" x="734" y="154">Metal atlas, or</text>
+  <text class="body" x="734" y="174">software.</text>
+  <path class="edge" d="M242 144 H260" marker-end="url(#arrow)"/>
+  <path class="edge" d="M468 144 H486" marker-end="url(#arrow)"/>
+  <path class="edge" d="M694 144 H712" marker-end="url(#arrow)"/>
+
+  <text class="section" x="40" y="230">AN AGENT COMMAND</text>
+  <rect x="40" y="244" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="56" y="274">1  Ask</text>
+  <text class="body" x="56" y="300">Hook, MCP,</text>
+  <text class="body" x="56" y="320">or Siri.</text>
+  <rect x="266" y="244" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="282" y="274">2  Review</text>
+  <text class="body" x="282" y="300">The sheet shows</text>
+  <text class="body" x="282" y="320">the command.</text>
+  <rect x="492" y="244" width="202" height="92" rx="10" fill="#fbf4e8" stroke="#e2c89a"/>
+  <text class="subhead" x="508" y="274">3  Decide</text>
+  <text class="body" x="508" y="300">Deny is selected.</text>
+  <text class="body" x="508" y="320">Allow is explicit.</text>
+  <rect x="718" y="244" width="202" height="92" rx="10" fill="#e8f1fb" stroke="#c5d4ea"/>
+  <text class="subhead" x="734" y="274">4  Reclaim</text>
+  <text class="body" x="734" y="300">You take input.</text>
+  <text class="body" x="734" y="320">Work can continue.</text>
+  <path class="edge" d="M242 290 H260" marker-end="url(#arrow)"/>
+  <path class="edge" d="M468 290 H486" marker-end="url(#arrow)"/>
+  <path class="edge" d="M694 290 H712" marker-end="url(#arrow)"/>
+  <rect x="40" y="348" width="880" height="52" rx="8" fill="#ffffff" stroke="#d9dee7"/>
+  <text class="note" x="56" y="370">Deny stops that request. Allow Once answers Claude Code or Codex.</text>
+  <text class="note" x="56" y="390">Run Command queues the command in the pane and keeps input leased.</text>
+
+  <text class="section" x="40" y="436">A PERSISTENT WORKSPACE</text>
+  <rect x="40" y="450" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="56" y="480">1  Create</text>
+  <text class="body" x="56" y="506">This Mac, or</text>
+  <text class="body" x="56" y="526">SSH to Linux.</text>
+  <rect x="266" y="450" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="282" y="480">2  Detach</text>
+  <text class="body" x="282" y="506">Close the window.</text>
+  <text class="body" x="282" y="526">The shell stays.</text>
+  <rect x="492" y="450" width="202" height="92" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="subhead" x="508" y="480">3  Attach</text>
+  <text class="body" x="508" y="506">One client joins</text>
+  <text class="body" x="508" y="526">and gets a snapshot.</text>
+  <rect x="718" y="450" width="202" height="92" rx="10" fill="#fbf4e8" stroke="#e2c89a"/>
+  <text class="subhead" x="734" y="480">4  End</text>
+  <text class="body" x="734" y="506">End Workspace</text>
+  <text class="body" x="734" y="526">stops the shell.</text>
+  <path class="edge" d="M242 496 H260" marker-end="url(#arrow)"/>
+  <path class="edge" d="M468 496 H486" marker-end="url(#arrow)"/>
+  <path class="edge" d="M694 496 H712" marker-end="url(#arrow)"/>
+  <text class="note" x="40" y="574">A new tab or split is refused. Agent approval and saved layouts stay on ordinary terminals.</text>
+</svg>

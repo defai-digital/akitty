@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 680" width="960" height="680" role="img" aria-labelledby="title desc">
+  <title id="title">AkiTTY components</title>
+  <desc id="desc">The macOS app and AkiTTY Web both use the shared akitty-vt engine. The Mac app also uses akitty-core for PTY sessions, snapshots, graphics, and the C ABI, and akitty-agent-core for approvals and program reports. akitty-workspace serves one of those sessions from a local or SSH daemon. Web leaves the shell to its embedding host. The program SDK and the agent bridge stop at the terminal pane or the approval sheet.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>
+    </marker>
+    <style>
+      text { font-family: Helvetica, Arial, sans-serif; }
+      .heading { fill: #142033; font-size: 28px; font-weight: 700; }
+      .subhead { fill: #142033; font-size: 18px; font-weight: 700; }
+      .body { fill: #3d4c5c; font-size: 15px; }
+      .section { fill: #1b3a4b; font-size: 14px; font-weight: 700; letter-spacing: 1.2px; }
+      .edge { fill: none; stroke: #70869c; stroke-width: 2; }
+    </style>
+  </defs>
+  <rect width="960" height="680" rx="16" fill="#f5f8fc"/>
+  <text class="heading" x="40" y="48">AkiTTY components</text>
+
+  <text class="section" x="40" y="86">SURFACES</text>
+  <rect x="40" y="100" width="422" height="104" rx="10" fill="#f8f4ef" stroke="#e4d5c4"/>
+  <text class="subhead" x="58" y="132">macOS app</text>
+  <text class="body" x="58" y="158">Swift, AppKit, CoreText, and Metal.</text>
+  <text class="body" x="58" y="180">Panes, settings, and approvals.</text>
+  <rect x="498" y="100" width="422" height="104" rx="10" fill="#f8f4ef" stroke="#e4d5c4"/>
+  <text class="subhead" x="516" y="132">AkiTTY Web</text>
+  <text class="body" x="516" y="158">Canvas terminal and WASM engine.</text>
+  <text class="body" x="516" y="180">The embedding host owns the shell.</text>
+  <path class="edge" d="M251 204 V226 H709 V204"/>
+  <path class="edge" d="M480 226 V246" marker-end="url(#arrow)"/>
+
+  <text class="section" x="40" y="268">SHARED ENGINE</text>
+  <rect x="40" y="282" width="880" height="92" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="subhead" x="58" y="316">akitty-vt</text>
+  <text class="body" x="58" y="344">Parser, grid, screens, and keyboard encoding. No PTY, files, clock, or UI.</text>
+
+  <text class="section" x="40" y="412">MAC APP ONLY</text>
+  <path class="edge" d="M251 374 V428" marker-end="url(#arrow)"/>
+  <rect x="40" y="434" width="422" height="104" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="58" y="466">akitty-core</text>
+  <text class="body" x="58" y="492">PTY sessions, snapshots, graphics.</text>
+  <text class="body" x="58" y="514">Versioned C ABI for native hosts.</text>
+  <path class="edge" d="M462 486 H484" marker-end="url(#arrow)"/>
+  <rect x="498" y="434" width="422" height="104" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="516" y="466">akitty-agent-core</text>
+  <text class="body" x="516" y="492">Leases, approvals, and chrome.</text>
+  <text class="body" x="516" y="514">Shell and program reports stay untrusted.</text>
+
+  <path class="edge" d="M251 538 V560" marker-end="url(#arrow)"/>
+  <rect x="40" y="566" width="880" height="80" rx="10" fill="#e8f1fb" stroke="#c5d4ea"/>
+  <text class="subhead" x="58" y="598">akitty-workspace</text>
+  <text class="body" x="58" y="624">One named shell in a per-account daemon. Local socket, or SSH to a Linux helper.</text>
+</svg>
