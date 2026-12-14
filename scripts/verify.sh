@@ -42,7 +42,8 @@ LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path mac
 bash scripts/test-native-trace.sh
 native_bin=$(swift build --package-path macos --show-bin-path)
 # Catch API drift in the opt-in native probe without opening a benchmark window.
-swiftc -typecheck -swift-version 5 -parse-as-library -I "$native_bin" -I macos/Bridge -F "$native_bin" \
+swiftc -typecheck -target "$(uname -m)-apple-macos${MACOSX_DEPLOYMENT_TARGET}" -swift-version 5 \
+    -parse-as-library -I "$native_bin" -I macos/Bridge -F "$native_bin" \
     benchmarks/native-pipeline.swift benchmarks/native-input-trace.swift
 python3 scripts/test_mcp.py --cli "$native_bin/akitty-agent"
 python3 scripts/test_shell_integration.py
