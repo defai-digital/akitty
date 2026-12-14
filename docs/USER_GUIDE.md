@@ -102,6 +102,43 @@ The agent starts a new process using its saved conversation ID.
 **Clear Saved Workspace** clears the automatic restore and turns it off.
 [Agent resume setup and states](AGENT_NATIVE.md#reopen-windows-and-resume-agent-conversations)
 
+## Keep a workspace running
+
+Choose **Shell → New Workspace…** and name the workspace. Leave the SSH host
+blank to run it on this Mac. Closing its window or quitting AkiTTY detaches the
+window while the shell and its jobs keep running. Use **Shell → Attach
+Workspace…** to pick the machine and reconnect, including after an SSH
+disconnect. An attached workspace accepts one client at a time.
+
+Choose **Shell → End Workspace…** to stop the shell and remove the workspace.
+A workspace whose shell exited stays listed until you end it. The daemon
+retains up to 32 workspaces per account and keeps bounded terminal scrollback in
+memory. The host and daemon must stay running. A daemon restart or host reboot
+ends live sessions.
+
+### Use an SSH host
+
+On a Linux SSH host, build the matching helper from the same AkiTTY source
+revision and install it where noninteractive SSH commands can find it.
+
+```sh
+cargo build --release --locked -p akitty-core --bin akitty-workspace
+mkdir -p ~/.local/bin
+install -m 755 target/release/akitty-workspace ~/.local/bin/akitty-workspace
+```
+
+Make sure `~/.local/bin` is in the host's noninteractive `PATH`. Connect normally in a terminal first to verify
+the host key and set up authentication that works without an interactive
+password prompt. Then enter the SSH host alias or `user@host` in AkiTTY. Store
+custom ports, jump hosts, and IPv6 addresses in your OpenSSH configuration.
+
+The helper starts the per-account daemon on demand. Hosts configured to end
+user services on SSH logout need a persistent user service running
+`akitty-workspace serve` under the same account. Each optional starting directory
+belongs to the selected machine. Per-pane Find works in workspaces. Native
+agent commands, local approval and hooks, clipboard escape requests, and saved
+window layouts continue to use ordinary terminals.
+
 ## Keep a shell within reach
 
 Choose **Shell → Toggle Quick Terminal** to show or hide a separate terminal

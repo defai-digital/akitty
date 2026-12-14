@@ -87,8 +87,8 @@ scrollback, and behavior during sustained output. See
 1. Command navigation and output inspection across ordinary panes using the existing bounded shell
    observations. Letting agents read output would need its own explicit
    permission and retention contract.
-2. Recovery from corrupt saved layouts. Continuing live processes across app
-   restarts would need a separate persistent PTY design.
+2. Recovery from corrupt saved layouts. Expand persistent workspaces with
+   multiple panes and host-aware agent task workflows.
 3. Reusable project presets for worktree task layouts and user-selected startup commands.
 4. Follow-up agent areas: UTCP, optional policy and evidence adapters, remote
    multiplexing, and result attestation.

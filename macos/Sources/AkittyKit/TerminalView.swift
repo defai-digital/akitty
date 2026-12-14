@@ -135,6 +135,10 @@ struct RenderReuse: Equatable {
     private var lastStatus: PaneStatus?
     private let imageStore = ImageStore()
     private var lastCellPixels: (Int, Int) = (0, 0)
+    private var workspaceResizePending = false
+    private var workspaceRequests = 0
+    private var workspaceDisconnectReported = false
+    private var selectionRequest = 0
     /// Idle backstop for a missed wakeup; the core drives refreshes in between.
     static let safetyPollInterval: TimeInterval = 1
     private var timer: Timer?
@@ -228,10 +232,10 @@ struct RenderReuse: Equatable {
     public override var isFlipped: Bool { true }
     /// `directory` overrides the Settings starting directory for this terminal only (a folder opened from Finder, Dock or `open -a`).
     /// `profile` names a saved profile whose settings replace the defaults for this pane; nil uses Settings.
-    convenience init(headless: Bool = false, forceSoftware: Bool = false, forceShaderFailure: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil) throws {
+    convenience init(headless: Bool = false, forceSoftware: Bool = false, forceShaderFailure: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
         var initial = TerminalPreferences.load().effective(profile: profile)
         if let directory { initial.directory = directory }
-        try self.init(headless: headless, forceSoftware: forceSoftware, forceShaderFailure: forceShaderFailure, initial: initial, profile: profile, restoredText: restoredText)
+        try self.init(headless: headless, forceSoftware: forceSoftware, forceShaderFailure: forceShaderFailure, initial: initial, profile: profile, restoredText: restoredText, workspaceSession: workspaceSession)
     }
     public convenience init(headless: Bool = false, forceSoftware: Bool = false, forceShaderFailure: Bool = false, directory: String? = nil) throws {
         try self.init(headless: headless, forceSoftware: forceSoftware, forceShaderFailure: forceShaderFailure, directory: directory, profile: nil)
@@ -247,20 +251,20 @@ struct RenderReuse: Equatable {
               FileManager.default.fileExists(atPath: directory.appendingPathComponent(wrapper).path) else { return nil }
         return directory.path
     }
-    init(headless: Bool, forceSoftware: Bool, forceShaderFailure: Bool, initial: TerminalPreferences, defaults: UserDefaults = .standard, profile: UUID? = nil, restoredText: String? = nil) throws {
+    init(headless: Bool, forceSoftware: Bool, forceShaderFailure: Bool, initial: TerminalPreferences, defaults: UserDefaults = .standard, profile: UUID? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
         preferenceDefaults = defaults; profileID = profile
         startingDirectory = initial.directory.isEmpty ? ProcessInfo.processInfo.environment["HOME"] ?? "/" : initial.directory
         shellPath = DefaultTerminal.resolvedShell(initial.shell)
-        let integrationDirectory = initial.shellIntegration && !headless
+        let integrationDirectory = workspaceSession == nil && initial.shellIntegration && !headless
             ? Self.integrationDirectory(shell: initial.shell, resources: Bundle.main.resourceURL) : nil
         shellIntegrated = integrationDirectory != nil
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         // NSView must be initialized before a throwing operation can unwind it.
-        sessionStorage = try TerminalSession(headless: headless, shell: initial.shell, directory: initial.directory, scrollback: restoredText == nil ? initial.scrollback : max(500, initial.scrollback), shellIntegrationDirectory: integrationDirectory, folderHistory: initial.folderHistory, restoredText: restoredText)
+        sessionStorage = try workspaceSession ?? TerminalSession(headless: headless, shell: initial.shell, directory: initial.directory, scrollback: restoredText == nil ? initial.scrollback : max(500, initial.scrollback), shellIntegrationDirectory: integrationDirectory, folderHistory: initial.folderHistory, restoredText: restoredText)
         preferences = initial; fontSize = initial.fontSize
         try syncCoreSettings()
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: .terminalPreferencesChanged, object: nil)
-        registerForDraggedTypes([.fileURL, .string])
+        registerForDraggedTypes(workspaceSession == nil ? [.fileURL, .string] : [.string])
         wantsLayer = true
         do {
             let renderer = try MetalPresenter(forceFailure: forceSoftware || ProcessInfo.processInfo.environment["AKITTY_FORCE_METAL_UNAVAILABLE"] == "1", forceShaderFailure: forceShaderFailure)
@@ -273,7 +277,7 @@ struct RenderReuse: Equatable {
         } catch { renderFailed(error.localizedDescription) }
         // The core wakes the pane when its model changes; a slow safety tick only recovers a lost
         // wakeup and resumes the display link, so an idle pane no longer polls at display cadence.
-        timer = Timer.scheduledTimer(withTimeInterval: Self.safetyPollInterval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.timerTick() } }
+        timer = Timer.scheduledTimer(withTimeInterval: workspaceSession == nil ? Self.safetyPollInterval : hiddenPollInterval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.timerTick() } }
         RunLoop.main.add(timer!, forMode: .common)
         startWakeSource()
         // Un-occluding or un-hiding must not wait for the safety tick.
@@ -379,12 +383,37 @@ struct RenderReuse: Equatable {
         // Programs sizing graphics ask for cell pixels (CSI 16 t); report device pixels.
         let scale = backingScale
         let pixels = (min(256, max(1, Int((cellSize.width * scale).rounded()))), min(512, max(1, Int((cellSize.height * scale).rounded()))))
+        if session.workspace != nil {
+            resizeWorkspace(grid: (cols, rows), pixels: pixels)
+            return
+        }
         if pixels != lastCellPixels, (try? session.call("cell_size", ["width": pixels.0, "height": pixels.1])) != nil { lastCellPixels = pixels }
         guard lastGrid != (cols, rows) else { return }
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
         do { _ = try session.call("resize", ["cols": cols, "rows": rows]); lastGrid = (cols, rows) }
         catch { show(error) }
     }
+    private func resizeWorkspace(grid: (Int, Int), pixels: (Int, Int)) {
+        guard !workspaceResizePending, !session.workspaceDisconnected, grid != lastGrid || pixels != lastCellPixels else { return }
+        let changePixels = pixels != lastCellPixels, changeGrid = grid != lastGrid, session = self.session
+        workspaceResizePending = true
+        enqueueWorkspace({
+            if changePixels { _ = try session.call("cell_size", ["width": pixels.0, "height": pixels.1]) }
+            if changeGrid { _ = try session.call("resize", ["cols": grid.0, "rows": grid.1]) }
+        }) { [weak self] result in
+            guard let self else { return }
+            self.workspaceResizePending = false
+            switch result {
+            case .success:
+                self.lastCellPixels = pixels
+                self.lastGrid = grid
+                self.resizeTerminal()
+                self.poll()
+            case .failure(let error): self.show(error)
+            }
+        }
+    }
+
     /// Live PTYs poll on core wakes. The display link remains necessary for animation ticks and headless sessions.
     nonisolated static func wantsFastPolling(animating: Bool, hasWakeSource: Bool, changedAt: Double, now: Double) -> Bool {
         if animating { return true }
@@ -477,11 +506,12 @@ struct RenderReuse: Equatable {
         requestAutomaticRefresh()
     }
     public func runAgentCommand(actor: String, command: String) async throws -> (lease: UInt64, dispatch: AgentDispatch) {
-        guard let window else { throw AkittyError.core("Terminal must be in a window for command approval.") }
+        guard session.workspace == nil, let window else { throw AkittyError.core("Command approval requires a local terminal in a window.") }
         let host = AgentCommandHost(session: session)
         return try await host.execute(actor: actor, command: command) { await AgentCommandHost.confirm($0, in: window) }
     }
     @objc public func reclaimAgentControl(_ sender: Any?) {
+        guard session.workspace == nil else { return }
         do {
             try session.reclaimControl()
             if sender is NSButton { window?.makeFirstResponder(self) }
@@ -490,6 +520,13 @@ struct RenderReuse: Equatable {
     }
     public func poll() {
         guard !stopped else { return }
+        if session.workspaceDisconnected {
+            if !workspaceDisconnectReported {
+                workspaceDisconnectReported = true
+                show(AkittyError.core("Workspace disconnected. Attach again from the Shell menu."))
+            }
+            return
+        }
         // Without the old 30 Hz timer nothing else would pick up a change that landed after this poll's build.
         if pollInFlight { pollAgain = true; return }
         // Under heavy output every vsync would build a snapshot a newer raster immediately drops. Defer it
@@ -522,8 +559,18 @@ struct RenderReuse: Equatable {
     }
     /// Session settings the core owns: the program-chrome switch and the colour theme.
     private func syncCoreSettings() throws {
-        _ = try session.call("program_chrome", ["enabled": preferences.programChrome])
-        _ = try session.call("theme", theme.request)
+        if session.workspace != nil {
+            let session = self.session, chrome = preferences.programChrome, theme = self.theme
+            enqueueWorkspace({
+                _ = try session.call("program_chrome", ["enabled": chrome])
+                _ = try session.call("theme", theme.request)
+            }) { [weak self] result in
+                do { try result.get(); self?.poll() } catch { self?.show(error) }
+            }
+        } else {
+            _ = try session.call("program_chrome", ["enabled": preferences.programChrome])
+            _ = try session.call("theme", theme.request)
+        }
         presenter?.clearColor = MetalPresenter.clearColor(for: renderAppearance.backgroundColor)
     }
     func applySnapshot(_ result: Result<Snapshot?, Error>) {
@@ -544,6 +591,9 @@ struct RenderReuse: Equatable {
                 if selectionEnd == nil { snapshot?.clearSelectionMarks() }
                 // Callbacks can synchronously request another redraw; they must never see new cells with old damage.
                 gridDamage.merge(next)
+                if previous == nil, session.workspace != nil, next.focus_reporting, !next.exited {
+                    reportFocus(currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self), force: true)
+                }
                 // More frames usually follow a changed one: output keeps streaming, an animation advances.
                 lastChange = ProcessInfo.processInfo.systemUptime
                 // A bare `exit` inherits the last command's status. Any reported shell exit
@@ -576,7 +626,10 @@ struct RenderReuse: Equatable {
                 updateAccessibility(previous: previous, next: next)
             }
             showClipboardRequest()
-        } catch { show(error) }
+        } catch {
+            if session.workspaceDisconnected { workspaceDisconnectReported = true }
+            show(error)
+        }
     }
     private func renderFailed(_ message: String) {
         let replacingPresenter = presenter != nil
@@ -791,7 +844,7 @@ struct RenderReuse: Equatable {
     }
     /// `report` marks bytes the terminal reports on its own (focus changes, key and modifier releases), not typed input.
     public func send(_ text: String, paste: Bool = false, report: Bool = false) {
-        guard !stopped else { return }
+        guard !stopped, session.workspace == nil || snapshot != nil else { return }
         if !report { inputCount &+= 1 }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
@@ -813,6 +866,13 @@ struct RenderReuse: Equatable {
     }
     /// Runs one PTY write off the main thread; a failure comes back on main unless the view already stopped.
     private func write(_ body: @escaping @Sendable () throws -> Void, accepted: (@MainActor @Sendable () -> Void)? = nil) {
+        if session.workspace != nil {
+            enqueueWorkspace(body) { [weak self] result in
+                do { try result.get(); accepted?(); self?.poll() }
+                catch { self?.reportWriteFailure(error) }
+            }
+            return
+        }
         inputQueue.async { [weak self] in
             do {
                 try body()
@@ -821,6 +881,36 @@ struct RenderReuse: Equatable {
             catch { DispatchQueue.main.async { self?.reportWriteFailure(error) } }
         }
     }
+    private func enqueueWorkspace<Value: Sendable>(
+        _ action: @escaping @Sendable () throws -> Value,
+        completion: @escaping @MainActor @Sendable (Result<Value, Error>) -> Void
+    ) {
+        guard !session.workspaceDisconnected, workspaceRequests < 64 else {
+            completion(.failure(AkittyError.core(session.workspaceDisconnected
+                ? "Workspace disconnected. Attach again from the Shell menu."
+                : "Workspace input queue is full.")))
+            return
+        }
+        workspaceRequests += 1
+        inputQueue.async { [weak self] in
+            let result = Result(catching: action)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.workspaceRequests -= 1
+                if !self.stopped { completion(result) }
+            }
+        }
+    }
+
+    func terminalRequest(_ op: String, _ values: [String: Any], completion: @escaping @MainActor @Sendable (Result<Data, Error>) -> Void) {
+        let session = self.session
+        if session.workspace != nil {
+            enqueueWorkspace({ try session.call(op, values) }, completion: completion)
+        } else {
+            completion(Result { try session.call(op, values) })
+        }
+    }
+
     private func reportWriteFailure(_ error: Error) {
         guard !stopped else { return }
         show(error)
@@ -1104,12 +1194,12 @@ struct RenderReuse: Equatable {
         notifyFocusChange()
         return true
     }
-    func reportFocus(_ focused: Bool) {
+    func reportFocus(_ focused: Bool, force: Bool = false) {
         guard snapshot?.focus_reporting == true else { lastReportedFocus = nil; return }
         if lastReportedFocus == nil {
             lastReportedFocus = currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self)
         }
-        guard focused != lastReportedFocus else { return }
+        guard force || focused != lastReportedFocus else { return }
         lastReportedFocus = focused
         if let focusReportSink { focusReportSink(focused) }
         else { send(focused ? "\u{1b}[I" : "\u{1b}[O", report: true) }
@@ -1125,6 +1215,7 @@ struct RenderReuse: Equatable {
     private func clearSelection() {
         let hadMarks = snapshot?.cells.contains(where: \.selected) == true
         let hadSelection = hadMarks || !selectedText.isEmpty || selectionStart != nil || selectionEnd != nil
+        selectionRequest &+= 1
         selectionStart = nil; selectionEnd = nil; selectedText = ""
         if hadMarks {
             snapshot?.clearSelectionMarks()
@@ -1141,11 +1232,16 @@ struct RenderReuse: Equatable {
     /// exercise selection without synthesising drag events.
     func selectCells(from start: (Int, Int), to end: (Int, Int)) {
         guard !stopped else { return }
-        do {
-            let data = try session.call("select", ["start_row": start.0, "start_col": start.1, "end_row": end.0, "end_col": end.1])
-            selectedText = (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["text"] as? String ?? ""
-            NSAccessibility.post(element: self, notification: .selectedTextChanged); poll()
-        } catch { show(error) }
+        selectionRequest &+= 1
+        let request = selectionRequest
+        terminalRequest("select", ["start_row": start.0, "start_col": start.1, "end_row": end.0, "end_col": end.1]) { [weak self] result in
+            guard let self, self.selectionRequest == request else { return }
+            do {
+                self.selectedText = (try JSONSerialization.jsonObject(with: result.get()) as? [String: Any])?["text"] as? String ?? ""
+                NSAccessibility.post(element: self, notification: .selectedTextChanged)
+                self.poll()
+            } catch { self.show(error) }
+        }
     }
     public override func scrollWheel(with event: NSEvent) {
         guard !stopped else { return }
@@ -1171,7 +1267,9 @@ struct RenderReuse: Equatable {
             return
         }
         guard lines != 0 else { return }
-        do { _ = try session.call("scroll", ["lines": lines]); poll() } catch { show(error) }
+        terminalRequest("scroll", ["lines": lines]) { [weak self] result in
+            do { _ = try result.get(); self?.poll() } catch { self?.show(error) }
+        }
     }
     /// Points to whole lines of one cell height; the remainder stays for the next event.
     nonisolated static func scrollLines(delta: CGFloat, cellHeight: CGFloat, remainder: inout CGFloat) -> Int {
@@ -1185,7 +1283,7 @@ struct RenderReuse: Equatable {
     }
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard !stopped, snapshot?.control?.agent != true, sender.draggingSourceOperationMask.contains(.copy),
-              (try? DropPolicy.text(from: sender.draggingPasteboard, shell: DefaultTerminal.launchShell(shellPath))) != nil else { return [] }
+              (try? dropText(from: sender.draggingPasteboard)) != nil else { return [] }
         return .copy
     }
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
@@ -1194,10 +1292,19 @@ struct RenderReuse: Equatable {
     @discardableResult func acceptDrop(from pasteboard: NSPasteboard) -> Bool {
         guard !stopped else { return false }
         do {
-            guard try session.shellState().control?.agent != true else { throw AkittyError.core("Reclaim terminal control before dropping files or text.") }
-            guard let text = try DropPolicy.text(from: pasteboard, shell: DefaultTerminal.launchShell(shellPath)) else { return false }
+            if session.workspace == nil, try session.shellState().control?.agent == true {
+                throw AkittyError.core("Reclaim terminal control before dropping files or text.")
+            }
+            guard let text = try dropText(from: pasteboard) else { return false }
             window?.makeFirstResponder(self); paste(text); return true
         } catch { show(error); return false }
+    }
+    private func dropText(from pasteboard: NSPasteboard) throws -> String? {
+        if session.workspace != nil {
+            guard let text = pasteboard.string(forType: .string), ClipboardPolicy.acceptsText(text) else { return nil }
+            return text
+        }
+        return try DropPolicy.text(from: pasteboard, shell: DefaultTerminal.launchShell(shellPath))
     }
     @objc public func copy(_ sender: Any?) {
         guard !selectedText.isEmpty else { return }

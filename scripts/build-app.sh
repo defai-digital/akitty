@@ -39,6 +39,7 @@ build_native() {
 if [[ $config == release ]]; then
     # Multiple crate types disable Cargo's LTO. Emit the static core alone so it
     # actually receives ThinLTO; its akitty-vt dependency is built as a normal rlib.
+    build_native build --locked --release -p akitty-core --bin akitty-workspace
     build_native rustc --locked --release -p akitty-core --lib --crate-type staticlib
 else
     build_native build --locked
@@ -53,6 +54,8 @@ app="$stage/Akitty.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/Akitty" "$app/Contents/MacOS/Akitty"
 cp "$bin/akitty-agent" "$app/Contents/MacOS/akitty-agent"
+cp "$AKITTY_RUST_LIB_DIR/akitty-workspace" "$app/Contents/MacOS/akitty-workspace"
+xcrun strip -S "$app/Contents/MacOS/akitty-workspace"
 # Swift may add a build-only package-framework search path. Bundled frameworks
 # live at @executable_path/../Frameworks; remove the private build path before signing.
 python3 - "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" "$PWD/macos/.build/" <<'PYRPATH'
@@ -74,7 +77,7 @@ PYRPATH
 # Remove linker debug-map object paths from the distributable executable.
 xcrun strip -S "$app/Contents/MacOS/Akitty"
 xcrun strip -S "$app/Contents/MacOS/akitty-agent"
-python3 - "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" <<'PYSCAN'
+python3 - "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" "$app/Contents/MacOS/akitty-workspace" <<'PYSCAN'
 import pathlib, re, sys
 for executable in sys.argv[1:]:
     data = pathlib.Path(executable).read_bytes()

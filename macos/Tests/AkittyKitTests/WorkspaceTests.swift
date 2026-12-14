@@ -1,0 +1,109 @@
+import AppKit
+import XCTest
+@testable import AkittyKit
+
+final class WorkspaceTests: XCTestCase {
+    func testSSHUsesFixedCommandAndNoForwarding() throws {
+        let args = try WorkspaceTarget.sshArguments(host: "dev@workbox")
+        XCTAssertEqual(Array(args.suffix(3)), ["--", "dev@workbox", "akitty-workspace relay"])
+        for option in ["-T", "-a", "-x", "BatchMode=yes", "StrictHostKeyChecking=yes", "ClearAllForwardings=yes"] {
+            XCTAssertTrue(args.contains(option), option)
+        }
+        for rejected in ["-oProxyCommand=foo", "dev@host\nother", "user@@host", "workbox/remote"] {
+            XCTAssertThrowsError(try WorkspaceTarget.sshArguments(host: rejected))
+        }
+        XCTAssertTrue(WorkspaceTarget.validName("agent-build.2"))
+        XCTAssertFalse(WorkspaceTarget.validName("../task"))
+    }
+
+    func testTransportRecognizesRelayExitBeforeARequest() async throws {
+        let connection = try WorkspaceConnection(host: nil, helper: URL(fileURLWithPath: "/usr/bin/false"))
+        for _ in 0..<100 where connection.isConnected {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertFalse(connection.isConnected)
+    }
+
+    @MainActor func testWindowCloseDetachesAndNativePaneReattaches() async throws {
+        _ = NSApplication.shared
+        let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
+            ?? URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("target/debug").path
+        let helper = URL(fileURLWithPath: binPath).appendingPathComponent("akitty-workspace")
+        let directory = "/tmp/ak-swift-" + UUID().uuidString
+        var environment = ProcessInfo.processInfo.environment
+        environment["AKITTY_WORKSPACE_DIR"] = directory
+        let testEnv = environment
+        let daemon = Process()
+        daemon.executableURL = helper
+        daemon.arguments = ["serve"]
+        daemon.environment = testEnv
+        try daemon.run()
+        defer {
+            if daemon.isRunning { daemon.terminate(); daemon.waitUntilExit() }
+            try? FileManager.default.removeItem(atPath: directory)
+        }
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: directory + "/session.sock") {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let app = AkittyApplication()
+        let target = WorkspaceTarget(host: nil, name: "native")
+        let first = try await Task.detached {
+            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: testEnv)
+            try connection.hello()
+            _ = try connection.payload(["op": "create", "name": target.name, "shell": "/bin/sh"])
+            return TerminalSession(workspace: target, connection: connection)
+        }.value
+        try app.showWorkspaceTerminal(first)
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let pane = try XCTUnwrap(window.active)
+        _ = try await waitForScreen(pane) { _ in true }
+        pane.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
+        let initial = try await waitForScreen(pane) { Self.pid($0) != nil }
+        let pid = try XCTUnwrap(Self.pid(initial))
+        XCTAssertNil(pane.appEntityIdentifier)
+        XCTAssertNil(app.intentWindow(), "a named workspace cannot receive a local Siri or Agent action")
+        XCTAssertTrue(try app.terminalEntities().isEmpty)
+        XCTAssertTrue(try XCTUnwrap(window.window).delegate?.windowShouldClose?(try XCTUnwrap(window.window)) ?? false)
+        window.window?.close()
+
+        let second = try await Task.detached {
+            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: testEnv)
+            try connection.hello()
+            for _ in 0..<100 {
+                let entries = try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"]))
+                if entries.first?.attached == false { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            _ = try connection.payload(["op": "attach", "name": target.name])
+            return TerminalSession(workspace: target, connection: connection)
+        }.value
+        XCTAssertNotEqual(first.id, second.id)
+        try app.showWorkspaceTerminal(second)
+        let restored = try XCTUnwrap(app.windows.last)
+        defer { restored.window?.close() }
+        let restoredPane = try XCTUnwrap(restored.active)
+        let restoredScreen = try await waitForScreen(restoredPane) { Self.pid($0) == pid }
+        XCTAssertEqual(Self.pid(restoredScreen), pid)
+        try await Task.detached { try second.endWorkspace() }.value
+    }
+
+    private static func pid(_ snapshot: Snapshot) -> Int? {
+        snapshot.lines.lazy.compactMap { line -> Int? in
+            let text = line.trimmingCharacters(in: .whitespaces)
+            let prefix = "workspace-pid="
+            return text.hasPrefix(prefix) ? Int(text.dropFirst(prefix.count)) : nil
+        }.first
+    }
+
+    @MainActor private func waitForScreen(_ pane: TerminalView, until ready: (Snapshot) -> Bool) async throws -> Snapshot {
+        for _ in 0..<200 {
+            pane.poll()
+            if let snapshot = pane.snapshot, ready(snapshot) { return snapshot }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        throw AkittyError.core("Workspace did not deliver the expected native screen: \(pane.snapshot?.text ?? "no screen")")
+    }
+}

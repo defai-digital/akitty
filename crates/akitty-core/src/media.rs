@@ -76,12 +76,20 @@ pub fn read_file(path: &[u8], offset: u64, size: u64, max: usize) -> Result<Vec<
 }
 
 /// The path of an open descriptor as the kernel resolved it.
+#[cfg(target_os = "macos")]
 fn opened_path(fd: i32) -> Option<String> {
     let mut buf = [0 as libc::c_char; libc::PATH_MAX as usize];
     // SAFETY: F_GETPATH writes at most MAXPATHLEN (= PATH_MAX) bytes, NUL included, into buf.
     if unsafe { libc::fcntl(fd, libc::F_GETPATH, buf.as_mut_ptr()) } != 0 { return None; }
     // SAFETY: on success buf holds a NUL-terminated path.
     unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }.to_str().ok().map(str::to_owned)
+}
+
+#[cfg(target_os = "linux")]
+fn opened_path(fd: i32) -> Option<String> {
+    let path = std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()?;
+    let path = path.into_os_string().into_string().ok()?;
+    (!path.ends_with(" (deleted)")).then_some(path)
 }
 
 /// True when the path lies under a temp root: the environment's temp

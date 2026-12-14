@@ -1,7 +1,7 @@
-//! Akitty's versioned, macOS-only terminal boundary.
+//! AkiTTY's versioned native terminal boundary and workspace host.
 #![deny(unsafe_op_in_unsafe_fn)]
-#[cfg(not(target_os = "macos"))]
-compile_error!("Akitty supports macOS only");
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+compile_error!("AkiTTY core supports macOS and Linux");
 
 mod child;
 mod chrome;
@@ -14,6 +14,8 @@ mod placeholder;
 mod program_status;
 mod session;
 mod shell;
+#[doc(hidden)]
+pub mod workspace;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -220,7 +222,11 @@ impl Drop for CreatingSlot {
 }
 
 fn respond(bytes: &[u8]) -> Vec<u8> {
-    let result = match guarded(bytes, true) {
+    response_bytes(guarded(bytes, true))
+}
+
+fn response_bytes(reply: Result<Reply, String>) -> Vec<u8> {
+    let result = match reply {
         Ok(Reply::Json(json)) => return envelope_json(&json, None),
         // One response: the JSON head, a NUL (JSON never contains one), then the cell block.
         Ok(Reply::JsonBinary { json, binary }) => return envelope_json(&json, Some(&binary)),
@@ -250,7 +256,7 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
     let mut registry = lock_registry();
     let value = match request {
         Request::Version {} => Ok(
-            json!({"abi": ABI_VERSION, "schema": 1, "platform": "macos", "engine": "akitty-vt"}),
+            json!({"abi": ABI_VERSION, "schema": 1, "platform": std::env::consts::OS, "engine": "akitty-vt"}),
         ),
         Request::CommandPalette { query } => palette::search(&query),
         Request::Create {
@@ -335,108 +341,112 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
                 .cloned()
                 .ok_or("unknown or closed session")?;
             drop(registry);
-            // Reads must not wake the host: a snapshot that signalled would make its poller poll again forever.
-            // Input and find reveal wake only when their own arms change host-visible state.
-            let wakes_host = !matches!(request, Request::ShellState { .. } | Request::RecentText { .. } | Request::CommandHistory { .. }
-                | Request::CommandOutput { .. } | Request::ControlAudit { .. } | Request::NotifyFd { .. } | Request::FindMatches { .. }
-                | Request::Input { .. } | Request::InputBytes { .. } | Request::FindReveal { .. });
-            let result = match request {
-                Request::ControlAcquire { actor, .. } => session.control_acquire(actor),
-                Request::ControlRelease { lease, .. } => session.control_release(Some(lease)),
-                Request::ControlReclaim { .. } => session.control_release(None),
-                Request::CommandAuthorize { lease, command, expected_cwd, .. } => session.command_authorize(lease, command, expected_cwd),
-                Request::CommandDeny { lease, .. } => session.command_deny(lease),
-                Request::CommandExecute { lease, authorization, command, .. } => session.command_execute(lease, authorization, command),
-                Request::ControlAudit { after, .. } => session.control_audit(after.unwrap_or(0)),
-                Request::CommandHistory { after, .. } => session.command_history(after.unwrap_or(0)),
-                Request::ShellState { .. } => session.shell_state(),
-                Request::RecentText { .. } => session.recent_text(),
-                Request::CommandOutput { command_id, .. } => session.command_output(command_id),
-                Request::Snapshot { since, compact, allow_shift, cells, .. } => {
-                    let compact = compact.unwrap_or(false);
-                    // Binary is an opt-in negotiation and only replaces compact cells.
-                    let binary = compact && cells.as_deref() == Some("binary");
-                    // Reject unsupported delivery before a snapshot consumes pending events
-                    // or commits the row hashes used by the next diff.
-                    if binary && !allow_binary {
-                        return Err("binary cells require the C ABI response path".into());
-                    }
-                    let (json, block) = session.snapshot_with(since, compact, allow_shift.unwrap_or(false), binary)?;
-                    return Ok(match block {
-                        Some(binary) => Reply::JsonBinary { json, binary },
-                        None => Reply::Json(json),
-                    });
-                }
-                Request::Input { text, paste, .. } => {
-                    if session.input(text, paste.unwrap_or(false))? { session.notify_host(); }
-                    Ok(json!({}))
-                }
-                Request::InputBytes { bytes, .. } => {
-                    if session.input_bytes(bytes)? { session.notify_host(); }
-                    Ok(json!({}))
-                }
-                Request::Feed { text, .. } => {
-                    session.feed(text.as_bytes())?;
-                    Ok(json!({}))
-                }
-                Request::Resize { cols, rows, .. } => {
-                    session.resize(cols, rows)?;
-                    Ok(json!({}))
-                }
-                Request::Scroll { lines, .. } => {
-                    session.scroll(lines)?;
-                    Ok(json!({}))
-                }
-                Request::CellSize { width, height, .. } => {
-                    session.set_cell_size(width, height)?;
-                    Ok(json!({}))
-                }
-                Request::Select {
-                    start_row,
-                    start_col,
-                    end_row,
-                    end_col,
-                    ..
-                } => session.select(start_row, start_col, end_row, end_col),
-                Request::Find { text, direction, clear, .. } => session.find(&text, direction.as_deref(), clear),
-                Request::FindMatches { text, limit, before_row_id, before_generation, max_lines, .. } => {
-                    let before = match (before_row_id, before_generation) {
-                        (None, None) => None,
-                        (Some(row_id), Some(generation)) => Some((row_id, generation)),
-                        _ => return Err("find cursor needs a row id and a generation".into()),
-                    };
-                    session.find_matches(&text, limit.unwrap_or(32), before, max_lines.unwrap_or(256))
-                }
-                Request::FindReveal { text, row_id, generation, col, end_col, .. } => {
-                    let revealed = session.find_reveal(&text, row_id, generation, col, end_col)?;
-                    if revealed["found"] == true { session.notify_host(); }
-                    Ok(revealed)
-                }
-                Request::Chrome { clear, status, mark, progress, sprite, .. } => {
-                    session.set_chrome(chrome::ChromeInput { clear, status, mark, progress, sprite: sprite.map(|value| *value) })?;
-                    Ok(json!({}))
-                }
-                Request::ProgramChrome { enabled, .. } => {
-                    session.set_program_chrome(enabled)?;
-                    Ok(json!({}))
-                }
-                Request::Theme { foreground, background, cursor, ansi, .. } => {
-                    if ansi.len() > 16 {
-                        Err("a theme sets at most 16 ansi colours".into())
-                    } else if [foreground, background, cursor].into_iter().flatten().chain(ansi.iter().copied()).any(|rgb| rgb > 0xffffff) {
-                        Err("theme colours must be 0xRRGGBB".into())
-                    } else {
-                        session.set_theme(&model::Theme { foreground, background, cursor, ansi }).map(|()| json!({}))
-                    }
-                }
-                Request::NotifyFd { .. } => session.notify_fd(),
-                Request::Version {} | Request::CommandPalette { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
-            };
-            if wakes_host { session.notify_host(); }
-            result
+            return dispatch_session(request, &session, allow_binary);
         }
     };
     value.map(Reply::Value)
+}
+
+fn dispatch_session(request: Request, session: &session::Session, allow_binary: bool) -> Result<Reply, String> {
+    // Reads must not wake the host: a snapshot that signalled would make its poller poll again forever.
+    // Input and find reveal wake only when their own arms change host-visible state.
+    let wakes_host = !matches!(request, Request::ShellState { .. } | Request::RecentText { .. } | Request::CommandHistory { .. }
+        | Request::CommandOutput { .. } | Request::ControlAudit { .. } | Request::NotifyFd { .. } | Request::FindMatches { .. }
+        | Request::Input { .. } | Request::InputBytes { .. } | Request::FindReveal { .. });
+    let result = match request {
+        Request::ControlAcquire { actor, .. } => session.control_acquire(actor),
+        Request::ControlRelease { lease, .. } => session.control_release(Some(lease)),
+        Request::ControlReclaim { .. } => session.control_release(None),
+        Request::CommandAuthorize { lease, command, expected_cwd, .. } => session.command_authorize(lease, command, expected_cwd),
+        Request::CommandDeny { lease, .. } => session.command_deny(lease),
+        Request::CommandExecute { lease, authorization, command, .. } => session.command_execute(lease, authorization, command),
+        Request::ControlAudit { after, .. } => session.control_audit(after.unwrap_or(0)),
+        Request::CommandHistory { after, .. } => session.command_history(after.unwrap_or(0)),
+        Request::ShellState { .. } => session.shell_state(),
+        Request::RecentText { .. } => session.recent_text(),
+        Request::CommandOutput { command_id, .. } => session.command_output(command_id),
+        Request::Snapshot { since, compact, allow_shift, cells, .. } => {
+            let compact = compact.unwrap_or(false);
+            // Binary is an opt-in negotiation and only replaces compact cells.
+            let binary = compact && cells.as_deref() == Some("binary");
+            // Reject unsupported delivery before a snapshot consumes pending events
+            // or commits the row hashes used by the next diff.
+            if binary && !allow_binary {
+                return Err("binary cells require the C ABI response path".into());
+            }
+            let (json, block) = session.snapshot_with(since, compact, allow_shift.unwrap_or(false), binary)?;
+            return Ok(match block {
+                Some(binary) => Reply::JsonBinary { json, binary },
+                None => Reply::Json(json),
+            });
+        }
+        Request::Input { text, paste, .. } => {
+            if session.input(text, paste.unwrap_or(false))? { session.notify_host(); }
+            Ok(json!({}))
+        }
+        Request::InputBytes { bytes, .. } => {
+            if session.input_bytes(bytes)? { session.notify_host(); }
+            Ok(json!({}))
+        }
+        Request::Feed { text, .. } => {
+            session.feed(text.as_bytes())?;
+            Ok(json!({}))
+        }
+        Request::Resize { cols, rows, .. } => {
+            session.resize(cols, rows)?;
+            Ok(json!({}))
+        }
+        Request::Scroll { lines, .. } => {
+            session.scroll(lines)?;
+            Ok(json!({}))
+        }
+        Request::CellSize { width, height, .. } => {
+            session.set_cell_size(width, height)?;
+            Ok(json!({}))
+        }
+        Request::Select {
+            start_row,
+            start_col,
+            end_row,
+            end_col,
+            ..
+        } => session.select(start_row, start_col, end_row, end_col),
+        Request::Find { text, direction, clear, .. } => session.find(&text, direction.as_deref(), clear),
+        Request::FindMatches { text, limit, before_row_id, before_generation, max_lines, .. } => {
+            let before = match (before_row_id, before_generation) {
+                (None, None) => None,
+                (Some(row_id), Some(generation)) => Some((row_id, generation)),
+                _ => return Err("find cursor needs a row id and a generation".into()),
+            };
+            session.find_matches(&text, limit.unwrap_or(32), before, max_lines.unwrap_or(256))
+        }
+        Request::FindReveal { text, row_id, generation, col, end_col, .. } => {
+            let revealed = session.find_reveal(&text, row_id, generation, col, end_col)?;
+            if revealed["found"] == true { session.notify_host(); }
+            Ok(revealed)
+        }
+        Request::Chrome { clear, status, mark, progress, sprite, .. } => {
+            session.set_chrome(chrome::ChromeInput { clear, status, mark, progress, sprite: sprite.map(|value| *value) })?;
+            Ok(json!({}))
+        }
+        Request::ProgramChrome { enabled, .. } => {
+            session.set_program_chrome(enabled)?;
+            Ok(json!({}))
+        }
+        Request::Theme { foreground, background, cursor, ansi, .. } => {
+            if ansi.len() > 16 {
+                Err("a theme sets at most 16 ansi colours".into())
+            } else if [foreground, background, cursor].into_iter().flatten().chain(ansi.iter().copied()).any(|rgb| rgb > 0xffffff) {
+                Err("theme colours must be 0xRRGGBB".into())
+            } else {
+                session.set_theme(&model::Theme { foreground, background, cursor, ansi }).map(|()| json!({}))
+            }
+        }
+        Request::NotifyFd { .. } => session.notify_fd(),
+        Request::Version {} | Request::CommandPalette { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
+    };
+    if wakes_host { session.notify_host(); }
+    result.map(Reply::Value)
 }
 
 #[repr(C)]

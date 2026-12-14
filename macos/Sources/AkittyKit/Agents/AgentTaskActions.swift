@@ -24,7 +24,7 @@ extension AkittyApplication {
 
     func startAgentTask(preselect agentID: String?) {
         guard !taskOperationInProgress, allowsTabTransfer else { return }
-        guard let terminal = intentWindow()?.active else {
+        guard let terminal = intentWindow()?.active, terminal.session.workspace == nil else {
             NSAlert(error: AkittyError.core("Open an AkiTTY terminal in a local Git repository first.")).runModal()
             return
         }

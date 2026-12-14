@@ -59,6 +59,17 @@ jobs:
             packages/akitty-web/playwright-report/
           if-no-files-found: ignore
 
+  workspace-linux:
+    name: Linux workspace helper
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: cargo test --locked -p akitty-core --test workspaces
+      - run: cargo test --locked -p akitty-core --lib workspace::
+      - run: cargo test --locked -p akitty-core --lib media::
+
   shell-hooks:
     # macOS /bin/bash is 3.2, which runs only the first PROMPT_COMMAND element; array hooks need bash 5.1 or later.
     name: Shell hooks (${{ matrix.os }})

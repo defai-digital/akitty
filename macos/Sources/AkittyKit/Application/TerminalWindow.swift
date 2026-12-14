@@ -84,7 +84,10 @@ import AppKit
     /// The selected tab's first pane. `newTab()` selects its tab before returning,
     /// so a foreground action reads the pane it created even before focus settles.
     var selectedPane: TerminalView? { (tabs.selectedTabViewItem?.view as? NSSplitView)?.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal }.first }
-    init(app: AkittyApplication, headless: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil, createInitialTab: Bool = true) throws {
+    let workspace: WorkspaceTarget?
+    private var searchRequest = 0
+    init(app: AkittyApplication, headless: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil, createInitialTab: Bool = true, workspaceSession: TerminalSession? = nil) throws {
+        workspace = workspaceSession?.workspace
         self.headless = headless
         self.directory = directory
         self.profile = profile
@@ -149,7 +152,7 @@ import AppKit
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: .terminalPreferencesChanged, object: nil)
         // Increase Contrast and Reduce Transparency change the veil and capsule styles without changing appearance.
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityDisplayChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-        if createInitialTab { try newTab(profile: profile, restoredText: restoredText) }
+        if createInitialTab { try newTab(profile: profile, restoredText: restoredText, workspaceSession: workspaceSession) }
         refreshUpdateReminder(app.updates.availableVersion)
         refreshChrome()
     }
@@ -230,7 +233,8 @@ import AppKit
     /// Opens a tab whose first pane uses `profile` (nil: the Settings defaults). A tab chosen from New Tab with Profile
     /// passes `copyDirectory: false`, so it starts in the profile's (or Settings') folder rather than the focused pane's.
     /// A restored layout passes its saved folder as `directory`; nil there falls back to this window's folder.
-    func newTab(profile: UUID?, copyDirectory: Bool = true, directory savedDirectory: String?? = nil, restoredText: String? = nil) throws {
+    func newTab(profile: UUID?, copyDirectory: Bool = true, directory savedDirectory: String?? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
+        guard workspace == nil || workspaceSession != nil else { throw AkittyError.core("Open a separate window for a new terminal.") }
         let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .thin
         let item = NSTabViewItem(identifier: UUID()); item.label = TabTitle.defaultTitle; item.view = split
         // Read the focused pane before the new tab becomes selected.
@@ -241,7 +245,7 @@ import AppKit
         let index = selected == NSNotFound ? tabs.numberOfTabViewItems : selected + 1
         if index >= tabs.numberOfTabViewItems { tabs.addTabViewItem(item) } else { tabs.insertTabViewItem(item, at: index) }
         tabs.selectTabViewItem(item)
-        do { try addPane(to: split, directory: directory, profile: profile, useWindowDirectory: useWindowDirectory, restoredText: restoredText) }
+        do { try addPane(to: split, directory: directory, profile: profile, useWindowDirectory: useWindowDirectory, restoredText: restoredText, workspaceSession: workspaceSession) }
         catch { tabs.removeTabViewItem(item); refreshTabs(); throw error }
         refreshTabs()
     }
@@ -353,12 +357,13 @@ import AppKit
         return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
     @discardableResult
-    private func addPane(to split: NSSplitView, directory paneDirectory: String? = nil, at index: Int? = nil, profile paneProfile: UUID?? = nil, useWindowDirectory: Bool = true, restoredText: String? = nil) throws -> TerminalPane? {
+    private func addPane(to split: NSSplitView, directory paneDirectory: String? = nil, at index: Int? = nil, profile paneProfile: UUID?? = nil, useWindowDirectory: Bool = true, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws -> TerminalPane? {
+        guard workspace == nil || workspaceSession != nil else { throw AkittyError.core("Open a separate window for a new terminal.") }
         // A restart replaces a pane, so it may briefly hold a ninth before the old one is removed.
         guard index != nil || split.arrangedSubviews.count < 8 else { return nil }
         // A split takes the profile of the pane it splits from; an explicit profile (even nil, the defaults) wins.
         let inheritedDirectory = useWindowDirectory ? directory.flatMap { Self.existingDirectory($0) ? $0 : nil } : nil
-        let pane = try TerminalPane(headless: headless, directory: paneDirectory ?? inheritedDirectory, profile: paneProfile ?? inheritedProfile, restoredText: restoredText)
+        let pane = try TerminalPane(headless: headless, directory: paneDirectory ?? inheritedDirectory, profile: paneProfile ?? inheritedProfile, restoredText: restoredText, workspaceSession: workspaceSession)
         // A restart inserts in place; a new split appends as before.
         if let index { split.insertArrangedSubview(pane, at: min(max(index, 0), split.arrangedSubviews.count)) }
         else { split.addArrangedSubview(pane) }
@@ -381,7 +386,7 @@ import AppKit
     /// Window callbacks follow the pane when its tab moves; session registration stays unchanged.
     private func bindPane(_ pane: TerminalPane, in split: NSSplitView) {
         pane.terminal.onExit = { [weak self, weak pane] in
-            guard let self, let pane else { return }
+            guard let self, let pane, self.workspace == nil else { return }
             self.close(pane.terminal)
         }
         // The pane paces its program's titles; the tab takes one only from the pane it names (see `syncTabTitles`).
@@ -430,7 +435,7 @@ import AppKit
     func restartFocusedPane() { if let terminal = commandTarget { restart(terminal) } }
     /// Replaces a pane with a fresh shell in the same slot, so an engine failure is recoverable.
     private func restart(_ terminal: TerminalView) {
-        guard panes.contains(where: { $0.terminal === terminal }) else { return }
+        guard workspace == nil, panes.contains(where: { $0.terminal === terminal }) else { return }
         // An exited pane (including an engine failure) has nothing left to stop, so restart at once.
         if terminal.snapshot?.exited == true { replace(terminal); return }
         guard let window else { return }
@@ -483,7 +488,7 @@ import AppKit
             guard let split = item.view as? NSSplitView,
                   let named = split.arrangedSubviews.lazy.compactMap({ $0 as? TerminalPane }).first(where: { $0.terminal === focused })
                     ?? rememberedPane(in: split) else { continue }
-            let title = named.terminal.agentTask?.label ?? named.shownTitle ?? TabTitle.defaultTitle
+            let title = workspace?.title ?? named.terminal.agentTask?.label ?? named.shownTitle ?? TabTitle.defaultTitle
             if item.label != title { item.label = title; changed = true }
         }
         return changed
@@ -553,7 +558,7 @@ import AppKit
         refreshTabs()
     }
     var allowsTabTransfer: Bool {
-        !closing && quickDismiss == nil && window != nil && window?.attachedSheet == nil && NSApp.modalWindow == nil && app?.allowsTabTransfer == true
+        workspace == nil && !closing && quickDismiss == nil && window != nil && window?.attachedSheet == nil && NSApp.modalWindow == nil && app?.allowsTabTransfer == true
     }
     /// Reordering inside this window needs no application coordinator, so the quick terminal can reorder too.
     private var allowsTabReorder: Bool {
@@ -851,7 +856,7 @@ import AppKit
     var paletteController: PaletteController? { palette }
     private func close(_ terminal: TerminalView) {
         guard panes.contains(where: { $0.terminal === terminal }) else { return }
-        if terminal.snapshot?.exited == true { remove(terminal); return }
+        if workspace != nil || terminal.snapshot?.exited == true { remove(terminal); return }
         guard let window else { return }
         closeConfirmation.present(in: window, title: "Close this terminal?", message: "Running processes will be stopped.") { [weak self, weak terminal] approved in
             if approved, let terminal { self?.remove(terminal) }
@@ -861,7 +866,7 @@ import AppKit
     /// Closes every pane in the given tabs, after one confirmation if any of them is still running (as Ghostty does).
     func closeTabs(_ items: [NSTabViewItem], title: String) {
         let terminals = items.flatMap { (($0.view as? NSSplitView)?.arrangedSubviews ?? []).compactMap { ($0 as? TerminalPane)?.terminal } }
-        if terminals.allSatisfy({ $0.snapshot?.exited == true }) { terminals.forEach(remove); return }
+        if workspace != nil || terminals.allSatisfy({ $0.snapshot?.exited == true }) { terminals.forEach(remove); return }
         guard let window else { return }
         let message = items.count == 1 ? "The terminal still has a running process. If you close the tab the process will be stopped." : "A terminal still has a running process. If you close these tabs the processes will be stopped."
         closeConfirmation.present(in: window, title: title, message: message) { [weak self] approved in
@@ -955,13 +960,13 @@ import AppKit
     }
     /// The bar is one per window, and a search can have highlighted any pane, so clear them all.
     private func clearFindHighlights() {
+        searchRequest &+= 1
         searchedQuery = nil
         clearFindHighlights(in: panes.map(\.terminal))
     }
     private func clearFindHighlights(in terminals: [TerminalView]) {
         for terminal in terminals {
-            _ = try? terminal.session.call("find", ["clear": true])
-            terminal.poll()
+            terminal.terminalRequest("find", ["clear": true]) { [weak terminal] _ in terminal?.poll() }
         }
     }
     /// `direction` is `latest`, `next`, or `previous`. An empty field clears the highlight.
@@ -973,20 +978,24 @@ import AppKit
             clearFindHighlights(); findBar.status.stringValue = ""; return
         }
         let direction = direction == "previous" || text == searchedQuery ? direction : "latest"
-        do {
-            let data = try terminal.session.call("find", ["text": text, "direction": direction])
-            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-            let found = object?["found"] as? Bool ?? false
-            findBar.status.stringValue = found ? ((object?["wrapped"] as? Bool == true) ? "Wrapped" : "") : "Not found"
-            searchedQuery = text
-            terminal.poll()
-        } catch { findBar.status.stringValue = error.localizedDescription }
+        searchRequest &+= 1
+        let request = searchRequest
+        terminal.terminalRequest("find", ["text": text, "direction": direction]) { [weak self, weak terminal] result in
+            guard let self, let terminal, self.searchRequest == request, self.searchOwner === terminal else { return }
+            do {
+                let object = try JSONSerialization.jsonObject(with: result.get()) as? [String: Any]
+                let found = object?["found"] as? Bool ?? false
+                self.findBar.status.stringValue = found ? ((object?["wrapped"] as? Bool == true) ? "Wrapped" : "") : "Not found"
+                self.searchedQuery = text
+                terminal.poll()
+            } catch { self.findBar.status.stringValue = error.localizedDescription }
+        }
     }
     func windowDidEnterFullScreen(_ notification: Notification) { layoutTitlebar() }
     func windowDidExitFullScreen(_ notification: Notification) { layoutTitlebar() }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let quickDismiss { quickDismiss(); return false }
-        if panes.isEmpty || panes.allSatisfy({ $0.terminal.snapshot?.exited == true }) { return true }
+        if workspace != nil || panes.isEmpty || panes.allSatisfy({ $0.terminal.snapshot?.exited == true }) { return true }
         closeConfirmation.present(in: sender, title: "Close this window?", message: "All terminal processes in this window will be stopped.") { [weak sender] approved in
             if approved { sender?.close() }
         }

@@ -26,7 +26,9 @@ public enum CoreBridge {
         })
     }
     public static func call(_ request: [String: Any]) throws -> Data {
-        let data = try raw(request)
+        try payload(raw(request))
+    }
+    static func payload(_ data: Data) throws -> Data {
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               envelope["version"] as? Int == 1, let ok = envelope["ok"] as? Bool else {
             throw AkittyError.core("Invalid core response schema")
@@ -441,6 +443,52 @@ public struct Snapshot: Codable, Sendable {
         copy.clipboard = earlier + clipboard
         return copy
     }
+    func validateWorkspaceFrame() throws {
+        let valid = (2...512).contains(cols) && (1...256).contains(rows) && cols * rows <= 32768
+        guard valid, (0...20000).contains(history), (0...history).contains(offset),
+              (-256...20256).contains(cursor.row), (0..<cols).contains(cursor.col),
+              cells.count <= cols * rows, lines.count <= rows,
+              (dirty ?? []).count <= rows, (dirty ?? []).allSatisfy({ (0..<rows).contains($0) }),
+              lines.count == (partial == true ? (dirty?.count ?? -1) : rows) else {
+            throw AkittyError.core("Invalid workspace screen snapshot.")
+        }
+        var previous = -1
+        for cell in cells {
+            guard (0..<rows).contains(cell.row), (0..<cols).contains(cell.col),
+                  cell.fg.count == 3, cell.bg.count == 3, cell.ucolor == nil || cell.ucolor?.count == 3 else {
+                throw AkittyError.core("Invalid workspace screen cell.")
+            }
+            let index = cell.row * cols + cell.col
+            guard index > previous else { throw AkittyError.core("Workspace cells are out of order.") }
+            previous = index
+        }
+        try validateWorkspaceImages(images ?? [])
+    }
+
+    private func validateWorkspaceImages(_ images: [ImagePlacement]) throws {
+        var seen: [UInt32: ImagePlacement] = [:]
+        var totalPixels = 0
+        // The engine bounds both ordinary placements and Unicode placeholder fragments.
+        guard images.count <= 4352 else { throw AkittyError.core("Too many workspace image placements.") }
+        for image in images {
+            guard (1...32768).contains(image.w), (1...32768).contains(image.h),
+                  image.w <= (8 * 1_048_576) / image.h,
+                  (-32768...32768).contains(image.row), (-32768...32768).contains(image.col),
+                  (1...32768).contains(image.cols), (1...32768).contains(image.rows) else {
+                throw AkittyError.core("Invalid workspace image geometry.")
+            }
+            if let previous = seen[image.id] {
+                guard previous.gen == image.gen, previous.w == image.w, previous.h == image.h else {
+                    throw AkittyError.core("Inconsistent workspace image metadata.")
+                }
+                continue
+            }
+            seen[image.id] = image
+            totalPixels += image.w * image.h
+            guard totalPixels <= 32 * 1_048_576 else { throw AkittyError.core("Workspace image budget exceeded.") }
+        }
+    }
+
     /// Drops `selected` marks from this cached snapshot. Used when the host has no selection but
     /// the core still holds one, because schema 1 has no deselect request.
     mutating func clearSelectionMarks() {
@@ -558,6 +606,11 @@ public final class TerminalSession: @unchecked Sendable {
     // The native API is internally serialized; this lock also protects close/call ordering.
     private let lock = NSLock()
     public let id: UInt64
+    let workspace: WorkspaceTarget?
+    private let connection: WorkspaceConnection?
+    private static let workspaceIDs = NSLock()
+    nonisolated(unsafe) private static var nextWorkspaceID = UInt64.max
+    var workspaceDisconnected: Bool { connection?.isConnected == false }
     private var closed = false
     /// Bell and clipboard entries the core already sent in a reply that never reached the caller
     /// because its replacement request failed. Guarded by `lock`; the next snapshot delivers them.
@@ -577,6 +630,21 @@ public final class TerminalSession: @unchecked Sendable {
         let value = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let id = value?["id"] as? UInt64 else { throw AkittyError.core("No terminal handle") }
         self.id = id
+        workspace = nil
+        connection = nil
+    }
+    init(workspace: WorkspaceTarget, connection: WorkspaceConnection) {
+        self.workspace = workspace
+        self.connection = connection
+        id = Self.workspaceIDs.withLock {
+            defer { Self.nextWorkspaceID -= 1 }
+            return Self.nextWorkspaceID
+        }
+    }
+    func endWorkspace() throws {
+        guard let connection else { throw AkittyError.core("This terminal is not a workspace.") }
+        _ = try connection.payload(["op": "end"])
+        connection.disconnect()
     }
     func recentText() throws -> String {
         let data = try call("recent_text")
@@ -614,10 +682,21 @@ public final class TerminalSession: @unchecked Sendable {
     /// to a worker. Removing a pane must not leave a usable session until that worker runs.
     func prepareClose() -> (@Sendable () throws -> Void)? {
         guard markClosed() else { return nil }
+        if let connection {
+            connection.disconnect()
+            return {}
+        }
         let handle = id
         return { _ = try Self.closeCore(handle) }
     }
     public func call(_ op: String, _ values: [String: Any] = [:]) throws -> Data {
+        if let connection {
+            guard !isClosed else { throw AkittyError.core("Workspace is detached.") }
+            if op == "close" { try close(); return Data("{}".utf8) }
+            guard !Thread.isMainThread else { throw AkittyError.core("This workspace action requires an asynchronous request.") }
+            var request = values; request["op"] = op; request["id"] = 0
+            return try CoreBridge.payload(connection.coreRequest(request))
+        }
         if op == "close" {
             guard markClosed() else { throw AkittyError.core("Session is closed") }
             return try Self.closeCore(id)
@@ -666,7 +745,13 @@ public final class TerminalSession: @unchecked Sendable {
         var request: [String: Any] = ["op": "snapshot", "id": id, "compact": true, "allow_shift": true]
         if let since { request["since"] = since }
         if binary { request["cells"] = "binary" }
-        let data = try CoreBridge.raw(request)
+        let data: Data
+        if let connection {
+            request["id"] = 0
+            data = try connection.coreRequest(request)
+        } else {
+            data = try CoreBridge.raw(request)
+        }
         // An idle pane answers with this same handful of bytes every poll; skip the scan and decode.
         if data == Self.unchangedEnvelope { return nil }
         // The core declines the block (a cell text over 255 bytes, an error reply) by answering with plain JSON:
@@ -682,12 +767,17 @@ public final class TerminalSession: @unchecked Sendable {
                 // A bad block falls back to a full JSON snapshot. The core already committed this reply's
                 // one-shot events, so recover them from its head when it is readable.
                 let lost = Self.oneShotEvents(head: head)
-                return try replacing(bell: lost.bell, clipboard: lost.clipboard) { try snapshot(since: nil, base: nil, binary: false) }
+                return try replacing(bell: lost.bell, clipboard: connection == nil ? lost.clipboard : []) { try snapshot(since: nil, base: nil, binary: false) }
             }
         } else {
             decoded = try decodeJSONSnapshot(data)
         }
-        guard let decoded else { return nil }
+        guard var decoded else { return nil }
+        if connection != nil {
+            do { try decoded.validateWorkspaceFrame() }
+            catch { connection?.disconnect(); throw error }
+            decoded.clipboard = []
+        }
         return try finish(decoded, since: since, base: base)
     }
     /// The existing transport: read `data.cells` by hand and the rest with JSONDecoder.
@@ -736,6 +826,7 @@ public final class TerminalSession: @unchecked Sendable {
         let count = width * height * 4
         // As with snapshots, the copy (up to 32 MiB) runs without the session lock; a closed ID reads as 0.
         guard !isClosed else { return nil }
+        if let connection { return connection.pixels(image, count: count) }
         var data = Data(count: count)
         let copied = data.withUnsafeMutableBytes { raw in
             akitty_image_read_v1(id, image, raw.bindMemory(to: UInt8.self).baseAddress, count)
@@ -745,12 +836,14 @@ public final class TerminalSession: @unchecked Sendable {
     /// Shell and control summaries read without taking a snapshot. A snapshot hands its pending
     /// bell, clipboard request and animation transition to whoever asked, so only the poller may take one.
     public func shellState() throws -> ShellState {
-        try JSONDecoder().decode(ShellState.self, from: call("shell_state"))
+        guard connection == nil else { throw AkittyError.core("Local shell state is unavailable in workspaces.") }
+        return try JSONDecoder().decode(ShellState.self, from: call("shell_state"))
     }
     /// Duplicates the core's notification descriptor before a concurrent session close can reclaim it.
     /// The caller owns the returned descriptor. Headless and closed sessions have no notification pipe.
     func duplicateNotifyFD() -> Int32? {
         struct Reply: Decodable { let fd: Int32 }
+        guard connection == nil else { return nil }
         lock.lock(); defer { lock.unlock() }
         guard !closed, let data = try? CoreBridge.call(["op": "notify_fd", "id": id]),
               let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return nil }

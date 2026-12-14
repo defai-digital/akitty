@@ -54,7 +54,9 @@ agent's existing permissions. [Client-specific setup](#agent-integrations) ·
 The existing ax-trust governance contract concerns `llm://` resources; it is not
 an installed shell-command policy engine. AX Code evidence records its own runtime;
 third-party events need an explicit integration. Neither integration is required or
-claimed here. Cloud orchestration and a remote/persistent PTY server are deferred.
+claimed here. The local agent bridge works with ordinary local panes.
+[Persistent workspaces](USER_GUIDE.md#keep-a-workspace-running) have their own
+terminal connection.
 
 ## See what each agent is doing
 

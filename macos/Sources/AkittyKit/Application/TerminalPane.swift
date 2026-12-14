@@ -288,10 +288,10 @@ struct PaneTitleSchedule {
     var onShownTitle: (() -> Void)?
     /// Tests replace the clock to step through held and transient states.
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
-    init(headless: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil) throws {
+    init(headless: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
         launchDirectory = directory
         super.init(frame: .zero)
-        terminalStorage = try TerminalView(headless: headless, directory: directory, profile: profile, restoredText: restoredText)
+        terminalStorage = try TerminalView(headless: headless, directory: directory, profile: profile, restoredText: restoredText, workspaceSession: workspaceSession)
         for view in [terminal, veil, capsule] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         let capsuleWidth = capsule.widthAnchor.constraint(lessThanOrEqualToConstant: 440)
         NSLayoutConstraint.activate([

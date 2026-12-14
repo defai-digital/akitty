@@ -389,6 +389,20 @@ impl Session {
         if stale { self.notify_host(); }
         Ok((json, binary))
     }
+    pub(crate) fn workspace_exited(&self) -> bool {
+        self.state().is_ok_and(|model| model.exited)
+    }
+    pub(crate) fn prepare_workspace_attach(&self) -> Result<(), String> {
+        let mut model = self.state()?;
+        model.discard_terminal_notifications();
+        let screen = model.term.screen_mut();
+        screen.offset = 0;
+        screen.selection = None;
+        model.find = None;
+        model.forget_sent();
+        model.revision += 1;
+        Ok(())
+    }
     pub fn command_history(&self, after: u64) -> Result<Value, String> {
         Ok(self.state()?.shell.history(after))
     }

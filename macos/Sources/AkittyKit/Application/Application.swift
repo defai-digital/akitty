@@ -35,7 +35,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     var taskOperationInProgress = false
     var taskReview: AgentTaskReviewController?
     private(set) lazy var agentRequests: AgentRequests = {
-        let requests = AgentRequests(source: { [weak self] in self?.windows.flatMap(\.panes).map(\.terminal) ?? [] })
+        let requests = AgentRequests(source: { [weak self] in self?.windows.filter { $0.workspace == nil }.flatMap(\.panes).map(\.terminal) ?? [] })
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
         requests.onPendingChange = { count in Self.showPendingApprovals(count, on: NSApp.dockTile) }
         requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }
@@ -57,6 +57,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if tile.badgeLabel != label { tile.badgeLabel = label }
     }
     func registerAgentTerminal(_ terminal: TerminalView) {
+        guard terminal.session.workspace == nil else { return }
         agentRequests.register(terminal)
         terminal.appEntityIdentifier = EntityIdentifier(for: TerminalEntity.self, identifier: intentID(for: terminal))
     }
@@ -98,11 +99,12 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     /// key window wins; otherwise a regular window. A hidden quick terminal is
     /// never chosen, so New Tab creates a window instead of revealing it.
     func intentWindow() -> TerminalWindow? {
-        let regular = windows.filter { $0 !== quickTerminal.terminalWindow }
+        let local = windows.filter { $0.workspace == nil }
+        let regular = regularWindows
         return regular.first { $0.window?.isKeyWindow == true }
-            ?? windows.first { $0.window?.isKeyWindow == true }
+            ?? local.first { $0.window?.isKeyWindow == true }
             ?? regular.first { $0.window?.isMainWindow == true }
-            ?? regular.first ?? windows.first { $0.window?.isVisible == true }
+            ?? regular.first ?? local.first { $0.window?.isVisible == true }
     }
     func requestSiriCommand(_ command: String, in terminal: TerminalView) async throws {
         _ = try await agentRequests.request(command, in: terminal, origin: .siri)
@@ -206,7 +208,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     /// Opens a window, or a tab in the key terminal window, whose first pane uses `profile` (nil: defaults).
     func open(profile: UUID?, asTab: Bool) {
         do {
-            if asTab, let window = NSApp.keyWindow?.windowController as? TerminalWindow ?? intentWindow() { try window.newTab(profile: profile, copyDirectory: false); window.showWindow(nil) }
+            if asTab, let window = intentWindow() { try window.newTab(profile: profile, copyDirectory: false); window.showWindow(nil) }
             else { try createTerminalWindow(profile: profile) }
         } catch { NSAlert(error: error).runModal() }
     }
@@ -501,7 +503,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     /// A tab in the frontmost terminal. Settings and Agent Overview are skipped. A hidden quick terminal is not revealed.
     /// With none open, this is a new window.
     @objc func newTabFromDock(_ sender: Any?) {
-        let ordered = NSApp.orderedWindows.compactMap { $0.windowController as? TerminalWindow }
+        let ordered = NSApp.orderedWindows.compactMap { $0.windowController as? TerminalWindow }.filter { $0.workspace == nil }
         if let window = Self.dockTabWindow(orderedFrontToBack: ordered, quick: quickTerminal.terminalWindow) {
             do { try window.newTab(); window.showWindow(nil); window.window?.makeKeyAndOrderFront(nil) }
             catch { NSAlert(error: error).runModal() }
@@ -528,6 +530,13 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if !launched { openedFolderAtLaunch = true }
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
         return controller
+    }
+    func showWorkspaceTerminal(_ session: TerminalSession) throws {
+        let controller = try TerminalWindow(app: self, workspaceSession: session)
+        windows.append(controller)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.active?.poll()
     }
     func launchAgentCLI(_ path: String, in terminal: TerminalView) throws {
         guard terminal.shellIntegrated, let shell = DefaultTerminal.launchShell(terminal.shellPath),
@@ -584,7 +593,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         return destination
     }
     /// The windows a layout may capture: every regular window, never the quick terminal.
-    private var regularWindows: [TerminalWindow] { windows.filter { $0 !== quickTerminal.terminalWindow } }
+    private var regularWindows: [TerminalWindow] { windows.filter { $0 !== quickTerminal.terminalWindow && $0.workspace == nil } }
     /// Saves regular windows. Text capture is explicitly opt-in; processes always start fresh.
     func saveLayout(named name: String, includeScrollback: Bool = false) throws {
         guard WindowLayoutStore.validatedName(name) != nil else { throw WindowLayoutError.invalidName }
@@ -617,11 +626,13 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             for terminal in terminals { group.enter(); terminal.shutdown { group.leave() } }
             group.notify(queue: .main) { reply(true) }
         }
-        if terminals.contains(where: { $0.snapshot?.exited != true }) {
+        if terminals.contains(where: { $0.session.workspace == nil && $0.snapshot?.exited != true }) {
             guard let window else { return .terminateCancel }
             if !window.isVisible { window.makeKeyAndOrderFront(nil) }
             terminationState = .confirming
-            let presented = quitConfirmation.present(in: window, title: "Quit AkiTTY?", message: "All running terminal processes will be stopped.", action: "Quit") { [self] approved in
+            let presented = quitConfirmation.present(in: window, title: "Quit AkiTTY?", message: terminals.contains(where: { $0.session.workspace != nil })
+                ? "Ordinary terminals will stop. Workspaces will keep running."
+                : "All running terminal processes will be stopped.", action: "Quit") { [self] approved in
                 if approved { shutdown() }
                 else { terminationState = .idle; reply(false) }
             }
@@ -856,6 +867,13 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         }
         let quick = file.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)), keyEquivalent: ""); quick.target = self
         add(.newWindow,key: "n",to: file); add(.newTab,key: "t",to: file); add(.split,key: "d",to: file); add(.closePane,key: "w",to: file)
+        file.addItem(.separator())
+        for (title, action) in [("New Workspace…", #selector(newPersistentWorkspace(_:))),
+                                ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
+                                ("End Workspace…", #selector(endPersistentWorkspace(_:)))] {
+            file.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+        }
+        file.addItem(.separator())
         let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")
         restart.keyEquivalentModifierMask = [.command, .shift]; restart.target = self
         let resume = file.addItem(withTitle: "Resume Agent Conversation", action: #selector(resumeAgentConversation(_:)), keyEquivalent: ""); resume.target = self
@@ -904,6 +922,12 @@ extension AkittyApplication: NSMenuItemValidation {
     /// The app menu keeps automatic validation on, so Check for Updates and the rest still validate themselves.
     /// Only the default-terminal item is decided here. Every other item keeps the enabled state its menu already set.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(endPersistentWorkspace(_:)) {
+            return (NSApp.keyWindow?.windowController as? TerminalWindow)?.active.map {
+                $0.session.workspace != nil && !$0.session.workspaceDisconnected
+            } ?? false
+        }
+
         if item.action == #selector(setAsDefaultTerminal(_:)) {
             // Enabled until both types are handled here, so a half-finished change can be completed.
             return !settingDefaultTerminal && !defaultTerminalTypesToChange().isEmpty

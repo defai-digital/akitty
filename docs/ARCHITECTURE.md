@@ -128,6 +128,27 @@ events cannot block the main thread behind child termination. Repeated view
 shutdown requests wait for the same cleanup. Close/quit confirmations are
 guarded, asynchronous window sheets; Cancel and Escape preserve the session.
 
+## Persistent workspaces
+
+A named workspace owns one `akitty-core::Session` in a per-account daemon. The
+macOS app starts the bundled helper locally or connects to a Linux helper
+through OpenSSH stdio. The helper relays versioned, length-prefixed requests to
+a Unix socket in a private user directory. The daemon verifies peer ownership
+and reserves the socket with a process lock. Workspaces use the same VT and
+native renderer as ordinary terminals.
+
+One attached connection owns terminal input and resize. The existing core
+continues to drain the PTY, handle terminal replies, and retain bounded
+scrollback while detached. Reattaching starts with a full snapshot and then
+uses the core's revision-based updates. EOF or a transport timeout releases
+the connection. Only ending a workspace closes its PTY. The daemon retains
+shell exit status until the workspace is ended.
+
+The attach protocol exposes terminal rendering and interaction operations.
+Local agent approval, local shell identity and filesystem operations stay
+with ordinary panes. The app discards terminal clipboard escape requests from
+workspaces. [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)
+
 ## Native rendering
 
 The rasterizer keeps its bitmap and glyph cache between frames and repaints only the rows the core marked dirty

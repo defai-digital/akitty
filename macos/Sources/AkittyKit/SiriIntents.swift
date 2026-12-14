@@ -65,7 +65,7 @@ extension AkittyApplication {
     func terminalEntities() throws -> [TerminalEntity] {
         try windows.flatMap(\.panes).compactMap { pane in
             let terminal = pane.terminal
-            guard !terminal.isShutdown else { return nil }
+            guard !terminal.isShutdown, terminal.session.workspace == nil else { return nil }
             // Titles and program reports are untrusted. Expose bounded metadata,
             // without indexing scrollback, environment variables or commands.
             return try terminalEntity(for: terminal, state: terminal.session.shellState())
@@ -95,7 +95,7 @@ extension AkittyApplication {
     }
     func resolveIntentTerminal(_ id: String) throws -> (TerminalWindow, TerminalView) {
         for window in windows {
-            if let terminal = window.panes.map(\.terminal).first(where: { !$0.isShutdown && intentID(for: $0) == id }) {
+            if let terminal = window.panes.map(\.terminal).first(where: { !$0.isShutdown && $0.session.workspace == nil && intentID(for: $0) == id }) {
                 return (window, terminal)
             }
         }
@@ -203,7 +203,7 @@ public struct SplitTerminalPaneIntent: AppIntent {
             resolved = try app.resolveIntentTerminal(terminal.id)
         } else {
             // Siri's own UI may hold key focus, so fall back to the window a paneless action would use.
-            guard let window = (NSApp.keyWindow?.windowController as? TerminalWindow) ?? app.intentWindow(), let active = window.active else {
+            guard let window = app.intentWindow(), let active = window.active else {
                 throw AkittyError.core("Open an AkiTTY terminal first.")
             }
             resolved = (window, active)

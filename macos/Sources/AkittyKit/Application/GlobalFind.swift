@@ -153,7 +153,7 @@ struct GlobalFindHit: Equatable {
                 return fail("This match is no longer in the pane's scrollback.")
             }
         } catch { return fail("This pane is closed.") }
-        for other in app?.windows.flatMap(\.panes) ?? [] where other.terminal.session.id != hit.sessionID {
+        for other in app?.windows.flatMap(\.panes) ?? [] where other.terminal.session.id != hit.sessionID && other.terminal.session.workspace == nil {
             _ = try? other.terminal.session.call("find", ["clear": true])
             other.terminal.poll()
         }
@@ -364,7 +364,7 @@ struct GlobalFindHit: Equatable {
             windows = ordered
         }
         var found: [Target] = []
-        for window in windows {
+        for window in windows where window.workspace == nil {
             var items = Array(window.tabs.tabViewItems)
             if let selected = window.tabs.selectedTabViewItem, let index = items.firstIndex(where: { $0 === selected }) {
                 items.insert(items.remove(at: index), at: 0)

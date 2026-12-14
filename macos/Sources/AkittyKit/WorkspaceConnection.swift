@@ -1,0 +1,204 @@
+import Darwin
+import Foundation
+
+struct WorkspaceTarget: Equatable, Sendable {
+    let host: String?
+    let name: String
+
+    var title: String { host.map { "\(name) @ \($0)" } ?? name }
+
+    static func validName(_ name: String) -> Bool {
+        validToken(name, limit: 64, extra: "._-")
+    }
+
+    static func validHost(_ host: String) -> Bool {
+        let parts = host.split(separator: "@", omittingEmptySubsequences: false)
+        return parts.count <= 2 && parts.last.map { validToken(String($0), limit: 253, extra: "._-") } == true
+            && (parts.count == 1 || validToken(String(parts[0]), limit: 64, extra: "._-"))
+    }
+
+    private static func validToken(_ text: String, limit: Int, extra: String) -> Bool {
+        let bytes = text.utf8
+        guard let first = bytes.first, alphaNumeric(first), bytes.count <= limit else { return false }
+        return bytes.allSatisfy { alphaNumeric($0) || extra.utf8.contains($0) }
+    }
+
+    private static func alphaNumeric(_ byte: UInt8) -> Bool {
+        (48...57).contains(byte) || (65...90).contains(byte) || (97...122).contains(byte)
+    }
+
+    static func sshArguments(host: String) throws -> [String] {
+        guard validHost(host) else { throw AkittyError.core("Enter an SSH host alias or user@host. Put ports and IPv6 addresses in your SSH configuration.") }
+        return ["-T", "-e", "none", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+                "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no",
+                "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2",
+                "--", host, "akitty-workspace relay"]
+    }
+}
+
+struct WorkspaceListing: Decodable {
+    let name: String
+    let attached: Bool
+    let exited: Bool
+}
+
+/// A single request/response transport. Every exchange runs off the main thread
+/// and has an absolute deadline. Shutdown interrupts a blocked exchange.
+final class WorkspaceConnection: @unchecked Sendable {
+    private let io = NSLock()
+    private let state = NSLock()
+    private var closed = false
+    private let socket: FileHandle
+    private let process: Process
+    private let isRemote: Bool
+    private static let requestLimit = 1_048_576
+    private static let snapshotLimit = 8 * 1_048_576
+
+    init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {
+        let command = Process()
+        isRemote = host != nil
+        if let host {
+            command.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
+            command.arguments = try WorkspaceTarget.sshArguments(host: host)
+        } else {
+            let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace")
+            guard let binary, FileManager.default.isExecutableFile(atPath: binary.path) else {
+                throw AkittyError.core("The AkiTTY workspace helper is missing. Use the bundled AkiTTY app.")
+            }
+            command.executableURL = binary
+            command.arguments = ["relay"]
+        }
+        if let environment { command.environment = environment }
+        var descriptors: [Int32] = [-1, -1]
+        guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
+            throw AkittyError.core("Could not open the workspace transport.")
+        }
+        let client = FileHandle(fileDescriptor: descriptors[0], closeOnDealloc: true)
+        let relay = FileHandle(fileDescriptor: descriptors[1], closeOnDealloc: true)
+        guard fcntl(descriptors[0], F_SETFD, FD_CLOEXEC) == 0,
+              fcntl(descriptors[1], F_SETFD, FD_CLOEXEC) == 0,
+              fcntl(descriptors[0], F_SETFL, O_NONBLOCK) == 0,
+              fcntl(descriptors[0], F_SETNOSIGPIPE, 1) == 0 else {
+            throw AkittyError.core("Could not configure the workspace transport.")
+        }
+        command.standardInput = relay
+        command.standardOutput = relay
+        command.standardError = FileHandle.nullDevice
+        try command.run()
+        try? relay.close()
+        self.process = command
+        self.socket = client
+    }
+
+    deinit { disconnect() }
+
+    var isConnected: Bool { state.withLock { !closed && process.isRunning } }
+
+    func disconnect() {
+        state.withLock {
+            guard !closed else { return }
+            closed = true
+            _ = Darwin.shutdown(socket.fileDescriptor, SHUT_RDWR)
+            if process.isRunning { process.terminate() }
+        }
+    }
+
+    func hello() throws {
+        let data = try payload(["op": "hello"])
+        guard let hello = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              hello["protocol"] as? Int == 1 else {
+            throw AkittyError.core("Incompatible workspace protocol. Install a matching AkiTTY workspace helper.")
+        }
+    }
+
+    func payload(_ request: [String: Any]) throws -> Data {
+        try CoreBridge.payload(exchange(request))
+    }
+
+    func coreRequest(_ request: [String: Any]) throws -> Data {
+        try exchange(["op": "call", "request": request])
+    }
+
+    func pixels(_ image: UInt32, count: Int) -> Data? {
+        guard (1...(32 * 1_048_576)).contains(count),
+              let data = try? exchange(["op": "image", "image": image, "bytes": count], limit: count + 1),
+              data.first == 0, data.count == count + 1 else { return nil }
+        return Data(data.dropFirst())
+    }
+
+    private func exchange(_ request: [String: Any], limit: Int = snapshotLimit) throws -> Data {
+        guard !Thread.isMainThread else { throw AkittyError.core("Workspace transport requires an asynchronous request.") }
+        var request = request
+        request["version"] = 1
+        let payload = try JSONSerialization.data(withJSONObject: request)
+        guard payload.count <= Self.requestLimit else { throw AkittyError.core("Workspace request is too large.") }
+        return try io.withLock {
+            guard isConnected else { throw disconnectedError }
+            do {
+                let fd = socket.fileDescriptor
+                // Give the relay time to return a bounded frame or report its
+                // own 20-second write deadline, including large image replies.
+                let deadline = ProcessInfo.processInfo.systemUptime + 25
+                var length = UInt32(payload.count).bigEndian
+                try withUnsafeBytes(of: &length) { try Self.send(fd, $0, deadline: deadline) }
+                try payload.withUnsafeBytes { try Self.send(fd, $0, deadline: deadline) }
+                let header = try Self.receive(fd, count: 4, deadline: deadline)
+                let count = header.reduce(0) { ($0 << 8) | Int($1) }
+                // Small image requests may receive a normal JSON error envelope.
+                guard count > 0, count <= max(limit, 1024) else {
+                    throw AkittyError.core("Invalid workspace response size.")
+                }
+                return try Self.receive(fd, count: count, deadline: deadline)
+            } catch {
+                disconnect()
+                throw AkittyError.core("\(error.localizedDescription) \(disconnectedError.localizedDescription)")
+            }
+        }
+    }
+
+    private var disconnectedError: AkittyError {
+        AkittyError.core(isRemote
+            ? "SSH workspace disconnected. Verify SSH access and the workspace helper, then attach again."
+            : "Workspace disconnected. Use Workspaces to attach again.")
+    }
+
+    private static func wait(_ fd: Int32, events: Int16, until deadline: TimeInterval) throws {
+        while true {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw AkittyError.core("Workspace request timed out.") }
+            var descriptor = pollfd(fd: fd, events: events, revents: 0)
+            let ready = Darwin.poll(&descriptor, 1, Int32(ceil(remaining * 1000)))
+            if ready > 0 { return }
+            if ready < 0, errno == EINTR { continue }
+            if ready == 0 { throw AkittyError.core("Workspace request timed out.") }
+            throw AkittyError.core("Workspace transport closed.")
+        }
+    }
+
+    private static func send(_ fd: Int32, _ bytes: UnsafeRawBufferPointer, deadline: TimeInterval) throws {
+        var sent = 0
+        while sent < bytes.count {
+            try wait(fd, events: Int16(POLLOUT), until: deadline)
+            let count = Darwin.write(fd, bytes.baseAddress?.advanced(by: sent), bytes.count - sent)
+            if count > 0 { sent += count; continue }
+            if count < 0, [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { continue }
+            throw AkittyError.core("Workspace transport closed.")
+        }
+    }
+
+    private static func receive(_ fd: Int32, count: Int, deadline: TimeInterval) throws -> Data {
+        var data = Data(count: count)
+        try data.withUnsafeMutableBytes { bytes in
+            var received = 0
+            while received < count {
+                try wait(fd, events: Int16(POLLIN), until: deadline)
+                let n = Darwin.read(fd, bytes.baseAddress?.advanced(by: received), count - received)
+                if n > 0 { received += n; continue }
+                if n < 0, [EINTR, EAGAIN, EWOULDBLOCK].contains(errno) { continue }
+                throw AkittyError.core("Workspace transport closed.")
+            }
+        }
+        return data
+    }
+}

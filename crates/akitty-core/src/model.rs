@@ -820,6 +820,11 @@ impl Model {
         self.sent = None;
     }
 
+    pub(crate) fn discard_terminal_notifications(&mut self) {
+        self.clipboard.clear();
+        self.bells_sent = self.bells_rung;
+    }
+
     /// Bells rung so far and bells the last delivered snapshot carried; equal means nothing is pending.
     #[cfg(test)]
     pub(crate) fn bell_counts(&self) -> (u64, u64) {
