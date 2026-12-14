@@ -619,7 +619,7 @@ describe('InputHandler', () => {
       expect(dataReceived).toEqual(['a']);
     });
 
-    test('cleans up text nodes in container after composition', () => {
+    test('removes only text nodes created during direct container composition', () => {
       const handler = new InputHandler(
         engine,
         container as any,
@@ -629,23 +629,17 @@ describe('InputHandler', () => {
         }
       );
 
-      // Simulate browser inserting text node during composition
-      const textNode = { nodeType: 3, textContent: '你好' } as Node;
-      container.appendChild(textNode);
+      const label = { nodeType: 3, textContent: 'Host label' } as Node;
+      const canvas = { nodeType: 1, nodeName: 'CANVAS' } as Node;
+      container.appendChild(label);
+      container.appendChild(canvas);
+      container.dispatchEvent({ ...createCompositionEvent('compositionstart', ''), target: container });
 
-      // Also add a non-text node (e.g. canvas) to ensure it's not removed
-      const elementNode = { nodeType: 1, nodeName: 'CANVAS' } as Node;
-      container.appendChild(elementNode);
+      const temporary = { nodeType: 3, textContent: '你好' } as Node;
+      container.appendChild(temporary);
+      container.dispatchEvent({ ...createCompositionEvent('compositionend', '你好'), target: container });
 
-      expect(container.childNodes.length).toBe(2);
-
-      // End composition
-      const endEvent = createCompositionEvent('compositionend', '你好');
-      container.dispatchEvent(endEvent);
-
-      // Should have removed the text node but kept the element node
-      expect(container.childNodes.length).toBe(1);
-      expect(container.childNodes[0]).toBe(elementNode);
+      expect(container.childNodes).toEqual([label, canvas]);
       expect(dataReceived).toEqual(['你好']);
     });
   });

@@ -7,6 +7,23 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => 'fixture' in window)
 })
 
+test('IME input in the terminal textarea preserves text owned by the host page', async ({ page }) => {
+  const result = await page.evaluate(() => {
+    const fixture = (window as any).fixture
+    const host = fixture.terminal.element as HTMLElement
+    const textarea = host.querySelector('textarea')!
+    const label = document.createTextNode('Host label')
+    host.appendChild(label)
+    fixture.input.length = 0
+    textarea.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+    const update = document.createTextNode('Host update')
+    host.appendChild(update)
+    textarea.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '你好' }))
+    return { input: fixture.input, label: host.contains(label), update: host.contains(update) }
+  })
+  expect(result).toEqual({ input: ['你好'], label: true, update: true })
+})
+
 test('dirty rows repaint when the underline changes between default and black', async ({ page }) => {
   const pixels = await page.evaluate(async () => {
     const { CanvasRenderer } = await import('/lib/renderer.ts')

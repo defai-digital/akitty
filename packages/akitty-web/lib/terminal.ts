@@ -618,12 +618,18 @@ export class Terminal implements ITerminalCore {
       if (pending) this.processMouseMove(pending);
     }, 16);
   };
+  private visibleBufferStart(): number {
+    return this.getScrollbackLength() - Math.floor(this.viewportY);
+  }
+  private isCurrentLinkLookup(terminal: AkittyTerminal, revision: number, firstRow: number): boolean {
+    return this.isCurrentTerminal(terminal) && terminal.getRevision() === revision && this.visibleBufferStart() === firstRow;
+  }
   private processMouseMove(event: MouseEvent): void {
     if (!this.canvas || !this.renderer || !this.wasmTerm || !this.linkDetector) return;
     const request = ++this.hoverRequest, terminal = this.wasmTerm, { x, y } = this.pointer(event);
-    const current = (): boolean => this.isCurrentTerminal(terminal) && request === this.hoverRequest;
-    const row = this.getScrollbackLength() + y - Math.floor(this.viewportY);
-    void this.linkDetector.getLinkAt(x, row).then(link => {
+    const revision = terminal.getRevision(), firstRow = this.visibleBufferStart();
+    const current = (): boolean => request === this.hoverRequest && this.isCurrentLinkLookup(terminal, revision, firstRow);
+    void this.linkDetector.getLinkAt(x, firstRow + y).then(link => {
       if (!current()) return;
       if (link === this.currentHoveredLink) return;
       const previous = this.currentHoveredLink; this.currentHoveredLink = undefined;
@@ -633,9 +639,8 @@ export class Terminal implements ITerminalCore {
       this.currentHoveredLink = link; link?.hover?.(true);
       if (!current()) return;
       if (this.element) this.element.style.cursor = link ? 'pointer' : 'text';
-      const base = this.getScrollbackLength() - Math.floor(this.viewportY);
-      this.renderer?.setHoveredLinkRange(link ? { startX: link.range.start.x, startY: link.range.start.y - base,
-        endX: link.range.end.x, endY: link.range.end.y - base } : null);
+      this.renderer?.setHoveredLinkRange(link ? { startX: link.range.start.x, startY: link.range.start.y - firstRow,
+        endX: link.range.end.x, endY: link.range.end.y - firstRow } : null);
     }).catch(error => console.warn('AkiTTY link lookup failed', error));
   }
   private readonly handleMouseLeave = (_event?: Event): void => {
@@ -647,9 +652,10 @@ export class Terminal implements ITerminalCore {
   private readonly handleClick = async (event: MouseEvent): Promise<void> => {
     if (!this.canvas || !this.renderer || !this.wasmTerm || !this.linkDetector) return;
     const { x, y } = this.pointer(event), detector = this.linkDetector, terminal = this.wasmTerm;
+    const revision = terminal.getRevision(), firstRow = this.visibleBufferStart();
     try {
-      const link = await detector.getLinkAt(x, this.getScrollbackLength() + y - Math.floor(this.viewportY));
-      if (!this.isCurrentTerminal(terminal)) return;
+      const link = await detector.getLinkAt(x, firstRow + y);
+      if (!this.isCurrentLinkLookup(terminal, revision, firstRow)) return;
       if (link) { link.activate(event); if (event.ctrlKey || event.metaKey) event.preventDefault(); }
     } catch (error) { console.warn('AkiTTY link activation failed', error); }
   };

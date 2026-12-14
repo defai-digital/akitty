@@ -56,6 +56,7 @@ export class InputHandler {
   private readonly reportedKeys = new Map<string, Key>();
   private closed = false;
   private composition: 'active' | 'cancelled' | undefined;
+  private compositionChildren?: Set<Node>;
   private generation = 0;
   constructor(engine: AkittyEngine, private readonly container: HTMLElement, private readonly onData: (data: string) => void,
     _onBell: () => void, private readonly onKey?: (event: IKeyEvent) => void,
@@ -67,7 +68,10 @@ export class InputHandler {
     this.listen('keydown', event => this.key(event as KeyboardEvent, false));
     this.listen('keyup', event => this.key(event as KeyboardEvent, true));
     this.listen('paste', event => this.paste(event as ClipboardEvent));
-    this.listen('compositionstart', () => { this.composition = 'active'; });
+    this.listen('compositionstart', event => {
+      this.composition = 'active';
+      this.compositionChildren = event.target === this.container ? new Set(this.container.childNodes) : undefined;
+    });
     this.listen('compositionend', event => this.commit(event as CompositionEvent));
   }
   private listen(name: string, callback: EventListener): void {
@@ -136,14 +140,21 @@ export class InputHandler {
   private commit(event: CompositionEvent): void {
     const cancelled = this.composition === 'cancelled';
     this.composition = undefined;
-    // Contenteditable hosts may leave browser composition text beside the canvas.
-    for (const node of Array.from(this.container.childNodes ?? [])) if (node.nodeType === 3) this.container.removeChild(node);
+    // Direct contenteditable composition may leave a new text node beside the canvas.
+    // A composition in the hidden textarea does not own any of the container's children.
+    const originalChildren = this.compositionChildren;
+    this.compositionChildren = undefined;
+    if (originalChildren && event.target === this.container) {
+      for (const node of Array.from(this.container.childNodes)) {
+        if (node.nodeType === 3 && !originalChildren.has(node)) this.container.removeChild(node);
+      }
+    }
     if (!cancelled && event.data) this.onData(event.data);
   }
   isActive(): boolean { return !this.closed; }
   dispose(): void {
     if (this.closed) return;
-    this.closed = true;
+    this.closed = true; this.compositionChildren = undefined;
     for (const [name, callback] of this.listeners) this.container.removeEventListener(name, callback);
     this.listeners.length = 0; this.reportedKeys.clear(); this.encoder.dispose();
   }

@@ -1233,6 +1233,52 @@ describe('Terminal', () => {
       } finally { term.dispose(); }
     });
 
+    test('in-flight links are discarded when scrollback moves under the pointer', async () => {
+      const term = await createIsolatedTerminal({ rows: 2, smoothScrollDuration: 0 });
+      term.open(container);
+      try {
+        term.write('history\r\n'.repeat(6) + 'bottom');
+        const activate = vi.fn(), hover = vi.fn();
+        const providerRequested = new Promise<() => void>(resolve => {
+          term.registerLinkProvider({ provideLinks(row, callback) {
+            const link = { text: 'previous viewport', activate, hover,
+              range: { start: { x: 0, y: row }, end: { x: 79, y: row } } };
+            resolve(() => callback([link]));
+          } });
+        });
+        const click = (term as any).handleClick(new MouseEvent('click'));
+        (term as any).processMouseMove(new MouseEvent('mousemove'));
+        const complete = await providerRequested;
+        expect(term.getViewportY()).toBe(0);
+        term.scrollToTop();
+        expect(term.getViewportY()).toBeGreaterThan(0);
+        complete();
+        await click;
+        await Promise.resolve();
+        expect(activate).not.toHaveBeenCalled();
+        expect(hover).not.toHaveBeenCalled();
+      } finally { term.dispose(); }
+    });
+
+    test('textarea composition keeps the embedding host’s text in the container', async () => {
+      const label = document.createTextNode('Host label');
+      container.appendChild(label);
+      const term = await createIsolatedTerminal();
+      term.open(container);
+      const input = container.querySelector('textarea')!;
+      const output = vi.fn();
+      term.onData(output);
+      try {
+        input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        const hostUpdate = document.createTextNode('Host update');
+        container.appendChild(hostUpdate);
+        input.dispatchEvent(Object.assign(new Event('compositionend', { bubbles: true }), { data: '你好' }));
+        expect(output).toHaveBeenCalledExactlyOnceWith('你好');
+        expect(container.contains(label)).toBe(true);
+        expect(container.contains(hostUpdate)).toBe(true);
+      } finally { term.dispose(); }
+    });
+
     test('pending link activation and hover stop at disposal', async () => {
       const term = await createIsolatedTerminal();
       term.open(container);
