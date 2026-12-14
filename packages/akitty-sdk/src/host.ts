@@ -28,7 +28,7 @@ function bounded(value: string, limit: number, name: string): void {
   if (typeof value !== "string" || !value.trim() || new TextEncoder().encode(value).length > limit || /[\x00-\x1f\x7f-\x9f]/u.test(value)) {
     throw new RangeError(`${name} must be nonempty, bounded and without controls`)
   }
-  if (name === "command" && /\p{Cf}/u.test(value)) throw new RangeError("command must not contain invisible formatting characters")
+  if (/\p{Cf}/u.test(value)) throw new RangeError(`${name} must not contain invisible formatting characters`)
 }
 
 /** Policy decisions belong to the host: e.g. native approval UI or an authenticated ax-trust adapter.

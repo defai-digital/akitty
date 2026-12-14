@@ -247,10 +247,7 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
         return Err("request exceeds 1 MiB".into());
     }
     let request: Request = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    let mut registry = REGISTRY
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut registry = lock_registry();
     let value = match request {
         Request::Version {} => Ok(
             json!({"abi": ABI_VERSION, "schema": 1, "platform": "macos", "engine": "akitty-vt"}),
@@ -330,7 +327,7 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
                 | Request::ProgramChrome { id, .. }
                 | Request::Theme { id, .. }
                 | Request::NotifyFd { id } => *id,
-                _ => unreachable!(),
+                Request::Version {} | Request::CommandPalette { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
             };
             let session = registry
                 .sessions
@@ -433,7 +430,7 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
                     }
                 }
                 Request::NotifyFd { .. } => session.notify_fd(),
-                _ => unreachable!(),
+                Request::Version {} | Request::CommandPalette { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
             };
             if wakes_host { session.notify_host(); }
             result

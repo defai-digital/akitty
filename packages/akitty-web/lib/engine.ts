@@ -12,12 +12,27 @@ const CELL_BYTES = WORDS_PER_CELL * 4;
 const WRITE_LIMIT = 1 << 20;
 const rgb = (color: number): RGB => ({ r: (color >>> 16) & 255, g: (color >>> 8) & 255, b: color & 255 });
 const now = (): number => typeof performance === 'undefined' ? Date.now() : performance.now();
+const toCodePoints = (value: string): number[] => Array.from(value, ch => ch.codePointAt(0)!);
+
+const requiredFunctions = [
+  'akitty_vt_abi_version', 'akitty_vt_unicode_version', 'akitty_vt_deadline',
+  'akitty_vt_alloc', 'akitty_vt_free', 'akitty_vt_create', 'akitty_vt_destroy',
+  'akitty_vt_write', 'akitty_vt_tick', 'akitty_vt_resize', 'akitty_vt_get',
+  'akitty_vt_buffer_get', 'akitty_vt_buffer_line', 'akitty_vt_buffer_wrapped', 'akitty_vt_buffer_text',
+  'akitty_vt_mode', 'akitty_vt_line', 'akitty_vt_viewport', 'akitty_vt_dirty', 'akitty_vt_clean',
+  'akitty_vt_color', 'akitty_vt_wrapped', 'akitty_vt_wrap_padding', 'akitty_vt_row_id', 'akitty_vt_find_row',
+  'akitty_vt_text', 'akitty_vt_replies', 'akitty_vt_event', 'akitty_vt_key',
+];
 
 export class AkittyEngine {
   private readonly exports: AkittyWasmExports;
   constructor(instance: WebAssembly.Instance) {
     this.exports = instance.exports as AkittyWasmExports;
-    if (this.exports.akitty_vt_abi_version?.() !== 1 || ['akitty_vt_buffer_get', 'akitty_vt_buffer_line', 'akitty_vt_buffer_wrapped', 'akitty_vt_buffer_text', 'akitty_vt_wrap_padding', 'akitty_vt_row_id', 'akitty_vt_find_row'].some(name => typeof this.exports[name] !== 'function')) throw new Error('Unsupported AkiTTY VT WASM ABI');
+    if (!(this.exports.memory instanceof WebAssembly.Memory)
+      || requiredFunctions.some(name => typeof this.exports[name] !== 'function')
+      || this.exports.akitty_vt_abi_version() !== 1) {
+      throw new Error('Unsupported AkiTTY VT WASM ABI');
+    }
   }
   static async load(path?: string | URL): Promise<AkittyEngine> {
     const url = path === undefined ? new URL('../akitty-vt.wasm', import.meta.url) : path;
@@ -129,8 +144,9 @@ export class AkittyTerminal {
     this.eventBytes = new ByteBuffer(api);
     this.handle = exports.akitty_vt_create(cols, rows, Math.max(0, Math.min(100000, Math.floor(config?.scrollbackLimit ?? 10000))));
     if (!this.handle) throw new Error('AkiTTY VT terminal allocation failed');
-    this.setTheme(config ?? {});
-    this.initializeRows();
+    // A throw after create would strand the core handle: the caller never gets an object to free.
+    try { this.setTheme(config ?? {}); this.initializeRows(); }
+    catch (error) { this.free(); throw error; }
   }
   /** Update the host reset palette while retaining screen content and OSC overrides. */
   setTheme(config: Pick<TerminalConfig, 'fgColor' | 'bgColor' | 'cursorColor' | 'palette'>): void {
@@ -310,7 +326,7 @@ export class AkittyTerminal {
     if (!this.handle || !Number.isInteger(row) || !Number.isInteger(col) || col < 0 || col >= this._cols || row >= this._rows || row < -this.getBufferField(alternate, 6)) return null;
     const pointer = this.textBytes.reserve(8192);
     const count = this.exports.akitty_vt_buffer_text(this.handle, Number(alternate), row, col, pointer, this.textBytes.capacity);
-    return count ? Array.from(text.decode(new Uint8Array(this.exports.memory.buffer, pointer, count)), ch => ch.codePointAt(0)!) : null;
+    return count ? toCodePoints(text.decode(new Uint8Array(this.exports.memory.buffer, pointer, count))) : null;
   }
   getLine(row: number): TerminalCell[] | null { return this.getLineView(row)?.map(cell => ({ ...cell })) ?? null; }
   getViewport(): TerminalCell[] { for (let row = 0; row < this._rows; row++) this.getLineView(row); return this.cellPool.map(cell => ({ ...cell })); }
@@ -351,10 +367,10 @@ export class AkittyTerminal {
     return this.readText(history ? row - this.getScrollbackLength() : row, col, 1, maxBytes);
   }
   getGraphemeString(row: number, col: number): string { return this.readText(row, col, 0) ?? ''; }
-  getGrapheme(row: number, col: number): number[] | null { const value = this.readText(row, col, 0); return value === null ? null : Array.from(value, ch => ch.codePointAt(0)!); }
+  getGrapheme(row: number, col: number): number[] | null { const value = this.readText(row, col, 0); return value === null ? null : toCodePoints(value); }
   getScrollbackGraphemeString(offset: number, col: number): string { return this.readText(offset - this.getScrollbackLength(), col, 0) ?? ''; }
   getScrollbackGrapheme(offset: number, col: number): number[] | null {
-    const value = this.readText(offset - this.getScrollbackLength(), col, 0); return value === null ? null : Array.from(value, ch => ch.codePointAt(0)!);
+    const value = this.readText(offset - this.getScrollbackLength(), col, 0); return value === null ? null : toCodePoints(value);
   }
   hasResponse(): boolean { return this.field(11) > 0; }
   readResponse(maxBytes = AkittyTerminal.RESPONSE_READ_MAX): string | null {

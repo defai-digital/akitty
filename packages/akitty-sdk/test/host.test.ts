@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createCommandHost } from "../dist/host.js"
 import type { ApprovalRequest, HostRequest } from "../dist/host.js"
+import { StatusSchema } from "../dist/index.js"
 
 function fixture(approve: (request: ApprovalRequest) => Promise<boolean> = async () => true) {
   const calls: HostRequest[] = []
@@ -90,4 +91,29 @@ test("host approval reads shell state without consuming pending terminal events"
   assert.equal(pendingBell, true, "approval must leave bell and clipboard events for the renderer")
   assert.ok(calls.includes("shell_state"))
   assert.ok(!calls.includes("snapshot"))
+})
+
+test("invisible actor formatting is rejected before authority acquisition", async () => {
+  const { calls, host } = fixture()
+  await assert.rejects(host.execute("bot\u202Eadmin", "echo hi"), /formatting/)
+  assert.equal(calls.length, 0)
+})
+
+test("untrusted shell cwd is bounded and screened before approval", async () => {
+  for (const cwd of ["x".repeat(4097), "a\u202Eb", "a\nb"]) {
+    const calls: string[] = []
+    const host = createCommandHost({ session: 1, approve: async () => true, request: async r => {
+      calls.push(r.op as string)
+      if (r.op === "control_acquire") return { lease: 3 }
+      if (r.op === "shell_state") return { shell: { ready: true, cwd } }
+      return {}
+    } })
+    await assert.rejects(host.execute("agent", "echo hi"), RangeError)
+    assert.ok(!calls.includes("command_authorize"), `cwd ${JSON.stringify(cwd.slice(0, 12))} must fail before authorize`)
+  }
+})
+
+test("status text input is bounded before sanitizing", () => {
+  assert.equal(StatusSchema.safeParse({ text: "a".repeat(65537), tone: "info" }).success, false)
+  assert.equal(StatusSchema.safeParse({ text: "a".repeat(200), tone: "info" }).success, true)
 })

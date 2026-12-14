@@ -10,13 +10,15 @@ static REAPER: OnceLock<Result<mpsc::SyncSender<(Process, ChildSlot)>, String>> 
 
 /// Include deferred cleanup in the child limit, so a stalled OS reaper cannot
 /// accumulate unbounded zombies, queues or threads as windows are reopened.
-pub struct ChildSlot;
+/// The private field makes `reserve()` the only constructor, so the count and
+/// the reaper service always exist before a guard holds a slot.
+pub struct ChildSlot(());
 impl ChildSlot {
     pub fn reserve() -> Result<Self, String> {
         reaper()?;
         CHILDREN.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < 64).then_some(n + 1))
             .map_err(|_| "terminal child cleanup limit reached")?;
-        Ok(Self)
+        Ok(Self(()))
     }
 }
 impl Drop for ChildSlot {

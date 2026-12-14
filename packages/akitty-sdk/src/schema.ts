@@ -22,7 +22,7 @@ function strict<T extends z.core.$ZodLooseShape>(shape: T) {
 }
 
 export const StatusSchema = strict({
-  text: z.string({ error: "text must be a string" }).transform((value) => sanitizeText(value, "")),
+  text: z.string({ error: "text must be a string" }).max(65536, { error: "text exceeds the OSC body bound" }).transform((value) => sanitizeText(value, "")),
   tone: z.enum(["info", "warn", "error"], { error: "invalid status tone" }),
   expires: z.int({ error: "expires must be Unix milliseconds" }).min(0, { error: "expires must be Unix milliseconds" }).optional(),
 }).readonly();
@@ -100,7 +100,7 @@ export const HostResponseSchema = z.looseObject({}, { error: "invalid host respo
 export const HostIdentifierSchema = z.int({ error: "invalid host identifier" }).min(0, { error: "invalid host identifier" });
 
 export const ShellStateSchema = z.looseObject({
-  shell: z.looseObject({ ready: z.literal(true), cwd: z.string().nullable() }),
+  shell: z.looseObject({ ready: z.literal(true), cwd: z.string().max(4096, { error: "cwd must be at most 4096 characters" }).refine(value => !/[\x00-\x1f\x7f-\x9f]|\p{Cf}/u.test(value), { error: "cwd must not contain control or invisible formatting characters" }).nullable() }),
 }, { error: "integrated shell prompt required" });
 
 export const DispatchReceiptSchema = z.looseObject({

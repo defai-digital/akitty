@@ -45,11 +45,9 @@ function identity(event: KeyboardEvent): Key | undefined {
     const unshifted = event.key.toLowerCase();
     if (unshifted !== event.key && Array.from(unshifted).length === 1) return unshifted.codePointAt(0) as Key;
   }
-  if (/^Key[A-Z]$/.test(event.code)) return event.code.toLowerCase().charCodeAt(3) as Key;
-  if (/^Digit[0-9]$/.test(event.code)) return event.code.charCodeAt(5) as Key;
   const fn = /^F([1-9]|[12][0-9]|3[0-5])$/.exec(event.code);
   if (fn) return (57363 + Number(fn[1])) as Key;
-  return (punctuation[event.code]?.codePointAt(0) ?? scalar) as Key | undefined;
+  return (baseLayout(event.code) ?? scalar) as Key | undefined;
 }
 
 export class InputHandler {
