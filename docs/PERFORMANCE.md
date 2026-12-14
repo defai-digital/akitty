@@ -2967,13 +2967,64 @@ in 16 pairs of 400 frames, then from 107.90 to 107.79 µs in 32 more
 pairs of 1,200 frames. Only 15 of the 32 longer pairs ran faster, so the
 small slowdown in the first replay did not repeat consistently.
 
-The standard foreground probe lost focus twice and we discarded both
-attempts. The local probe times the interval from `scrollWheel` or `send`
+During the offscreen study we discarded two foreground attempts that lost
+focus. The offscreen probe times the interval from `scrollWheel` or `send`
 to the Metal command-buffer completion callback. The callback records
 `CACurrentMediaTime()` before dispatching to the main thread.
 `NativeInputTrace` matched the draw, commit and GPU frame identity for
 all 3,600 initial inputs and all 6,000 repeat inputs. These timings exclude
 display presentation and physical input latency.
+
+### Foreground presentation timing
+
+We rebuilt `ff87d7c` and `58029bb` from separate source archives with the
+same Rust library and the same schema-4 AppKit probe. The probe measures
+from synthetic scroll or text submission to the Metal drawable's
+`presentedTime`. This excludes physical keyboard and display response time.
+
+We ran four pairs per scene. The baseline ran first in pairs 1 and 3.
+Each run used a new process, three warmups and 60 measured inputs.
+Two baseline attempts at the first Unicode burst pair lost focus. We
+discarded both attempts and reran the pair. The table shows the baseline
+followed by the new build. CPU uses the same calculation as the offscreen
+test. Presentation percentiles use the nearest rank across 240 inputs
+per scene and build. The two count columns show how often the new build
+used less CPU or had a lower p95 within a pair.
+
+| Scene | Median process CPU | Median paired change | Lower CPU | Presentation p50 | Presentation p95 | Lower p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `four-unicode-scroll` | 43.68% → 17.40% | -59.9% | 4/4 | 24.93 → 24.96 ms | 31.60 → 31.27 ms | 3/4 |
+| `four-unicode-burst` | 45.18% → 22.30% | -50.7% | 4/4 | 29.38 → 29.49 ms | 33.24 → 33.22 ms | 1/4 |
+| `four-unicode-typing` | 42.28% → 18.00% | -57.2% | 4/4 | 29.90 → 29.74 ms | 33.30 → 33.42 ms | 0/4 |
+| `four-ascii-burst` | 21.77% → 21.50% | -1.2% | 2/4 | 30.06 → 29.85 ms | 33.25 → 33.38 ms | 1/4 |
+| `single-typing` | 3.64% → 3.55% | -1.7% | 2/4 | 30.12 → 29.85 ms | 34.14 → 34.26 ms | 2/4 |
+
+All 2,400 measured inputs matched their target revision and GPU frame at
+presentation. The trace rejected 60 invalid presentation callbacks across
+the 40 runs. Every measured input had a valid timestamp.
+
+The new build used less CPU in all 12 Unicode pairs and in two of four
+pairs for each control. The CPU savings did not translate into consistently
+faster presentation. Pooled p95 fell by 0.33 ms for Unicode scrolling and
+0.02 ms for bursts. Only one burst pair had a lower p95. Unicode typing
+p95 rose in all four pairs, by 0.002 to 0.423 ms, with a pooled increase
+of 0.12 ms. Both controls also had slightly higher pooled p95. Four pairs
+on one M5 Max cannot establish whether the renderer caused these small
+differences.
+
+The [foreground results](../benchmarks/results/native-unicode-presentation-2026-12-14.json)
+keep an earlier pilot separate. It completed one baseline-first pair with
+30 inputs per scene and build. The reverse pair lost focus and was
+excluded. In that pilot, presentation p95 rose from 30.37 to 31.48 ms
+during Unicode scrolling and from 32.25 to 32.88 ms during bursts. With
+only one pair, these differences cannot establish a regression.
+
+To repeat a scene, use a new output path for each run and keep the probe
+window focused. For example, run the following in each checkout.
+
+```bash
+AKITTY_NATIVE_PROBE_SCENES=four-unicode-scroll bash scripts/benchmark-native.sh OUTPUT.json 60
+```
 
 ### Rendering checks
 
