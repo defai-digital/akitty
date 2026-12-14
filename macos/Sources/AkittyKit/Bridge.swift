@@ -394,7 +394,7 @@ public struct Snapshot: Codable, Sendable {
     public let rows: Int
     public let title: String
     public let shell: ShellSummary?
-    public let control: ControlSummary?
+    public internal(set) var control: ControlSummary?
     public let program_status: ProgramStatus?
     /// For a partial snapshot, only the cells of the `dirty` rows; `TerminalSession.snapshot` merges them.
     public internal(set) var cells: [Cell]
@@ -607,10 +607,12 @@ public final class TerminalSession: @unchecked Sendable {
     private let lock = NSLock()
     public let id: UInt64
     let workspace: WorkspaceTarget?
+    let workspaceApproval: WorkspaceApproval?
     private let connection: WorkspaceConnection?
     private static let workspaceIDs = NSLock()
     nonisolated(unsafe) private static var nextWorkspaceID = UInt64.max
-    var workspaceDisconnected: Bool { connection?.isConnected == false }
+    var workspaceDisconnected: Bool { connection?.isConnected == false || workspaceApproval?.connected == false }
+    var acceptsLocalAgentRequests: Bool { workspace == nil || (workspaceApproval != nil && !workspaceDisconnected) }
     private var closed = false
     /// Bell and clipboard entries the core already sent in a reply that never reached the caller
     /// because its replacement request failed. Guarded by `lock`; the next snapshot delivers them.
@@ -631,11 +633,13 @@ public final class TerminalSession: @unchecked Sendable {
         guard let id = value?["id"] as? UInt64 else { throw AkittyError.core("No terminal handle") }
         self.id = id
         workspace = nil
+        workspaceApproval = nil
         connection = nil
     }
-    init(workspace: WorkspaceTarget, connection: WorkspaceConnection) {
+    init(workspace: WorkspaceTarget, connection: WorkspaceConnection, approval: WorkspaceApproval? = nil) {
         self.workspace = workspace
         self.connection = connection
+        workspaceApproval = workspace.host == nil ? approval : nil
         id = Self.workspaceIDs.withLock {
             defer { Self.nextWorkspaceID -= 1 }
             return Self.nextWorkspaceID
@@ -644,6 +648,7 @@ public final class TerminalSession: @unchecked Sendable {
     func endWorkspace() throws {
         guard let connection else { throw AkittyError.core("This terminal is not a workspace.") }
         _ = try connection.payload(["op": "end"])
+        workspaceApproval?.disconnect()
         connection.disconnect()
     }
     func recentText() throws -> String {
@@ -683,6 +688,7 @@ public final class TerminalSession: @unchecked Sendable {
     func prepareClose() -> (@Sendable () throws -> Void)? {
         guard markClosed() else { return nil }
         if let connection {
+            workspaceApproval?.disconnect()
             connection.disconnect()
             return {}
         }
@@ -777,6 +783,9 @@ public final class TerminalSession: @unchecked Sendable {
             do { try decoded.validateWorkspaceFrame() }
             catch { connection?.disconnect(); throw error }
             decoded.clipboard = []
+            // Neither SSH nor a terminal-only attachment may claim trusted
+            // host ownership through a snapshot field.
+            if workspaceApproval == nil { decoded.control = nil }
         }
         return try finish(decoded, since: since, base: base)
     }

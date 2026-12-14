@@ -137,6 +137,36 @@ lines, and 5,000 when you have not changed it. Attaching later does not
 change that length. The host and daemon must stay running. A daemon restart
 or host reboot ends live sessions.
 
+### Review requests in a local workspace
+
+This feature is under development after 2.6.0.
+
+1. Use the signed Mac app. In **Settings → Sessions**, enable shell integration
+   and use bash or zsh. Choose **AkiTTY → Enable Local Agent Requests**.
+2. In **Shell → New Workspace…**, leave the host blank and select **Review
+   local agent requests while attached**. The checkbox starts off. Enabling
+   requests for the app alone leaves existing workspaces unchanged.
+3. Start a configured agent there, or select the workspace by name and pane ID
+   in `akitty-agent list`. **Window → Agent Overview** shows current activity,
+   requests waiting for a decision and who has input.
+4. Check the workspace name, directory and exact command. **Run Once** queues
+   the command at that workspace's empty shell prompt. **Allow Once** on a
+   Claude Code or Codex permission prompt returns your answer to that agent,
+   which runs the tool itself. **Deny** is the default. Saved approvals and
+   trusted client tokens cannot authorize workspace commands.
+5. Choose **Edit → Reclaim Terminal Control** to type again. Reclaiming or
+   closing the window cancels pending reviews. A job already running continues.
+
+On **Attach Workspace…**, select a workspace marked **local approvals**.
+Select the checkbox again to receive requests, or leave it off to use only
+the terminal. Reattachment gives the pane a new ID. List panes again before
+requesting another command. If a receipt was lost, inspect the terminal and
+check request status. Never resend just because the reply was lost.
+
+Older and terminal-only workspaces cannot be upgraded in place. If the running
+helper predates approvals, finish the existing jobs and end those workspaces
+before restarting the Mac. The new helper starts on demand.
+
 ### Use an SSH host
 
 On a Linux SSH host, install a helper that speaks workspace protocol 1.
@@ -157,10 +187,11 @@ custom ports, jump hosts, and IPv6 addresses in your OpenSSH configuration.
 The helper starts the per-account daemon on demand. Hosts configured to end
 user services on SSH logout need a persistent user service running
 `akitty-workspace serve` under the same account. Each optional starting directory
-belongs to the selected machine. **⌘F** searches the workspace pane. **Find
-in All Terminals**, Agent Overview, Siri, local approval, shell integration,
-clipboard escape requests, the Dock's **New Tab**, and saved window layouts
-stay on ordinary terminals.
+belongs to the selected machine. **⌘F** searches the workspace pane. Agent
+Overview shows SSH and terminal-only workspaces for observation. SSH does
+not forward the local agent socket or enable approvals. All workspaces exclude
+**Find in All Terminals**, Siri, clipboard escape requests, the Dock's **New
+Tab**, and saved window layouts.
 
 ## Keep a shell within reach
 

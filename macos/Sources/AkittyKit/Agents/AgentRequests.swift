@@ -14,6 +14,7 @@ import AgentIPC
     private var timer: Timer?
     private var sessions: [UInt64: String] = [:]
     private var cursors: [UInt64: UInt64] = [:]
+    private var workspaceAuditReads: Set<UInt64> = []
     /// Program-status state counts last recorded per pane. Only a change in counts is recorded: progress and message
     /// updates arrive at 2 Hz from a busy program and would otherwise rotate host records out of retention.
     private var reports: [UInt64: [String: Int]] = [:]
@@ -86,6 +87,8 @@ import AgentIPC
         var errorMessage: String?
         /// A permission decision can pass command requests that wait only for the pane's lease.
         var decision = false
+        var workspaceScope: WorkspaceApproval.Scope?
+        var workspaceInstance: String?
 
         var approvalFields: [String: Any] {
             var fields = client?.fields ?? [:]
@@ -107,7 +110,8 @@ import AgentIPC
     private(set) var failure: String? { didSet { if let failure { onFailure?(failure) } } }
     init(source: @escaping () -> [TerminalView], store: AgentEventStore? = nil, path: String = LocalSocket.defaultPath,
          approvalDefaults: UserDefaults = .standard) {
-        self.source = source; self.store = store ?? AgentEventStore(); server = LocalRequestServer(path: path)
+        self.source = { source().filter { $0.session.acceptsLocalAgentRequests } }
+        self.store = store ?? AgentEventStore(); server = LocalRequestServer(path: path)
         savedApprovals = SavedAgentApprovals(defaults: approvalDefaults)
     }
     func enrollTrustedClient(name: String) throws -> (client: TrustedAgents.Client, token: String) {
@@ -135,13 +139,17 @@ import AgentIPC
         for terminal in source() { register(terminal) }
     }
     func register(_ terminal: TerminalView) {
-        guard timer != nil, !terminal.isShutdown, sessions[terminal.session.id] == nil else { return }
+        guard timer != nil, !terminal.isShutdown, terminal.session.acceptsLocalAgentRequests, sessions[terminal.session.id] == nil else { return }
         let id = terminal.session.id; sessions[id] = UUID().uuidString
+        if let approval = terminal.session.workspaceApproval { cursors[id] = approval.initialAuditSequence }
         let previous = terminal.onWillShutdown
         terminal.onWillShutdown = { [weak self, weak terminal] in
             defer { previous?() }
             guard let self, let terminal else { return }
-            self.record(terminal, drain: true)
+            if terminal.session.workspaceApproval != nil {
+                self.persist(event: "workspace_detached", id: id)
+                for request in self.queues[id] ?? [] { self.endSheet(request) }
+            } else { self.record(terminal, drain: true) }
             self.persist(event: "session_closed", id: id)
             self.cursors.removeValue(forKey: id); self.reports.removeValue(forKey: id); self.sessions.removeValue(forKey: id)
             self.agentSessions.removeValue(forKey: id); self.resumeOffers.removeValue(forKey: id)
@@ -151,7 +159,11 @@ import AgentIPC
             self.deferredActivity.removeValue(forKey: id)
             self.lastTrustedDispatch.removeValue(forKey: id)
         }
-        persist(event: "session_opened", id: id)
+        var fields: [String: Any] = [:]
+        if let approval = terminal.session.workspaceApproval {
+            fields = ["workspace_instance": approval.instance, "workspace_attachment": approval.attachment]
+        }
+        persist(event: "session_opened", id: id, fields: fields)
     }
     func setEnabled(_ value: Bool) throws {
         if value {
@@ -165,6 +177,9 @@ import AgentIPC
         } else {
             enabled = false; server.stop()
             cancelPendingApproval(localOnly: true)
+            for terminal in source() where !terminal.isShutdown {
+                if terminal.session.workspaceApproval != nil { terminal.reclaimAgentControl(nil) }
+            }
         }
     }
     func stop() { stopped = true; cancelPendingApproval(); try? setEnabled(false); collectAll(drain: true); timer?.invalidate(); timer = nil }
@@ -269,20 +284,24 @@ import AgentIPC
         let id = terminal.session.id, after = cursors[id] ?? 0
         let control = terminal.snapshot?.control
         if drain || !Self.canSkipAuditRead(agent: control?.agent, auditSeq: control?.audit_seq, cursor: after) {
-            do {
-                let page = try JSONSerialization.jsonObject(with: terminal.session.controlAudit(after: after)) as? [String: Any]
-                if let oldest = page?["oldest_seq"] as? UInt64, oldest > after + 1 {
-                    later("source_gap", session: sessions[id] ?? "unknown", provenance: "host", fields: ["after": after, "oldest_available": oldest])
+            if let approval = terminal.session.workspaceApproval {
+                if approval.connected, workspaceAuditReads.insert(id).inserted {
+                    Task {
+                        defer { workspaceAuditReads.remove(id) }
+                        do {
+                            let data = try await approval.audit(after: after)
+                            if sessions[id] != nil { try recordAudit(data, id: id, after: after) }
+                        } catch {
+                            // Losing one attachment must not disable approval on other panes.
+                            if sessions[id] != nil { persist(event: "workspace_audit_unavailable", id: id) }
+                            approval.disconnect()
+                        }
+                    }
                 }
-                for event in page?["events"] as? [[String: Any]] ?? [] {
-                    guard let sequence = event["seq"] as? UInt64, let name = event["event"] as? String else { continue }
-                    var fields: [String: Any] = ["pane_session_id": id, "core_sequence": sequence, "observed_time_ms": event["time_ms"] ?? NSNull()]
-                    if let command = event["command"] as? String { fields["command_sha256"] = AgentEventStore.digest(command); fields["command_bytes"] = command.utf8.count }
-                    if let actor = event["actor"] as? String { fields["host_actor_label"] = actor }
-                    later(name, session: sessions[id] ?? "unknown", provenance: name.contains("untrusted") ? "shell_untrusted" : "host", fields: fields)
-                    cursors[id] = sequence
-                }
-            } catch { failure = error.localizedDescription }
+            } else {
+                do { try recordAudit(terminal.session.controlAudit(after: after), id: id, after: after) }
+                catch { failure = error.localizedDescription }
+            }
         }
         if let status = terminal.snapshot?.program_status {
             let counts = Dictionary(grouping: status.records, by: \.state).mapValues(\.count)
@@ -291,6 +310,35 @@ import AgentIPC
                 reports[id] = counts
             }
         }
+    }
+    private func recordAudit(_ data: Data, id: UInt64, after: UInt64) throws {
+        let page = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        if let oldest = page?["oldest_seq"] as? UInt64, oldest > after + 1 {
+            later("source_gap", session: sessions[id] ?? "unknown", provenance: "host", fields: ["after": after, "oldest_available": oldest])
+        }
+        for event in page?["events"] as? [[String: Any]] ?? [] {
+            guard let sequence = event["seq"] as? UInt64, let name = event["event"] as? String else { continue }
+            var fields: [String: Any] = ["pane_session_id": id, "core_sequence": sequence, "observed_time_ms": event["time_ms"] ?? NSNull()]
+            if let command = event["command"] as? String { fields["command_sha256"] = AgentEventStore.digest(command); fields["command_bytes"] = command.utf8.count }
+            if let actor = event["actor"] as? String { fields["host_actor_label"] = actor }
+            later(name, session: sessions[id] ?? "unknown", provenance: name.contains("untrusted") ? "shell_untrusted" : "host", fields: fields)
+            cursors[id] = sequence
+        }
+    }
+
+    /// Snapshot values are hints for listing and queue pacing only. The daemon
+    /// checks the live shell and lease before opening and consuming a review.
+    private func observation(_ terminal: TerminalView) -> ShellState? {
+        if terminal.session.workspace == nil { return try? terminal.session.shellState() }
+        guard let approval = terminal.session.workspaceApproval, approval.connected, let snapshot = terminal.snapshot else { return nil }
+        return ShellState(shell: snapshot.shell, control: snapshot.control, title: snapshot.title,
+                          exited: snapshot.exited, program_status: snapshot.program_status,
+                          tty_device: snapshot.exited ? nil : approval.device)
+    }
+    private func currentAttachment(_ id: String, _ terminal: TerminalView) -> Bool {
+        guard terminal.session.workspace != nil else { return true }
+        guard let approval = terminal.session.workspaceApproval, let scope = records[id]?.workspaceScope else { return false }
+        return approval.current(scope) && terminal.snapshot?.exited != true
     }
     private func paneID(_ terminal: TerminalView) -> String { "\(instance)/\(terminal.session.id)" }
     enum Origin {
@@ -335,7 +383,7 @@ import AgentIPC
         while true {
             if let client { try checkTrust(client) }
             try Task.checkCancellation()
-            guard !stopped, origin.isValid(enabled: enabled) else {
+            guard !stopped, origin.isValid(enabled: enabled), currentAttachment(id, terminal) else {
                 throw QueueEnd(message: "The caller disconnected or Local Agent Requests stopped before approval. Nothing was dispatched.", state: "cancelled")
             }
             var head = queues[terminal.session.id]?.first == id
@@ -343,7 +391,7 @@ import AgentIPC
             // hold back the agent's own permission prompt behind it.
             if !head, !requireUnleased, records[id]?.decision == true, let queue = queues[terminal.session.id], let index = queue.firstIndex(of: id),
                queue[..<index].allSatisfy({ records[$0]?.decision == false && records[$0]?.state == "queued" }),
-               (try? terminal.session.shellState())?.control?.agent == true { head = true }
+               observation(terminal)?.control?.agent == true { head = true }
             // Enumerating panes is the costly check; a request behind others repeats it about once a second.
             let checkSource = head || round % 10 == 0
             round += 1
@@ -361,13 +409,22 @@ import AgentIPC
                 // that instead of failing to acquire control; it still expires on its own schedule.
                 if !reservedWindows.contains(key), window.attachedSheet == nil, now >= windowReadyTime[key] ?? 0,
                    presented.isEmpty || (window.isVisible && !window.isMiniaturized),
-                   !requireUnleased || (try? terminal.session.shellState()).map({ $0.control?.agent != true }) == true { return window }
+                   !requireUnleased || observation(terminal).map({ $0.control?.agent != true }) == true { return window }
             }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
     }
     /// Checks a request's ID and limits, then queues it for its pane. The caller must balance it with `release`.
     private func admit(requestID: String?, terminal: TerminalView, origin: Origin, client: TrustedAgents.Client? = nil) throws -> (id: String, deadline: TimeInterval) {
+        if terminal.session.workspace != nil {
+            guard case .localProcess = origin, terminal.session.acceptsLocalAgentRequests else {
+                throw AkittyError.core("Only local agent requests can ask for workspace approval.")
+            }
+            guard client == nil else {
+                throw RequestFailure(message: "Trusted tokens cannot authorize a workspace. Use a client without AKITTY_AGENT_TOKEN for individual review.",
+                                     requestID: requestID, code: "workspace_requires_human")
+            }
+        }
         if let requestID {
             guard Self.isValidRequestID(requestID) else {
                 throw RequestFailure(message: "Invalid request_id. Use 1 to 64 letters, digits, '.', '_', ':' or '-'.", requestID: nil)
@@ -406,6 +463,10 @@ import AgentIPC
         }
         if requestID != nil { seenRequestIDs.insert(id) }
         records[id] = RequestRecord(id: id, pane: paneID(terminal), paneSession: pane, enqueued: enqueued, state: "queued", client: client)
+        if let approval = terminal.session.workspaceApproval {
+            records[id]?.workspaceScope = approval.scope(timeout: requestTimeout)
+            records[id]?.workspaceInstance = approval.instance
+        }
         queues[pane, default: []].append(id)
         inFlight += 1
         return (id, enqueued + requestTimeout)
@@ -431,7 +492,7 @@ import AgentIPC
                            deadline: TimeInterval, onShown: () -> Void) async throws -> Answer {
         if Task.isCancelled { throw CancellationError() }
         guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
-              terminal.window === window, window.attachedSheet == nil else {
+              currentAttachment(id, terminal), terminal.window === window, window.attachedSheet == nil else {
             throw Self.cancelledApproval
         }
         guard deadline - ProcessInfo.processInfo.systemUptime >= minimumReviewTime else {
@@ -455,13 +516,13 @@ import AgentIPC
         onShown()
         let answer = await Self.answer(alert, in: window, deadline: deadline, raisesSheet: !quiet, showsCountdown: true, valid: { [weak self, weak terminal] in
             guard let self, let terminal else { return false }
-            return !self.stopped && origin.isValid(enabled: self.enabled) && !terminal.isShutdown && terminal.window === window && window.isVisible
+            return !self.stopped && origin.isValid(enabled: self.enabled) && !terminal.isShutdown && self.currentAttachment(id, terminal) && terminal.window === window && window.isVisible
         })
         // The sheet ended from a hidden window or cancelled intent; never let that read as approval.
         if Task.isCancelled { throw CancellationError() }
         if answer == .expired { throw Self.expiredApproval }
         if answer == .unanswered { throw Self.cancelledApproval }
-        guard !answer.allows || (!stopped && origin.isValid(enabled: enabled) && !terminal.isShutdown && terminal.window === window) else {
+        guard !answer.allows || (!stopped && origin.isValid(enabled: enabled) && !terminal.isShutdown && currentAttachment(id, terminal) && terminal.window === window) else {
             throw Self.cancelledApproval
         }
         if quiet, answer.allows { revealApprovalPane?(terminal) }
@@ -571,29 +632,37 @@ import AgentIPC
                 if let client { try checkTrust(client) }
                 try Task.checkCancellation()
                 guard !stopped, origin.isValid(enabled: enabled) else { throw AkittyError.core("Request service or caller has stopped.") }
-                let host = AgentCommandHost(session: terminal.session)
-                let receipt = try await host.execute(actor: client?.leaseOwner ?? origin.actor, command: command, beforeAuthorization: {
-                    guard let client else { return }
-                    // MainActor runs this check and the core authorization/dispatch without suspension.
-                    try checkTrust(client)
-                    guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
-                    guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
-                          terminal.window === window, self.source().contains(where: { $0 === terminal }) else { throw Self.cancelledApproval }
-                    guard failure == nil else { throw AkittyError.core("Event recording failed; restart AkiTTY after restoring event storage.") }
-                    markApproval(id, by: "trusted", allowed: true)
-                }) { [weak self] request in
-                    // A cancelled intent or an unshown sheet is not a human denial: throwing releases the lease instead.
-                    guard let self else { throw CancellationError() }
-                    if client != nil { return true }
-                    let from = Self.describe(source, target: terminal.session.id)
-                    let alert = AgentCommandHost.approvalAlert(request, callerDescription: from.map { $0 + "\n" + origin.explanation } ?? origin.explanation)
-                    // Anything but an explicit allow fails closed for a command: nothing is typed.
-                    let answer = try await self.showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
-                        prompted = true
-                        self.records[id]?.state = "awaiting_approval"
+                let dispatch: AgentDispatch
+                if let approval = terminal.session.workspaceApproval {
+                    dispatch = try await workspaceCommand(approval, command: command, id: id, terminal: terminal, window: window,
+                                                          origin: origin, from: source, deadline: deadline, eventSession: eventSession,
+                                                          onShown: { prompted = true })
+                } else {
+                    let host = AgentCommandHost(session: terminal.session)
+                    let receipt = try await host.execute(actor: client?.leaseOwner ?? origin.actor, command: command, beforeAuthorization: {
+                        guard let client else { return }
+                        // MainActor runs this check and the core authorization/dispatch without suspension.
+                        try checkTrust(client)
+                        guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
+                        guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
+                              terminal.window === window, self.source().contains(where: { $0 === terminal }) else { throw Self.cancelledApproval }
+                        guard failure == nil else { throw AkittyError.core("Event recording failed; restart AkiTTY after restoring event storage.") }
+                        markApproval(id, by: "trusted", allowed: true)
+                    }) { [weak self] request in
+                        // A cancelled intent or an unshown sheet is not a human denial: throwing releases the lease instead.
+                        guard let self else { throw CancellationError() }
+                        if client != nil { return true }
+                        let from = Self.describe(source, target: terminal.session.id)
+                        let alert = AgentCommandHost.approvalAlert(request, callerDescription: from.map { $0 + "\n" + origin.explanation } ?? origin.explanation)
+                        // Anything but an explicit allow fails closed for a command: nothing is typed.
+                        let answer = try await self.showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
+                            prompted = true
+                            self.records[id]?.state = "awaiting_approval"
+                        }
+                        self.markApproval(id, by: "human", allowed: answer == .allow)
+                        return answer == .allow
                     }
-                    self.markApproval(id, by: "human", allowed: answer == .allow)
-                    return answer == .allow
+                    dispatch = receipt.dispatch
                 }
                 outcome = "dispatched"
                 if let client {
@@ -606,7 +675,7 @@ import AgentIPC
                     outcome = "outcome_unknown"
                     throw AkittyError.core("Command was dispatched, but event recording failed. Outcome is uncertain; do not retry automatically.")
                 }
-                let fields: [String: Any] = ["accepted": receipt.dispatch.accepted, "after_command_id": receipt.dispatch.after_command_id, "event_session": eventSession,
+                let fields: [String: Any] = ["accepted": dispatch.accepted, "after_command_id": dispatch.after_command_id, "event_session": eventSession,
                     "request_id": id, "completion_untrusted": true, "input_remains_leased": true,
                     "next_step": "Review the terminal, then click Reclaim Input. The process keeps running."]
                 return fields.merging(records[id]?.approvalFields ?? [:]) { _, new in new }
@@ -615,6 +684,71 @@ import AgentIPC
             }
         } catch {
             throw await conclude(error, id: id, eventSession: eventSession, outcome: &outcome)
+        }
+    }
+
+    /// Keep the existing queue, deadline, review sheet and event writer. Only
+    /// the daemon holds the pending command and can consume its one-shot lease.
+    private func workspaceCommand(_ approval: WorkspaceApproval, command: String, id: String, terminal: TerminalView,
+                                  window: NSWindow, origin: Origin, from: Source, deadline: TimeInterval,
+                                  eventSession: String, onShown: () -> Void) async throws -> AgentDispatch {
+        guard case .localProcess(let peer) = origin, let target = terminal.session.workspace, target.host == nil,
+              let scope = records[id]?.workspaceScope else { throw Self.cancelledApproval }
+        func check() throws {
+            try Task.checkCancellation()
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
+            guard !stopped, enabled, peer.connected, failure == nil, !terminal.isShutdown,
+                  currentAttachment(id, terminal), terminal.window === window,
+                  source().contains(where: { $0 === terminal }) else { throw Self.cancelledApproval }
+        }
+        try check()
+        let ticket = try await approval.begin(id: id, command: command, peer: peer, scope: scope)
+        terminal.poll()
+        var decided = false
+        do {
+            try check()
+            guard ticket.directory.utf8.count <= 1024,
+                  !ticket.directory.unicodeScalars.contains(where: AgentCommandHost.invalidLineScalar) else {
+                throw AkittyError.core("The workspace shell directory cannot be displayed safely.")
+            }
+            let request = AgentCommandRequest(sessionID: terminal.session.id, actor: origin.actor, command: command,
+                                              cwd: ticket.cwd, workspaceName: target.name, processDirectory: ticket.directory)
+            let sourceText = Self.describe(from, target: terminal.session.id).map { $0 + "\n" } ?? ""
+            let alert = AgentCommandHost.approvalAlert(request, callerDescription: sourceText + origin.explanation)
+            let answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
+                onShown()
+                records[id]?.state = "awaiting_approval"
+            }
+            markApproval(id, by: "human", allowed: answer == .allow)
+            if answer != .allow {
+                decided = true
+                try await approval.cancel(ticket, denied: true)
+                throw AgentCommandHost.Denied()
+            }
+            try check()
+            try await store.appendDurably(event: "workspace_command_approved", session: eventSession, provenance: "host",
+                fields: ["request_id": id, "workspace_instance": approval.instance, "workspace_attachment": approval.attachment,
+                         "directory_sha256": AgentEventStore.digest(ticket.directory)])
+            try check()
+            let receipt = try await approval.dispatch(ticket, peer: peer, scope: scope)
+            decided = true
+            do {
+                try await store.appendDurably(event: "workspace_input_queued", session: eventSession, provenance: "host",
+                                              fields: ["request_id": id, "completion_untrusted": true])
+            } catch {
+                failure = error.localizedDescription
+                throw AgentCommandHost.DispatchUnknown(cause: error)
+            }
+            terminal.poll()
+            return receipt
+        } catch {
+            // Cancel refers only to the unconsumed ticket. A missing receipt
+            // can never lead to a second Allow or a release of a new lease.
+            if !decided, !(error is AgentCommandHost.DispatchUnknown), approval.connected {
+                try? await approval.cancel(ticket, denied: false)
+            }
+            terminal.poll()
+            throw error
         }
     }
 
@@ -650,11 +784,13 @@ import AgentIPC
         }
     }
     private static let alwaysAllowButton = NSUserInterfaceItemIdentifier("AgentPermissionAlwaysAllow")
-    static func decisionAlert(_ request: PermissionRequest, pane: UInt64, offerAlwaysAllow: Bool = false) -> NSAlert {
+    static func decisionAlert(_ request: PermissionRequest, pane: UInt64, offerAlwaysAllow: Bool = false, workspaceName: String? = nil) -> NSAlert {
+        let offerAlwaysAllow = offerAlwaysAllow && workspaceName == nil
         let name = agentNames[request.agent] ?? request.agent
         let alert = NSAlert(); alert.messageText = "Allow \(name) to run this \(request.tool) command?"
         let reason = request.reason.map { "\nReason given by \(name): \(ProgramStatusRecord.displayText(String($0.prefix(300))))" } ?? ""
-        alert.informativeText = "Terminal \(pane)\nDirectory reported by \(name): \(request.cwd.map { ProgramStatusRecord.displayText(String($0.prefix(512))) } ?? "unknown")\(reason)"
+        let target = workspaceName.map { "Local workspace \($0) on this Mac" } ?? "Terminal \(pane)"
+        alert.informativeText = "\(target)\nDirectory reported by \(name): \(request.cwd.map { ProgramStatusRecord.displayText(String($0.prefix(512))) } ?? "unknown")\(reason)"
         let allow = alert.addButton(withTitle: "Allow Once")
         allow.keyEquivalent = ""
         allow.setAccessibilityHelp("Answer \(name)'s permission prompt with allow, once. \(name) runs the command itself.")
@@ -690,7 +826,7 @@ import AgentIPC
     func decide(_ request: PermissionRequest, in terminal: TerminalView, origin: Origin, requestID: String? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
         try Self.validateDecisionCommand(request.command)
-        let fingerprint = request.approvalFingerprint
+        let fingerprint = terminal.session.workspace == nil ? request.approvalFingerprint : nil
         let (id, deadline) = try admit(requestID: requestID, terminal: terminal, origin: origin)
         records[id]?.decision = true
         var prompted = false
@@ -712,13 +848,15 @@ import AgentIPC
                     throw Self.cancelledApproval
                 }
                 guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
+                try await validateWorkspaceHook(id, terminal: terminal, origin: origin)
                 let fromSavedRule = fingerprint.map(savedApprovals.contains) ?? false
                 let answer: Answer
                 if fromSavedRule {
                     answer = .allow
                 } else {
                     let alert = Self.decisionAlert(request, pane: terminal.session.id,
-                                                   offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit)
+                                                   offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit,
+                                                   workspaceName: terminal.session.workspace?.name)
                     answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
                         prompted = true
                         records[id]?.state = "awaiting_approval"
@@ -734,6 +872,13 @@ import AgentIPC
                     failure = error.localizedDescription
                     if allowed { outcome = "failed"; throw error }
                 }
+                if allowed {
+                    do { try await validateWorkspaceHook(id, terminal: terminal, origin: origin) }
+                    catch {
+                        later("workspace_permission_withheld", session: eventSession, provenance: "host", fields: ["request_id": id])
+                        throw error
+                    }
+                }
                 if answer == .alwaysAllow, let fingerprint { try savedApprovals.save(fingerprint) }
                 let fields: [String: Any] = ["decision": allowed ? "allow" : "deny", "request_id": id, "executor": request.agent, "akitty_sent_input": false]
                 return fields.merging(approvalFields) { _, new in new }
@@ -744,10 +889,23 @@ import AgentIPC
             throw await conclude(error, id: id, eventSession: eventSession, outcome: &outcome)
         }
     }
-    /// The pane whose PTY is the caller's controlling terminal. Nil when the caller runs outside every pane.
+    private func validateWorkspaceHook(_ id: String, terminal: TerminalView, origin: Origin) async throws {
+        guard let approval = terminal.session.workspaceApproval else { return }
+        try await approval.check()
+        try Task.checkCancellation()
+        guard case .localProcess(let peer) = origin, enabled, !stopped, failure == nil,
+              currentAttachment(id, terminal), pane(for: peer) === terminal else { throw Self.cancelledApproval }
+    }
+
+    /// A detached or exited PTY may have had its device number recycled.
+    /// Reject an ambiguous match rather than routing to the first pane.
     func pane(for peer: LocalPeer) -> TerminalView? {
         guard let device = peer.controllingTerminal else { return nil }
-        return source().first { !$0.isShutdown && (try? $0.session.shellState())?.tty_device == device }
+        let matches = source().filter { terminal in
+            guard !terminal.isShutdown, let state = observation(terminal), state.exited != true else { return false }
+            return state.tty_device == device
+        }
+        return matches.count == 1 ? matches.first : nil
     }
 
     // MARK: Agent session reports
@@ -1133,18 +1291,21 @@ import AgentIPC
             let result: [String: Any]
             if operation == "list", Set(input.keys).isSubset(of: ["version", "op", "offset"]) {
                 let offset: Int
-                if let number = input["offset"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue), (0...64).contains(number.intValue) { offset = number.intValue }
+                if let number = input["offset"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(), number.doubleValue == Double(number.intValue), (0...96).contains(number.intValue) { offset = number.intValue }
                 else if input["offset"] == nil { offset = 0 }
                 else { throw AkittyError.core("Invalid pane-list offset.") }
                 let callerPane = pane(for: peer)
                 let execution = trustedClients.isEmpty ? "request_requires_human_approval" : "request_requires_host_approval"
                 result = ["panes": panes.dropFirst(offset).prefix(16).map { terminal -> [String: Any] in
-                    let shell = try? terminal.session.shellState()
-                    return ["pane": paneID(terminal), "event_session": sessions[terminal.session.id] ?? "unknown", "title_untrusted": Self.boundedField(ProgramStatusRecord.displayText(terminal.snapshot?.title ?? "Terminal"), escapedLimit: 128),
-                     "directory_untrusted": shell?.shell?.cwd.map { Self.boundedField(ProgramStatusRecord.displayText($0), escapedLimit: 512) } ?? NSNull(),
+                    let shell = observation(terminal)
+                    let workspace = terminal.session.workspace
+                    var item: [String: Any] = ["pane": paneID(terminal), "event_session": sessions[terminal.session.id] ?? "unknown", "title_untrusted": Self.boundedField(ProgramStatusRecord.displayText(terminal.snapshot?.title ?? "Terminal"), escapedLimit: 128),
+                     "directory_untrusted": shell?.shell?.cwd.map { Self.boundedField(ProgramStatusRecord.displayText($0), escapedLimit: workspace == nil ? 512 : 384) } ?? NSNull(),
                      "shell_ready": shell?.readyForAgentCommand == true,
                      "input_agent_controlled": shell?.control?.agent ?? (terminal.snapshot?.control?.agent == true),
-                     "execution": execution, "ordinary_agent_operations": "observation_only"]
+                     "execution": workspace == nil ? execution : "request_requires_human_approval", "ordinary_agent_operations": "observation_only"]
+                    if let workspace { item["local_workspace"] = workspace.name }
+                    return item
                 }, "source_pane": callerPane.map { paneID($0) } ?? NSNull(),
                 "next_offset": offset + 16 < panes.count ? offset + 16 : NSNull(), "total_panes": panes.count]
             } else if operation == "new_pane", Set(input.keys) == ["version", "op"] {
@@ -1152,7 +1313,16 @@ import AgentIPC
             } else if operation == "status", Set(input.keys) == ["version", "op", "request_id"], let requestID = input["request_id"] as? String {
                 guard Self.isValidRequestID(requestID) else { throw AkittyError.core("Invalid request_id.") }
                 guard let state = status(of: requestID) else { throw AkittyError.core("Unknown request_id for this AkiTTY launch. Finished requests are kept for the most recent \(Self.finishedHistoryLimit).") }
-                result = state
+                var updated = state
+                if let record = records[requestID], record.state == "outcome_unknown", let instance = record.workspaceInstance,
+                   let approval = panes.compactMap({ $0.session.workspaceApproval }).first(where: { $0.instance == instance }),
+                   let receipt = try? await approval.receipt(id: requestID), receipt == "dispatched" {
+                    // Preserve the original transport outcome. This is only a
+                    // later acknowledgement that the daemon queued the input.
+                    updated["workspace_receipt"] = receipt
+                    updated["completion_untrusted"] = true
+                }
+                result = updated
             } else if operation == "request", Set(input.keys).isSubset(of: ["version", "op", "pane", "command", "request_id", "trust_token"]),
                       let supplied = input["pane"] as? String, let command = input["command"] as? String {
                 let requestID: String?

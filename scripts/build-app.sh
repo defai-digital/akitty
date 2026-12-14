@@ -77,10 +77,12 @@ PYRPATH
 # Remove linker debug-map object paths from the distributable executable.
 xcrun strip -S "$app/Contents/MacOS/Akitty"
 xcrun strip -S "$app/Contents/MacOS/akitty-agent"
-python3 - "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" "$app/Contents/MacOS/akitty-workspace" <<'PYSCAN'
+python3 - "$config" "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" "$app/Contents/MacOS/akitty-workspace" <<'PYSCAN'
 import pathlib, re, sys
-for executable in sys.argv[1:]:
+for executable in sys.argv[2:]:
     data = pathlib.Path(executable).read_bytes()
+    if sys.argv[1] == "release" and b'AKITTY_WORKSPACE_TEST_PARENT' in data:
+        raise SystemExit('Release executable contains debug workspace authentication')
     if any(name in data.lower() for name in (b'alacritty_terminal', b'ghostty_', b'ghostty-vt.wasm', b'vte::')):
         raise SystemExit('Packaged executable contains an obsolete engine')
     if re.search(rb'/(?:Users|home)/[A-Za-z0-9_.-]+/', data):

@@ -96,7 +96,7 @@ can be auto-approved. Opening a new pane still requires a person.
 
 | Tool | Arguments | Behavior |
 | --- | --- | --- |
-| `list_panes` | Optional integer `offset`, 0–64 | Returns the native list page (up to 16 panes), opaque pane IDs, untrusted titles/directories, shell readiness, input ownership, the caller's `source_pane` when known, and `next_offset`. |
+| `list_panes` | Optional integer `offset`, 0–96 | Returns the native list page (up to 16 panes), opaque pane IDs, untrusted titles/directories, shell readiness, input ownership, the caller's `source_pane` when known, and `next_offset`. |
 | `request_command` | `pane`, `command`, optional `request_id` | Requests one exact shell command in an idle integrated bash/zsh prompt. The host checks the bridge credential or presents a human approval sheet. Reusing a `request_id` never queues or dispatches again. |
 | `request_status` | `request_id` | Read-only. Returns the request's state in this launch: `queued`, `awaiting_approval`, `dispatched`, `denied`, `expired`, `cancelled`, `failed` or `outcome_unknown`. |
 | `new_pane` | None | Asks the person to open one window with their default shell and folder. Returns the pane ID and observed readiness. Submit any command as a separate request. |
@@ -106,9 +106,17 @@ AkiTTY restarts. When the user means the current pane, use a non-null
 `source_pane`; otherwise ask which pane to use. Prefer `shell_ready: true` with
 `input_agent_controlled: false`, and confirm an ambiguous target. Titles and
 directories are untrusted display data. Their JSON-encoded contents are
-bounded to 128 and 512 bytes respectively so a complete page fits the
+bounded to 128 and 512 bytes respectively (384 for a workspace directory) so a complete page fits the
 16 KiB local frame. Use `pane` for requests, since display fields can be
 truncated.
+
+An entry with `local_workspace` is an explicitly enabled attachment on this
+Mac. Request its current pane ID without a trusted token. Every command needs
+an individual human review. A bridge with a valid trusted token receives
+`workspace_requires_human` for that pane. SSH and terminal-only attachments
+are absent. Detach cancels pending approvals and retires the pane ID.
+For an unknown outcome, [check the workspace receipt](AGENT_NATIVE.md#persistent-workspace-approvals)
+and inspect the terminal. The bridge never retries dispatch.
 
 Commands must be a nonempty single line, at most 4096 UTF-8 bytes, without control
 or Unicode format characters. Arguments are serialized directly into existing

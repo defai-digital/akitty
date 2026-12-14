@@ -35,7 +35,7 @@ struct AgentOverviewRow: Equatable {
         return "\(name) · \(session.sessionID.prefix(8))\(session.sessionID.count > 8 ? "…" : "")\(session.ended ? " (ended)" : "")"
     }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, disconnected: Bool = false) {
         self.attention = pending == nil ? attention.kind : .approval
         unread = pending != nil || attention.unread
         approvalWait = pending?.oldestWait
@@ -43,10 +43,10 @@ struct AgentOverviewRow: Equatable {
         self.sessionID = sessionID
         self.agentSession = agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
-        title = TabTitle.stable(snapshot?.title ?? "")
-        agentControlled = snapshot?.control?.agent == true
-        let trustedOwner = snapshot?.control?.trustedAgentName
-        controller = trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human")
+        title = workspace.map { "Workspace · \($0.title)" } ?? TabTitle.stable(snapshot?.title ?? "")
+        agentControlled = !disconnected && snapshot?.control?.agent == true
+        let trustedOwner = workspace == nil ? snapshot?.control?.trustedAgentName : nil
+        controller = disconnected ? "—" : trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human")
         var reported: [String] = []
         switch snapshot?.chrome?.mark {
         case .idle?: reported.append("idle")
@@ -59,8 +59,10 @@ struct AgentOverviewRow: Equatable {
         programStatus = reported.isEmpty ? nil : reported.joined(separator: " · ")
         shellDirectory = snapshot?.shell?.cwd
         if agentControlled { executionEntry = trustedOwner.map { "Auto-approved · \($0)" } ?? "Host input lease" }
+        else if workspace != nil { executionEntry = requestsEnabled && !disconnected && snapshot?.exited != true ? "Review each request" : "Observation only" }
         else { executionEntry = trustedExecution ?? (requestsEnabled && snapshot?.shell?.ready == true ? "Local command requests" : "Observation only") }
-        if let snapshot, snapshot.exited { state = "Exited (\(snapshot.exit_code.map(String.init) ?? "closed"))" }
+        if disconnected { state = "Disconnected" }
+        else if let snapshot, snapshot.exited { state = "Exited (\(snapshot.exit_code.map(String.init) ?? "closed"))" }
         else { state = snapshot == nil ? "Starting" : "Running" }
     }
 }
@@ -194,9 +196,10 @@ struct AgentOverviewRow: Equatable {
         source().flatMap { window in
             window.panes.map { pane in
                 let terminal = pane.terminal, id = terminal.session.id
-                let row = AgentOverviewRow(sessionID: id, snapshot: terminal.snapshot, requestsEnabled: requestsEnabled(),
+                let row = AgentOverviewRow(sessionID: id, snapshot: terminal.snapshot, requestsEnabled: requestsEnabled() && terminal.session.acceptsLocalAgentRequests,
                                            pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id),
-                                           attention: terminal.agentAttention, taskLabel: terminal.agentTask?.label)
+                                           attention: terminal.agentAttention, taskLabel: terminal.agentTask?.label,
+                                           workspace: terminal.session.workspace, disconnected: terminal.session.workspaceDisconnected)
                 return Entry(window: window, terminal: terminal, row: row)
             }
         }

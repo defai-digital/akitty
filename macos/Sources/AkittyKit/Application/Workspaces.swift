@@ -5,10 +5,11 @@ extension AkittyApplication {
         let hostField = Self.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
         let nameField = Self.workspaceField("Workspace name", identifier: "workspace-name")
         let folderField = Self.workspaceField("Starting directory (optional)", identifier: "workspace-folder")
+        let approval = Self.workspaceApprovalCheckbox()
         let prompt = NSAlert()
         prompt.messageText = "New Workspace"
         prompt.informativeText = "A workspace keeps running when you close its window. Enter an SSH host to run it on that machine."
-        Self.workspaceFields([hostField, nameField, folderField], in: prompt)
+        Self.workspaceFields([hostField, nameField, folderField, approval], in: prompt)
         prompt.window.initialFirstResponder = nameField
         prompt.addButton(withTitle: "Create")
         prompt.addButton(withTitle: "Cancel")
@@ -24,7 +25,12 @@ extension AkittyApplication {
             presentWorkspaceError(AkittyError.core("The starting directory must be an absolute path on the workspace host."))
             return
         }
-        openWorkspace(WorkspaceTarget(host: host, name: name), create: true, directory: folder.isEmpty ? nil : folder)
+        guard host == nil || approval.state == .off else {
+            presentWorkspaceError(AkittyError.core("Workspace approvals are available only on this Mac. Clear the approval checkbox for SSH."))
+            return
+        }
+        openWorkspace(WorkspaceTarget(host: host, name: name), create: true, directory: folder.isEmpty ? nil : folder,
+                      allowRequests: approval.state == .on)
     }
 
     @objc func attachPersistentWorkspace(_ sender: Any?) {
@@ -66,16 +72,28 @@ extension AkittyApplication {
         picker.setAccessibilityIdentifier("workspace-picker")
         for entry in entries {
             let state = entry.attached ? " (attached)" : (entry.exited ? " (exited)" : "")
-            picker.addItem(withTitle: entry.name + state)
+            let local = host == nil && entry.approval_instance != nil ? " · local approvals" : ""
+            picker.addItem(withTitle: entry.name + state + local)
         }
-        prompt.accessoryView = picker
+        let approval = Self.workspaceApprovalCheckbox()
+        if host == nil, entries.contains(where: { $0.approval_instance != nil }) {
+            prompt.informativeText = "Only workspaces marked “local approvals” can receive requests. Attaching leaves requests off unless you select the checkbox again."
+            Self.workspaceFields([picker, approval], in: prompt)
+        } else { prompt.accessoryView = picker }
         prompt.addButton(withTitle: "Attach")
         prompt.addButton(withTitle: "Cancel")
         guard prompt.runModal() == .alertFirstButtonReturn, entries.indices.contains(picker.indexOfSelectedItem) else { return }
-        openWorkspace(WorkspaceTarget(host: host, name: entries[picker.indexOfSelectedItem].name))
+        let entry = entries[picker.indexOfSelectedItem]
+        let instance = host == nil ? entry.approval_instance : nil
+        guard approval.state == .off || instance != nil else {
+            presentWorkspaceError(AkittyError.core("Create a new workspace with local approvals enabled to receive requests."))
+            return
+        }
+        openWorkspace(WorkspaceTarget(host: host, name: entry.name), instance: instance, allowRequests: approval.state == .on)
     }
 
-    private func openWorkspace(_ target: WorkspaceTarget, create: Bool = false, directory: String? = nil) {
+    private func openWorkspace(_ target: WorkspaceTarget, create: Bool = false, directory: String? = nil,
+                               instance: String? = nil, allowRequests: Bool = false) {
         if !create, let current = windows.first(where: {
             $0.workspace == target && $0.active?.session.workspaceDisconnected == false
         }) {
@@ -87,7 +105,14 @@ extension AkittyApplication {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = Result {
                 let connection = try WorkspaceConnection(host: target.host)
-                try connection.hello()
+                let supportsApproval = try connection.hello()
+                if allowRequests || instance != nil {
+                    guard supportsApproval else {
+                        throw AkittyError.core("The running helper predates local approvals. You can still attach to existing workspaces. Finish and end those workspaces before restarting your Mac to load the new helper.")
+                    }
+                    return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
+                                                      preferences: preferences, directory: directory)
+                }
                 var command: [String: Any] = ["op": create ? "create" : "attach", "name": target.name]
                 if create {
                     if let directory { command["cwd"] = directory }
@@ -141,7 +166,16 @@ extension AkittyApplication {
         return field
     }
 
-    private static func workspaceFields(_ fields: [NSTextField], in prompt: NSAlert) {
+    private static func workspaceApprovalCheckbox() -> NSButton {
+        let checkbox = NSButton(checkboxWithTitle: "Review local agent requests while attached", target: nil, action: nil)
+        checkbox.state = .off
+        checkbox.setAccessibilityIdentifier("workspace-local-approval")
+        checkbox.toolTip = "This Mac only. Requires Local Agent Requests and bash or zsh integration. Review each command once. Detaching revokes approval."
+        checkbox.setAccessibilityHelp(checkbox.toolTip)
+        return checkbox
+    }
+
+    private static func workspaceFields(_ fields: [NSView], in prompt: NSAlert) {
         let stack = NSStackView(views: fields)
         stack.orientation = .vertical
         stack.alignment = .leading

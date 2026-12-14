@@ -63,6 +63,13 @@ Approvals, input leases, and the event timeline must keep failing closed.
 New request sources need denial, disconnect, timeout, and reclaim regressions,
 and a real PTY test with an observed effect.
 
+The first [local workspace integration](AGENT_NATIVE.md#persistent-workspace-approvals)
+is under qualification. Keep decisions scoped to one attachment and verify
+the signed app and daemon together after an upgrade. Remote approvals remain
+open. They require authenticated host and workspace binding, cancellation on
+disconnect, replay protection and receipt reconciliation over SSH. The local
+agent socket stays private to this Mac.
+
 ### P1: accessibility
 
 Agent Overview, approval sheets, and terminal text are exposed through AppKit

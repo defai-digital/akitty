@@ -31,8 +31,9 @@ the [user guide](USER_GUIDE.md#run-and-review-an-agent-task).
 | Sheet action | When it appears | What happens after you approve |
 | --- | --- | --- |
 | **Allow Once** | A supported Claude Code or Codex Bash permission prompt | AkiTTY sends the decision to the agent. The agent runs the command using its own sandbox and permissions. |
-| **Always Allow** | An eligible Claude Code or Codex Bash permission prompt with a reported absolute directory | AkiTTY sends an allow decision and remembers it for the same agent, exact command, and reported directory across launches. |
-| **Run Command** | A command request for an AkiTTY pane that requires human approval | AkiTTY queues the exact command at the target pane's idle, integrated bash or zsh prompt. The pane stays under agent control until you reclaim input. |
+| **Always Allow** | An eligible Claude Code or Codex Bash permission prompt in an ordinary pane with a reported absolute directory | AkiTTY sends an allow decision and remembers it for the same agent, exact command, and reported directory across launches. |
+| **Run Command** | A command request for an ordinary pane that requires human approval | AkiTTY queues the exact command at the target pane's idle, integrated bash or zsh prompt. The pane stays under agent control until you reclaim input. |
+| **Run Once** | A command request for an opted-in local workspace | The local daemon rechecks the attachment, shell and directory before queuing that one command. Reclaiming input or detaching clears the input lease. |
 
 Review the command and target in the sheet. **Deny** is the default. After
 **Run Command**, check the terminal for the result and click **Reclaim Input**
@@ -54,9 +55,47 @@ agent's existing permissions. [Client-specific setup](#agent-integrations) ·
 The existing ax-trust governance contract concerns `llm://` resources; it is not
 an installed shell-command policy engine. AX Code evidence records its own runtime;
 third-party events need an explicit integration. Neither integration is required or
-claimed here. The local agent bridge works with ordinary local panes.
-[Persistent workspaces](USER_GUIDE.md#keep-a-workspace-running) have their own
-terminal connection.
+claimed here. The local agent bridge works with ordinary panes and explicitly
+enabled attachments to [local workspaces](USER_GUIDE.md#review-requests-in-a-local-workspace).
+
+### Persistent workspace approvals
+
+The signed Mac app accepts workspace requests only while both Local Agent
+Requests and the current attachment's review option are on. Agent Overview
+also shows terminal-only and SSH windows for observation. Neither appears in
+the agent socket's pane list. Workspace attachments are excluded from Siri,
+Shortcuts, saved layouts and worktree task creation.
+
+Each workspace list entry includes `local_workspace` and reports
+`execution: "request_requires_human_approval"`. Use the opaque `pane` ID for a
+request. The name can be reused after ending a workspace. Reattachment
+changes the ID and starts with requests disabled. A valid trusted token
+targeting a workspace returns `workspace_requires_human`. Use a client without
+`AKITTY_AGENT_TOKEN`. The bridge never silently drops a supplied credential.
+
+Hook callers are associated by their controlling terminal or a verified
+ancestor. Claude Code and Codex Bash prompts in workspaces always require a
+fresh answer. They cannot save or reuse **Always Allow** rules. Their tools
+execute under the agent's permissions. The host verifies the hook still
+belongs to the attached terminal before returning an allow decision. Agent
+names, conversation IDs and activity remain untrusted reports.
+
+Command requests share the ordinary per-pane queue and deadline. Before the
+sheet opens the daemon acquires the lease. The sheet distinguishes the
+kernel-reported shell directory from the shell's own report. The app records
+the command fingerprint and approval before asking the daemon to dispatch.
+Reclaim, detachment, loss of either channel or stopping requests invalidates
+pending work. Previously queued PTY input may still run. No command is
+retried automatically.
+
+The app records session, attachment and request identifiers, command hashes
+and queue acknowledgements. The daemon remembers up to 4,096 reviewed command
+IDs per workspace lifetime and refuses more reviews once full. It retains
+the last 64 outcomes in memory. For a lost reply, `status` in the same app
+launch can include `workspace_receipt: "dispatched"` after reattaching with
+reviews enabled to the same instance. The original state remains
+`outcome_unknown`. A dispatch receipt establishes only that input was queued.
+Check the terminal before deciding what to do next.
 
 ## See what each agent is doing
 
@@ -184,7 +223,7 @@ AKITTY_AGENT_TOKEN="$token" "$HOME/Applications/Akitty.app/Contents/MacOS/akitty
 unset token
 ```
 
-A direct socket client can send `trust_token` on `request`. A dedicated MCP
+A direct socket client can send `trust_token` on `request` for an ordinary pane. A dedicated MCP
 bridge can receive the same environment variable at launch. Claude Code and
 Codex Bash permission hooks use their own approval rules. New pane creation,
 Siri and Shortcuts require human approval. A missing token uses the default
@@ -536,7 +575,7 @@ reported; no request is automatically retried.
 
 | Request | Fields |
 | --- | --- |
-| List | `{"version":1,"op":"list","offset":0}`; offset optional, 0..64 |
+| List | `{"version":1,"op":"list","offset":0}` with an optional offset from 0 to 96 |
 | New pane | `{"version":1,"op":"new_pane"}`; asks for permission to open one default terminal window and returns `{pane, shell_ready}` |
 | Request | `{"version":1,"op":"request","pane":"<opaque-id>","command":"git status","request_id":"job-1"}`; `request_id` and `trust_token` optional |
 | Status | `{"version":1,"op":"status","request_id":"job-1"}` |
@@ -551,8 +590,9 @@ history or audit-read endpoint is exposed. The CLI exits zero only for `ok:true`
 
 The host uses existing exact-command/lease/directory binding and issues the
 30-second grant only after approval. A transport failure after dispatch may mean
-the command ran. Missing/invalid execution receipts are reported as unknown, leave
-input leased, and require human inspection; never blindly resubmit.
+the command ran. Missing or invalid execution receipts require human
+inspection. An ordinary pane keeps input leased. A workspace disconnects
+on a broken reply and releases its attachment. Never blindly resubmit.
 
 Shell readiness, directory and completion signals can be forged by PTY programs.
 They do not establish the foreground process or a verified execution result. The

@@ -39,6 +39,20 @@ public enum LocalSocket {
         do { try configure(fd, timeout: 3) } catch { Darwin.close(fd); throw error }
         return fd
     }
+    /// A long-lived local workspace channel. The caller must also verify the
+    /// daemon's code identity before sending a workspace handshake.
+    package static func workspaceChannel(path: String) throws -> FileHandle {
+        let fd = try descriptor()
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try connect(fd, path: path, cancellation: nil)
+        var uid: uid_t = 0, gid: gid_t = 0
+        let flags = fcntl(fd, F_GETFL)
+        guard getpeereid(fd, &uid, &gid) == 0, uid == geteuid(), flags >= 0,
+              fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+            throw AgentIPCError.failure("Cannot verify or configure the local workspace socket.")
+        }
+        return handle
+    }
     private static func connect(_ fd: Int32, path: String, cancellation: LocalSocketRequest?) throws {
         let flags = fcntl(fd, F_GETFL)
         guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw AgentIPCError.failure("Cannot bound local connection setup.") }

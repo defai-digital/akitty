@@ -38,6 +38,8 @@ pub struct Session {
     /// Device number of the PTY's terminal side. A process whose controlling terminal has this
     /// number was started inside this pane; the host uses it to bind local requests to their pane.
     tty_device: Option<u64>,
+    #[cfg(target_os = "macos")]
+    pub(crate) shell_pid: Option<u32>,
 }
 /// Nonblocking, close-on-exec pipe used for readiness only, never for payload: a full pipe is
 /// already a pending wake, so signals may drop their byte. The worker owns a self-pipe; a real
@@ -178,6 +180,8 @@ impl Session {
                 notify: None,
                 worker: Mutex::new(None),
                 tty_device: None,
+                #[cfg(target_os = "macos")]
+                shell_pid: None,
             });
         }
         let shell = shell
@@ -229,6 +233,8 @@ impl Session {
         cmd.env("TERM_PROGRAM", "Akitty");
         cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
         let child = pty.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "macos")]
+        let shell_pid = child.process_id();
         drop(pty.slave);
         let child = ChildGuard::new(child, fd, slot);
         let wake = Arc::new(Wake::new()?);
@@ -283,6 +289,8 @@ impl Session {
             notify: Some(notify),
             worker: Mutex::new(Some(worker)),
             tty_device,
+            #[cfg(target_os = "macos")]
+            shell_pid,
         })
     }
     /// Host-side model access. A poisoned lock means a host panic left the state behind, so fail
@@ -395,6 +403,10 @@ impl Session {
     }
     pub(crate) fn workspace_exited(&self) -> bool {
         self.state().is_ok_and(|model| model.exited)
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn workspace_terminal(&self) -> Option<u64> {
+        self.tty_device
     }
     pub(crate) fn prepare_workspace_attach(&self) -> Result<(), String> {
         let mut model = self.state()?;
@@ -540,6 +552,12 @@ impl Session {
         let result = model.control.deny(lease); if result.is_ok() { model.revision += 1; } result
     }
     pub fn command_execute(&self, lease: u64, authorization: u64, command: String) -> Result<Value, String> {
+        self.command_execute_checked(lease, authorization, command, || Ok(()))
+    }
+    /// Run the attachment check after acquiring the model lock. Waiting for
+    /// the parser must not extend a ticket or hide a disconnected client.
+    pub(crate) fn command_execute_checked(&self, lease: u64, authorization: u64, command: String,
+                                          check: impl FnOnce() -> Result<(), String>) -> Result<Value, String> {
         let mut model = self.state()?;
         let cwd = model.shell.cwd.clone();
         // Consume even on readiness or queue failure: retry always needs fresh approval.
@@ -550,6 +568,9 @@ impl Session {
         consumed?;
         if model.exited || !model.shell.ready || model.control.dirty {
             model.control.dispatch_failed(); return Err("command requires an unedited integrated shell prompt".into());
+        }
+        if let Err(error) = check() {
+            model.control.dispatch_failed(); return Err(error);
         }
         // Ctrl-U first: keys typed while the previous command ran reach the new prompt
         // as typeahead after 133;A cleared `dirty`, and must not prefix this command.

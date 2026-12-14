@@ -149,12 +149,49 @@ releases the connection. Only ending a workspace closes its PTY. The daemon
 retains shell exit status until the workspace is ended, and the window stays
 open so that output can be reviewed and resized.
 
-The attach protocol is version 1. It exposes terminal rendering and
-interaction operations, including per-pane find, and rejects agent control,
-shell identity, `notify_fd`, `find_matches`, and `find_reveal`. Local agent approval,
-local shell identity and filesystem operations stay with ordinary panes. The
-app discards terminal clipboard escape requests from workspaces.
+Protocol 1 handles terminal rendering, interaction and per-pane find. Its
+allowlist excludes agent control, shell identity, `notify_fd`, `find_matches`,
+and `find_reveal`. SSH and terminal-only workspaces use this protocol. The
+app discards workspace clipboard escape requests and ignores control claims
+in snapshots outside an authenticated, review-enabled attachment.
 [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)
+
+### Local workspace approvals
+
+An opted-in workspace starts a shell with the helper's bundled bash or zsh
+integration. The signed app uses a local version 2 handshake directly on the
+daemon socket. The app and helper check one another's kernel audit token and
+Developer ID requirement. A same-account connection alone cannot attach.
+The daemon permits 80 simultaneous connections, including two per reviewed
+attachment and room for listing and startup. On macOS it raises its own
+file descriptor soft limit to at most 768 when needed, within the existing
+hard limit. The limit on the number of PTYs stays at 32.
+
+The data socket returns to the terminal operation allowlist after the
+handshake. An optional second socket binds a fresh attachment to the same
+app process using a single-use secret. It carries only review, decision,
+reclaim, liveness, receipt and bounded audit requests. The app keeps it
+separate from snapshot and image transfers. A terminal-only reattachment
+does not bind that socket. Neither the local agent IPC service nor a remote
+relay receives a bind secret or a control ticket.
+
+The app shares one queue, review UI and event store across ordinary panes
+and opted-in local workspaces. The daemon owns the pending command, input
+lease and one-shot authorization. A decision names the ticket and cannot
+replace the command. At dispatch, the daemon checks the deadline, socket
+liveness, original shell process and executable, foreground process group,
+terminal device, kernel directory identity and path, and the integrated
+prompt under the model lock. The prompt and shell-reported path alone
+confer no authority. A hook decision instead goes back to the calling agent
+without PTY input.
+
+Either socket closing revokes the lease before another attachment can take
+over. Reclaim also cancels queued requests in the app. A late close or
+decision cannot revoke or use a newer lease. The daemon retains bounded
+in-memory outcomes to reconcile lost replies. The app records queue
+acceptance separately from untrusted completion reports.
+[Local protocol](ABI.md#local-workspace-control-protocol) ·
+[Approval rules](AGENT_NATIVE.md#persistent-workspace-approvals)
 
 ## Native rendering
 

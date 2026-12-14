@@ -1,0 +1,342 @@
+use super::*;
+
+fn local_daemon() -> Daemon {
+    Daemon::launch(|path| {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let app = path.join("test.app/Contents");
+        let binary = app.join("MacOS/akitty-workspace");
+        let resources = app.join("Resources/shell-integration");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::create_dir_all(&resources).unwrap();
+        fs::copy(HELPER, &binary).unwrap();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../macos/Sources/AkittyKit/Resources/shell-integration");
+        for file in ["bashrc", "akitty.bash", ".zshenv", "akitty.zsh"] {
+            fs::copy(source.join(file), resources.join(file)).unwrap();
+        }
+        // Reproduce the GUI's soft limit in the test child only. exec keeps
+        // this harness as the direct parent of the isolated debug helper.
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", r#"ulimit -S -n 256 && exec "$@""#, "fixture"])
+            .arg(binary)
+            .env_remove("BASH_ENV")
+            .env_remove("AKITTY_AGENT_TOKEN")
+            .env("HOME", path)
+            .env("ZDOTDIR", path)
+            .env("AKITTY_WORKSPACE_TEST_PARENT", "1");
+        command
+    })
+}
+
+fn control(channel: &mut Client, action: Value) -> Value {
+    channel.rpc(json!({"version":2, "local":action}))
+}
+
+fn start(daemon: &Daemon, shell: &str) -> (Client, Value) {
+    let mut data = daemon.connect();
+    let ids = ok(control(
+        &mut data,
+        json!({"op":"create","name":"local","cwd":daemon.path,
+        "shell":shell,"scrollback":50,"folder_history":false}),
+    ));
+    wait(|| (data.snapshot()["shell"]["ready"] == true).then_some(()));
+    (data, ids)
+}
+
+fn bind(daemon: &Daemon, ids: &Value) -> Client {
+    let mut channel = daemon.connect();
+    let mut request = ids.clone();
+    request["name"] = json!("local");
+    request["op"] = json!("bind");
+    let details = ok(control(&mut channel, request));
+    assert!(details["tty_device"].as_u64().unwrap() > 0);
+    channel
+}
+
+fn reattach(daemon: &Daemon, ids: &Value) -> (Client, Value) {
+    let mut observer = daemon.connect();
+    wait(|| (ok(observer.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    let mut data = daemon.connect();
+    let fresh = ok(control(&mut data, json!({"op":"attach","name":"local","instance":ids["instance"]})));
+    assert_eq!(fresh["instance"], ids["instance"]);
+    assert_ne!(fresh["attachment"], ids["attachment"]);
+    assert_ne!(fresh["secret"], ids["secret"]);
+    (data, fresh)
+}
+
+fn review(id: &str) -> Value {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: time points to a writable timespec.
+    assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) }, 0);
+    let deadline = (time.tv_sec as u64 + 15) * 1_000_000_000 + time.tv_nsec as u64;
+    json!({"op":"review","request_id":id,"command":"printf 'x' >> proof","pid":123,"deadline_ns":deadline})
+}
+
+fn decide(ticket: &Value, decision: &str) -> Value {
+    json!({"op":"decide","request_id":ticket["request_id"],"lease":ticket["lease"],"decision":decision})
+}
+
+#[test]
+fn same_user_clients_and_unprivileged_relays_cannot_negotiate_local_control() {
+    let daemon = Daemon::start();
+    let response = control(
+        &mut daemon.connect(),
+        json!({"op":"create","name":"unsigned","cwd":daemon.path,
+        "shell":"/bin/bash","scrollback":50,"folder_history":false}),
+    );
+    assert_eq!(response["ok"], false);
+    assert!(response["error"].as_str().unwrap().contains("signed AkiTTY app"), "{response}");
+    assert_eq!(ok(daemon.connect().rpc(json!({"op":"list"}))), json!([]));
+    let daemon = local_daemon();
+    let mut legacy = daemon.create("legacy");
+    assert_eq!(control(&mut legacy, review("legacy"))["ok"], false);
+    assert_eq!(legacy.rpc(json!({"op":"call","request":{"id":0,"op":"shell_state"}}))["ok"], false);
+    ok(legacy.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn binding_is_single_use_and_an_old_attachment_cannot_revoke_its_replacement() {
+    let daemon = local_daemon();
+    let (mut data, ids) = start(&daemon, "/bin/bash");
+    let mut forged = ids.clone();
+    forged["name"] = json!("local");
+    forged["op"] = json!("bind");
+    forged["secret"] = json!("wrong");
+    assert_eq!(control(&mut daemon.connect(), forged.clone())["ok"], false);
+    let mut old = bind(&daemon, &ids);
+    forged["secret"] = ids["secret"].clone();
+    assert_eq!(control(&mut daemon.connect(), forged.clone())["ok"], false);
+    assert_eq!(data.rpc(json!({"op":"call","request":{"op":"command_execute","id":0,"lease":1,"authorization":2,"command":"true"}}))["ok"], false);
+    let before = ok(control(&mut old, review("before")));
+    assert_eq!(data.snapshot()["control"]["agent"], true);
+    assert_eq!(data.rpc(json!({"op":"call","request":{"id":0,"op":"input","text":"x"}}))["ok"], false);
+    drop(data);
+    let (mut replacement, fresh) = reattach(&daemon, &ids);
+    assert_eq!(replacement.snapshot()["control"]["agent"], false);
+    let mut current = bind(&daemon, &fresh);
+    assert_eq!(control(&mut daemon.connect(), forged)["ok"], false);
+    assert_eq!(control(&mut current, review("before"))["ok"], false);
+    let after = ok(control(&mut current, review("after")));
+    // The daemon also retires the old socket even if its peer retains it.
+    assert_eq!(old.0.read(&mut [0]).unwrap(), 0);
+    drop(old);
+    assert_eq!(control(&mut current, decide(&before, "allow"))["ok"], false);
+    assert_eq!(replacement.snapshot()["control"]["agent"], true);
+    ok(control(&mut current, decide(&after, "deny")));
+    assert_eq!(replacement.snapshot()["control"]["agent"], false);
+    assert!(!daemon.path.join("proof").exists());
+    ok(replacement.rpc(json!({"op":"end"})));
+    let (data, new_ids) = start(&daemon, "/bin/bash");
+    assert_ne!(new_ids["instance"], ids["instance"]);
+    drop(data);
+    let mut list = daemon.connect();
+    wait(|| (ok(list.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    assert_eq!(list.rpc(json!({"op":"attach","name":"local"}))["ok"], false);
+    assert_eq!(
+        control(&mut daemon.connect(), json!({"op":"attach","name":"local","instance":ids["instance"]}))["ok"],
+        false
+    );
+    let (mut end, _) = reattach(&daemon, &new_ids);
+    ok(end.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn control_eof_reclaim_and_expiry_revoke_pending_without_ending_the_shell() {
+    let daemon = local_daemon();
+    let (mut data, ids) = start(&daemon, "/bin/zsh");
+    let mut channel = bind(&daemon, &ids);
+    let mut invalid = review("expired");
+    invalid["deadline_ns"] = json!(1);
+    assert_eq!(control(&mut channel, invalid)["ok"], false);
+    let mut brief = review("brief");
+    brief["deadline_ns"] = json!(brief["deadline_ns"].as_u64().unwrap() - 14_800_000_000);
+    let ticket = ok(control(&mut channel, brief));
+    // An idle client must not keep a pending lease past its deadline.
+    wait(|| (data.snapshot()["control"]["agent"] == false).then_some(()));
+    assert_eq!(control(&mut channel, decide(&ticket, "allow"))["ok"], false);
+    assert_eq!(ok(control(&mut channel, json!({"op":"receipt","request_id":"brief"})))["state"], "expired");
+    let ticket = ok(control(&mut channel, review("cancelled")));
+    ok(control(&mut channel, decide(&ticket, "cancel")));
+    assert_eq!(control(&mut channel, decide(&ticket, "allow"))["ok"], false);
+    let ticket = ok(control(&mut channel, review("denied")));
+    ok(control(&mut channel, decide(&ticket, "deny")));
+    assert_eq!(control(&mut channel, decide(&ticket, "allow"))["ok"], false);
+    let ticket = ok(control(&mut channel, review("reclaimed")));
+    ok(control(&mut channel, json!({"op":"reclaim"})));
+    assert_eq!(control(&mut channel, decide(&ticket, "allow"))["ok"], false);
+    let ticket = ok(control(&mut channel, review("closed")));
+    let mut changed = decide(&ticket, "allow");
+    changed["command"] = json!("true");
+    // Invalid frames end this control channel and invalidate the review.
+    let mut wire = json!({"version":2,"local":changed}).to_string().into_bytes();
+    let mut frame = (wire.len() as u32).to_be_bytes().to_vec();
+    frame.append(&mut wire);
+    channel.0.write_all(&frame).unwrap();
+    assert_eq!(channel.0.read(&mut [0]).unwrap(), 0);
+    wait(|| (data.snapshot()["control"]["agent"] == false).then_some(()));
+    assert!(!daemon.path.join("proof").exists());
+    assert_eq!(data.snapshot()["exited"], false);
+    ok(data.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn changed_kernel_directory_invalidates_approval_even_if_shell_reports_the_old_path() {
+    let daemon = local_daemon();
+    let (mut data, ids) = start(&daemon, "/bin/bash");
+    let mut channel = bind(&daemon, &ids);
+    let work = daemon.path.join("work");
+    let moved = daemon.path.join("moved");
+    fs::create_dir(&work).unwrap();
+    data.input("cd work\r");
+    wait(|| {
+        let snapshot = data.snapshot();
+        (snapshot["shell"]["ready"] == true && snapshot["shell"]["cwd"].as_str()?.ends_with("/work"))
+            .then_some(())
+    });
+    let ticket = ok(control(&mut channel, review("moved")));
+    assert!(ticket["directory"].as_str().unwrap().ends_with("/work"));
+    fs::rename(&work, &moved).unwrap();
+    fs::create_dir(&work).unwrap();
+    let refused = control(&mut channel, decide(&ticket, "allow"));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("directory changed"));
+    assert_eq!(control(&mut channel, decide(&ticket, "allow"))["ok"], false);
+    assert_eq!(data.snapshot()["control"]["agent"], false);
+    ok(data.rpc(json!({"op":"end"})));
+    assert!(!work.join("proof").exists());
+    assert!(!moved.join("proof").exists());
+}
+
+#[test]
+fn lost_reply_is_resolved_read_only_and_dispatch_never_repeats() {
+    let daemon = local_daemon();
+    let (data, ids) = start(&daemon, "/bin/bash");
+    let mut channel = bind(&daemon, &ids);
+    let ticket = ok(control(&mut channel, review("once")));
+    let wire = json!({"version":2,"local":decide(&ticket,"allow")}).to_string();
+    channel.0.write_all(&(wire.len() as u32).to_be_bytes()).unwrap();
+    channel.0.write_all(wire.as_bytes()).unwrap();
+    wait(|| (fs::read(daemon.path.join("proof")).ok()?.as_slice() == b"x").then_some(()));
+    drop(channel); // Intentionally never read the dispatch receipt.
+    drop(data);
+    let (mut data, fresh) = reattach(&daemon, &ids);
+    let mut channel = bind(&daemon, &fresh);
+    let receipt = ok(control(&mut channel, json!({"op":"receipt","request_id":"once"})));
+    assert_eq!(receipt["state"], "dispatched");
+    assert_eq!(control(&mut channel, decide(&ticket, "allow"))["ok"], false);
+    assert_eq!(control(&mut channel, review("once"))["ok"], false);
+    assert_eq!(data.snapshot()["control"]["agent"], false);
+    ok(data.rpc(json!({"op":"end"})));
+    assert_eq!(fs::read(daemon.path.join("proof")).unwrap(), b"x");
+}
+
+#[test]
+fn an_edited_prompt_and_a_foreground_program_reporting_a_prompt_are_not_ready() {
+    let daemon = local_daemon();
+    let (mut data, ids) = start(&daemon, "/bin/bash");
+    let mut channel = bind(&daemon, &ids);
+    data.input("echo unsent");
+    assert_eq!(control(&mut channel, review("edited"))["ok"], false);
+    data.input("\x15/bin/sh -c 'printf \"\\033]133;A\\007\\033]133;B\\007\"; touch active; sleep 20'\r");
+    wait(|| (daemon.path.join("active").exists() && data.snapshot()["shell"]["ready"] == true).then_some(()));
+    let refused = control(&mut channel, review("foreground"));
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("foreground"));
+    assert_eq!(data.snapshot()["control"]["agent"], false);
+    assert!(!daemon.path.join("proof").exists());
+    ok(data.rpc(json!({"op":"end"})));
+}
+
+/// Actual live descriptor count (not the process' fd table capacity) and threads.
+fn resources(daemon: &Daemon) -> (usize, i32) {
+    let pid = daemon.child.id() as i32;
+    let mut files = vec![0u8; 2048 * size_of::<libc::proc_fdinfo>()];
+    // SAFETY: proc_pidinfo writes at most files.len() bytes. We only use its return count.
+    let bytes = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, files.as_mut_ptr().cast(), files.len() as i32)
+    };
+    assert!(bytes > 0 && (bytes as usize) < files.len());
+    // SAFETY: proc_taskinfo contains only integer fields.
+    let mut task: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = size_of_val(&task) as i32;
+    // SAFETY: the flavor matches the writable buffer and its size.
+    assert_eq!(
+        unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut task).cast(), size) },
+        size
+    );
+    (bytes as usize / size_of::<libc::proc_fdinfo>(), task.pti_threadnum)
+}
+
+#[test]
+#[ignore = "qualification with 32 simultaneous PTYs and 1,000 authenticated fixture attachments"]
+fn full_daemon_reattachment_does_not_leak_sessions_descriptors_or_threads() {
+    let daemon = local_daemon();
+    let mut observer = daemon.connect();
+    let mut sessions = std::collections::VecDeque::new();
+    let channels = |name: &str, start: Value| {
+        let mut data = daemon.connect();
+        let mut ids = ok(control(&mut data, start));
+        ids["op"] = json!("bind");
+        ids["name"] = json!(name);
+        let mut channel = daemon.connect();
+        let device = ok(control(&mut channel, ids.clone()))["tty_device"].clone();
+        assert!(device.as_u64().unwrap() > 0);
+        (data, channel, ids["instance"].clone(), device)
+    };
+    for index in 0..32 {
+        let name = format!("job-{index}");
+        let (mut data, channel, instance, device) = channels(
+            &name,
+            json!({"op":"create","name":name,
+            "cwd":daemon.path,"shell":"/bin/bash","scrollback":50,"folder_history":false}),
+        );
+        wait(|| (data.snapshot()["shell"]["ready"] == true).then_some(()));
+        data.input(&format!("echo $$ > {name}.before\r"));
+        wait(|| {
+            (daemon.path.join(format!("{name}.before")).exists() && data.snapshot()["shell"]["ready"] == true)
+                .then_some(())
+        });
+        sessions.push_back((name, data, channel, instance, device));
+    }
+    let excess = observer.rpc(json!({"op":"create","name":"excess","shell":"/bin/sh"}));
+    assert!(excess["error"].as_str().unwrap().contains("limit"));
+    let baseline = resources(&daemon);
+    for index in 0..1000 {
+        let (name, data, mut channel, instance, device) = sessions.pop_front().unwrap();
+        let ticket = ok(control(&mut channel, review(&format!("attempt-{index}"))));
+        // Leave an unconsumed review at each detach. The daemon must notice
+        // data EOF, close its partner, and revoke the lease before reattachment.
+        drop(data);
+        assert_eq!(channel.0.read(&mut [0]).unwrap(), 0);
+        drop(channel);
+        wait(|| {
+            ok(observer.rpc(json!({"op":"list"})))
+                .as_array()?
+                .iter()
+                .any(|item| item["name"] == name && item["attached"] == false)
+                .then_some(())
+        });
+        let (mut fresh, mut current, current_instance, current_device) =
+            channels(&name, json!({"op":"attach","name":name,"instance":instance}));
+        assert_eq!((current_instance, current_device), (instance.clone(), device.clone()));
+        assert_eq!(control(&mut current, decide(&ticket, "allow"))["ok"], false);
+        assert_eq!(fresh.snapshot()["control"]["agent"], false);
+        sessions.push_back((name, fresh, current, instance, device));
+    }
+    let settled = wait(|| {
+        let count = resources(&daemon);
+        (count.0 <= baseline.0 && count.1 <= baseline.1).then_some(count)
+    });
+    eprintln!("32 live workspaces, 1000 reattachments, (fds, threads) {baseline:?} -> {settled:?}");
+    for (name, mut data, _control, _, _) in sessions {
+        data.input(&format!("echo $$ > {name}.after\r"));
+        let before = fs::read(daemon.path.join(format!("{name}.before"))).unwrap();
+        assert!(!before.is_empty());
+        wait(|| (fs::read(daemon.path.join(format!("{name}.after"))).ok()? == before).then_some(()));
+        ok(data.rpc(json!({"op":"end"})));
+    }
+    assert_eq!(ok(observer.rpc(json!({"op":"list"}))), json!([]));
+    assert!(!daemon.path.join("proof").exists());
+}

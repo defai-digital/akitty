@@ -1,0 +1,465 @@
+//! Protocol 2 is a local opt-in. The two authenticated sockets share an
+//! attachment, not a request queue. A blocked image cannot delay reclaim.
+//! Neither socket exposes raw core authorizations to a client.
+mod peer;
+mod shell;
+
+use super::{Attachment, Launch, Sessions, TimedFd, attach, create, read_frame, write_frame};
+use crate::session::{Session, ShellIntegration};
+use crate::{Reply, response_bytes};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::{BTreeSet, VecDeque};
+use std::io;
+use std::net::Shutdown;
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const VERSION: u32 = 2;
+const MAX_CONTROL: usize = 32_768;
+const MAX_REVIEW_NS: u64 = 120_000_000_000;
+const STALE: &str = "Workspace approval is no longer attached. Attach again.";
+const LIMIT: usize = 4096;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Frame<T> {
+    version: u32,
+    local: T,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Start {
+    Create { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
+    Attach { name: String, instance: String },
+    Bind { name: String, instance: String, attachment: String, secret: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Operation {
+    Review { request_id: String, pid: i32, command: String, deadline_ns: u64 },
+    Decide { request_id: String, lease: u64, decision: Decision },
+    Reclaim {},
+    Check {},
+    Audit { after: u64 },
+    Receipt { request_id: String },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Decision {
+    Allow,
+    Deny,
+    Cancel,
+}
+
+struct Review {
+    request_id: String,
+    lease: u64,
+    command: String,
+    reported: String,
+    directory: shell::Directory,
+    deadline_ns: u64,
+}
+
+struct Owner {
+    attachment: String,
+    peer: peer::Token,
+    secret: Option<String>,
+    data: UnixStream,
+    control: Option<UnixStream>,
+    pending: Option<Review>,
+    lease: Option<u64>,
+}
+
+#[derive(Default)]
+struct State {
+    owner: Option<Owner>,
+    seen: BTreeSet<String>,
+    receipts: VecDeque<(String, &'static str)>,
+}
+
+impl State {
+    fn remember(&mut self, request_id: String, result: &'static str) {
+        if self.receipts.len() == 64 {
+            self.receipts.pop_front();
+        }
+        self.receipts.push_back((request_id, result));
+    }
+
+    fn release(&mut self, session: &Session, reason: &'static str) -> Result<(), String> {
+        let Some(owner) = self.owner.as_mut() else { return Ok(()) };
+        if let Some(lease) = owner.lease {
+            session.control_release(Some(lease))?;
+            owner.lease = None;
+        }
+        if let Some(review) = owner.pending.take() {
+            self.remember(review.request_id, reason);
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Workspace {
+    pub instance: String,
+    session: Arc<Session>,
+    shell: shell::Shell,
+    state: Mutex<State>,
+}
+
+/// Both data and control connections own a guard. The first EOF revokes the
+/// attachment, and a late EOF from its partner cannot revoke its replacement.
+pub(super) struct Binding {
+    workspace: Arc<Workspace>,
+    attachment: String,
+}
+
+impl Drop for Binding {
+    fn drop(&mut self) {
+        let mut state = self.workspace.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.owner.as_ref().is_some_and(|owner| owner.attachment == self.attachment) {
+            let _ = state.release(&self.workspace.session, "cancelled");
+            // Do not let a stale control client retain the old PTY, scrollback
+            // or connection slot after the data connection is gone.
+            if let Some(control) = state.owner.take().and_then(|owner| owner.control) {
+                let _ = control.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+fn random_id() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    // SAFETY: bytes is a writable buffer smaller than getentropy's 256-byte limit.
+    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+        return Err("Cannot create a workspace identity.".into());
+    }
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Darwin CLOCK_MONOTONIC includes sleep. Both ends use the same absolute
+/// deadline so queuing, a sleeping Mac and a slow reply cannot extend it.
+fn now() -> Result<u64, String> {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: time is a writable timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return Err("Cannot verify the workspace approval deadline.".into());
+    }
+    Ok(time.tv_sec as u64 * 1_000_000_000 + time.tv_nsec as u64)
+}
+
+fn live(stream: &UnixStream) -> bool {
+    let mut byte = 0u8;
+    // SAFETY: the borrowed stream owns the descriptor. Peeking cannot consume
+    // a concurrent terminal frame. EOF is a revocation even before guard drop.
+    let count = unsafe {
+        libc::recv(stream.as_raw_fd(), (&raw mut byte).cast(), 1, libc::MSG_PEEK | libc::MSG_DONTWAIT)
+    };
+    count > 0 || (count < 0 && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock)
+}
+
+fn valid_id(value: &str) -> bool {
+    (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
+}
+
+impl Binding {
+    /// Wake at a pending review's deadline even if the client sends nothing.
+    /// Only wait for readiness here. A timeout in a partially read frame must
+    /// still close the channel, never restart midway through a message.
+    fn wait_for_review(&self, stream: &UnixStream) -> io::Result<()> {
+        loop {
+            let remaining = {
+                let mut state = self.workspace.state.lock().map_err(|_| io::Error::other(STALE))?;
+                let Some(review) = state
+                    .owner
+                    .as_ref()
+                    .filter(|o| o.attachment == self.attachment)
+                    .and_then(|owner| owner.pending.as_ref())
+                else {
+                    return Ok(());
+                };
+                let current = now().map_err(io::Error::other)?;
+                if current >= review.deadline_ns {
+                    return state.release(&self.workspace.session, "expired").map_err(io::Error::other);
+                }
+                Duration::from_nanos(review.deadline_ns - current)
+            };
+            if remaining >= super::CONNECTION_IDLE_TIMEOUT {
+                return Ok(());
+            }
+            let timer = TimedFd::new(stream.as_raw_fd(), remaining);
+            match timer.transfer(libc::POLLIN, || 0) {
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn handle(&self, stream: &UnixStream, operation: Operation) -> Result<Value, String> {
+        let workspace = &self.workspace;
+        let session = &workspace.session;
+        let mut state = workspace.state.lock().map_err(|_| STALE)?;
+        let owner = state.owner.as_ref().filter(|o| o.attachment == self.attachment).ok_or(STALE)?;
+        if !live(&owner.data) || !live(stream) {
+            return Err(STALE.into());
+        }
+        let clock = now()?;
+        if owner.pending.as_ref().is_some_and(|review| clock >= review.deadline_ns) {
+            state.release(session, "expired")?;
+        }
+        match operation {
+            Operation::Review { request_id, pid, command, deadline_ns } => {
+                if !valid_id(&request_id)
+                    || pid <= 0
+                    || command.trim().is_empty()
+                    || command.len() > 4096
+                    || command.chars().any(char::is_control)
+                {
+                    return Err("Invalid workspace command request.".into());
+                }
+                if deadline_ns <= clock || deadline_ns - clock > MAX_REVIEW_NS {
+                    return Err("Workspace approval expired.".into());
+                }
+                if state.seen.contains(&request_id) {
+                    return Err("Workspace request already received. Check its receipt instead.".into());
+                }
+                if state.seen.len() >= LIMIT {
+                    return Err(
+                        "Workspace request limit reached. Start a new workspace to review more commands."
+                            .into(),
+                    );
+                }
+                let directory = workspace.shell.foreground_directory()?;
+                let lease =
+                    session.control_acquire(format!("local process {pid}"))?["lease"].as_u64().ok_or(STALE)?;
+                let shell = session.shell_state();
+                let reported = shell.as_ref().ok().and_then(|data| {
+                    if data["exited"] != false
+                        || data["shell"]["ready"] != true
+                        || data["control"]["prompt_edited"] != false
+                    {
+                        return None;
+                    }
+                    data["shell"]["cwd"].as_str().filter(|path| path.starts_with('/')).map(str::to_owned)
+                });
+                let Some(reported) = reported else {
+                    session.control_release(Some(lease))?;
+                    return Err("The workspace needs an empty, idle integrated shell prompt.".into());
+                };
+                let reply =
+                    json!({"request_id":request_id, "lease":lease, "cwd":reported, "directory":directory.path});
+                state.seen.insert(request_id.clone());
+                let owner = state.owner.as_mut().ok_or(STALE)?;
+                owner.lease = Some(lease);
+                owner.pending = Some(Review { request_id, lease, command, reported, directory, deadline_ns });
+                Ok(reply)
+            }
+            Operation::Decide { request_id, lease, decision } => {
+                let owner = state.owner.as_mut().ok_or(STALE)?;
+                if !owner.pending.as_ref().is_some_and(|r| r.lease == lease && r.request_id == request_id) {
+                    return Err("No matching pending workspace approval.".into());
+                }
+                let review = owner.pending.take().ok_or(STALE)?;
+                let result = match decision {
+                    Decision::Deny => session.command_deny(lease).map(|_| ("denied", json!({}))),
+                    Decision::Cancel => Ok(("cancelled", json!({}))),
+                    Decision::Allow => (|| {
+                        // Only the daemon owns the original command. No second
+                        // copy supplied with the decision can change its bytes.
+                        if now()? >= review.deadline_ns || !live(&owner.data) || !live(stream) {
+                            return Err(STALE.into());
+                        }
+                        let grant =
+                            session.command_authorize(lease, review.command.clone(), Some(review.reported))?;
+                        let authorization = grant["authorization"].as_u64().ok_or(STALE)?;
+                        let receipt =
+                            session.command_execute_checked(lease, authorization, review.command, || {
+                                if workspace.shell.foreground_directory()? != review.directory {
+                                    return Err("The workspace shell directory changed during approval.".into());
+                                }
+                                if now()? >= review.deadline_ns || !live(&owner.data) || !live(stream) {
+                                    return Err(STALE.into());
+                                }
+                                Ok(())
+                            })?;
+                        Ok(("dispatched", receipt))
+                    })(),
+                };
+                let outcome = result.as_ref().map_or("failed", |(state, _)| *state);
+                state.remember(request_id.clone(), outcome);
+                if outcome != "dispatched" {
+                    state.release(session, outcome)?;
+                }
+                let (_, receipt) = result?;
+                Ok(json!({"request_id":request_id, "state":outcome, "receipt":receipt}))
+            }
+            Operation::Reclaim {} => {
+                let owner = state.owner.as_mut().ok_or(STALE)?;
+                if owner.lease.is_some() {
+                    session.control_release(None)?;
+                    owner.lease = None;
+                    if let Some(review) = owner.pending.take() {
+                        state.remember(review.request_id, "cancelled");
+                    }
+                }
+                Ok(json!({}))
+            }
+            Operation::Check {} => Ok(json!({"exited":session.shell_state()?["exited"]})),
+            Operation::Audit { after } => session.control_audit(after),
+            Operation::Receipt { request_id } => {
+                if !valid_id(&request_id) {
+                    return Err("Invalid workspace request ID.".into());
+                }
+                let status =
+                    state.receipts.iter().find(|(id, _)| *id == request_id).map_or("unknown", |(_, s)| *s);
+                Ok(json!({"request_id":request_id, "state":status}))
+            }
+        }
+    }
+}
+
+fn lookup(sessions: &Sessions, name: &str, instance: &str) -> Result<Arc<Workspace>, String> {
+    sessions
+        .lock()
+        .unwrap()
+        .get(name)
+        .and_then(Option::as_ref)
+        .and_then(|entry| entry.local.clone())
+        .filter(|w| w.instance == instance)
+        .ok_or_else(|| STALE.into())
+}
+
+fn open<'a>(
+    stream: &UnixStream,
+    peer: peer::Token,
+    start: Start,
+    sessions: &'a Sessions,
+    attached: &mut Option<Attachment<'a>>,
+) -> Result<(Value, Option<Binding>), String> {
+    let attachment = random_id()?;
+    let secret = random_id()?;
+    let data = stream.try_clone().map_err(|_| STALE)?;
+    let (mut terminal, workspace) = match start {
+        Start::Create { name, shell, cwd, scrollback, folder_history } => {
+            let instance = random_id()?;
+            // Never accept an integration directory from a wire request.
+            let executable = std::env::current_exe().map_err(|_| STALE)?;
+            let resources =
+                executable.parent().and_then(Path::parent).ok_or(STALE)?.join("Resources/shell-integration");
+            let integration =
+                ShellIntegration { directory: resources.to_str().ok_or(STALE)?.into(), folder_history };
+            let launch = Launch { shell: Some(shell.clone()), cwd, scrollback: Some(scrollback) };
+            let terminal = create(sessions, name.clone(), launch, Some(integration))?;
+            let shell = match shell::Shell::new(&terminal.session, Path::new(&shell)) {
+                Ok(shell) => shell,
+                Err(error) => {
+                    let _ = terminal.session.close();
+                    sessions.lock().unwrap().remove(&name);
+                    return Err(error);
+                }
+            };
+            let workspace = Arc::new(Workspace {
+                instance,
+                session: Arc::clone(&terminal.session),
+                shell,
+                state: Mutex::default(),
+            });
+            sessions.lock().unwrap().get_mut(&name).and_then(Option::as_mut).ok_or(STALE)?.local =
+                Some(Arc::clone(&workspace));
+            (terminal, workspace)
+        }
+        Start::Attach { name, instance } => {
+            let terminal = attach(sessions, name.clone(), Some(&instance))?;
+            let workspace = lookup(sessions, &name, &instance)?;
+            (terminal, workspace)
+        }
+        Start::Bind { name, instance, attachment, secret } => {
+            let workspace = lookup(sessions, &name, &instance)?;
+            let mut state = workspace.state.lock().map_err(|_| STALE)?;
+            let owner =
+                state.owner.as_mut().filter(|o| o.attachment == attachment && o.peer == peer).ok_or(STALE)?;
+            if owner.secret.as_ref() != Some(&secret) || !live(&owner.data) {
+                return Err(STALE.into());
+            }
+            owner.secret = None;
+            owner.control = Some(data);
+            let binding = Binding { workspace: Arc::clone(&workspace), attachment };
+            drop(state);
+            let state = workspace.session.shell_state()?;
+            let response =
+                json!({"tty_device":workspace.shell.device, "audit_seq":state["control"]["audit_seq"]});
+            return Ok((response, Some(binding)));
+        }
+    };
+    let response = json!({"instance":workspace.instance, "attachment":attachment, "secret":secret});
+    workspace.state.lock().map_err(|_| STALE)?.owner = Some(Owner {
+        attachment: attachment.clone(),
+        peer,
+        secret: Some(secret),
+        data,
+        control: None,
+        pending: None,
+        lease: None,
+    });
+    terminal.binding = Some(Binding { workspace, attachment });
+    *attached = Some(terminal);
+    Ok((response, None))
+}
+
+pub(super) fn is_handshake(bytes: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    serde_json::from_slice::<Header>(bytes).is_ok_and(|header| header.version == VERSION)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
+    if bytes.len() <= MAX_CONTROL
+        && let Ok(frame) = serde_json::from_slice::<Frame<T>>(bytes)
+        && frame.version == VERSION
+    {
+        return Ok(frame.local);
+    }
+    Err("Invalid local workspace control frame.".into())
+}
+
+fn send(stream: &UnixStream, result: Result<Value, String>) -> io::Result<()> {
+    let mut writer = TimedFd::new(stream.as_raw_fd(), Duration::from_secs(3));
+    write_frame(&mut writer, &response_bytes(result.map(Reply::Value)))
+}
+
+/// True returns the authenticated data connection to the v1 terminal loop.
+/// A control connection can only operate on its bound attachment.
+pub(super) fn handshake<'a>(
+    stream: &UnixStream,
+    bytes: &[u8],
+    sessions: &'a Sessions,
+    attached: &mut Option<Attachment<'a>>,
+) -> io::Result<bool> {
+    let fd = stream.as_raw_fd();
+    let start =
+        decode(bytes).and_then(|start| open(stream, peer::authenticate(fd)?, start, sessions, attached));
+    let (reply, binding) = match start {
+        Ok(values) => values,
+        Err(error) => {
+            send(stream, Err(error))?;
+            return Ok(false);
+        }
+    };
+    send(stream, Ok(reply))?;
+    let Some(binding) = binding else { return Ok(true) };
+    loop {
+        binding.wait_for_review(stream)?;
+        let Some(bytes) = read_frame(fd, MAX_CONTROL, super::CONNECTION_IDLE_TIMEOUT)? else { break };
+        let Ok(operation) = decode(&bytes) else { break };
+        send(stream, binding.handle(stream, operation))?;
+    }
+    Ok(false)
+}

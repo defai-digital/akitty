@@ -1,0 +1,340 @@
+import AgentIPC
+import AppKit
+import XCTest
+@testable import AkittyKit
+
+@MainActor final class WorkspaceApprovalTests: XCTestCase {
+    @MainActor private final class Fixture {
+        let root = URL(fileURLWithPath: "/tmp/ak-ap-" + UUID().uuidString)
+        let app = AkittyApplication()
+        let daemon = Process()
+        let suite = "AkittyWorkspaceTests.\(UUID())"
+        let helper: URL
+        let environment: [String: String]
+        let defaults: UserDefaults
+        let service: AgentRequests
+        let target = WorkspaceTarget(host: nil, name: "build-local")
+        var socket: String { root.appendingPathComponent("requests.sock").path }
+
+        init() throws {
+            _ = NSApplication.shared
+            let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent().deletingLastPathComponent()
+            let binaries = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"].map { URL(fileURLWithPath: $0) }
+                ?? repository.appendingPathComponent("target/debug")
+            let contents = root.appendingPathComponent("Fixture.app/Contents")
+            helper = contents.appendingPathComponent("MacOS/akitty-workspace")
+            let resources = contents.appendingPathComponent("Resources")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: binaries.appendingPathComponent("akitty-workspace"), to: helper)
+            try FileManager.default.copyItem(at: repository.appendingPathComponent("macos/Sources/AkittyKit/Resources/shell-integration"),
+                                              to: resources.appendingPathComponent("shell-integration"))
+            var variables = ProcessInfo.processInfo.environment
+            variables["AKITTY_WORKSPACE_DIR"] = root.appendingPathComponent("daemon").path
+            variables["AKITTY_WORKSPACE_TEST_PARENT"] = "1"
+            variables["HOME"] = root.path
+            variables["ZDOTDIR"] = root.path
+            environment = variables
+            daemon.executableURL = helper
+            daemon.arguments = ["serve"]
+            daemon.environment = variables
+            defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let app = self.app
+            service = AgentRequests(source: { app.windows.flatMap(\.panes).map(\.terminal) },
+                                    store: AgentEventStore(directory: root.appendingPathComponent("events")),
+                                    path: root.appendingPathComponent("requests.sock").path, approvalDefaults: defaults)
+            service.cooldownInterval = 0
+            try daemon.run()
+            try service.setEnabled(true)
+        }
+
+        func shutdown() {
+            service.stop()
+            for controller in app.windows { controller.window?.close() }
+            if daemon.isRunning { daemon.terminate(); daemon.waitUntilExit() }
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        func open(instance: String? = nil, allowRequests: Bool = true, shell: String = "/bin/bash") async throws -> TerminalView {
+            let target = target, environment = environment, helper = helper, root = root
+            let session = try await Task.detached {
+                var prefs = TerminalPreferences()
+                prefs.shell = shell
+                prefs.folderHistory = false
+                let socket = root.appendingPathComponent("daemon/session.sock").path
+                for _ in 0..<250 {
+                    if FileManager.default.fileExists(atPath: socket),
+                       let probe = try? WorkspaceConnection(localSocket: socket, helper: helper),
+                       let list = try? JSONDecoder().decode([WorkspaceListing].self, from: probe.payload(["op": "list"])),
+                       list.first?.attached != true { break }
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                }
+                return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
+                                                  preferences: prefs, directory: root.path, helper: helper, environment: environment)
+            }.value
+            try app.showWorkspaceTerminal(session)
+            let pane = try XCTUnwrap(app.windows.last?.active)
+            try await wait { pane.poll(); return pane.snapshot?.shell?.ready == true }
+            return pane
+        }
+
+        func wait(_ condition: () throws -> Bool) async throws {
+            for _ in 0..<300 {
+                if try condition() { return }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+            throw AkittyError.core("Timed out waiting for workspace state. \(service.failure ?? "")")
+        }
+
+        func send(_ fields: [String: Any]) async throws -> [String: Any] {
+            let data = try JSONSerialization.data(withJSONObject: ["version": 1].merging(fields) { _, value in value })
+            let path = socket
+            let reply = try await Task.detached { try LocalSocket.request(data, path: path, timeout: 12) }.value
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        }
+
+        func list() async throws -> [[String: Any]] {
+            let reply = try await send(["op": "list"])
+            return try XCTUnwrap((reply["data"] as? [String: Any])?["panes"] as? [[String: Any]])
+        }
+
+        func answer(_ pane: TerminalView, allow: Bool) async throws {
+            let window = try XCTUnwrap(pane.window)
+            try await wait { window.attachedSheet != nil }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
+            window.endSheet(sheet, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+        }
+    }
+
+    func testRealWorkspaceRequiresIndividualReviewAndReclaimDoesNotStopCommand() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        XCTAssertNil(terminal.appEntityIdentifier)
+        XCTAssertTrue(try fixture.app.terminalEntities().isEmpty)
+        let list = try await fixture.list()
+        XCTAssertEqual(list.count, 1)
+        XCTAssertEqual(list.first?["local_workspace"] as? String, fixture.target.name)
+        XCTAssertEqual(list.first?["execution"] as? String, "request_requires_human_approval")
+        XCTAssertEqual(list.first?["shell_ready"] as? Bool, true)
+        let last = try await fixture.send(["op": "list", "offset": 96])
+        XCTAssertEqual(last["ok"] as? Bool, true)
+        let invalid = try await fixture.send(["op": "list", "offset": 97])
+        XCTAssertEqual(invalid["ok"] as? Bool, false)
+        let pane = try XCTUnwrap(list.first?["pane"] as? String)
+        let path = fixture.root.appendingPathComponent("proof").path
+        let command = "printf x >> proof; while [ ! -e resume ]; do sleep 0.02; done; printf y >> proof"
+        let review = AgentCommandRequest(sessionID: terminal.session.id, actor: "client", command: command, cwd: "/reported",
+                                         workspaceName: fixture.target.name, processDirectory: "/actual")
+        let prompt = AgentCommandHost.approvalAlert(review)
+        XCTAssertEqual(prompt.buttons.map(\.title), ["Run Once", "Deny"])
+        XCTAssertTrue(prompt.informativeText.contains(fixture.target.name))
+        XCTAssertTrue(prompt.informativeText.contains("/actual"))
+        let token = try fixture.service.enrollTrustedClient(name: "build").token
+        let trusted = try await fixture.send(["op": "request", "pane": pane, "command": command, "trust_token": token])
+        XCTAssertEqual(trusted["error_code"] as? String, "workspace_requires_human")
+        XCTAssertNil(terminal.window?.attachedSheet)
+        let denial = Task { try await fixture.send(["op": "request", "pane": pane, "request_id": "denied", "command": command]) }
+        try await fixture.answer(terminal, allow: false)
+        let denied = try await denial.value
+        XCTAssertEqual(denied["error_code"] as? String, "denied")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == false }
+        let allow = Task { try await fixture.send(["op": "request", "pane": pane, "request_id": "once", "command": command]) }
+        try await fixture.answer(terminal, allow: true)
+        let allowed = try await allow.value
+        let result = try XCTUnwrap(allowed["data"] as? [String: Any], "\(allowed)")
+        XCTAssertEqual(result["approval"] as? String, "human")
+        XCTAssertEqual(result["accepted"] as? Bool, true)
+        XCTAssertEqual(result["completion_untrusted"] as? Bool, true)
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == true && FileManager.default.fileExists(atPath: path) }
+        let duplicate = try await fixture.send(["op": "request", "pane": pane, "request_id": "once", "command": command])
+        XCTAssertEqual(duplicate["error_code"] as? String, "duplicate_request")
+        let session = terminal.session
+        do {
+            try await Task.detached { try session.input("echo must-not-be-typed\r") }.value
+            XCTFail("Leased workspace must reject input")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("reclaim")) }
+        terminal.reclaimAgentControl(nil)
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == false }
+        try Data().write(to: fixture.root.appendingPathComponent("resume"))
+        try await fixture.wait { (try? String(contentsOfFile: path, encoding: .utf8)) == "xy" }
+        let events = String(decoding: try fixture.service.store.export(), as: UTF8.self)
+        XCTAssertTrue(events.contains("workspace_command_approved"))
+        XCTAssertTrue(events.contains("workspace_input_queued"))
+        XCTAssertFalse(events.contains("printf x"))
+        XCTAssertFalse(events.contains(token))
+        XCTAssertNil(fixture.service.failure)
+    }
+
+    func testDetachAndReconnectCancelApprovalAndNeverReusePaneOrTrust() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open(shell: "/bin/zsh")
+        let first = try XCTUnwrap(terminal.session.workspaceApproval)
+        let listing = try await fixture.list()
+        let pane = try XCTUnwrap(listing.first?["pane"] as? String)
+        let request = Task { try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": "closed"]) }
+        try await fixture.wait { terminal.window?.attachedSheet != nil }
+        terminal.window?.close()
+        let response = try await request.value
+        XCTAssertEqual(response["error_code"] as? String, "cancelled")
+        let noRequests = try await fixture.open(instance: first.instance, allowRequests: false)
+        let hidden = try await fixture.list()
+        XCTAssertTrue(hidden.isEmpty)
+        XCTAssertNil(noRequests.session.workspaceApproval)
+        noRequests.window?.close()
+        let reattached = try await fixture.open(instance: first.instance)
+        let active = try XCTUnwrap(reattached.session.workspaceApproval)
+        XCTAssertEqual(active.instance, first.instance)
+        XCTAssertNotEqual(active.attachment, first.attachment)
+        XCTAssertFalse(first.connected)
+        XCTAssertEqual(reattached.snapshot?.control?.agent, false)
+        let list = try await fixture.list()
+        let newPane = try XCTUnwrap(list.first?["pane"] as? String)
+        XCTAssertNotEqual(pane, newPane)
+        let stale = try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong"])
+        XCTAssertEqual(stale["ok"] as? Bool, false)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+        XCTAssertNil(fixture.service.failure)
+    }
+
+    func testClaudeAndCodexHookDecisionsIgnoreSavedApprovalsAndNeverType() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent").path
+        let command = "touch should-not-run"
+        let rules = SavedAgentApprovals(defaults: fixture.defaults)
+        let input = ["session_id": "conversation-73", "hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                     "cwd": fixture.root.path, "tool_input": ["command": command]] as [String: Any]
+        try JSONSerialization.data(withJSONObject: input).write(to: fixture.root.appendingPathComponent("prompt"))
+        let start = ["session_id": "conversation-73", "hook_event_name": "SessionStart", "source": "startup"]
+        try JSONSerialization.data(withJSONObject: start).write(to: fixture.root.appendingPathComponent("start"))
+        let outside = try await fixture.send(["op": "decide", "agent": "claude-code", "tool": "Bash", "command": command])
+        XCTAssertEqual(outside["ok"] as? Bool, false)
+        for (agent, hook, allow) in [("claude-code", "claude-hook", true), ("codex", "codex-hook", false)] {
+            // A preexisting rule from an ordinary terminal must not authorize this same request.
+            let request = AgentRequests.PermissionRequest(agent: agent, tool: "Bash", command: command, cwd: fixture.root.path, reason: nil, canRemember: true)
+            try rules.save(XCTUnwrap(request.approvalFingerprint))
+            let alert = AgentRequests.decisionAlert(request, pane: terminal.session.id, offerAlwaysAllow: true, workspaceName: fixture.target.name)
+            XCTAssertEqual(alert.buttons.map(\.title), ["Allow Once", "Deny"])
+            XCTAssertTrue(alert.informativeText.contains(fixture.target.name))
+            let invoke = "'\(cli)' --socket '\(fixture.socket)' \(hook)"
+            terminal.send("\(invoke) < start; \(invoke) < prompt > \(agent).json; touch \(agent)-done\r")
+            try await fixture.wait { terminal.window?.attachedSheet != nil }
+            XCTAssertEqual(fixture.service.agentSession(for: terminal.session.id)?.sessionID, "conversation-73")
+            XCTAssertEqual(terminal.snapshot?.control?.agent, false)
+            try await fixture.answer(terminal, allow: allow)
+            try await fixture.wait { FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent(agent + "-done").path) }
+            let contents = try Data(contentsOf: fixture.root.appendingPathComponent(agent + ".json"))
+            let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: contents) as? [String: Any])
+            let decision = ((reply["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])?["behavior"] as? String
+            XCTAssertEqual(decision, allow ? "allow" : "deny")
+        }
+        terminal.send("touch settled\r")
+        try await fixture.wait { FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("settled").path) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("should-not-run").path))
+        let events = String(decoding: try fixture.service.store.export(), as: UTF8.self)
+        XCTAssertTrue(events.contains("permission_allowed"))
+        XCTAssertTrue(events.contains("permission_denied"))
+        XCTAssertFalse(events.contains("saved_rule"))
+        XCTAssertFalse(events.contains(command))
+        XCTAssertEqual(rules.count, 2)
+    }
+
+    func testReclaimAndServiceStopCancelPendingAndQueuedCommands() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let list = try await fixture.list()
+        let pane = try XCTUnwrap(list.first?["pane"] as? String)
+        func ask(_ id: String) async throws -> [String: Any] {
+            try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
+        }
+        let first = Task { try await ask("one") }
+        try await fixture.wait { terminal.window?.attachedSheet != nil }
+        let second = Task { try await ask("two") }
+        try await fixture.wait { fixture.service.pendingCount == 2 }
+        terminal.reclaimAgentControl(nil)
+        let r1 = try await first.value, r2 = try await second.value
+        XCTAssertEqual(r1["error_code"] as? String, "cancelled")
+        XCTAssertEqual(r2["error_code"] as? String, "cancelled")
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == false && terminal.window?.attachedSheet == nil }
+        let third = Task { try await ask("three") }
+        try await fixture.wait { terminal.window?.attachedSheet != nil }
+        try fixture.service.setEnabled(false)
+        // A stopped server may close the socket without a reply.
+        let r3 = try? await third.value
+        XCTAssertNotEqual(r3?["ok"] as? Bool, true)
+        try await fixture.wait {
+            terminal.poll()
+            return fixture.service.pendingCount == 0 && terminal.window?.attachedSheet == nil && terminal.snapshot?.control?.agent == false
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+        XCTAssertTrue(terminal.session.workspaceApproval?.connected == true)
+    }
+
+    func testExpiredReviewReleasesInputAndHelperExitCancelsTheNextReview() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let list = try await fixture.list()
+        let pane = try XCTUnwrap(list.first?["pane"] as? String)
+        fixture.service.minimumReviewTime = 0.1
+        fixture.service.requestTimeout = 1
+        let expired = Task { try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong"]) }
+        try await fixture.wait { terminal.window?.attachedSheet != nil }
+        let reply = try await expired.value
+        XCTAssertEqual(reply["ok"] as? Bool, false)
+        XCTAssertTrue(["expired", "cancelled"].contains(reply["error_code"] as? String ?? ""))
+        try await fixture.wait { terminal.poll(); return terminal.window?.attachedSheet == nil && terminal.snapshot?.control?.agent == false }
+        XCTAssertTrue(terminal.session.workspaceApproval?.connected == true)
+        fixture.service.requestTimeout = 120
+        let interrupted = Task { try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong"]) }
+        try await fixture.wait { terminal.window?.attachedSheet != nil }
+        fixture.daemon.terminate()
+        fixture.daemon.waitUntilExit()
+        try await fixture.wait { terminal.session.workspaceDisconnected && terminal.window?.attachedSheet == nil }
+        let failed = try await interrupted.value
+        XCTAssertEqual(failed["error_code"] as? String, "cancelled")
+        let remaining = try await fixture.list()
+        XCTAssertTrue(remaining.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
+    func testLocalApprovalRefusesRemoteTargetOldProtocolAndUnintegratedShell() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let target = fixture.target, helper = fixture.helper, environment = fixture.environment
+        let session = try await fixture.open()
+        let instance = try XCTUnwrap(session.session.workspaceApproval?.instance)
+        let checks = try await Task.detached {
+            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: environment)
+            var refused = 0
+            do { _ = try connection.localRequest(["op": "check"]) } catch { refused += 1 }
+            do {
+                _ = try WorkspaceApproval.open(WorkspaceTarget(host: "workbox", name: target.name), instance: instance,
+                                               allowRequests: true, preferences: TerminalPreferences(), directory: nil, helper: helper, environment: environment)
+            } catch { refused += 1 }
+            var preferences = TerminalPreferences()
+            preferences.shellIntegration = false
+            do {
+                _ = try WorkspaceApproval.open(WorkspaceTarget(host: nil, name: "disabled"), instance: nil,
+                                               allowRequests: true, preferences: preferences, directory: nil, helper: helper, environment: environment)
+            } catch { refused += 1 }
+            return refused
+        }.value
+        XCTAssertEqual(checks, 3)
+        let row = AgentOverviewRow(sessionID: session.session.id, snapshot: session.snapshot, requestsEnabled: true, workspace: target)
+        XCTAssertTrue(row.title.contains(target.name))
+        XCTAssertEqual(row.executionEntry, "Review each request")
+        let lost = AgentOverviewRow(sessionID: session.session.id, snapshot: session.snapshot, requestsEnabled: true, workspace: target, disconnected: true)
+        XCTAssertEqual(lost.state, "Disconnected")
+        XCTAssertFalse(lost.agentControlled)
+    }
+}

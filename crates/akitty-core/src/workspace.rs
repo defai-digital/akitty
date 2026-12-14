@@ -1,6 +1,6 @@
 //! The PTY stays in this process. Each framed connection can attach to one
 //! session and owns its writer slot until EOF, timeout, or explicit end.
-use crate::session::{Session, SessionConfig};
+use crate::session::{Session, SessionConfig, ShellIntegration};
 use crate::{Reply, Request, dispatch_session, response_bytes};
 use serde::Deserialize;
 use serde_json::json;
@@ -19,10 +19,14 @@ use std::time::{Duration, Instant};
 
 const VERSION: u32 = 1;
 const MAX_SESSIONS: usize = 32;
-const MAX_CONNECTIONS: usize = 48;
+// A governed local workspace has an independent, small control channel.
+const MAX_CONNECTIONS: usize = 2 * MAX_SESSIONS + 16;
 const MAX_IMAGE: usize = 32 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[cfg(target_os = "macos")]
+mod local;
 
 #[derive(Deserialize)]
 struct Frame {
@@ -57,6 +61,18 @@ enum Action {
 struct Entry {
     session: Arc<Session>,
     attached: bool,
+    #[cfg(target_os = "macos")]
+    local: Option<Arc<local::Workspace>>,
+}
+
+impl Entry {
+    fn instance(&self) -> Option<&str> {
+        #[cfg(target_os = "macos")]
+        if let Some(local) = &self.local {
+            return Some(&local.instance);
+        }
+        None
+    }
 }
 
 type Sessions = Mutex<BTreeMap<String, Option<Entry>>>;
@@ -87,10 +103,16 @@ struct Attachment<'a> {
     sessions: &'a Sessions,
     name: String,
     session: Arc<Session>,
+    #[cfg(target_os = "macos")]
+    binding: Option<local::Binding>,
 }
 
 impl Drop for Attachment<'_> {
     fn drop(&mut self) {
+        // Revoke before making the name attachable. Never wait for a PTY
+        // model while holding the registry lock.
+        #[cfg(target_os = "macos")]
+        drop(self.binding.take());
         if let Some(Some(entry)) = self.sessions.lock().unwrap().get_mut(&self.name)
             && Arc::ptr_eq(&entry.session, &self.session)
         {
@@ -116,6 +138,7 @@ fn create<'a>(
     sessions: &'a Sessions,
     name: String,
     launch: Launch,
+    integration: Option<ShellIntegration>,
 ) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
     {
@@ -144,7 +167,7 @@ fn create<'a>(
         SessionConfig {
             shell: Some(shell),
             cwd: launch.cwd,
-            integration: None,
+            integration,
             restored_text: None,
         },
     )?);
@@ -153,16 +176,20 @@ fn create<'a>(
         Some(Entry {
             session: Arc::clone(&session),
             attached: true,
+            #[cfg(target_os = "macos")]
+            local: None,
         }),
     );
     Ok(Attachment {
         sessions,
         name,
         session,
+        #[cfg(target_os = "macos")]
+        binding: None,
     })
 }
 
-fn attach<'a>(sessions: &'a Sessions, name: String) -> Result<Attachment<'a>, String> {
+fn attach<'a>(sessions: &'a Sessions, name: String, instance: Option<&str>) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
     let mut entries = sessions.lock().unwrap();
     let entry = entries
@@ -170,6 +197,9 @@ fn attach<'a>(sessions: &'a Sessions, name: String) -> Result<Attachment<'a>, St
         .ok_or("Workspace is unavailable. Its daemon may have stopped.")?
         .as_mut()
         .ok_or("Workspace is still starting. Try again shortly.")?;
+    if entry.instance() != instance {
+        return Err("This workspace requires its current local AkiTTY attachment. List workspaces again.".into());
+    }
     if entry.attached {
         return Err("Workspace is already attached. Detach the other client and try again.".into());
     }
@@ -178,6 +208,8 @@ fn attach<'a>(sessions: &'a Sessions, name: String) -> Result<Attachment<'a>, St
         sessions,
         name,
         session: Arc::clone(&entry.session),
+        #[cfg(target_os = "macos")]
+        binding: None,
     };
     drop(entries);
     // Reserve the writer before waiting for the model. On failure the
@@ -192,7 +224,8 @@ fn handle_action<'a>(
     attached: &mut Option<Attachment<'a>>,
 ) -> Result<Reply, String> {
     let data = match action {
-        Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION")}),
+        Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
+                                "local_approval": cfg!(target_os = "macos")}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
             let entries = sessions
@@ -201,11 +234,11 @@ fn handle_action<'a>(
                 .iter()
                 .filter_map(|(name, entry)| {
                     let entry = entry.as_ref()?;
-                    Some((name.clone(), entry.attached, Arc::clone(&entry.session)))
+                    Some((name.clone(), entry.attached, Arc::clone(&entry.session), entry.instance().map(str::to_owned)))
                 })
                 .collect::<Vec<_>>();
-            let items = entries.into_iter().map(|(name, attached, session)| {
-                json!({"name": name, "attached": attached, "exited": session.workspace_exited()})
+            let items = entries.into_iter().map(|(name, attached, session, instance)| {
+                json!({"name": name, "attached": attached, "exited": session.workspace_exited(), "approval_instance": instance})
             }).collect::<Vec<_>>();
             json!(items)
         }
@@ -213,14 +246,14 @@ fn handle_action<'a>(
             if attached.is_some() {
                 return Err("Detach before opening another workspace.".into());
             }
-            *attached = Some(create(sessions, name, launch)?);
+            *attached = Some(create(sessions, name, launch, None)?);
             json!({})
         }
         Action::Attach { name } => {
             if attached.is_some() {
                 return Err("Detach before opening another workspace.".into());
             }
-            *attached = Some(attach(sessions, name)?);
+            *attached = Some(attach(sessions, name, None)?);
             json!({})
         }
         Action::Call { request } => {
@@ -245,6 +278,10 @@ fn handle_action<'a>(
             };
         }
         Action::End => {
+            #[cfg(target_os = "macos")]
+            if let Some(active) = attached.as_mut() {
+                drop(active.binding.take());
+            }
             let attachment = attached.take().ok_or("Attach to a workspace first.")?;
             // Reserve the name until the child is cleaned up. Even on a cleanup
             // error the old instance is closed and must not become attachable.
@@ -351,9 +388,22 @@ fn serve_client(stream: UnixStream, sessions: &Sessions) -> io::Result<()> {
     stream.set_nonblocking(true)?;
     let fd = stream.as_raw_fd();
     let mut attached = None;
-    while let Some(request) = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)? {
+    let mut next = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)?;
+    #[cfg(target_os = "macos")]
+    if let Some(request) = next.as_deref()
+        && local::is_handshake(request)
+    {
+        // Only a direct authenticated connection can start protocol 2.
+        // A bound control socket never enters the terminal request loop.
+        if !local::handshake(&stream, request, sessions, &mut attached)? {
+            return Ok(());
+        }
+        next = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)?;
+    }
+    while let Some(request) = next {
         let response = respond_to_frame(&request, sessions, &mut attached);
         response.write_to(&mut TimedFd::frame(fd))?;
+        next = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)?;
     }
     Ok(())
 }
@@ -410,7 +460,33 @@ fn peer_is_owner(stream: &UnixStream) -> bool {
     }
 }
 
+// Finder-launched processes can inherit a soft limit of 256. Thirty-two PTYs
+// with workers and paired sockets need over 400 descriptors, plus room for
+// simultaneous shell launches. Never change the hard limit or lower a higher
+// soft limit. A constrained account can still serve smaller workspaces.
+#[cfg(target_os = "macos")]
+fn prepare_descriptors() -> io::Result<()> {
+    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    // SAFETY: getrlimit writes a single initialized rlimit.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let target = limit.rlim_max.min(768);
+    if limit.rlim_cur < target {
+        limit.rlim_cur = target;
+        // SAFETY: limit is a valid rlimit with the unchanged kernel hard limit.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 fn serve(directory: &Path) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    if let Err(error) = prepare_descriptors() {
+        eprintln!("workspace descriptor allowance remains limited: {error}");
+    }
     private_directory(directory)?;
     let lock = OpenOptions::new()
         .read(true)
@@ -509,6 +585,7 @@ fn connect(directory: &Path) -> io::Result<UnixStream> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .arg("serve")
+        .env_remove("AKITTY_AGENT_TOKEN")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -692,6 +769,8 @@ mod tests {
             sessions: &sessions,
             name: "image".into(),
             session: Arc::clone(&session),
+            #[cfg(target_os = "macos")]
+            binding: None,
         });
         let request = |bytes| {
             serde_json::to_vec(&json!({
@@ -727,6 +806,8 @@ mod tests {
             Some(Entry {
                 session: Arc::clone(&session),
                 attached: false,
+                #[cfg(target_os = "macos")]
+                local: None,
             }),
         );
         for action in [

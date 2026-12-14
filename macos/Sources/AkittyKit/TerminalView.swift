@@ -513,6 +513,15 @@ struct RenderReuse: Equatable {
         return try await host.execute(actor: actor, command: command) { await AgentCommandHost.confirm($0, in: window) }
     }
     @objc public func reclaimAgentControl(_ sender: Any?) {
+        if let approval = session.workspaceApproval {
+            if sender is NSButton { window?.makeFirstResponder(self) }
+            approval.reclaim { [weak self] error in
+                guard let self, !self.stopped else { return }
+                if let error { self.show(error) }
+                self.poll()
+            }
+            return
+        }
         guard session.workspace == nil else { return }
         do {
             try session.reclaimControl()
@@ -1309,7 +1318,7 @@ struct RenderReuse: Equatable {
     @discardableResult func acceptDrop(from pasteboard: NSPasteboard) -> Bool {
         guard !stopped else { return false }
         do {
-            if session.workspace == nil, try session.shellState().control?.agent == true {
+            if try session.workspace == nil ? session.shellState().control?.agent == true : snapshot?.control?.agent == true {
                 throw AkittyError.core("Reclaim terminal control before dropping files or text.")
             }
             guard let text = try dropText(from: pasteboard) else { return false }

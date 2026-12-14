@@ -35,7 +35,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     var taskOperationInProgress = false
     var taskReview: AgentTaskReviewController?
     private(set) lazy var agentRequests: AgentRequests = {
-        let requests = AgentRequests(source: { [weak self] in self?.windows.filter { $0.workspace == nil }.flatMap(\.panes).map(\.terminal) ?? [] })
+        let requests = AgentRequests(source: { [weak self] in
+            self?.windows.flatMap(\.panes).map(\.terminal) ?? []
+        })
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
         requests.onPendingChange = { count in Self.showPendingApprovals(count, on: NSApp.dockTile) }
         requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }
@@ -57,8 +59,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if tile.badgeLabel != label { tile.badgeLabel = label }
     }
     func registerAgentTerminal(_ terminal: TerminalView) {
-        guard terminal.session.workspace == nil else { return }
+        guard terminal.session.acceptsLocalAgentRequests else { return }
         agentRequests.register(terminal)
+        guard terminal.session.workspace == nil else { return }
         terminal.appEntityIdentifier = EntityIdentifier(for: TerminalEntity.self, identifier: intentID(for: terminal))
     }
     @objc private func toggleAgentRequests(_ sender: NSMenuItem) {

@@ -17,13 +17,17 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Self {
+        Self::launch(|_| Command::new(HELPER))
+    }
+
+    fn launch(make: impl FnOnce(&PathBuf) -> Command) -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = PathBuf::from(format!(
             "/tmp/ak-ws-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        let child = Command::new(HELPER)
+        let child = make(&path)
             .arg("serve")
             .env("AKITTY_WORKSPACE_DIR", &path)
             .stdin(Stdio::null())
@@ -55,6 +59,10 @@ impl Daemon {
         client
     }
 }
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+#[path = "workspaces/local.rs"]
+mod local;
 
 impl Drop for Daemon {
     fn drop(&mut self) {

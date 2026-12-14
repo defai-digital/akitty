@@ -91,7 +91,7 @@ class MCPProtocolTests(unittest.TestCase):
                    ('request_command', {'pane': 'x', 'command': '\u200b'}),
                    ('request_command', {'pane': 'x', 'command': '中' * 1366}),
                    ('request_command', {'pane': 'x'}), ('list_panes', {'offset': True}),
-                   ('list_panes', {'offset': 65}), ('list_panes', {'offset': '16'}),
+                   ('list_panes', {'offset': 97}), ('list_panes', {'offset': '16'}),
                    ('list_panes', {'anything': 'else'}), ('new_pane', {'directory': '/tmp'})]
         for name, arguments in invalid:
             with self.subTest(name=name, arguments=repr(arguments)[:90]):

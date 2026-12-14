@@ -47,6 +47,7 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | Find output you saw earlier | **⌘F** searches the current pane, including a persistent workspace. **⌥⌘F** searches retained output across open ordinary terminals and skips persistent workspaces. |
 | Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
 | Leave a shell running after you close its window | **Shell → New Workspace…** starts one named shell on this Mac, or on a Linux host over SSH. Closing the window detaches it. **Attach Workspace…** reconnects to the same shell. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
+| Review requests in a persistent local shell (unreleased) | In a signed build, select **Review local agent requests while attached** when creating a workspace on this Mac. Enable **Local Agent Requests** and review each command. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
 | Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
@@ -87,10 +88,10 @@ shows which CLIs it found and installs the integration for each one.
    or **Completed**, or turn on **Unread Only**.
    **⌥⇧⌘A** jumps to the next pane that needs attention.
 3. **Approve or deny.** Review the exact command and its target pane in the
-   native sheet. **Deny** is selected by default. An eligible Claude Code or
+   native sheet. **Deny** is selected by default. In ordinary panes, an eligible Claude Code or
    Codex Bash prompt can offer **Always Allow** for that agent, exact
    command, and reported directory.
-4. **Reclaim.** After **Run Command**, check the terminal for the result and
+4. **Reclaim.** After **Run Command** or **Run Once**, check the terminal for the result and
    choose **Edit → Reclaim Terminal Control** to type in the pane again.
    Running commands continue.
 

@@ -6,6 +6,8 @@ public struct AgentCommandRequest: Sendable {
     public let command: String
     /// Untrusted shell metadata, displayed for context only.
     public let cwd: String?
+    var workspaceName: String?
+    var processDirectory: String?
 }
 public struct AgentDispatch: Decodable, Sendable {
     public let accepted: Bool
@@ -138,8 +140,10 @@ extension TerminalSession {
             let visible = AgentRequests.boundedField(ProgramStatusRecord.displayText(value), escapedLimit: 512)
             return visible == value ? visible : visible + " [display shortened or sanitized]"
         } ?? "unknown"
-        alert.informativeText = "Terminal \(request.sessionID)\nDirectory reported by shell: \(directory)\n\n\(request.command.count <= 256 ? request.command : "Review the complete command in the scrollable text below.")"
-        alert.addButton(withTitle: "Run Command"); alert.addButton(withTitle: "Deny")
+        let target = request.workspaceName.map { "Local workspace \($0) on this Mac\nAkiTTY will send the command to this shell once." } ?? "Terminal \(request.sessionID)"
+        let location = request.processDirectory.map { "Shell working directory: \($0)\n" } ?? ""
+        alert.informativeText = "\(target)\n\(location)Directory reported by shell: \(directory)\n\n\(request.command.count <= 256 ? request.command : "Review the complete command in the scrollable text below.")"
+        alert.addButton(withTitle: request.workspaceName == nil ? "Run Command" : "Run Once"); alert.addButton(withTitle: "Deny")
         alert.buttons[0].keyEquivalent = ""
         alert.window.defaultButtonCell = alert.buttons[1].cell as? NSButtonCell
         alert.window.initialFirstResponder = alert.buttons[1]

@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import AgentIPC
+import Security
 
 struct WorkspaceTarget: Equatable, Sendable {
     let host: String?
@@ -41,6 +43,7 @@ struct WorkspaceListing: Decodable {
     let name: String
     let attached: Bool
     let exited: Bool
+    let approval_instance: String?
 }
 
 /// A single request/response transport. Every exchange runs off the main thread
@@ -50,10 +53,42 @@ final class WorkspaceConnection: @unchecked Sendable {
     private let state = NSLock()
     private var closed = false
     private let socket: FileHandle
-    private let process: Process
+    private let process: Process?
     private let isRemote: Bool
     private static let requestLimit = 1_048_576
     private static let snapshotLimit = 8 * 1_048_576
+
+    /// Protocol 2 goes directly to the private daemon. No shell, relay,
+    /// forwarded socket or remote host can stand in for the app or helper.
+    init(localSocket: String, helper: URL) throws {
+        let handle = try LocalSocket.workspaceChannel(path: localSocket)
+        var token = audit_token_t()
+        var length = socklen_t(MemoryLayout.size(ofValue: token))
+        var guest: SecCode?, bundled: SecStaticCode?, requirement: SecRequirement?
+        let flags = SecCSFlags()
+        guard getsockopt(handle.fileDescriptor, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0,
+              length == MemoryLayout.size(ofValue: token),
+              SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: withUnsafeBytes(of: token) { Data($0) }] as CFDictionary, flags, &guest) == errSecSuccess,
+              let guest, SecStaticCodeCreateWithPath(helper as CFURL, flags, &bundled) == errSecSuccess,
+              let bundled, SecCodeCopyDesignatedRequirement(bundled, flags, &requirement) == errSecSuccess,
+              let requirement, SecCodeCheckValidity(guest, flags, requirement) == errSecSuccess else {
+            throw AkittyError.core("Cannot verify the local workspace daemon against the bundled helper.")
+        }
+        #if !DEBUG
+        // An externally replaced bundle file must not be able to supply a
+        // different designated requirement. Accept our earlier signed helpers
+        // across upgrades, with protocol negotiation on the live connection.
+        let policy = #"identifier "akitty-workspace" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = N5ZUZDUJS6"#
+        var required: SecRequirement?
+        guard SecRequirementCreateWithString(policy as CFString, flags, &required) == errSecSuccess,
+              let required, SecCodeCheckValidity(guest, flags, required) == errSecSuccess else {
+            throw AkittyError.core("Local workspace approval requires the signed AkiTTY workspace helper.")
+        }
+        #endif
+        process = nil
+        isRemote = false
+        socket = handle
+    }
 
     init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {
         let command = Process()
@@ -69,7 +104,9 @@ final class WorkspaceConnection: @unchecked Sendable {
             command.executableURL = binary
             command.arguments = ["relay"]
         }
-        if let environment { command.environment = environment }
+        var variables = environment ?? ProcessInfo.processInfo.environment
+        variables.removeValue(forKey: LocalSocket.trustTokenEnvironmentKey)
+        command.environment = variables
         var descriptors: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
             throw AkittyError.core("Could not open the workspace transport.")
@@ -93,23 +130,41 @@ final class WorkspaceConnection: @unchecked Sendable {
 
     deinit { disconnect() }
 
-    var isConnected: Bool { state.withLock { !closed && process.isRunning } }
+    var isConnected: Bool {
+        state.withLock {
+            guard !closed else { return false }
+            if let process { return process.isRunning }
+            var byte: UInt8 = 0
+            for _ in 0..<4 {
+                let count = recv(socket.fileDescriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+                if count >= 0 { return count > 0 }
+                if errno != EINTR { return errno == EAGAIN || errno == EWOULDBLOCK }
+            }
+            return false
+        }
+    }
 
     func disconnect() {
         state.withLock {
             guard !closed else { return }
             closed = true
             _ = Darwin.shutdown(socket.fileDescriptor, SHUT_RDWR)
-            if process.isRunning { process.terminate() }
+            if let process, process.isRunning { process.terminate() }
         }
     }
 
-    func hello() throws {
+    @discardableResult func hello() throws -> Bool {
         let data = try payload(["op": "hello"])
         guard let hello = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               hello["protocol"] as? Int == 1 else {
             throw AkittyError.core("Incompatible workspace protocol. Install a matching AkiTTY workspace helper.")
         }
+        return !isRemote && hello["local_approval"] as? Bool == true
+    }
+
+    func localRequest(_ request: [String: Any]) throws -> Data {
+        guard process == nil else { throw AkittyError.core("Workspace approval requires a direct local connection.") }
+        return try exchange(["local": request], limit: 1_048_576, version: 2)
     }
 
     func payload(_ request: [String: Any]) throws -> Data {
@@ -127,19 +182,19 @@ final class WorkspaceConnection: @unchecked Sendable {
         return Data(data.dropFirst())
     }
 
-    private func exchange(_ request: [String: Any], limit: Int = snapshotLimit) throws -> Data {
+    private func exchange(_ request: [String: Any], limit: Int = snapshotLimit, version: Int = 1) throws -> Data {
         guard !Thread.isMainThread else { throw AkittyError.core("Workspace transport requires an asynchronous request.") }
         var request = request
-        request["version"] = 1
+        request["version"] = version
         let payload = try JSONSerialization.data(withJSONObject: request)
-        guard payload.count <= Self.requestLimit else { throw AkittyError.core("Workspace request is too large.") }
+        guard payload.count <= (version == 2 ? 32_768 : Self.requestLimit) else { throw AkittyError.core("Workspace request is too large.") }
         return try io.withLock {
             guard isConnected else { throw disconnectedError }
             do {
                 let fd = socket.fileDescriptor
                 // Give the relay time to return a bounded frame or report its
                 // own 20-second write deadline, including large image replies.
-                let deadline = ProcessInfo.processInfo.systemUptime + 25
+                let deadline = ProcessInfo.processInfo.systemUptime + (version == 2 ? 3 : 25)
                 var length = UInt32(payload.count).bigEndian
                 try withUnsafeBytes(of: &length) { try Self.send(fd, $0, deadline: deadline) }
                 try payload.withUnsafeBytes { try Self.send(fd, $0, deadline: deadline) }

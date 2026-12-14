@@ -177,6 +177,12 @@ bash-preexec path keeps its own limits, and bash 4.3/4.4 run locally, not in CI.
 
 ## Host control and approval
 
+The embedding operations below apply to ordinary sessions. For an opted-in
+local workspace the app uses the [private workspace protocol](ABI.md#local-workspace-control-protocol)
+to ask the daemon to hold and consume the same kind of one-shot grant.
+Only the daemon can issue it. Direct C ABI control calls, program output,
+SSH relays and JavaScript clients cannot authorize that workspace.
+
 Native embedders use `AgentCommandHost` or `TerminalView.runAgentCommand`, which
 shows the native confirmation sheet. JavaScript hosts import
 `@defai-digital/akitty-sdk/host` and supply an authenticated transport to the
