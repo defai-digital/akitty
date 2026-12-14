@@ -595,8 +595,9 @@ The canonical `scripts/verify.sh` includes parser/ABI conformance, native socket
 actual zsh PTY approval and denial, input reclaim, record rotation and file-safety
 regressions. `AgentAcceptanceTests` covers the multi-agent release cases: 8 panes
 each sending 8 requests (each admitted to its pane's queue, which Agent Overview
-counts, with a p95 of about 30 ms from submission on the development Mac against
-a 250 ms target; the 65th refused as full; an unanswered pane never holds up the
+counts, with a p95 of about 30 ms from submission on the development Mac; the
+automated check allows 1 s so a loaded CI runner does not fail that result; the
+65th refused as full; an unanswered pane never holds up the
 others), three panes answered out of order with a real
 zsh dispatch that runs exactly once, and a request from one pane for another.
 `AgentLiveTests` (opt-in: `AKITTY_LIVE_AGENTS=1 AKITTY_LIVE_AXCODE_MODEL=<model>`)
