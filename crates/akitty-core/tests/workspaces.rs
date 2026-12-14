@@ -31,7 +31,12 @@ impl Daemon {
             .spawn()
             .unwrap();
         let daemon = Self { path, child };
-        wait(|| daemon.path.join("session.sock").exists().then_some(()));
+        // The socket pathname can exist before the listener accepts connections.
+        wait(|| match UnixStream::connect(daemon.path.join("session.sock")) {
+            Ok(_) => Some(()),
+            Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => None,
+            Err(error) => panic!("workspace listener failed: {error}"),
+        });
         daemon
     }
 
