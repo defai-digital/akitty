@@ -2197,6 +2197,40 @@ comparison adapters were built locally outside the product build.
 
 ## macOS PTY throughput
 
+### 2026-12-14 AkiTTY 2.6.0 candidate
+
+The local release-mode AkiTTY 2.6.0 build (build 20600, commit
+`fbf1fb11eb373289a403d89766e86831272c0f6b`) used an ad-hoc signature.
+Its executable SHA-256 is
+`10652bec16182826153216a774f138cf2bc51ec49af7d88e7d9a8fcd827ae02e`.
+The four comparator app archives and executables matched the released
+binaries from the 2.5.5 comparison. All five apps were run again.
+
+The ANSI change searches for ESC eight bytes at a time in the native filters
+and leaves a row's deferred refill pending across an SGR color change. AkiTTY
+measured 338.9 MiB/s against Ghostty's 296.0 MiB/s on this workload
+(14.5% higher median). The earlier 2.5.5 round measured 303.2 MiB/s for
+AkiTTY and 310.6 MiB/s for Ghostty.
+
+The harness rotated the apps through five rounds. Each launch used a separate
+process and home directory, a hidden 98×25 PTY, and zero scrollback. The
+host was an Apple M3 Max with macOS 27.2.1 (26B131). AkiTTY used Menlo
+16 pt and the other apps used Menlo 12 pt to match the previous setup.
+Each workload reused the same roughly 8 MiB payload, three warmups,
+and nine timed writes per launch. The harness checked the payload hashes,
+grid, visibility, cursor widths and cursor-position replies before
+including a launch's timings. The rates describe PTY output throughput
+for these fixtures and settings.
+
+| Workload (median MiB/s) | AkiTTY 2.6.0 candidate | Ghostty 1.4.0 | Alacritty 0.17.0 | Kitty 0.51.0 | cmux 0.65.2.2 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 330.1 | 303.5 | 140.1 | 138.8 | 311.9 |
+| ANSI color | 338.9 | 296.0 | 138.3 | 121.7 | 192.5 |
+| CJK and combining text | 233.2 | 223.5 | 134.2 | 102.7 | 170.8 |
+| Long lines | 334.0 | 306.6 | 139.4 | 142.5 | 318.0 |
+
+[README chart and medians](../README.md#performance) · [Raw timings and executable hashes](../benchmarks/results/macos-pty-throughput-v2.6.0-candidate-2026-12-14.json)
+
 ### 2026-12-14 five-app rerun
 
 The public AkiTTY 2.5.5 ZIP (build 20505, commit

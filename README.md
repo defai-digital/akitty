@@ -114,20 +114,20 @@ authentication. [Siri and Shortcuts guide](docs/SIRI.md)
 
 ## Performance
 
-On 2026-12-14, all five released macOS apps ran the same four payloads
-through a PTY in 45 timed samples per workload. The timer starts with the
-first payload write and ends at the reply to a trailing cursor-position
-request. The table reports median MiB/s. All runs used an Apple M3 Max with
-macOS 27.2.1, hidden windows, a 98×25 grid, and zero scrollback.
+On 2026-12-14, the AkiTTY 2.6.0 candidate and four released terminals
+ran the same PTY workloads on an Apple M3 Max with macOS 27.2.1. Each app had
+45 timed samples per workload, a hidden 98×25 terminal, and zero scrollback.
+The timer ran from the first payload write to the terminal's reply to a
+trailing cursor-position request. Higher median MiB/s is better.
 
 <img src="docs/images/macos-pty-throughput.png" width="840" alt="Box plots of PTY throughput in MiB/s for five apps across four workloads. Dots show individual samples, solid lines show medians, and dashed lines show means. Each red line labels the highest median in its workload.">
 
-| Workload (median MiB/s) | AkiTTY 2.5.5 | Ghostty 1.4.0 | Alacritty 0.17.0 | Kitty 0.51.0 | cmux 0.65.2.2 |
+| Workload (median MiB/s) | AkiTTY 2.6.0 candidate | Ghostty 1.4.0 | Alacritty 0.17.0 | Kitty 0.51.0 | cmux 0.65.2.2 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| ASCII | 338.4 | 308.0 | 142.2 | 139.4 | 330.3 |
-| ANSI color | 303.2 | 310.6 | 141.8 | 122.2 | 192.8 |
-| CJK and combining text | 235.9 | 223.9 | 135.9 | 104.3 | 171.0 |
-| Long lines | 355.1 | 313.6 | 142.2 | 151.1 | 328.2 |
+| ASCII | 330.1 | 303.5 | 140.1 | 138.8 | 311.9 |
+| ANSI color | 338.9 | 296.0 | 138.3 | 121.7 | 192.5 |
+| CJK and combining text | 233.2 | 223.5 | 134.2 | 102.7 | 170.8 |
+| Long lines | 334.0 | 306.6 | 139.4 | 142.5 | 318.0 |
 
 Key-to-paint latency, idle power, and memory are measured separately.
 [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
