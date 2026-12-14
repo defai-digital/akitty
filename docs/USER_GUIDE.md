@@ -139,7 +139,8 @@ or host reboot ends live sessions.
 
 ### Review requests in a local workspace
 
-This feature is under development after 2.6.0.
+Starting in AkiTTY 2.7.0, you can review requests in a new workspace on this Mac.
+The option is off by default.
 
 1. Use the signed Mac app. In **Settings → Sessions**, enable shell integration
    and use bash or zsh. Choose **AkiTTY → Enable Local Agent Requests**.

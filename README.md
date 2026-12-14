@@ -13,12 +13,12 @@ you review the exact command before anything is sent to the shell.
 
 [Install](#install) · [Features](#everyday-terminal-features) ·
 [Agents](#work-with-ai-agents) · [User guide](docs/USER_GUIDE.md) ·
-[Release notes](docs/releases/2.6.0.md) · [All documentation](docs/README.md)
+[Release notes](docs/releases/2.7.0.md) · [All documentation](docs/README.md)
 
 ## Install
 
-Download **AkiTTY 2.6.0** for Apple Silicon, unzip it, and move **Akitty.app**
-to Applications. [Download ZIP](https://github.com/defai-digital/akitty/releases/download/v2.6.0/AkiTTY-2.6.0-macOS-arm64.zip) ·
+Download **AkiTTY 2.7.0** for Apple Silicon, unzip it, and move **Akitty.app**
+to Applications. [Download ZIP](https://github.com/defai-digital/akitty/releases/download/v2.7.0/AkiTTY-2.7.0-macOS-arm64.zip) ·
 [Latest release](https://github.com/defai-digital/akitty/releases/latest)
 
 Or use the installer. It verifies the checksum, code signature, and
@@ -47,7 +47,7 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | Find output you saw earlier | **⌘F** searches the current pane, including a persistent workspace. **⌥⌘F** searches retained output across open ordinary terminals and skips persistent workspaces. |
 | Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
 | Leave a shell running after you close its window | **Shell → New Workspace…** starts one named shell on this Mac, or on a Linux host over SSH. Closing the window detaches it. **Attach Workspace…** reconnects to the same shell. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
-| Review requests in a persistent local shell (unreleased) | In a signed build, select **Review local agent requests while attached** when creating a workspace on this Mac. Enable **Local Agent Requests** and review each command. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
+| Review requests in a persistent local shell | Enable **Local Agent Requests** and select **Review local agent requests while attached** when creating a workspace on this Mac. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
 | Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
@@ -155,7 +155,7 @@ Key-to-paint latency, idle power, and memory are measured separately.
 
 The app comparison above is the AkiTTY 2.6.0 candidate. It does not include
 the later engine change. In a separate [headless engine test](docs/PERFORMANCE.md#reference-engine-throughput)
-on 2026-12-15, on an Apple M5 Max, the unreleased engine had a higher median
+on an Apple M5 Max, the development build had a higher median
 on all six workloads than the AkiTTY 2.6.0 engine at `b11a2f4` and than
 libghostty-vt 1.0.1 and 1.0.2-dev at `f3e1f65bb`. The gain over AkiTTY 2.6.0
 was 2.8% to 71.1%. The lead over the faster Ghostty build was 4.5% to 74.9%.

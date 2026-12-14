@@ -2132,7 +2132,7 @@ In that zero-history run, AkiTTY recorded the higher median on each workload.
 
 ### Scrollback growth on Apple M5 Max, 2026-12-15
 
-The unreleased engine led both libghostty-vt builds on all six medians.
+The development build led both libghostty-vt builds on all six medians.
 The largest gains over the AkiTTY baseline were 71.1% for ASCII and 64.8%
 for ANSI color. On this host the baseline trailed both reference builds
 on those workloads, alternate screen and synchronized screen.

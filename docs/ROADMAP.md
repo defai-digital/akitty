@@ -29,6 +29,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Remembered Bash approvals (**Always Allow**) | 2.5.2 | [Bash approvals](AGENT_NATIVE.md#claude-code-permission-prompts) |
 | Agent Overview filters, Quick Start, and Git worktree agent tasks | 2.5.3 | [User guide](USER_GUIDE.md#work-with-an-agent) |
 | Persistent workspaces: one live shell on this Mac or over SSH | 2.6.0 | [User guide](USER_GUIDE.md#keep-a-workspace-running) |
+| Per-attachment approval and input reclaim in local workspaces | 2.7.0 | [Workspace approvals](AGENT_NATIVE.md#persistent-workspace-approvals) |
 
 See the [release notes](releases/) for the exact version of each change.
 
@@ -63,12 +64,10 @@ Approvals, input leases, and the event timeline must keep failing closed.
 New request sources need denial, disconnect, timeout, and reclaim regressions,
 and a real PTY test with an observed effect.
 
-The first [local workspace integration](AGENT_NATIVE.md#persistent-workspace-approvals)
-is under qualification. Keep decisions scoped to one attachment and verify
-the signed app and daemon together after an upgrade. Remote approvals remain
-open. They require authenticated host and workspace binding, cancellation on
-disconnect, replay protection and receipt reconciliation over SSH. The local
-agent socket stays private to this Mac.
+Keep decisions scoped to one attachment and verify the signed app and daemon
+together after upgrades. Remote approvals remain open. They require authenticated
+host and workspace binding, cancellation on disconnect, replay protection and
+receipt reconciliation over SSH. The local agent socket stays private to this Mac.
 
 ### P1: accessibility
 
