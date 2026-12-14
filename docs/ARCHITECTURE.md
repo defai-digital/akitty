@@ -177,8 +177,9 @@ relay receives a bind secret or a control ticket.
 
 The app shares one queue, review UI and event store across ordinary panes
 and opted-in local workspaces. The daemon owns the pending command, input
-lease and one-shot authorization. A decision names the ticket and cannot
-replace the command. At dispatch, the daemon checks the deadline, socket
+lease and one-shot authorization. A decision names a fresh random ticket
+and cannot replace the command. Identical request IDs and lease counters in
+different workspaces still produce different tickets. At dispatch, the daemon checks the deadline, socket
 liveness, original shell process and executable, foreground process group,
 terminal device, kernel directory identity and path, and the integrated
 prompt under the model lock. The prompt and shell-reported path alone

@@ -364,7 +364,9 @@ Its `call` allowlist continues to exclude host control operations.
 The first frame on each direct socket has a four-byte big-endian length
 and a UTF-8 JSON object of the form `{"version":2,"local":{"op":"…"}}`.
 Requests are at most 32 KiB. Unknown fields, operations and versions are
-rejected. Replies use the existing version 1 response envelope. The app
+rejected. Replies use the existing version 1 response envelope. A review
+that lacks an idle foreground shell and clean prompt returns
+`error_code: "shell_not_ready"` like an ordinary pane. The app
 limits control replies to 1 MiB and each exchange to three seconds. Idle
 connections time out after 60 seconds. An attached control client sends a
 check every 15 seconds.
@@ -374,8 +376,8 @@ check every 15 seconds.
 | `create` | `name`, `shell`, optional `cwd`, `scrollback`, `folder_history` | Start an integrated bash or zsh shell using the helper's resources. Return `instance`, `attachment` and `secret`, each a random 256-bit value encoded as hex. |
 | `attach` | `name`, `instance` | Reserve the sole writer and return a fresh attachment and secret. After either open operation this socket accepts version 1 terminal frames only. |
 | `bind` | `name`, `instance`, `attachment`, `secret` | Consume the secret once on a separate socket from the same authenticated process. Return the shell's `tty_device` and current `audit_seq`. |
-| `review` | `request_id`, `pid`, `command`, `deadline_ns` | Hold one pending command and lease. Return request ID, lease, reported `cwd` and kernel `directory`. The absolute Darwin monotonic deadline is at most 120 seconds away. |
-| `decide` | `request_id`, `lease`, `decision` | Consume the matching pending review once. Only `allow` can authorize and queue its original command. `deny` and `cancel` release the lease. |
+| `review` | `request_id`, `pid`, `command`, `deadline_ns` | Hold one pending command and lease. Return request ID, a fresh random 256-bit `ticket`, reported `cwd` and kernel `directory`. The absolute Darwin monotonic deadline is at most 120 seconds away. |
+| `decide` | `request_id`, `ticket`, `decision` | Consume the matching pending review once. Only `allow` can authorize and queue its original command. `deny` and `cancel` release the lease. |
 | `reclaim` | None | Cancel the pending review and release input without sending a signal to the shell. |
 | `check` | None | Confirm the live binding and return `exited`. |
 | `receipt` | `request_id` | Look up the last 64 outcomes without dispatching. An absent entry returns `unknown`. |
@@ -385,6 +387,6 @@ Only a bound socket accepts the last six operations. Request IDs use 1–64
 ASCII letters, digits or `._:-`. The daemon reserves up to 4,096 reviewed
 IDs per instance, including across detaches. A duplicate never opens a new
 review. The supplied PID labels the local requester and grants no authority.
-The app holds no reusable core grant. A successful dispatch leaves the input
+The daemon keeps core lease and grant IDs private. A successful dispatch leaves the input
 lease in force until reclaim or disconnect. Shell output and command
 completion remain untrusted. [Architecture](ARCHITECTURE.md#local-workspace-approvals)

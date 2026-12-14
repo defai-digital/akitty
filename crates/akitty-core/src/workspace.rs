@@ -169,6 +169,7 @@ fn create<'a>(
             cwd: launch.cwd,
             integration,
             restored_text: None,
+            workspace: true,
         },
     )?);
     sessions.lock().unwrap().insert(

@@ -141,7 +141,7 @@ struct AgentOverviewRow: Equatable {
         table.setAccessibilityLabel("Terminal panes and their controllers")
         table.setAccessibilityHelp("Select a terminal with the arrow keys. Show Terminal focuses it and its approval request, if one is waiting. Reclaim Control returns input to you without stopping its running process.")
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
-        let note = NSTextField(wrappingLabelWithString: "AkiTTY enforces input control. Local requests can be approved by you or by trust you grant in Settings. Program reports and shell directories are unverified.")
+        let note = NSTextField(wrappingLabelWithString: "Local workspaces require individual approval. Trusted clients apply only to ordinary panes. Program reports and shell directories are unverified.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         showButton.target = self; showButton.action = #selector(showSelected(_:))
         reclaimButton.target = self; reclaimButton.action = #selector(reclaimSelected(_:))

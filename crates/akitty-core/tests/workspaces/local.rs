@@ -22,7 +22,7 @@ fn local_daemon() -> Daemon {
             .args(["-c", r#"ulimit -S -n 256 && exec "$@""#, "fixture"])
             .arg(binary)
             .env_remove("BASH_ENV")
-            .env_remove("AKITTY_AGENT_TOKEN")
+            .env("AKITTY_AGENT_TOKEN", "fixture-only")
             .env("HOME", path)
             .env("ZDOTDIR", path)
             .env("AKITTY_WORKSPACE_TEST_PARENT", "1");
@@ -35,10 +35,14 @@ fn control(channel: &mut Client, action: Value) -> Value {
 }
 
 fn start(daemon: &Daemon, shell: &str) -> (Client, Value) {
+    start_named(daemon, shell, "local")
+}
+
+fn start_named(daemon: &Daemon, shell: &str, name: &str) -> (Client, Value) {
     let mut data = daemon.connect();
     let ids = ok(control(
         &mut data,
-        json!({"op":"create","name":"local","cwd":daemon.path,
+        json!({"op":"create","name":name,"cwd":daemon.path,
         "shell":shell,"scrollback":50,"folder_history":false}),
     ));
     wait(|| (data.snapshot()["shell"]["ready"] == true).then_some(()));
@@ -46,9 +50,13 @@ fn start(daemon: &Daemon, shell: &str) -> (Client, Value) {
 }
 
 fn bind(daemon: &Daemon, ids: &Value) -> Client {
+    bind_named(daemon, ids, "local")
+}
+
+fn bind_named(daemon: &Daemon, ids: &Value, name: &str) -> Client {
     let mut channel = daemon.connect();
     let mut request = ids.clone();
-    request["name"] = json!("local");
+    request["name"] = json!(name);
     request["op"] = json!("bind");
     let details = ok(control(&mut channel, request));
     assert!(details["tty_device"].as_u64().unwrap() > 0);
@@ -75,7 +83,42 @@ fn review(id: &str) -> Value {
 }
 
 fn decide(ticket: &Value, decision: &str) -> Value {
-    json!({"op":"decide","request_id":ticket["request_id"],"lease":ticket["lease"],"decision":decision})
+    json!({"op":"decide","request_id":ticket["request_id"],"ticket":ticket["ticket"],"decision":decision})
+}
+
+#[test]
+fn a_manually_started_daemon_does_not_pass_its_trust_token_to_the_shell() {
+    let daemon = local_daemon();
+    let (mut data, _) = start(&daemon, "/bin/bash");
+    data.input("if [ -z \"$AKITTY_AGENT_TOKEN\" ]; then touch isolated; else touch exposed; fi\r");
+    wait(|| (daemon.path.join("isolated").exists() || daemon.path.join("exposed").exists()).then_some(()));
+    ok(data.rpc(json!({"op":"end"})));
+    assert!(daemon.path.join("isolated").exists());
+    assert!(!daemon.path.join("exposed").exists());
+}
+
+#[test]
+fn concurrent_workspaces_with_equal_request_ids_reject_each_others_decisions() {
+    let daemon = local_daemon();
+    let (mut left, first) = start_named(&daemon, "/bin/bash", "left");
+    let (mut right, second) = start_named(&daemon, "/bin/bash", "right");
+    let mut a = bind_named(&daemon, &first, "left");
+    let mut b = bind_named(&daemon, &second, "right");
+    let one = ok(control(&mut a, review("equal")));
+    let mut request = review("equal");
+    request["command"] = json!("printf 'y' >> proof");
+    let two = ok(control(&mut b, request));
+    assert_ne!(one["ticket"], two["ticket"]);
+    assert!(one.get("lease").is_none() && two.get("lease").is_none());
+    assert_eq!(control(&mut a, decide(&two, "allow"))["ok"], false);
+    assert_eq!(control(&mut b, decide(&one, "deny"))["ok"], false);
+    assert_eq!(left.snapshot()["control"]["agent"], true);
+    assert_eq!(right.snapshot()["control"]["agent"], true);
+    ok(control(&mut a, decide(&one, "deny")));
+    ok(control(&mut b, decide(&two, "deny")));
+    ok(left.rpc(json!({"op":"end"})));
+    ok(right.rpc(json!({"op":"end"})));
+    assert!(!daemon.path.join("proof").exists());
 }
 
 #[test]
@@ -238,11 +281,12 @@ fn an_edited_prompt_and_a_foreground_program_reporting_a_prompt_are_not_ready() 
     let (mut data, ids) = start(&daemon, "/bin/bash");
     let mut channel = bind(&daemon, &ids);
     data.input("echo unsent");
-    assert_eq!(control(&mut channel, review("edited"))["ok"], false);
+    assert_eq!(control(&mut channel, review("edited"))["error_code"], "shell_not_ready");
     data.input("\x15/bin/sh -c 'printf \"\\033]133;A\\007\\033]133;B\\007\"; touch active; sleep 20'\r");
     wait(|| (daemon.path.join("active").exists() && data.snapshot()["shell"]["ready"] == true).then_some(()));
     let refused = control(&mut channel, review("foreground"));
     assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error_code"], "shell_not_ready");
     assert!(refused["error"].as_str().unwrap().contains("foreground"));
     assert_eq!(data.snapshot()["control"]["agent"], false);
     assert!(!daemon.path.join("proof").exists());

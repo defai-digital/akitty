@@ -43,7 +43,7 @@ enum Start {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Operation {
     Review { request_id: String, pid: i32, command: String, deadline_ns: u64 },
-    Decide { request_id: String, lease: u64, decision: Decision },
+    Decide { request_id: String, ticket: String, decision: Decision },
     Reclaim {},
     Check {},
     Audit { after: u64 },
@@ -58,9 +58,26 @@ enum Decision {
     Cancel,
 }
 
+enum Refusal {
+    ShellNotReady(String),
+    Other(String),
+}
+
+impl From<String> for Refusal {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+
 struct Review {
     request_id: String,
-    lease: u64,
+    ticket: String,
     command: String,
     reported: String,
     directory: shell::Directory,
@@ -201,7 +218,7 @@ impl Binding {
         }
     }
 
-    fn handle(&self, stream: &UnixStream, operation: Operation) -> Result<Value, String> {
+    fn handle(&self, stream: &UnixStream, operation: Operation) -> Result<Value, Refusal> {
         let workspace = &self.workspace;
         let session = &workspace.session;
         let mut state = workspace.state.lock().map_err(|_| STALE)?;
@@ -235,7 +252,11 @@ impl Binding {
                             .into(),
                     );
                 }
-                let directory = workspace.shell.foreground_directory()?;
+                let directory = workspace.shell.foreground_directory().map_err(Refusal::ShellNotReady)?;
+                // Core leases count from one in each session. Do not let a
+                // decision for a different workspace with the same request ID
+                // and lease counter match this review even if misrouted.
+                let ticket = random_id()?;
                 let lease =
                     session.control_acquire(format!("local process {pid}"))?["lease"].as_u64().ok_or(STALE)?;
                 let shell = session.shell_state();
@@ -250,21 +271,23 @@ impl Binding {
                 });
                 let Some(reported) = reported else {
                     session.control_release(Some(lease))?;
-                    return Err("The workspace needs an empty, idle integrated shell prompt.".into());
+                    return Err(Refusal::ShellNotReady(
+                        "The workspace needs an empty, idle integrated shell prompt.".into(),
+                    ));
                 };
-                let reply =
-                    json!({"request_id":request_id, "lease":lease, "cwd":reported, "directory":directory.path});
+                let reply = json!({"request_id":request_id, "ticket":ticket, "cwd":reported, "directory":directory.path});
                 state.seen.insert(request_id.clone());
                 let owner = state.owner.as_mut().ok_or(STALE)?;
                 owner.lease = Some(lease);
-                owner.pending = Some(Review { request_id, lease, command, reported, directory, deadline_ns });
+                owner.pending = Some(Review { request_id, ticket, command, reported, directory, deadline_ns });
                 Ok(reply)
             }
-            Operation::Decide { request_id, lease, decision } => {
+            Operation::Decide { request_id, ticket, decision } => {
                 let owner = state.owner.as_mut().ok_or(STALE)?;
-                if !owner.pending.as_ref().is_some_and(|r| r.lease == lease && r.request_id == request_id) {
+                if !owner.pending.as_ref().is_some_and(|r| r.ticket == ticket && r.request_id == request_id) {
                     return Err("No matching pending workspace approval.".into());
                 }
+                let lease = owner.lease.ok_or(STALE)?;
                 let review = owner.pending.take().ok_or(STALE)?;
                 let result = match decision {
                     Decision::Deny => session.command_deny(lease).map(|_| ("denied", json!({}))),
@@ -311,7 +334,7 @@ impl Binding {
                 Ok(json!({}))
             }
             Operation::Check {} => Ok(json!({"exited":session.shell_state()?["exited"]})),
-            Operation::Audit { after } => session.control_audit(after),
+            Operation::Audit { after } => session.control_audit(after).map_err(Refusal::from),
             Operation::Receipt { request_id } => {
                 if !valid_id(&request_id) {
                     return Err("Invalid workspace request ID.".into());
@@ -430,9 +453,18 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     Err("Invalid local workspace control frame.".into())
 }
 
-fn send(stream: &UnixStream, result: Result<Value, String>) -> io::Result<()> {
+fn send(stream: &UnixStream, result: Result<Value, Refusal>) -> io::Result<()> {
     let mut writer = TimedFd::new(stream.as_raw_fd(), Duration::from_secs(3));
-    write_frame(&mut writer, &response_bytes(result.map(Reply::Value)))
+    let bytes = match result {
+        Ok(value) => response_bytes(Ok(Reply::Value(value))),
+        Err(Refusal::Other(error)) => response_bytes(Err(error)),
+        Err(Refusal::ShellNotReady(error)) => {
+            json!({"version":1, "ok":false, "error":error, "error_code":"shell_not_ready"})
+                .to_string()
+                .into_bytes()
+        }
+    };
+    write_frame(&mut writer, &bytes)
 }
 
 /// True returns the authenticated data connection to the v1 terminal loop.
@@ -449,7 +481,7 @@ pub(super) fn handshake<'a>(
     let (reply, binding) = match start {
         Ok(values) => values,
         Err(error) => {
-            send(stream, Err(error))?;
+            send(stream, Err(error.into()))?;
             return Ok(false);
         }
     };

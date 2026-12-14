@@ -285,7 +285,7 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
             // panic, and without this each one would leak a slot until Create always failed.
             let reservation = CreatingSlot;
             let created = session::Session::new_configured(cols, rows, headless.unwrap_or(false), scrollback.unwrap_or(5000), session::SessionConfig {
-                shell, cwd, restored_text,
+                shell, cwd, restored_text, workspace: false,
                 integration: shell_integration_dir.map(|directory| session::ShellIntegration {
                     directory, folder_history: folder_history.unwrap_or(true),
                 }),

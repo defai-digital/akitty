@@ -13,7 +13,7 @@ final class WorkspaceApproval: @unchecked Sendable {
     }
     struct Review: Decodable, Sendable {
         let request_id: String
-        let lease: UInt64
+        let ticket: String
         let cwd, directory: String
     }
     private struct ResultRecord: Decodable {
@@ -26,6 +26,7 @@ final class WorkspaceApproval: @unchecked Sendable {
     }
     private struct Rejected: LocalizedError {
         let message: String
+        let code: String?
         var errorDescription: String? { message }
     }
     let instance, attachment: String
@@ -123,7 +124,7 @@ final class WorkspaceApproval: @unchecked Sendable {
             let response = try control.localRequest(request)
             if let envelope = try JSONSerialization.jsonObject(with: response) as? [String: Any],
                envelope["version"] as? Int == 1, envelope["ok"] as? Bool == false, let message = envelope["error"] as? String {
-                throw Rejected(message: message)
+                throw Rejected(message: message, code: envelope["error_code"] as? String)
             }
             return try CoreBridge.payload(response)
         } catch let refusal as Rejected { throw refusal }
@@ -144,10 +145,15 @@ final class WorkspaceApproval: @unchecked Sendable {
     func begin(id: String, command: String, peer: LocalPeer, scope: Scope) async throws -> Review {
         try await perform { [self] in
             guard current(scope), peer.connected else { throw CancellationError() }
-            let data = try exchange(["op": "review", "command": command, "request_id": id,
+            let data: Data
+            do {
+                data = try exchange(["op": "review", "command": command, "request_id": id,
                                      "pid": peer.pid, "deadline_ns": scope.deadline])
+            } catch let refusal as Rejected where refusal.code == "shell_not_ready" {
+                throw AgentCommandHost.ShellNotReady()
+            }
             guard let review = try? JSONDecoder().decode(Review.self, from: data),
-                  review.request_id == id, review.lease > 0 else {
+                  review.request_id == id, review.ticket.utf8.count == 64, review.ticket.allSatisfy(\.isHexDigit) else {
                 disconnect()
                 throw AkittyError.core("Invalid workspace approval ticket.")
             }
@@ -155,21 +161,21 @@ final class WorkspaceApproval: @unchecked Sendable {
         }
     }
 
-    func cancel(_ ticket: Review, denied: Bool) async throws {
+    func cancel(_ review: Review, denied: Bool) async throws {
         try await perform { [self] in
-            _ = try exchange(["op": "decide", "request_id": ticket.request_id,
-                              "lease": ticket.lease, "decision": denied ? "deny" : "cancel"])
+            _ = try exchange(["op": "decide", "request_id": review.request_id,
+                              "ticket": review.ticket, "decision": denied ? "deny" : "cancel"])
         }
     }
 
-    func dispatch(_ ticket: Review, peer: LocalPeer, scope: Scope) async throws -> AgentDispatch {
+    func dispatch(_ review: Review, peer: LocalPeer, scope: Scope) async throws -> AgentDispatch {
         try await perform { [self] in
             guard current(scope), peer.connected else { throw CancellationError() }
             do {
-                let data = try exchange(["op": "decide", "request_id": ticket.request_id,
-                                         "lease": ticket.lease, "decision": "allow"])
+                let data = try exchange(["op": "decide", "request_id": review.request_id,
+                                         "ticket": review.ticket, "decision": "allow"])
                 let record = try JSONDecoder().decode(ResultRecord.self, from: data)
-                guard record.request_id == ticket.request_id, record.state == "dispatched",
+                guard record.request_id == review.request_id, record.state == "dispatched",
                       let receipt = record.receipt, receipt.accepted, receipt.completion_untrusted else {
                     throw AkittyError.core("Invalid workspace dispatch receipt.")
                 }

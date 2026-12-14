@@ -126,6 +126,7 @@ pub struct SessionConfig {
     pub cwd: Option<String>,
     pub integration: Option<ShellIntegration>,
     pub restored_text: Option<String>,
+    pub workspace: bool,
 }
 
 fn authorized_command_input(command: &str) -> Vec<u8> {
@@ -157,10 +158,10 @@ impl Session {
         scrollback: usize,
         integration: Option<ShellIntegration>,
     ) -> Result<Self, String> {
-        Self::new_configured(cols, rows, headless, scrollback, SessionConfig { shell, cwd, integration, restored_text: None })
+        Self::new_configured(cols, rows, headless, scrollback, SessionConfig { shell, cwd, integration, ..SessionConfig::default() })
     }
     pub fn new_configured(cols: usize, rows: usize, headless: bool, scrollback: usize, config: SessionConfig) -> Result<Self, String> {
-        let SessionConfig { shell, cwd, integration, restored_text } = config;
+        let SessionConfig { shell, cwd, integration, restored_text, workspace } = config;
         if scrollback > 20000 { return Err("scrollback exceeds 20000 lines".into()); }
         let size = Size::validate(cols, rows)?;
         let mut initial = Model::new(size, scrollback);
@@ -211,6 +212,9 @@ impl Session {
             return Err(std::io::Error::last_os_error().to_string());
         }
         let mut cmd = CommandBuilder::new(&shell);
+        // A manually started daemon can inherit a client credential. Never
+        // propagate it to another workspace or a long-lived shell.
+        if workspace { cmd.env_remove("AKITTY_AGENT_TOKEN"); }
         if let Some(ShellIntegration { directory, folder_history }) = integration {
             if directory.len() > 4096 || !std::path::Path::new(&directory).is_absolute() {
                 return Err("shell integration directory must be an absolute path of at most 4096 bytes".into());

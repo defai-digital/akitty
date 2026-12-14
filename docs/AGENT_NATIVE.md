@@ -72,6 +72,7 @@ request. The name can be reused after ending a workspace. Reattachment
 changes the ID and starts with requests disabled. A valid trusted token
 targeting a workspace returns `workspace_requires_human`. Use a client without
 `AKITTY_AGENT_TOKEN`. The bridge never silently drops a supplied credential.
+The workspace helper removes any inherited client token before starting a shell.
 
 Hook callers are associated by their controlling terminal or a verified
 ancestor. Claude Code and Codex Bash prompts in workspaces always require a

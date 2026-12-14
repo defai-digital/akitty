@@ -8,7 +8,7 @@ extension AkittyApplication {
         let approval = Self.workspaceApprovalCheckbox()
         let prompt = NSAlert()
         prompt.messageText = "New Workspace"
-        prompt.informativeText = "A workspace keeps running when you close its window. Enter an SSH host to run it on that machine."
+        prompt.informativeText = "A workspace keeps running after its window closes. Enter an SSH host to run it there. Reviewing requests requires a local bash or zsh workspace with shell integration and Local Agent Requests enabled."
         Self.workspaceFields([hostField, nameField, folderField, approval], in: prompt)
         prompt.window.initialFirstResponder = nameField
         prompt.addButton(withTitle: "Create")
@@ -77,7 +77,7 @@ extension AkittyApplication {
         }
         let approval = Self.workspaceApprovalCheckbox()
         if host == nil, entries.contains(where: { $0.approval_instance != nil }) {
-            prompt.informativeText = "Only workspaces marked “local approvals” can receive requests. Attaching leaves requests off unless you select the checkbox again."
+            prompt.informativeText = "Only workspaces marked “local approvals” can receive requests. Select the checkbox for each new attachment. Showing an already attached window keeps its current setting."
             Self.workspaceFields([picker, approval], in: prompt)
         } else { prompt.accessoryView = picker }
         prompt.addButton(withTitle: "Attach")

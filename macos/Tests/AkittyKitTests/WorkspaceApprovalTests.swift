@@ -187,6 +187,7 @@ import XCTest
         let hidden = try await fixture.list()
         XCTAssertTrue(hidden.isEmpty)
         XCTAssertNil(noRequests.session.workspaceApproval)
+        XCTAssertNil(noRequests.snapshot?.control)
         noRequests.window?.close()
         let reattached = try await fixture.open(instance: first.instance)
         let active = try XCTUnwrap(reattached.session.workspaceApproval)
@@ -277,6 +278,25 @@ import XCTest
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
         XCTAssertTrue(terminal.session.workspaceApproval?.connected == true)
+    }
+
+    func testEditedWorkspacePromptReturnsTheSameReadinessErrorAsAnOrdinaryPane() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let list = try await fixture.list()
+        let pane = try XCTUnwrap(list.first?["pane"] as? String)
+        terminal.send("echo unfinished")
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.prompt_edited == true }
+        let response = try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": "edited"])
+        XCTAssertEqual(response["error_code"] as? String, "shell_not_ready")
+        XCTAssertNil(terminal.window?.attachedSheet)
+        XCTAssertEqual(fixture.service.status(of: "edited")?["state"] as? String, "failed")
+        XCTAssertTrue(terminal.session.workspaceApproval?.connected == true)
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == false }
+        terminal.send("\r")
+        try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.prompt_edited == false }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
 
     func testExpiredReviewReleasesInputAndHelperExitCancelsTheNextReview() async throws {

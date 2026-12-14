@@ -32,6 +32,7 @@ final class TerminalToolsTests: XCTestCase {
             ["pane": "x", "command": .string(String(repeating: "中", count: 1366))]]
         for arguments in invalid { XCTAssertThrowsError(try TerminalTools.payload(.init(name: "request_command", arguments: arguments))) }
         XCTAssertNoThrow(try TerminalTools.payload(.init(name: "request_command", arguments: ["pane": "x", "command": .string(String(repeating: "a", count: 4096))])))
+        XCTAssertNoThrow(try TerminalTools.payload(.init(name: "list_panes", arguments: ["offset": 96])))
         for offset: Value in [true, -1, 97, 1.5, "0", .null] {
             XCTAssertThrowsError(try TerminalTools.payload(.init(name: "list_panes", arguments: ["offset": offset])))
         }
