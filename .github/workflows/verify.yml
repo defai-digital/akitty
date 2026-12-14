@@ -66,9 +66,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install 1.100.1 --profile minimal
-      - run: cargo test --locked -p akitty-core --test workspaces
-      - run: cargo test --locked -p akitty-core --lib workspace::
-      - run: cargo test --locked -p akitty-core --lib media::
+      - name: Test the Linux workspace helper
+        run: |
+          cargo test --locked -p akitty-core --test workspaces
+          cargo test --locked -p akitty-core --lib workspace::
+          cargo test --locked -p akitty-core --lib media::
 
   shell-hooks:
     # macOS /bin/bash is 3.2, which runs only the first PROMPT_COMMAND element; array hooks need bash 5.1 or later.
