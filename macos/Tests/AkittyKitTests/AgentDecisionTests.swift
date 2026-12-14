@@ -229,21 +229,35 @@ final class AgentDecisionTests: XCTestCase {
             service.cooldownInterval = 0
             return service
         }
+        func answer(_ request: AgentRequests.PermissionRequest, with response: NSApplication.ModalResponse,
+                    using service: AgentRequests) async throws -> [String: Any] {
+            var failure: Error?
+            let pending = Task { @MainActor in
+                do { return try await service.decide(request, in: terminal, origin: .siri) }
+                catch { failure = error; throw error }
+            }
+            defer { pending.cancel() }
+            try await waitUntil {
+                if let failure { throw failure }
+                return window.attachedSheet?.isVisible == true
+            }
+            let sheet = try XCTUnwrap(window.attachedSheet)
+            window.endSheet(sheet, returnCode: response)
+            let result = try await pending.value
+            // The modal callback can complete before AppKit finishes removing the sheet.
+            try await waitUntil { window.attachedSheet == nil && !sheet.isVisible }
+            return result
+        }
+
         let request = AgentRequests.PermissionRequest(agent: "codex", tool: "Bash", command: "make test", cwd: "/repo", reason: nil, canRemember: true)
         do {
             let service = makeService()
             defer { service.stop() }
-            let first = Task { @MainActor in try await service.decide(request, in: terminal, origin: .siri) }
-            try await waitUntil { window.attachedSheet != nil }
-            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
-            let once = try await first.value
+            let once = try await answer(request, with: .alertFirstButtonReturn, using: service)
             XCTAssertEqual(once["approval"] as? String, "human")
             XCTAssertEqual(approvals.count, 0)
 
-            let second = Task { @MainActor in try await service.decide(request, in: terminal, origin: .siri) }
-            try await waitUntil { window.attachedSheet != nil }
-            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
-            let always = try await second.value
+            let always = try await answer(request, with: .alertSecondButtonReturn, using: service)
             XCTAssertEqual(always["decision"] as? String, "allow")
             XCTAssertEqual(approvals.count, 1)
         }
@@ -263,20 +277,14 @@ final class AgentDecisionTests: XCTestCase {
             AgentRequests.PermissionRequest(agent: "codex", tool: "Bash", command: "make test", cwd: "/repo", reason: nil),
         ]
         for changed in changedRequests {
-            let pending = Task { @MainActor in try await relaunched.decide(changed, in: terminal, origin: .siri) }
-            try await waitUntil { window.attachedSheet != nil }
             let deny: NSApplication.ModalResponse = changed.canRemember ? .alertThirdButtonReturn : .alertSecondButtonReturn
-            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: deny)
-            let denied = try await pending.value
+            let denied = try await answer(changed, with: deny, using: relaunched)
             XCTAssertEqual(denied["decision"] as? String, "deny")
         }
 
         approvals.clear()
         XCTAssertEqual(approvals.count, 0)
-        let afterClear = Task { @MainActor in try await relaunched.decide(request, in: terminal, origin: .siri) }
-        try await waitUntil { window.attachedSheet != nil }
-        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertThirdButtonReturn)
-        let denied = try await afterClear.value
+        let denied = try await answer(request, with: .alertThirdButtonReturn, using: relaunched)
         XCTAssertEqual(denied["decision"] as? String, "deny")
     }
 
