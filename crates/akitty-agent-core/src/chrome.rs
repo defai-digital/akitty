@@ -535,6 +535,12 @@ mod tests {
                 }
             }
         }
+        for value in u8::MIN..=u8::MAX {
+            let mut bytes = [value; 17];
+            assert_eq!(next_escape(&bytes), (value == 0x1b).then_some(0));
+            bytes[11] = 0x1b;
+            assert_eq!(next_escape(&bytes), Some(if value == 0x1b { 0 } else { 11 }));
+        }
     }
 
     /// Every input the widened `passes_through` accepts must come back from `feed` unchanged, as

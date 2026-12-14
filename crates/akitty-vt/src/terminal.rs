@@ -3087,6 +3087,28 @@ mod tests {
     }
 
     #[test]
+    fn sgr_after_scrolling_keeps_the_erase_background_across_feed_boundaries() {
+        let output = "\x1b[3;1H\x1b[44m\r\n\x1b[0mX";
+        for (setup, end) in [
+            ("", ""),
+            ("\x1b[?1049h", ""),
+            ("\x1b[?2026h", "\x1b[?2026l"),
+            ("\x1b[2;3r", ""),
+        ] {
+            let sequence = format!("{setup}{output}{end}");
+            for split in 0..=sequence.len() {
+                let mut term = Terminal::new(5, 3, 0).unwrap();
+                feed(&mut term, &sequence.as_bytes()[..split]);
+                feed(&mut term, &sequence.as_bytes()[split..]);
+                let row = term.screen().rows.back().unwrap();
+                assert_eq!(row.cells[0].ch, 'X');
+                assert_eq!(row.cells[0].style().bg, Color::Background);
+                assert_eq!(row.cells[1].style().bg, Color::Indexed(4), "setup {setup:?}, split {split}");
+            }
+        }
+    }
+
+    #[test]
     fn ascii_runs_match_scalar_state_and_events_through_modes_and_chunk_boundaries() {
         let inputs = [
             "abcdefghijklmnop ABC 0123456789!~", "\r\nnext line ", "\x1b[2;1Hoverwrite cells",

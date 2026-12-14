@@ -16,7 +16,7 @@
     "crates/akitty-vt/src/lib.rs": "601d4a2a73ba68db08cc3f6690e07c5ef029a70f00284b8eabaee188e27dac8c",
     "crates/akitty-vt/src/parser.rs": "35b3c411a120cf565cccf489cebad9147e4cb7fc3c08af2a3337e33eb4d3e97d",
     "crates/akitty-vt/src/screen.rs": "18b003c4a91f4c4f12ee37142c0bc1dc02cf41c27e5ab17c48e8984d696ba873",
-    "crates/akitty-vt/src/terminal.rs": "cfc36cf319abf6d3e9f95e4137fc82b092fb46401491d2da782ce15e974bcc53",
+    "crates/akitty-vt/src/terminal.rs": "d6b8cdc56c34b3087ea36bb0be8b0edab517c73213c8af559b32463b94c5ce01",
     "crates/akitty-vt/src/wasm.rs": "a047bb297ce3925634378fc90fe630d193cf208a53643991ffaede13cf3b512e",
     "crates/akitty-vt/tests/contracts.rs": "13eac6bfd44f255cde67f243c29f0b4f691d5e940ee1a34b23d3686158119cbd",
     "rust-toolchain.toml": "77dc22d16ad4eee400d0f656e5ec71c596daafa0e150111a035c69224958cb64",
