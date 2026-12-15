@@ -3366,6 +3366,29 @@ mod tests {
     }
 
     #[test]
+    fn marked_wide_cell_at_the_margin_keeps_its_charge_during_a_deferred_refill() {
+        for count in [1, crate::cell::MAX_COMBINING + 1] {
+            let mut fast = Terminal::new(2, 2, 0).unwrap();
+            let mut scalar = Terminal::new(2, 2, 0).unwrap();
+            let text = format!("語{}", "\u{301}".repeat(count));
+            feed(&mut fast, b"ab\r\ncd\r");
+            fast.linefeed_deferring(&mut |_| {});
+            assert!(fast.blank_pending);
+            let template = fast.style_template();
+            assert_eq!(fast.write_run(&text, false, &template).bytes, text.len());
+            assert!(!fast.blank_pending);
+            assert!(fast.screen().cursor.pending_wrap);
+            feed_scalar(&mut scalar, format!("ab\r\ncd\r\n{text}").as_bytes(), 0);
+            assert_eq!(state(&fast), state(&scalar));
+            assert_charges_exact(&fast, "wide mark after a deferred refill");
+            let row = &fast.screen().rows[1];
+            assert_eq!(row.cells[0].combining().len(), count.min(crate::cell::MAX_COMBINING));
+            assert!(row.cells[0].side_bytes() > 0);
+            assert_eq!(row.bytes_for_test(), scalar.screen().rows[1].recount_for_test());
+        }
+    }
+
+    #[test]
     fn mixed_blank_runs_preserve_marks_wrap_and_ascii_handoff() {
         let mut term = Terminal::new(98, 2, 0).unwrap();
         let template = term.style_template();
