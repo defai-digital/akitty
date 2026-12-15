@@ -76,9 +76,14 @@ import AgentIPC
     static let finishedHistoryLimit = 256
     struct RequestRecord {
         let id: String
+        let generation = UUID()
+        let received = Date()
+        var historyKey: AgentRequestHistoryRow.Key { .init(id: id, generation: generation) }
         let pane: String
         let paneSession: UInt64
         let enqueued: TimeInterval
+        let deadline: TimeInterval
+        let workspaceName: String?
         var state: String
         var client: TrustedAgents.Client?
         var approval: String?
@@ -89,6 +94,7 @@ import AgentIPC
         var decision = false
         var workspaceScope: WorkspaceApproval.Scope?
         var workspaceInstance: String?
+        var observedWorkspaceReceipt = false
 
         var approvalFields: [String: Any] {
             var fields = client?.fields ?? [:]
@@ -197,8 +203,13 @@ import AgentIPC
     @discardableResult func showPendingApproval(for pane: UInt64? = nil) -> Bool {
         guard let entry = presented.values.sorted(by: { $0.shownAt < $1.shownAt }).first(where: {
             (pane == nil || $0.terminal?.session.id == pane) && $0.sheet != nil && $0.window?.attachedSheet === $0.sheet
-        }), let window = entry.window, let sheet = entry.sheet else { return false }
+        }) else { return false }
+        return reveal(entry)
+    }
+    private func reveal(_ entry: Presented) -> Bool {
+        guard let window = entry.window, let sheet = entry.sheet, window.attachedSheet === sheet else { return false }
         if let terminal = entry.terminal { revealApprovalPane?(terminal) }
+        guard window.attachedSheet === sheet else { return false }
         Self.raise(window)
         sheet.makeKeyAndOrderFront(nil)
         return true
@@ -462,7 +473,9 @@ import AgentIPC
             }
         }
         if requestID != nil { seenRequestIDs.insert(id) }
-        records[id] = RequestRecord(id: id, pane: paneID(terminal), paneSession: pane, enqueued: enqueued, state: "queued", client: client)
+        records[id] = RequestRecord(id: id, pane: paneID(terminal), paneSession: pane, enqueued: enqueued,
+                                    deadline: enqueued + requestTimeout, workspaceName: terminal.session.workspace?.name,
+                                    state: "queued", client: client)
         if let approval = terminal.session.workspaceApproval {
             records[id]?.workspaceScope = approval.scope(timeout: requestTimeout)
             records[id]?.workspaceInstance = approval.instance
@@ -1314,12 +1327,11 @@ import AgentIPC
                 guard Self.isValidRequestID(requestID) else { throw AkittyError.core("Invalid request_id.") }
                 guard let state = status(of: requestID) else { throw AkittyError.core("Unknown request_id for this AkiTTY launch. Finished requests are kept for the most recent \(Self.finishedHistoryLimit).") }
                 var updated = state
-                if let record = records[requestID], record.state == "outcome_unknown", let instance = record.workspaceInstance,
-                   let approval = panes.compactMap({ $0.session.workspaceApproval }).first(where: { $0.instance == instance }),
-                   let receipt = try? await approval.receipt(id: requestID), receipt == "dispatched" {
+                if let record = records[requestID], record.state == "outcome_unknown",
+                   await checkWorkspaceReceipt(for: record.historyKey) {
                     // Preserve the original transport outcome. This is only a
                     // later acknowledgement that the daemon queued the input.
-                    updated["workspace_receipt"] = receipt
+                    updated["workspace_receipt"] = "dispatched"
                     updated["completion_untrusted"] = true
                 }
                 result = updated
@@ -1527,6 +1539,53 @@ import AgentIPC
         panel.message = "Exports retained local metadata with command hashes. Program and shell reports are unverified; records may have gaps."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do { try store.export().write(to: url, options: .atomic) } catch { NSAlert(error: error).runModal() }
+    }
+}
+
+extension AgentRequests {
+    /// No second log. Finished records disappear with the existing per-launch status history.
+    func historyRows() -> [AgentRequestHistoryRow] {
+        let now = ProcessInfo.processInfo.systemUptime
+        let panes = source().filter { !$0.isShutdown }
+        return records.values.map { record in
+            AgentRequestHistoryRow(record, now: now, canShow: activeSheet(record, panes: panes, now: now) != nil,
+                                   canCheck: receiptChannel(record, panes: panes) != nil)
+        }.sorted(by: AgentRequestHistoryRow.ordered)
+    }
+
+    private func activeSheet(_ record: RequestRecord, panes: [TerminalView], now: TimeInterval) -> Presented? {
+        guard !stopped, record.state == "awaiting_approval", record.approval == nil, now < record.deadline,
+              let entry = presented[record.id], !entry.local || enabled,
+              let window = entry.window, let sheet = entry.sheet, window.attachedSheet === sheet,
+              let terminal = entry.terminal, terminal.window === window, terminal.session.id == record.paneSession,
+              panes.contains(where: { $0 === terminal }), currentAttachment(record.id, terminal) else { return nil }
+        return entry
+    }
+
+    /// Never fall through to the next request on the pane if the selected sheet has ended.
+    func showApproval(for key: AgentRequestHistoryRow.Key) -> Bool {
+        guard let record = records[key.id], record.historyKey == key,
+              let entry = activeSheet(record, panes: source().filter { !$0.isShutdown },
+                                      now: ProcessInfo.processInfo.systemUptime) else { return false }
+        return reveal(entry)
+    }
+
+    private func receiptChannel(_ record: RequestRecord, panes: [TerminalView]) -> WorkspaceApproval? {
+        guard !stopped, enabled, !record.decision, record.state == "outcome_unknown",
+              let instance = record.workspaceInstance else { return nil }
+        return panes.lazy.compactMap { $0.session.workspaceApproval }.first { $0.instance == instance }
+    }
+
+    /// Reattachment can give a workspace a different pane ID. Match the daemon's instance,
+    /// then ensure the same channel and original record survived the async read.
+    func checkWorkspaceReceipt(for key: AgentRequestHistoryRow.Key) async -> Bool {
+        guard let record = records[key.id], record.historyKey == key,
+              let approval = receiptChannel(record, panes: source().filter { !$0.isShutdown }),
+              (try? await approval.receipt(id: key.id)) == "dispatched",
+              let current = records[key.id], current.historyKey == key,
+              receiptChannel(current, panes: source().filter { !$0.isShutdown }) === approval else { return false }
+        records[key.id]?.observedWorkspaceReceipt = true
+        return true
     }
 }
 

@@ -266,6 +266,22 @@ Filter for **Needs Input**, **Failed**, or **Completed**, or turn on **Unread
 Only**. **⌥⇧⌘A** cycles through approvals, waiting agents, and unread results. An open approval
 uses its existing approval sheet.
 
+Choose **Request History** in Agent Overview or **AkiTTY → Agent Request
+History** to find a command or a permission request by ID, terminal or local
+workspace. Pending requests come first, with their remaining time. Select one
+and choose **Show Approval** to bring its existing sheet forward. Only the
+sheet can answer it. The list includes the last 256 finished requests from
+this launch. It omits command text.
+
+**Permission allowed** means AkiTTY approved a request for the agent to run
+its own tool. **Input queued** means the terminal accepted input. Check the terminal
+for the actual result. If the outcome is unknown, do not resend the command.
+For a local workspace, reattach to the original workspace with reviews on,
+enable Local Agent Requests, filter by **Initially Unknown**, select the
+request and choose **Check Receipt**.
+This reads the daemon's record without typing anything. An absent receipt
+cannot tell you whether the command ran.
+
 When the approval sheet appears, review the command and pane. The sheet shows
 how much time remains within the two-minute request lifetime. For a local
 command request, **Run Command** queues the command at the target shell's

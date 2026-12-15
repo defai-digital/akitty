@@ -84,6 +84,10 @@ final class AgentAcceptanceTests: XCTestCase {
 
         // Each window shows its own pane's head. Pane 0 is never answered; the other panes work through their queues.
         try await waitUntil { windows.allSatisfy { $0.attachedSheet != nil } }
+        let rows = service.historyRows()
+        XCTAssertEqual(rows.count, 64)
+        XCTAssertEqual(rows.count(where: \.canShow), 8)
+        XCTAssertEqual(rows.count(where: { $0.phase == .queued }), 56)
         let untouched = try XCTUnwrap(windows[0].attachedSheet)
         for round in 0..<8 {
             for index in 1..<8 {
@@ -101,6 +105,99 @@ final class AgentAcceptanceTests: XCTestCase {
         for task in tasks { _ = await task.value }
         XCTAssertFalse(service.hasActiveRequest)
         for pane in panes { XCTAssertEqual(try pane.session.snapshot()?.control?.owner, "human") }
+    }
+
+    @MainActor func testRequestHistoryTracksTheSelectedRequestAsTheQueueMoves() async throws {
+        _ = NSApplication.shared
+        let root = try directory()
+        let pane = try readyPane(), terminalWindow = window(for: pane)
+        let service = AgentRequests(source: { [pane] }, store: AgentEventStore(directory: root.appendingPathComponent("events")))
+        service.cooldownInterval = 0
+        let history = AgentRequestHistoryController(service: service)
+        defer { history.close(); service.stop(); pane.shutdown(); terminalWindow.close() }
+        let first = submit(service, "echo private-one", pane, id: "job-1")
+        try await waitUntil { terminalWindow.attachedSheet != nil }
+        let second = submit(service, "echo private-two", pane, id: "job-2")
+        try await waitUntil { service.pendingCount == 2 }
+        history.showWindow(nil)
+        XCTAssertTrue(history.refreshTimerActive)
+        XCTAssertEqual(history.rows.map(\.key.id), ["job-1", "job-2"])
+        XCTAssertFalse(String(describing: history.rows).contains("private-"))
+        history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let column = history.table.column(withIdentifier: .init("phase"))
+        let cell = try XCTUnwrap(history.table.view(atColumn: column, row: 0, makeIfNecessary: true) as? NSTextField)
+        XCTAssertEqual(cell.accessibilityLabel(), "Status: Awaiting approval")
+        history.refresh()
+        XCTAssertTrue(cell === history.table.view(atColumn: column, row: 0, makeIfNecessary: true))
+        XCTAssertTrue(history.showButton.isEnabled)
+        XCTAssertFalse(history.checkButton.isEnabled)
+        var shown = 0
+        service.revealApprovalPane = { target in XCTAssertTrue(target === pane); shown += 1 }
+        history.showSelected(nil)
+        XCTAssertEqual(shown, 1)
+        XCTAssertEqual(service.pendingCount, 2)
+        let sheet = try XCTUnwrap(terminalWindow.attachedSheet)
+        terminalWindow.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        _ = await first.value
+        try await waitUntil { terminalWindow.attachedSheet != nil && terminalWindow.attachedSheet !== sheet }
+        let before = shown
+        history.showSelected(nil)
+        XCTAssertEqual(shown, before, "a stale action must not reveal the next approval")
+        history.refresh()
+        XCTAssertEqual(history.selected?.key.id, "job-1")
+        XCTAssertEqual(history.selected?.phase, .denied)
+        XCTAssertEqual(history.table.selectedRow, 1)
+        XCTAssertFalse(history.showButton.isEnabled)
+        history.filter.selectItem(withTitle: "Pending")
+        history.refresh()
+        XCTAssertNil(history.selected)
+        XCTAssertEqual(history.rows.map(\.key.id), ["job-2"])
+        history.filter.selectItem(withTitle: "All Requests")
+        history.search.stringValue = "JOB-1"
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["job-1"])
+        history.search.stringValue = "Terminal \(pane.session.id)"
+        history.refresh()
+        XCTAssertEqual(history.rows.count, 2)
+        history.search.stringValue = String(repeating: "x", count: 1024)
+        history.refresh()
+        XCTAssertEqual(history.search.stringValue.count, 128)
+        XCTAssertTrue(history.rows.isEmpty)
+        terminalWindow.endSheet(try XCTUnwrap(terminalWindow.attachedSheet), returnCode: .alertSecondButtonReturn)
+        _ = await second.value
+        history.window?.performClose(nil)
+        XCTAssertFalse(history.refreshTimerActive)
+    }
+
+    @MainActor func testEvictingAnAssignedIDDoesNotRetargetHistoryActions() async throws {
+        _ = NSApplication.shared
+        let root = try directory()
+        let pane = try readyPane(), terminalWindow = window(for: pane)
+        let service = AgentRequests(source: { [pane] }, store: AgentEventStore(directory: root.appendingPathComponent("events")))
+        defer { service.stop(); pane.shutdown(); terminalWindow.close() }
+        service.requestTimeout = 0
+        func expire() async throws {
+            do { _ = try await service.request("echo never", in: pane, origin: .siri); XCTFail("expired request ran") }
+            catch let error as AgentRequests.RequestFailure { XCTAssertEqual(error.code, "expired") }
+        }
+        try await expire()
+        let original = try XCTUnwrap(service.historyRows().first?.key)
+        for _ in 0..<AgentRequests.finishedHistoryLimit { try await expire() }
+        XCTAssertNil(service.status(of: original.id))
+        XCTAssertEqual(service.historyRows().count, AgentRequests.finishedHistoryLimit)
+        service.requestTimeout = 120
+        let replacement = submit(service, "echo replacement", pane, id: original.id)
+        try await waitUntil { terminalWindow.attachedSheet != nil }
+        let new = try XCTUnwrap(service.historyRows().first?.key)
+        XCTAssertEqual(new.id, original.id)
+        XCTAssertNotEqual(new, original)
+        XCTAssertFalse(service.showApproval(for: original))
+        let staleReceipt = await service.checkWorkspaceReceipt(for: original)
+        XCTAssertFalse(staleReceipt)
+        XCTAssertTrue(service.showApproval(for: new))
+        terminalWindow.endSheet(try XCTUnwrap(terminalWindow.attachedSheet), returnCode: .alertSecondButtonReturn)
+        _ = await replacement.value
+        XCTAssertEqual(service.historyRows().count, AgentRequests.finishedHistoryLimit)
     }
 
     /// Panes A, B and C send requests together. The human approves C first, denies A and leaves B waiting: only C's

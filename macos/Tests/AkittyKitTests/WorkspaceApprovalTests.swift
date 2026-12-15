@@ -151,6 +151,12 @@ import XCTest
         XCTAssertEqual(result["approval"] as? String, "human")
         XCTAssertEqual(result["accepted"] as? Bool, true)
         XCTAssertEqual(result["completion_untrusted"] as? Bool, true)
+        let rows = fixture.service.historyRows()
+        XCTAssertEqual(rows.map(\.phase), [.dispatched, .denied])
+        XCTAssertEqual(rows.map(\.decision), ["Human · Allow", "Human · Deny"])
+        XCTAssertTrue(rows.allSatisfy { !$0.canShow && !$0.canCheck && $0.kind == "Command" })
+        XCTAssertFalse(String(describing: rows).contains("printf x"))
+        XCTAssertFalse(String(describing: rows).contains(token))
         try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == true && FileManager.default.fileExists(atPath: path) }
         let duplicate = try await fixture.send(["op": "request", "pane": pane, "request_id": "once", "command": command])
         XCTAssertEqual(duplicate["error_code"] as? String, "duplicate_request")
@@ -171,6 +177,70 @@ import XCTest
         XCTAssertNil(fixture.service.failure)
     }
 
+    func testHistoryChecksOnlyTheOriginalWorkspaceAfterThePostDispatchAuditFails() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let instance = try XCTUnwrap(terminal.session.workspaceApproval?.instance)
+        let list = try await fixture.list()
+        let pane = try XCTUnwrap(list.first?["pane"] as? String)
+        let request = Task { try await fixture.send(["op": "request", "pane": pane, "request_id": "check-1",
+                                                    "command": "printf x >> proof"]) }
+        let store = fixture.service.store
+        try await fixture.wait {
+            guard terminal.window?.attachedSheet != nil else { return false }
+            return String(decoding: try store.export(), as: UTF8.self).contains("\"event\":\"acquired\"")
+        }
+        // Leave room for the durable approval (~506 bytes), then make rotation fail on the
+        // following receipt. The real daemon queues input and keeps its independent record.
+        let journal = store.directory.appendingPathComponent("events.jsonl")
+        let blocked = store.directory.appendingPathComponent("previous.jsonl")
+        let log = try FileHandle(forWritingTo: journal)
+        let size = try log.seekToEnd()
+        try log.write(contentsOf: Data(repeating: 10, count: store.segmentLimit - Int(size) - 640))
+        try log.close()
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+        try await fixture.answer(terminal, allow: true)
+        let response = try await request.value
+        XCTAssertEqual(response["error_code"] as? String, "outcome_unknown", "\(response)")
+        try FileManager.default.removeItem(at: blocked)
+        let proof = fixture.root.appendingPathComponent("proof")
+        try await fixture.wait { (try? String(contentsOf: proof, encoding: .utf8)) == "x" }
+        let history = AgentRequestHistoryController(service: fixture.service)
+        defer { history.close() }
+        history.filter.selectItem(withTitle: "Initially Unknown")
+        history.refresh()
+        let original = try XCTUnwrap(history.rows.first)
+        XCTAssertEqual(original.phase, .unknown)
+        XCTAssertTrue(original.canCheck)
+        XCTAssertFalse(original.canShow)
+        history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        terminal.window?.close()
+        history.refresh()
+        XCTAssertFalse(history.checkButton.isEnabled)
+        let off = try await fixture.open(instance: instance, allowRequests: false)
+        history.refresh()
+        XCTAssertFalse(history.checkButton.isEnabled)
+        off.window?.close()
+        let attached = try await fixture.open(instance: instance)
+        XCTAssertNotEqual(attached.session.id, terminal.session.id)
+        history.refresh()
+        XCTAssertEqual(history.selected?.key, original.key)
+        XCTAssertEqual(history.selected?.target, original.target)
+        XCTAssertTrue(history.checkButton.isEnabled)
+        history.checkSelected(nil)
+        XCTAssertFalse(history.checkButton.isEnabled)
+        try await fixture.wait { history.selected?.phase == .receipt }
+        XCTAssertFalse(history.checkButton.isEnabled)
+        XCTAssertTrue(history.detail.stringValue.contains("Completion is unverified"))
+        let status = try await fixture.send(["op": "status", "request_id": "check-1"])
+        let data = try XCTUnwrap(status["data"] as? [String: Any])
+        XCTAssertEqual(data["state"] as? String, "outcome_unknown")
+        XCTAssertEqual(data["workspace_receipt"] as? String, "dispatched")
+        XCTAssertEqual(data["completion_untrusted"] as? Bool, true)
+        XCTAssertEqual(try String(contentsOf: proof, encoding: .utf8), "x")
+    }
+
     func testDetachAndReconnectCancelApprovalAndNeverReusePaneOrTrust() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }
@@ -180,6 +250,8 @@ import XCTest
         let pane = try XCTUnwrap(listing.first?["pane"] as? String)
         let request = Task { try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": "closed"]) }
         try await fixture.wait { terminal.window?.attachedSheet != nil }
+        let selected = try XCTUnwrap(fixture.service.historyRows().first)
+        XCTAssertTrue(selected.canShow)
         terminal.window?.close()
         let response = try await request.value
         XCTAssertEqual(response["error_code"] as? String, "cancelled")
@@ -198,6 +270,8 @@ import XCTest
         let list = try await fixture.list()
         let newPane = try XCTUnwrap(list.first?["pane"] as? String)
         XCTAssertNotEqual(pane, newPane)
+        XCTAssertFalse(fixture.service.showApproval(for: selected.key))
+        XCTAssertEqual(fixture.service.historyRows().first?.phase, .cancelled)
         let stale = try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong"])
         XCTAssertEqual(stale["ok"] as? Bool, false)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
@@ -236,6 +310,11 @@ import XCTest
             let reply = try XCTUnwrap(JSONSerialization.jsonObject(with: contents) as? [String: Any])
             let decision = ((reply["hookSpecificOutput"] as? [String: Any])?["decision"] as? [String: Any])?["behavior"] as? String
             XCTAssertEqual(decision, allow ? "allow" : "deny")
+            let row = try XCTUnwrap(fixture.service.historyRows().first)
+            XCTAssertEqual(row.kind, "Permission")
+            XCTAssertEqual(row.phase, allow ? .allowed : .denied)
+            XCTAssertFalse(row.canCheck)
+            XCTAssertTrue(row.detail.contains("never sends terminal input"))
         }
         terminal.send("touch settled\r")
         try await fixture.wait { FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("settled").path) }
@@ -261,13 +340,22 @@ import XCTest
         try await fixture.wait { terminal.window?.attachedSheet != nil }
         let second = Task { try await ask("two") }
         try await fixture.wait { fixture.service.pendingCount == 2 }
+        let pending = fixture.service.historyRows()
+        XCTAssertEqual(pending.map(\.phase), [.review, .queued])
+        XCTAssertEqual(pending.map(\.canShow), [true, false])
+        XCTAssertTrue(pending.allSatisfy { ($0.remaining ?? 0) > 0 })
+        XCTAssertFalse(fixture.service.showApproval(for: pending[1].key))
+        XCTAssertFalse(fixture.service.showApproval(for: .init(id: "one", generation: UUID())))
+        XCTAssertTrue(fixture.service.showApproval(for: pending[0].key))
         terminal.reclaimAgentControl(nil)
+        XCTAssertFalse(fixture.service.showApproval(for: pending[0].key))
         let r1 = try await first.value, r2 = try await second.value
         XCTAssertEqual(r1["error_code"] as? String, "cancelled")
         XCTAssertEqual(r2["error_code"] as? String, "cancelled")
         try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == false && terminal.window?.attachedSheet == nil }
         let third = Task { try await ask("three") }
         try await fixture.wait { terminal.window?.attachedSheet != nil }
+        XCTAssertFalse(fixture.service.showApproval(for: pending[0].key))
         try fixture.service.setEnabled(false)
         // A stopped server may close the socket without a reply.
         let r3 = try? await third.value

@@ -194,6 +194,17 @@ for the single writer. Reclaim also cancels queued requests in the app.
 A late close or decision cannot revoke or use a newer lease. The daemon retains bounded
 in-memory outcomes to reconcile lost replies. The app records queue
 acceptance separately from untrusted completion reports.
+Agent Request History projects the existing launch-local records into a
+read-only list. Selection uses an internal generation in addition to the
+request ID so eviction and ID reuse cannot redirect a stale action. The
+receipt lookup checks the workspace instance and validates the record and
+control connection again after the asynchronous read.
+
+Disconnect shuts down the socket and drops the transport's handle. An active
+exchange retains it until the last I/O operation returns. A retained pane
+therefore cannot keep a detached writer blocked on an unread snapshot, and
+no exchange can access a recycled descriptor.
+
 [Local protocol](ABI.md#local-workspace-control-protocol) ·
 [Approval rules](AGENT_NATIVE.md#persistent-workspace-approvals)
 

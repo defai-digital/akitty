@@ -9,12 +9,39 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil, pending: (count: 2, oldestWait: 14.7)).approvals, "2 waiting · oldest 14 s")
     }
 
+    func testHistoryShowsOnlyHostStateAndCountsQueueTimeAgainstTheDeadline() {
+        var record = AgentRequests.RequestRecord(id: "a", pane: "instance/7", paneSession: 7,
+            enqueued: 1, deadline: 121, workspaceName: nil, state: "queued")
+        record.errorMessage = "untrusted private content"
+        func row(at now: Double) -> AgentRequestHistoryRow {
+            AgentRequestHistoryRow(record, now: now, canShow: true, canCheck: false)
+        }
+        XCTAssertEqual(row(at: 14.2).remaining, 107)
+        XCTAssertFalse(row(at: 15).canShow)
+        record.state = "awaiting_approval"
+        XCTAssertEqual(row(at: 120.9).remaining, 1)
+        XCTAssertTrue(row(at: 120.9).canShow)
+        XCTAssertFalse(row(at: 121).canShow)
+        XCTAssertEqual(row(at: 121).phase, .expired)
+        record.approval = "human"; record.approvalDecision = "allowed"
+        XCTAssertEqual(row(at: 121).phase, .finishing)
+        XCTAssertFalse(row(at: 120).canShow)
+        record.state = "outcome_unknown"
+        XCTAssertTrue(row(at: 122).needsCheck)
+        XCTAssertFalse(row(at: 122).canCheck)
+        XCTAssertFalse(String(describing: row(at: 122)).contains("private content"))
+        record.state = "allowed"; record.decision = true; record.approval = "saved_rule"
+        XCTAssertEqual(row(at: 122).decision, "Saved rule · Allow")
+        XCTAssertEqual(row(at: 122).kind, "Permission")
+        XCTAssertEqual(row(at: 122).phase, .allowed)
+    }
+
     @MainActor func testReturnBelongsToTableAndWindowCloseStopsRefreshTimer() throws {
         _ = NSApplication.shared
         let controller = try TerminalWindow(app: AkittyApplication(), headless: true)
         defer { controller.panes.forEach { $0.terminal.shutdown() }; controller.window?.close() }
-        var shown = 0
-        let overview = AgentOverviewController(source: { [controller] }) { _, _ in shown += 1 }
+        var shown = 0, history = 0
+        let overview = AgentOverviewController(source: { [controller] }, history: { history += 1 }) { _, _ in shown += 1 }
         defer { overview.close() }
         overview.showWindow(nil)
         overview.select(sessionID: controller.panes[0].terminal.session.id)
@@ -22,6 +49,9 @@ final class AgentOverviewTests: XCTestCase {
         let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
             windowNumber: overview.window!.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
         overview.table.keyDown(with: event)
+        XCTAssertEqual(shown, 1)
+        overview.historyButton.performClick(nil)
+        XCTAssertEqual(history, 1)
         XCTAssertEqual(shown, 1)
         XCTAssertTrue(overview.refreshTimerActive)
         overview.window?.performClose(nil)

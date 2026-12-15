@@ -1,5 +1,12 @@
 # Unreleased
 
+- Open **Agent Overview → Request History** to find pending commands and
+  permission prompts, see remaining review time and return to the exact
+  approval sheet. Check an uncertain local workspace dispatch without
+  resending it. The history stays in memory for this launch.
+- Closing a workspace while its daemon sends a snapshot now releases the
+  socket promptly even when the closed view remains in memory. This fixes
+  a delay before another window could reattach.
 - The SDK bounds shell working directories to 4096 characters and rejects
   control and invisible formatting characters. It also bounds status text
   before sanitizing it and rejects invisible formatting characters in actor names.

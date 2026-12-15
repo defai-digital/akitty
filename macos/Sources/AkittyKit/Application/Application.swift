@@ -76,6 +76,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         try agentRequests.setEnabled(enabled)
     }
     @objc private func showAgentTimeline(_ sender: Any?) { agentRequests.showTimeline() }
+    private lazy var requestHistory = AgentRequestHistoryController(service: agentRequests)
+    @objc private func showRequestHistory(_ sender: Any?) {
+        requestHistory.showWindow(sender)
+        requestHistory.window?.makeKeyAndOrderFront(nil)
+    }
     /// Settings → Agents installs, repairs or removes each agent's hooks and shows what is connected.
     @objc private func showAgentIntegrations(_ sender: Any?) { showSettings(tab: .agents) }
     @objc private func showSoundSettings(_ sender: Any?) { showSettings(tab: .sound) }
@@ -225,7 +230,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                                                    trustedExecution: { [weak self] in self?.agentRequests.trustedExecutionSummary(for: $0) },
                                                    canResume: { [weak self] terminal in self?.agentRequests.canResume(terminal) == true },
                                                    resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) },
-                                                   review: { [weak self] task in self?.showTaskReview(task) }) { [weak self] window, terminal in
+                                                   review: { [weak self] task in self?.showTaskReview(task) },
+                                                   history: { [weak self] in self?.showRequestHistory(nil) }) { [weak self] window, terminal in
             // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
             if window === self?.quickTerminal.terminalWindow, window.window?.isVisible != true {
                 do { try self?.quickTerminal.toggle() } catch { NSAlert(error: error).runModal() }
@@ -857,6 +863,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let requests = app.addItem(withTitle: "Enable Local Agent Requests", action: #selector(toggleAgentRequests(_:)), keyEquivalent: ""); requests.target = self
         requestsMenuItem = requests
         let timeline = app.addItem(withTitle: "Agent Event Timeline…", action: #selector(showAgentTimeline(_:)), keyEquivalent: ""); timeline.target = self
+        let history = app.addItem(withTitle: "Agent Request History…", action: #selector(showRequestHistory(_:)), keyEquivalent: ""); history.target = self
         let integrations = app.addItem(withTitle: "Agent Integrations…", action: #selector(showAgentIntegrations(_:)), keyEquivalent: ""); integrations.target = self
         eventMenuItem = timeline
         let export = app.addItem(withTitle: "Export Agent Events…", action: #selector(exportAgentEvents(_:)), keyEquivalent: ""); export.target = self

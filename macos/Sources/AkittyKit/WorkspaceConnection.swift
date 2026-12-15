@@ -51,8 +51,7 @@ struct WorkspaceListing: Decodable {
 final class WorkspaceConnection: @unchecked Sendable {
     private let io = NSLock()
     private let state = NSLock()
-    private var closed = false
-    private let socket: FileHandle
+    private var socket: FileHandle?
     private let process: Process?
     private let isRemote: Bool
     private static let requestLimit = 1_048_576
@@ -130,27 +129,37 @@ final class WorkspaceConnection: @unchecked Sendable {
 
     deinit { disconnect() }
 
-    var isConnected: Bool {
+    var isConnected: Bool { connectedSocket != nil }
+    private var connectedSocket: FileHandle? {
         state.withLock {
-            guard !closed else { return false }
-            if let process { return process.isRunning }
+            guard let socket else { return nil }
+            if let process {
+                if process.isRunning { return socket }
+                closeSocketLocked()
+                return nil
+            }
             var byte: UInt8 = 0
             for _ in 0..<4 {
                 let count = recv(socket.fileDescriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
-                if count >= 0 { return count > 0 }
-                if errno != EINTR { return errno == EAGAIN || errno == EWOULDBLOCK }
+                if count > 0 { return socket }
+                if count < 0 && errno == EINTR { continue }
+                if count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { return socket }
+                closeSocketLocked()
+                return nil
             }
-            return false
+            return nil
         }
     }
 
-    func disconnect() {
-        state.withLock {
-            guard !closed else { return }
-            closed = true
-            _ = Darwin.shutdown(socket.fileDescriptor, SHUT_RDWR)
-            if let process, process.isRunning { process.terminate() }
-        }
+    func disconnect() { state.withLock { closeSocketLocked() } }
+
+    private func closeSocketLocked() {
+        guard let socket else { return }
+        // On Darwin shutdown alone can leave a daemon writing a snapshot blocked
+        // in poll until its deadline. Drop ownership even if the pane stays alive.
+        _ = Darwin.shutdown(socket.fileDescriptor, SHUT_RDWR)
+        self.socket = nil
+        if let process, process.isRunning { process.terminate() }
     }
 
     @discardableResult func hello() throws -> Bool {
@@ -189,7 +198,10 @@ final class WorkspaceConnection: @unchecked Sendable {
         let payload = try JSONSerialization.data(withJSONObject: request)
         guard payload.count <= (version == 2 ? 32_768 : Self.requestLimit) else { throw AkittyError.core("Workspace request is too large.") }
         return try io.withLock {
-            guard isConnected else { throw disconnectedError }
+            guard let socket = connectedSocket else { throw disconnectedError }
+            // Disconnect can interrupt this exchange, but the descriptor must not
+            // be recycled while a read or write still holds its integer value.
+            defer { withExtendedLifetime(socket) {} }
             do {
                 let fd = socket.fileDescriptor
                 // Give the relay time to return a bounded frame or report its

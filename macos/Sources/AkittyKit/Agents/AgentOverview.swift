@@ -84,6 +84,7 @@ struct AgentOverviewRow: Equatable {
     private let resume: (TerminalView) throws -> Void
     private let canResume: (TerminalView) -> Bool
     private let review: (AgentTask) -> Void
+    private let history: () -> Void
     private let onShow: (TerminalWindow, TerminalView) -> Void
     private(set) var entries: [Entry] = []
     let table: NSTableView = AgentOverviewTable()
@@ -94,6 +95,7 @@ struct AgentOverviewRow: Equatable {
     private let filter = NSPopUpButton()
     private let unreadOnly = NSButton(checkboxWithTitle: "Unread Only", target: nil, action: nil)
     private let nextButton = NSButton(title: "Next Needing Attention", target: nil, action: nil)
+    let historyButton = NSButton(title: "Request History…", target: nil, action: nil)
     private enum Filter: String, CaseIterable {
         case all = "All Panes", needsInput = "Needs Input", failed = "Failed", completed = "Completed"
         func includes(_ row: AgentOverviewRow) -> Bool {
@@ -120,12 +122,14 @@ struct AgentOverviewRow: Equatable {
          canResume: @escaping (TerminalView) -> Bool = { _ in false },
          resume: @escaping (TerminalView) throws -> Void = { _ in },
          review: @escaping (AgentTask) -> Void = { _ in },
+         history: @escaping () -> Void = {},
          onShow: @escaping (TerminalWindow, TerminalView) -> Void) {
         self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending
         self.hasPresentedApproval = hasPresentedApproval; self.agentSession = agentSession
         self.trustedExecution = trustedExecution; self.resume = resume; self.onShow = onShow
         self.canResume = canResume
         self.review = review
+        self.history = history
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 340), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Agent Overview"; window.minSize = NSSize(width: 520, height: 200); window.center()
         window.isReleasedWhenClosed = false
@@ -154,7 +158,10 @@ struct AgentOverviewRow: Equatable {
         filter.target = self; filter.action = #selector(filterChanged(_:))
         unreadOnly.target = self; unreadOnly.action = #selector(filterChanged(_:))
         nextButton.target = self; nextButton.action = #selector(showNextNeedingAttention(_:))
-        let filters = NSStackView(views: [filter, unreadOnly, nextButton]); filters.orientation = .horizontal; filters.spacing = 8
+        historyButton.target = self; historyButton.action = #selector(showHistory(_:))
+        historyButton.setAccessibilityHelp("Inspect pending requests, decisions and input receipts for this launch.")
+        let filters = NSStackView(views: [filter, unreadOnly, nextButton, historyButton]); filters.orientation = .horizontal; filters.spacing = 8
+        window.minSize.width = max(window.minSize.width, filters.fittingSize.width + 24)
         let buttons = NSStackView(views: [note, showButton, reclaimButton, resumeButton, reviewButton]); buttons.orientation = .horizontal; buttons.spacing = 8
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let content = NSView()
@@ -170,7 +177,8 @@ struct AgentOverviewRow: Equatable {
         window.contentView = content
         window.initialFirstResponder = table
         table.nextKeyView = showButton; showButton.nextKeyView = reclaimButton; reclaimButton.nextKeyView = resumeButton; resumeButton.nextKeyView = reviewButton
-        reviewButton.nextKeyView = filter; filter.nextKeyView = unreadOnly; unreadOnly.nextKeyView = nextButton; nextButton.nextKeyView = table
+        reviewButton.nextKeyView = filter; filter.nextKeyView = unreadOnly; unreadOnly.nextKeyView = nextButton
+        nextButton.nextKeyView = historyButton; historyButton.nextKeyView = table
         refresh()
     }
     required init?(coder: NSCoder) { nil }
@@ -253,6 +261,7 @@ struct AgentOverviewRow: Equatable {
         }
     }
     @objc private func filterChanged(_ sender: Any?) { refresh() }
+    @objc private func showHistory(_ sender: Any?) { history() }
 
     @objc @discardableResult func showNextNeedingAttention(_ sender: Any?) -> Bool {
         let candidates = allEntries().compactMap { entry in

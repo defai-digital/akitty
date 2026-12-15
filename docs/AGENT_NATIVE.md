@@ -301,6 +301,20 @@ app; caller-chosen IDs stay reserved for the whole launch even after their statu
 is gone. IDs are not secrets: any same-user process can query or reuse a
 guessable ID such as `job-1`, so prefer a random one such as a UUID.
 
+**Agent Overview → Request History** shows the same in-memory records for
+admitted commands and permission requests. Opening a pane has its own
+approval and does not create a command record. Pending entries appear oldest
+first. **Show Approval** requires the original request, pane and sheet to
+still be live. It never advances to a replacement. The displayed ID and
+workspace name are labels, not credentials.
+
+**Initially Unknown** keeps the original dispatches visible even when a
+later check confirms queued input. **Check Receipt** reads the daemon's
+last 64 outcomes through the current review connection to the original
+local workspace instance. An attachment change during the read invalidates
+that check. The user can check again. Neither the window nor the status
+operation retries a command. A missing receipt proves nothing about execution.
+
 List pages contain at most 16 panes. If `next_offset` is an integer, use
 `akitty-agent list <offset>` to fetch the next page. Long titles and directories
 are shortened to fit the local response frame. Pane identifiers are scoped
