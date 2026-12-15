@@ -220,6 +220,11 @@ and fractional geometry retain the full repaint path. Metal receives the moved p
 Automatic refreshes of visible unfocused panes coalesce at 30 Hz, retaining one trailing update. Focused panes,
 recent local input and grid resizing bypass this pacing; explicit scroll/selection refreshes remain immediate.
 Hidden panes retain their 4 Hz cadence. Live local PTY panes are driven primarily by the core notification pipe.
+When a wake schedules a trailing refresh, the view pauses its dispatch source until
+the next poll. The worker keeps parsing and writes nonblocking hints to the bounded
+pipe. A poll drains accumulated hints before requesting the latest model state.
+New input and grid changes rearm the source immediately. Closing a paused view
+balances its suspension and dispatch closes its duplicate descriptor after cancellation.
 An attached workspace has no notification descriptor, so its timer polls
 every 0.25 seconds. An ordinary pane's safety timer is one second. The
 display link stays active for animation ticks, and for one second after a

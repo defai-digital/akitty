@@ -10,6 +10,7 @@ import Foundation
     private let perform: () -> Void
     private var last: TimeInterval = -.infinity
     private var deadline: TimeInterval?
+    var hasPendingRefresh: Bool { deadline != nil }
     private var cancellation: (() -> Void)?
     private var generation: UInt64 = 0
     private var stopped = false

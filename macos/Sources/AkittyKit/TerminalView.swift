@@ -145,8 +145,7 @@ struct RenderReuse: Equatable {
     static let safetyPollInterval: TimeInterval = 1
     private var timer: Timer?
     /// Core wakeup pipe: readable whenever the PTY worker advanced the model, so an idle pane sleeps.
-    private var wakeSource: DispatchSourceRead?
-    private var wakeFD: Int32 = -1
+    private var wakeSource: TerminalWakeSource?
     private var accessibilityValueTimer: Timer?
     /// Polls at the display rate while frames move; paused, not invalidated, while the view is idle.
     private var refreshLink: CADisplayLink?
@@ -296,8 +295,7 @@ struct RenderReuse: Equatable {
     required init?(coder: NSCoder) { nil }
     deinit {
         timer?.invalidate(); refreshLink?.invalidate()
-        // Cancelling closes this view's duplicate descriptor once dispatch has stopped watching it.
-        wakeSource?.cancel(); NotificationCenter.default.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
     }
     @objc private func preferencesChanged() {
         // A stopped terminal has no session behind it; a late notification must not surface an error.
@@ -320,7 +318,7 @@ struct RenderReuse: Equatable {
             accessibilityValueTimer?.invalidate(); accessibilityValueTimer = nil
             stopRefreshLink()
             // The cancel handler closes the duplicate; the core closes its own pipe with the session.
-            wakeSource?.cancel(); wakeSource = nil; wakeFD = -1
+            wakeSource = nil
             pendingClipboard.removeAll()
             let cleanup = session.prepareClose(), group = shutdownGroup
             group.enter()
@@ -392,6 +390,7 @@ struct RenderReuse: Equatable {
         if pixels != lastCellPixels, (try? session.call("cell_size", ["width": pixels.0, "height": pixels.1])) != nil { lastCellPixels = pixels }
         guard lastGrid != (cols, rows) else { return }
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
+        wakeSource?.resume()
         do { _ = try session.call("resize", ["cols": cols, "rows": rows]); lastGrid = (cols, rows) }
         catch { show(error) }
     }
@@ -442,6 +441,7 @@ struct RenderReuse: Equatable {
     /// Whether the display link is active; automatic snapshots may still be coalesced.
     var pollsAtDisplayRate: Bool { refreshLink?.isPaused == false }
     var hasCoreWakeSource: Bool { wakeSource != nil }
+    var coreWakePaused: Bool { wakeSource?.paused == true }
     private func stopRefreshLink() { refreshLink?.invalidate(); refreshLink = nil }
     /// A pane nobody can see (background tab, hidden or occluded window) still needs exit, bell and title
     /// updates; it just does not need a snapshot per display refresh.
@@ -475,33 +475,18 @@ struct RenderReuse: Equatable {
         // libdispatch requires a monitored descriptor to stay open until the cancel handler runs, but the
         // core closes its pipe on a background queue at shutdown. Watch a private duplicate instead.
         guard let fd = session.duplicateNotifyFD() else { return } // the safety tick still refreshes the pane
-        wakeFD = fd
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
-        source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.wakeFromCore() } }
-        source.setCancelHandler { Darwin.close(fd) }
-        source.resume()
-        wakeSource = source
+        wakeSource = TerminalWakeSource(fd: fd) { [weak self] in self?.wakeFromCore() }
     }
     /// Automatic refreshes retain one trailing poll; explicit user operations
     /// still call poll() directly and keep their existing responsiveness.
     private func wakeFromCore() {
-        drainWake()
-        guard !stopped else { return }
+        guard !stopped, let source = wakeSource, !source.paused else { return }
+        if !source.drain() { wakeSource = nil }
         if paneVisible { updatePolling() }
         requestAutomaticRefresh()
-    }
-    /// Drain every pending wake byte; the source only signals readiness. EAGAIN ends the drain.
-    private func drainWake() {
-        guard wakeFD >= 0 else { return }
-        var buffer = [UInt8](repeating: 0, count: 256)
-        while true {
-            let count = buffer.withUnsafeMutableBytes { Darwin.read(wakeFD, $0.baseAddress, $0.count) }
-            if count > 0 { continue }
-            // EOF: the core closed its write end, so the source would report readable forever. The safety
-            // tick keeps the pane refreshing; dispatch closes the duplicate in the cancel handler.
-            if count == 0 { wakeSource?.cancel(); wakeSource = nil; wakeFD = -1 }
-            break
-        }
+        // The scheduled poll covers all later model changes. Let the bounded
+        // nonblocking pipe collect hints until then instead of waking AppKit for each.
+        if automaticRefresh.hasPendingRefresh { wakeSource?.pause() }
     }
     fileprivate func displayTick(_ link: CADisplayLink) {
         guard !stopped, paneVisible else { link.isPaused = true; return }
@@ -531,6 +516,11 @@ struct RenderReuse: Equatable {
     }
     public func poll() {
         guard !stopped else { return }
+        // Include changes made during the pause in this snapshot. A change
+        // after the drain leaves a fresh wake, even if this poll is deferred.
+        if let source = wakeSource, source.paused {
+            if source.drain() { source.resume() } else { wakeSource = nil }
+        }
         if session.workspaceDisconnected {
             if !workspaceDisconnectReported {
                 workspaceDisconnectReported = true
@@ -859,6 +849,7 @@ struct RenderReuse: Equatable {
         if !report { inputCount &+= 1 }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
+        wakeSource?.resume()
         let session = self.session
         // Plain and kitty-keyboard encodings of Escape and Ctrl-C.
         let interrupt = !report && agentActivity != nil && ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
@@ -1467,6 +1458,46 @@ struct RenderReuse: Equatable {
         if previous.chrome?.mark == .busy, next.chrome?.mark == .idle { return "Program reports it is idle." }
         if next.exited, !previous.exited { return "Terminal shell exited." }
         return nil
+    }
+}
+
+/// Owns the duplicate until dispatch stops monitoring it. Releasing a paused
+/// source must balance its suspension even during window teardown.
+@MainActor private final class TerminalWakeSource {
+    private let fd: Int32
+    private let source: DispatchSourceRead
+    private(set) var paused = false
+
+    init(fd: Int32, wake: @escaping @MainActor @Sendable () -> Void) {
+        self.fd = fd
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { wake() } }
+        source.setCancelHandler { Darwin.close(fd) }
+        source.resume()
+    }
+    deinit {
+        source.cancel()
+        if paused { source.resume() }
+    }
+    func pause() {
+        guard !paused else { return }
+        paused = true; source.suspend()
+    }
+    func resume() {
+        guard paused else { return }
+        paused = false; source.resume()
+    }
+    /// Each byte has the same meaning. Bound main-thread work even if a
+    /// producer keeps writing. EOF retires the source in favour of the timer.
+    func drain() -> Bool {
+        withUnsafeTemporaryAllocation(byteCount: 1024, alignment: 1) { buffer in
+            for _ in 0..<16 {
+                let count = Darwin.read(fd, buffer.baseAddress, buffer.count)
+                if count > 0 || (count < 0 && errno == EINTR) { continue }
+                return count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)
+            }
+            return true
+        }
     }
 }
 

@@ -32,9 +32,11 @@ import XCTest
         clock.time = 0.01
         for value in 1...300 { model = value; refresh.request() }
         XCTAssertEqual(observed, [0])
+        XCTAssertTrue(refresh.hasPendingRefresh)
         XCTAssertEqual(clock.jobs.filter { !$0.cancelled }.count, 1)
         clock.advance(to: 0.034)
         XCTAssertEqual(observed, [0, 300], "the last change needs no later wake")
+        XCTAssertFalse(refresh.hasPendingRefresh)
         clock.advance(to: 1)
         XCTAssertEqual(observed, [0, 300], "an idle pane must not keep rescheduling")
     }
@@ -46,6 +48,7 @@ import XCTest
         let old = clock.jobs[0]
         clock.interval = 0; refresh.request(); refresh.request()
         XCTAssertEqual(calls, 3, "focused requests are immediate")
+        XCTAssertFalse(refresh.hasPendingRefresh)
         clock.interval = 1.0 / 30; refresh.request()
         old.operation()
         XCTAssertEqual(clock.jobs.filter { !$0.cancelled }.count, 1)
@@ -77,6 +80,7 @@ import XCTest
         refresh.request(); clock.time = 0.01; refresh.request()
         let old = clock.jobs[0]
         refresh.invalidate(); old.operation(); refresh.request(); clock.advance(to: 1)
+        XCTAssertFalse(refresh.hasPendingRefresh)
         XCTAssertEqual(calls, 1)
     }
     func testUnfocusedTailSnapshotKeepsTitleAndBellAndStopsAfterShutdown() async throws {
@@ -105,6 +109,82 @@ import XCTest
         let beforeShutdown = polls
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(polls, beforeShutdown, "late deadlines must not poll a closed session")
+    }
+    private func livePane() throws -> TerminalView {
+        _ = NSApplication.shared
+        var preferences = TerminalPreferences()
+        preferences.shell = "/bin/sh"; preferences.shellIntegration = false
+        return try TerminalView(headless: false, forceSoftware: true, forceShaderFailure: false, initial: preferences)
+    }
+    // Use a real nonblocking notification pipe independently of shell timing.
+    private func waitForDeferredWake(_ terminal: TerminalView) async throws {
+        let end = Date().addingTimeInterval(2)
+        while !terminal.coreWakePaused, Date() < end {
+            terminal.requestAutomaticRefresh()
+            let lease = try terminal.session.acquireControl(actor: "fixture")
+            try terminal.session.releaseControl(lease)
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(terminal.coreWakePaused)
+    }
+    func testClosingTheSessionWhilePausedRetiresTheNotificationSource() async throws {
+        let terminal = try livePane()
+        defer { terminal.shutdown() }
+        try await waitForDeferredWake(terminal)
+        try terminal.session.close()
+        let end = Date().addingTimeInterval(2)
+        while terminal.hasCoreWakeSource, Date() < end {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertFalse(terminal.hasCoreWakeSource)
+        XCTAssertFalse(terminal.coreWakePaused)
+    }
+    func testReleasingAPausedPaneWithoutExplicitShutdownBalancesTheSource() async throws {
+        weak var released: TerminalView?
+        do {
+            let terminal = try livePane()
+            released = terminal
+            try await waitForDeferredWake(terminal)
+        }
+        let end = Date().addingTimeInterval(2)
+        while released != nil, Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertNil(released)
+    }
+    func testLiveWakeBurstDeliversFinalLeaseAndRearmsOnVisibilityAndInput() async throws {
+        let terminal = try livePane()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false; window.contentView = terminal
+        terminal.isHidden = true
+        defer { terminal.shutdown(); window.close() }
+        XCTAssertTrue(terminal.hasCoreWakeSource)
+
+        try await waitForDeferredWake(terminal)
+        for _ in 0..<160 {
+            let lease = try terminal.session.acquireControl(actor: "burst")
+            try terminal.session.releaseControl(lease)
+        }
+        let last = try terminal.session.acquireControl(actor: "final-owner")
+        XCTAssertTrue(terminal.coreWakePaused)
+        let end = Date().addingTimeInterval(2)
+        while terminal.snapshot?.control?.owner != "final-owner", Date() < end {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertEqual(terminal.snapshot?.control?.owner, "final-owner")
+        try terminal.session.releaseControl(last)
+        try await waitForDeferredWake(terminal)
+        terminal.isHidden = false
+        XCTAssertFalse(terminal.coreWakePaused)
+        try await waitForDeferredWake(terminal)
+        XCTAssertTrue(window.makeFirstResponder(terminal))
+        XCTAssertFalse(terminal.coreWakePaused, "changing focus must not wait on a background deadline")
+        terminal.isHidden = true
+        try await waitForDeferredWake(terminal)
+        terminal.send("\r")
+        XCTAssertFalse(terminal.coreWakePaused)
+        try await waitForDeferredWake(terminal)
+        terminal.shutdown()
+        XCTAssertFalse(terminal.hasCoreWakeSource)
+        XCTAssertFalse(terminal.coreWakePaused)
     }
     func testHiddenPaneAppliesSnapshotsWithoutRasterAndRestoresRendering() async throws {
         _ = NSApplication.shared
