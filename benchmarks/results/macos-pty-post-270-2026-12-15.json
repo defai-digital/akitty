@@ -1,0 +1,3024 @@
+{
+  "schema": 1,
+  "reference_comparison": "benchmarks/results/macos-pty-throughput-v1.4.1-2026-11-19.json",
+  "setup_adjustments": {
+    "akitty": "Use a calibrated 804 by 502 point launch frame and Menlo 12 pt to match the grid and nominal font size across all six binaries. Physical cell metrics can differ."
+  },
+  "host": {
+    "cpu": "Apple M3 Max",
+    "macos": "27.2.1",
+    "os_build": "26B131",
+    "architecture": "arm64"
+  },
+  "apps": {
+    "akitty": {
+      "version": "2.7.0",
+      "bundle_build": "20700",
+      "signature": "ad hoc",
+      "variant": "development",
+      "executable_sha256": "b19b78cb5dc787b47f33a8254f6c9a528739d32b19dd678d6632a115079aeda7",
+      "build_stamp": {
+        "schema": 1,
+        "commit": "5ac17bce0d5df8a1142bf1e538e02f360ab92ccf",
+        "dirty": false,
+        "configuration": "release",
+        "version": "2.7.0",
+        "build": "20700",
+        "platform": "macos",
+        "architecture": "arm64"
+      }
+    },
+    "ghostty": {
+      "version": "1.4.0",
+      "release_tag": "1.4.0",
+      "release_url": "https://ghostty.org/docs/install/release-notes/1-4-0",
+      "bundle_build": "18457",
+      "bundle_identifier": "com.mitchellh.ghostty",
+      "signature": "Developer ID",
+      "executable_sha256": "4b30ac9b049cdf9eb75b6d8c7764856c2b882de97c688dce8a1b80916b55271b",
+      "archive_sha256": "3a02075dbd24318d778426af41dee5507d53ecc4578ede96912ec9ce6d18d3e8",
+      "archive_url": "https://release.files.ghostty.org/1.4.0/Ghostty.dmg"
+    },
+    "alacritty": {
+      "version": "0.17.0",
+      "release_tag": "v0.17.0",
+      "release_url": "https://github.com/alacritty/alacritty/releases/tag/v0.17.0",
+      "bundle_build": "1",
+      "bundle_identifier": "org.alacritty",
+      "signature": "ad hoc",
+      "executable_sha256": "444055799f1211d6adbe9f18ab2660c57155de4f0e88d42458d6ae4fb539dcda",
+      "archive_sha256": "ad8d7de35fb38e43184776cac6dfee05ca325caa0b6639a06a55e54e4b026620",
+      "archive_url": "https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0.dmg"
+    },
+    "akitty_v270": {
+      "version": "2.7.0",
+      "bundle_build": "20700",
+      "signature": "Developer ID",
+      "release_tag": "v2.7.0",
+      "archive_sha256": "b3acd166a18d8fc635c6f92af02cbdd27815f25d65bcaff48194c32ee1a6b935",
+      "archive_url": "https://download.automatosx.com/akitty/releases/download/v2.7.0/AkiTTY-2.7.0-macOS-arm64.zip",
+      "executable_sha256": "eb86ec5c16b5727b89e422f3cd410cd672eb64519cad0948409e342d6a920b0d",
+      "build_stamp": {
+        "schema": 1,
+        "commit": "a6ee743b9282be21721efe04a8d39b243374e5e2",
+        "dirty": false,
+        "configuration": "release",
+        "version": "2.7.0",
+        "build": "20700",
+        "platform": "macos",
+        "architecture": "arm64"
+      }
+    },
+    "kitty": {
+      "version": "0.51.0",
+      "release_tag": "v0.51.0",
+      "release_url": "https://github.com/kovidgoyal/kitty/releases/tag/v0.51.0",
+      "bundle_build": "0.51.0",
+      "bundle_identifier": "net.kovidgoyal.kitty",
+      "signature": "Developer ID",
+      "executable_sha256": "7c6d4e64aabec5ff85c4cdbcf9832bcc9af9664d443a083a5c9b937b909e91b4",
+      "archive_sha256": "e7d51ec9f1978ff2fee61647b6f7eb59530e06d9bb1af876b00357ca7779638d",
+      "archive_url": "https://github.com/kovidgoyal/kitty/releases/download/v0.51.0/kitty-0.51.0.dmg"
+    },
+    "cmux": {
+      "version": "0.65.2",
+      "release_tag": "v0.65.2.2",
+      "release_url": "https://github.com/manaflow-ai/cmux/releases/tag/v0.65.2.2",
+      "bundle_build": "113",
+      "bundle_identifier": "com.cmuxterm.app",
+      "signature": "Developer ID",
+      "executable_sha256": "8bed5ca8db1decfd84bc5b6ba95fbc4625bd9344c9f60700c9c38c01f6a78afd",
+      "archive_sha256": "8773e44616fa4e2f0b22f3e6efb9a262817682027dc67b44dc61a3bb23107825"
+    }
+  },
+  "configuration": {
+    "grid": {
+      "cols": 98,
+      "rows": 25
+    },
+    "font": "Menlo",
+    "app_settings": {
+      "akitty": {
+        "font_pt": 12,
+        "scrollback": 0
+      },
+      "cmux": {
+        "font_pt": 12,
+        "padding": [
+          35,
+          147
+        ],
+        "scrollback_limit_bytes": 0,
+        "scrollback_limit_lines": 0,
+        "scrollback_compression": false
+      },
+      "ghostty": {
+        "font_pt": 12,
+        "padding": [
+          8,
+          8
+        ],
+        "configured_window_cells": [
+          98,
+          28
+        ],
+        "scrollback_limit_bytes": 0,
+        "scrollback_limit_lines": 0,
+        "scrollback_compression": false
+      },
+      "alacritty": {
+        "font_pt": 12,
+        "padding": [
+          0,
+          0
+        ],
+        "configured_window_cells": [
+          98,
+          25
+        ],
+        "scrolling_history": 0
+      },
+      "kitty": {
+        "font_pt": 12,
+        "padding": 0,
+        "configured_window_cells": [
+          98,
+          25
+        ],
+        "scrollback_lines": 0,
+        "scrollback_pager_history_size": 0
+      },
+      "akitty_v270": {
+        "font_pt": 12,
+        "scrollback": 0
+      }
+    },
+    "bytes_target": 8388608,
+    "samples_per_launch_and_workload": 9,
+    "warmups_per_launch_and_workload": 3,
+    "app_order_per_round": [
+      [
+        "akitty",
+        "ghostty",
+        "cmux",
+        "alacritty",
+        "kitty",
+        "akitty_v270"
+      ],
+      [
+        "ghostty",
+        "alacritty",
+        "akitty",
+        "akitty_v270",
+        "cmux",
+        "kitty"
+      ],
+      [
+        "alacritty",
+        "akitty_v270",
+        "ghostty",
+        "kitty",
+        "akitty",
+        "cmux"
+      ],
+      [
+        "akitty_v270",
+        "kitty",
+        "alacritty",
+        "cmux",
+        "ghostty",
+        "akitty"
+      ],
+      [
+        "kitty",
+        "cmux",
+        "akitty_v270",
+        "akitty",
+        "alacritty",
+        "ghostty"
+      ],
+      [
+        "cmux",
+        "akitty",
+        "kitty",
+        "ghostty",
+        "akitty_v270",
+        "alacritty"
+      ]
+    ],
+    "workload_seed_per_round": [
+      98625,
+      98626,
+      98627,
+      98628,
+      98629,
+      98630
+    ],
+    "visibility": "Fresh instances with separate home directories. Hidden before timing and checked at each workload boundary.",
+    "timing": "First write of the payload through the cursor position report after a trailing completion marker.",
+    "validation": "Verified arm64 process, 98x25 PTY, matching cursor width and wrap probes, matching payloads, CPR at row 2 column 1 for every sample and warmup.",
+    "grapheme_mode": "Requested DECRST 2027 for all apps. Unsupported modes do not fail qualification if the cursor probes match."
+  },
+  "harness_sha256": {
+    "launch.py": "fd4a02fe131783db03a083cfa4c449646e7caa116cdf9f7d0b95e8a11c588dfc",
+    "child.py": "ca0ea09a0a4a97df48cabad2ab4c05ef84e2f9848f5e350e853edf0cd3f5754d",
+    "app-state": "7bee727e7f2989f9b5ff748faab859ac7bdb8fb0073744f5947538f69c767122",
+    "measure.py": "6694915a55c554adca5e4c9333d2eb873b88effa0488d64232e1c78558986db7"
+  },
+  "cpu_probe": {
+    "scope": "AkiTTY app process only, proc_pid_rusage delta bracketing the wall-time sample. Excludes the PTY producer and other processes.",
+    "calibration": {
+      "timebase_numer": 125,
+      "timebase_denom": 3,
+      "proc_cpu_seconds": 0.15001858333333332,
+      "getrusage_cpu_seconds": 0.150025,
+      "structure_bytes": 160
+    }
+  },
+  "runs": [
+    {
+      "app": "akitty",
+      "round": 1,
+      "position": 1,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:00.365769+00:00",
+      "completed_at": "2026-12-15T02:16:07.538860+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 21277959, 22110291, 21373750, 21846625, 21019792, 22489375, 22685792, 22025125, 22179916 ],
+          "process_cpu_ns": [ 28733167, 29533417, 28872125, 29243125, 28373125, 29991125, 30575958, 29371292, 29613500 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 23503333, 23053917, 22064209, 22677875, 24310125, 23209958, 23182500, 22262750, 22740625 ],
+          "process_cpu_ns": [ 31579750, 31269583, 30117750, 31363458, 32857042, 31472958, 31324667, 30346625, 30864708 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 24994333, 24148833, 23881833, 24317667, 24241167, 24209084, 24041583, 23794375, 24093417 ],
+          "process_cpu_ns": [ 48665042, 46269458, 45895375, 46146875, 46632917, 46807292, 45620000, 45657292, 46374958 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 23035250, 21512125, 22380417, 22716583, 21832584, 23328083, 23097709, 22305916, 23110625 ],
+          "process_cpu_ns": [ 37248333, 35704583, 36537208, 37008458, 35940417, 37579458, 37284083, 36468542, 37685792 ]
+        }
+      }
+    },
+    {
+      "app": "ghostty",
+      "round": 1,
+      "position": 2,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:07.653019+00:00",
+      "completed_at": "2026-12-15T02:16:14.571309+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1376,
+        "ypixel": 716
+      },
+      "cell_pixels_height_width": [
+        28,
+        14
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 29576125, 27513125, 26886750, 24007709, 31160667, 26123167, 22905000, 22921375, 24917042 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 23633000, 23121250, 23131417, 23129000, 25772917, 27630166, 25073958, 24206416, 25111334 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 35358250, 35345875, 35174042, 35746708, 35748084, 36220459, 36114792, 35847958, 35677042 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 27087750, 30736625, 29338084, 27625291, 27423083, 26849375, 26001750, 25835709, 26073542 ]
+        }
+      },
+      "configured_window_cells": [
+        96,
+        27
+      ]
+    },
+    {
+      "app": "cmux",
+      "round": 1,
+      "position": 3,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:14.670424+00:00",
+      "completed_at": "2026-12-15T02:16:22.476878+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 690,
+        "ypixel": 350
+      },
+      "cell_pixels_height_width": [
+        14,
+        7
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 25994667, 25475375, 25063375, 25403417, 25055083, 26001334, 26600708, 28628834, 25407667 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 25412459, 25038167, 23958542, 25298583, 25653000, 23558834, 25425541, 24817500, 24595542 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 46956375, 46868208, 46973334, 47639833, 47094250, 46765916, 47120833, 46884833, 46444375 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 41101417, 41603125, 41755375, 41385125, 41532666, 41334250, 41582125, 41381000, 41538625 ]
+        }
+      }
+    },
+    {
+      "app": "alacritty",
+      "round": 1,
+      "position": 4,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:22.567710+00:00",
+      "completed_at": "2026-12-15T02:16:31.229935+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1372,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": null,
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 57382292, 57195875, 62500916, 59983916, 58355375, 58296417, 58243792, 59018583, 56443167 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 58233583, 58290708, 58533166, 58311500, 57664875, 58222208, 58399792, 58507875, 58168750 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 60621709, 60967584, 60531042, 61145209, 61116500, 62171167, 60510166, 60497375, 61381541 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 59083083, 58672167, 58440834, 58497959, 58503917, 58497583, 58382625, 58132208, 59366375 ]
+        }
+      }
+    },
+    {
+      "app": "kitty",
+      "round": 1,
+      "position": 5,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:31.343721+00:00",
+      "completed_at": "2026-12-15T02:16:40.257530+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1470,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": [
+        28,
+        15
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 57663625, 57728292, 58007875, 61903166, 65064333, 61241167, 57982542, 57512125, 57583416 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 56523333, 56609792, 60927333, 63053375, 59458625, 56172833, 55936500, 59340750, 55453750 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 77733375, 76663958, 78777917, 78465667, 77349292, 77175708, 77614959, 77810292, 77397084 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 68129666, 66501500, 65540000, 67661667, 66955875, 67235083, 66909417, 65907000, 65765625 ]
+        }
+      }
+    },
+    {
+      "app": "akitty_v270",
+      "round": 1,
+      "position": 6,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:40.355094+00:00",
+      "completed_at": "2026-12-15T02:16:47.319738+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23653208, 24526333, 25388333, 24300292, 23254541, 24627500, 23944542, 24420750, 23101958 ],
+          "process_cpu_ns": [ 33349625, 34048875, 35060792, 33886292, 33277792, 34586583, 33646583, 33752583, 32615708 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 25239375, 24909959, 25312333, 23914417, 23234875, 23335583, 23994792, 22901083, 23845500 ],
+          "process_cpu_ns": [ 35389583, 35154500, 35694583, 33956708, 33519792, 33452583, 34171750, 32917458, 34541667 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 35072916, 35284125, 35168583, 35356208, 34799959, 34858833, 35200875, 35461333, 35314042 ],
+          "process_cpu_ns": [ 60701375, 59393042, 58229917, 59601417, 58799667, 58508125, 60111667, 60570542, 60181708 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 31814667, 28600125, 26318500, 25956041, 26534833, 26821333, 24248750, 25023625, 25756791 ],
+          "process_cpu_ns": [ 51078792, 46341042, 42717333, 42285417, 43535875, 43270500, 40312708, 41406417, 42283333 ]
+        }
+      }
+    },
+    {
+      "app": "ghostty",
+      "round": 2,
+      "position": 1,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:47.442683+00:00",
+      "completed_at": "2026-12-15T02:16:54.324747+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1376,
+        "ypixel": 716
+      },
+      "cell_pixels_height_width": [
+        28,
+        14
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "ansi",
+        "ascii",
+        "long-lines"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 35840667, 35826291, 35991583, 35847209, 36398542, 37432167, 36659709, 36179708, 36193875 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 23828000, 23879916, 24688709, 24246125, 24468708, 23738708, 26701333, 26444791, 26220375 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 27353125, 26966542, 28676750, 26336708, 26901583, 26799042, 26453334, 26944584, 27941166 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24792833, 26382916, 26160250, 25437375, 27193584, 26952625, 24996542, 23940417, 26623375 ]
+        }
+      },
+      "configured_window_cells": [
+        96,
+        27
+      ]
+    },
+    {
+      "app": "alacritty",
+      "round": 2,
+      "position": 2,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:16:54.431866+00:00",
+      "completed_at": "2026-12-15T02:17:03.156422+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1372,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": null,
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "ansi",
+        "ascii",
+        "long-lines"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 61498625, 60872000, 61070250, 61265666, 61506291, 65131584, 60820000, 61252666, 61441292 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 58933709, 58426875, 58880500, 58419000, 59687625, 61811000, 59141583, 58250209, 58891667 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 58040084, 59006666, 56774875, 57913958, 58260208, 58058542, 58107333, 57425667, 58175834 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 61825709, 58403500, 58321125, 58360334, 58171209, 58006583, 58828042, 58197792, 57137167 ]
+        }
+      }
+    },
+    {
+      "app": "akitty",
+      "round": 2,
+      "position": 3,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:03.270485+00:00",
+      "completed_at": "2026-12-15T02:17:09.686392+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "ansi",
+        "ascii",
+        "long-lines"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 25084667, 24446500, 24341083, 24154083, 30559959, 24165292, 23958375, 24245084, 24257750 ],
+          "process_cpu_ns": [ 48256000, 47291292, 47509125, 46830958, 54010750, 47654708, 45535375, 46389208, 47173792 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 23165500, 22324041, 22282667, 20951250, 21641917, 22352125, 21252750, 21219959, 21306333 ],
+          "process_cpu_ns": [ 37546083, 36557667, 37176125, 35165250, 35990125, 36692792, 35368208, 35465583, 35577958 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23208833, 21107709, 20944833, 22339667, 22320750, 21565459, 20959958, 23184834, 22552833 ],
+          "process_cpu_ns": [ 30725708, 28523042, 28315167, 29835917, 29592667, 28929458, 28339375, 30641167, 29993500 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 23441709, 22684209, 24038209, 29536792, 31049917, 26417292, 24482625, 24963500, 23651333 ],
+          "process_cpu_ns": [ 31647917, 30762542, 32138542, 38354750, 40285833, 34817958, 32665458, 33784500, 31853708 ]
+        }
+      }
+    },
+    {
+      "app": "akitty_v270",
+      "round": 2,
+      "position": 4,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:09.816564+00:00",
+      "completed_at": "2026-12-15T02:17:16.727494+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "ansi",
+        "ascii",
+        "long-lines"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 34370875, 34744709, 36669291, 35237334, 34594375, 34749833, 35804209, 34799000, 34514375 ],
+          "process_cpu_ns": [ 56426458, 56035333, 60259958, 60669667, 59189917, 59699833, 58587083, 58921292, 57451792 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 28388792, 30730333, 27324083, 23479792, 27477250, 25661833, 24167000, 23249750, 23166042 ],
+          "process_cpu_ns": [ 46297917, 49845583, 44414292, 40116458, 44427417, 42242583, 40263750, 39355625, 39257750 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23302625, 22622791, 25003250, 24963208, 22603500, 23657500, 23506583, 23646208, 24564708 ],
+          "process_cpu_ns": [ 32750625, 32065542, 34613833, 34581917, 31901625, 33103375, 33008958, 33510833, 33931208 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 25622833, 24893209, 23146958, 25147833, 23709375, 23139500, 24114042, 23908459, 23932583 ],
+          "process_cpu_ns": [ 36427625, 35233542, 33335208, 35431792, 33830917, 33465208, 34188208, 34305667, 34047750 ]
+        }
+      }
+    },
+    {
+      "app": "cmux",
+      "round": 2,
+      "position": 5,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:16.854053+00:00",
+      "completed_at": "2026-12-15T02:17:24.747247+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 690,
+        "ypixel": 350
+      },
+      "cell_pixels_height_width": [
+        14,
+        7
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "ansi",
+        "ascii",
+        "long-lines"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 48209834, 46872333, 48046541, 47236125, 46844916, 47252500, 46822625, 46682416, 46477291 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 41710000, 42143583, 41004709, 41329083, 41147959, 41264209, 41142875, 41180250, 42113792 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 24559458, 24392792, 22867333, 23191000, 24835250, 23428292, 24542750, 25077875, 24354917 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 23666917, 25726167, 25563416, 27107708, 24936458, 25026583, 24723292, 24505375, 24376167 ]
+        }
+      }
+    },
+    {
+      "app": "kitty",
+      "round": 2,
+      "position": 6,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:24.833830+00:00",
+      "completed_at": "2026-12-15T02:17:33.801899+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1470,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": [
+        28,
+        15
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "ansi",
+        "ascii",
+        "long-lines"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 78033417, 77472167, 78250833, 78044791, 78790708, 79736250, 78676583, 78022500, 78632250 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 67039417, 67501584, 67703625, 67530166, 66222000, 66314750, 70282417, 68906583, 71391708 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 64524083, 60991375, 61487166, 65986792, 62042625, 61348958, 65487334, 60865083, 64836000 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 63366417, 59402375, 59981041, 56422292, 57036583, 53087334, 57250583, 56679375, 56169000 ]
+        }
+      }
+    },
+    {
+      "app": "alacritty",
+      "round": 3,
+      "position": 1,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:33.944068+00:00",
+      "completed_at": "2026-12-15T02:17:42.623899+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1372,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": null,
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "ansi",
+        "cjk",
+        "long-lines"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 57681750, 58063916, 57813625, 57857208, 57854708, 57397125, 57655625, 58623417, 57932917 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 59004167, 59012583, 58881958, 59179625, 58325125, 58388375, 59258833, 57674042, 58050750 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 61025417, 60606625, 60593667, 62004917, 60676834, 61012542, 60964250, 61187334, 60345958 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 57892625, 58357416, 58153875, 59289167, 58779250, 58205417, 57719917, 58233917, 57811125 ]
+        }
+      }
+    },
+    {
+      "app": "akitty_v270",
+      "round": 3,
+      "position": 2,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:42.730913+00:00",
+      "completed_at": "2026-12-15T02:17:49.657998+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "ansi",
+        "cjk",
+        "long-lines"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 22294334, 21976417, 22572625, 22169042, 22621250, 21827917, 21980375, 21910708, 21836917 ],
+          "process_cpu_ns": [ 31674750, 31266000, 31895417, 31405167, 31917792, 32175500, 31128375, 31135458, 30974125 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 22042916, 21924334, 21967291, 23158209, 23016875, 23165542, 22916792, 23366625, 22502292 ],
+          "process_cpu_ns": [ 37986042, 37906583, 37878208, 39323958, 39099625, 39219917, 38990417, 39613333, 38613833 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 34568583, 34986041, 35871458, 34589834, 34813042, 34748334, 34574125, 34331958, 34696667 ],
+          "process_cpu_ns": [ 57574667, 57879708, 61738833, 58894250, 57519167, 57194250, 57328667, 56544375, 56425875 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24861709, 23373875, 23854000, 25186583, 25607541, 23954792, 23073250, 24155333, 25946792 ],
+          "process_cpu_ns": [ 35141417, 33565750, 33830708, 35988625, 36030833, 34093292, 32973792, 34470292, 36709167 ]
+        }
+      }
+    },
+    {
+      "app": "ghostty",
+      "round": 3,
+      "position": 3,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:49.752996+00:00",
+      "completed_at": "2026-12-15T02:17:56.567946+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1376,
+        "ypixel": 716
+      },
+      "cell_pixels_height_width": [
+        28,
+        14
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "ansi",
+        "cjk",
+        "long-lines"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 22993500, 22679958, 22361375, 22838625, 22596584, 22257833, 24159667, 25014375, 25179959 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 28390334, 26314875, 26259583, 28647584, 27217375, 26748333, 26393625, 26121666, 24427125 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 36132792, 36257584, 36488333, 36770459, 36093375, 36009208, 36289042, 36053708, 36113084 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 26549125, 25340917, 24585917, 24953583, 25335334, 26199166, 25412166, 23653000, 24573708 ]
+        }
+      },
+      "configured_window_cells": [
+        96,
+        27
+      ]
+    },
+    {
+      "app": "kitty",
+      "round": 3,
+      "position": 4,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:17:56.644660+00:00",
+      "completed_at": "2026-12-15T02:18:05.591733+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1470,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": [
+        28,
+        15
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "ansi",
+        "cjk",
+        "long-lines"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 57303833, 57161375, 57483292, 57257250, 61503750, 56687041, 57865625, 58065375, 58207666 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 65328292, 67002625, 66073666, 66653125, 66119584, 66695834, 65015458, 65908292, 65841875 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 76757542, 78784583, 77624417, 78122334, 77178708, 78067708, 77354416, 78111958, 77762417 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 60059208, 61215250, 60444041, 60208917, 56405500, 56206416, 56574000, 56402375, 56337208 ]
+        }
+      }
+    },
+    {
+      "app": "akitty",
+      "round": 3,
+      "position": 5,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:05.712625+00:00",
+      "completed_at": "2026-12-15T02:18:12.139525+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "ansi",
+        "cjk",
+        "long-lines"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23309625, 22915208, 35155750, 28089000, 28392875, 24503750, 22794459, 22563375, 22325417 ],
+          "process_cpu_ns": [ 30989083, 30482167, 43443250, 36217708, 36707875, 33421292, 30241208, 30432750, 29836417 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 23110208, 22511375, 24742083, 23694208, 22270375, 22646583, 23210834, 25183667, 22929875 ],
+          "process_cpu_ns": [ 37332333, 36483875, 39391208, 37792958, 36244125, 36406958, 37566833, 39304167, 36944500 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 24038250, 23881708, 23869084, 24267791, 24092750, 24213416, 25047833, 23730584, 23758791 ],
+          "process_cpu_ns": [ 45746625, 45582125, 44915500, 45661667, 45860917, 46096458, 47690250, 46016542, 45083417 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 21412417, 21783833, 21517583, 21612208, 22780333, 22323667, 25078458, 21926292, 23301334 ],
+          "process_cpu_ns": [ 29594667, 29902000, 29580250, 29715708, 31003958, 30406917, 33497833, 30487958, 31433500 ]
+        }
+      }
+    },
+    {
+      "app": "cmux",
+      "round": 3,
+      "position": 6,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:12.264498+00:00",
+      "completed_at": "2026-12-15T02:18:20.132043+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 690,
+        "ypixel": 350
+      },
+      "cell_pixels_height_width": [
+        14,
+        7
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "ansi",
+        "cjk",
+        "long-lines"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 27188167, 25751958, 22872459, 24006917, 24992667, 26515708, 26808916, 26710333, 25242916 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 41098167, 42636334, 41293125, 41585084, 41384625, 40938083, 41769917, 42146375, 41306041 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 46548459, 46794875, 46531834, 47189041, 47052208, 47023709, 47050375, 47169209, 46654792 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24557875, 25128834, 24476958, 23644625, 25715125, 31969792, 25942500, 25869500, 25287333 ]
+        }
+      }
+    },
+    {
+      "app": "akitty_v270",
+      "round": 4,
+      "position": 1,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:20.217627+00:00",
+      "completed_at": "2026-12-15T02:18:27.193754+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "long-lines",
+        "ascii",
+        "ansi"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 35930417, 35714041, 36442416, 35604541, 35448791, 35057750, 35385834, 34938083, 35052250 ],
+          "process_cpu_ns": [ 61619083, 61201083, 63527167, 59568583, 59914917, 59622958, 59822833, 59791333, 59394958 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 25121042, 24223750, 25865042, 25850167, 26449791, 24402625, 27122375, 24589583, 23675000 ],
+          "process_cpu_ns": [ 35354167, 34519000, 36167208, 36706083, 36834542, 34374458, 37677000, 34757708, 33915708 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23994208, 23612958, 24053333, 23610250, 23542959, 23367750, 22643917, 22720333, 23148209 ],
+          "process_cpu_ns": [ 33613667, 33008708, 33698000, 33067500, 33143083, 33022792, 32093208, 32489250, 32546708 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 23683625, 24387000, 23029500, 24089875, 22475250, 25560875, 24683791, 23996709, 25415125 ],
+          "process_cpu_ns": [ 40418667, 40569583, 39248458, 40241667, 38580875, 42041167, 40866042, 40399375, 41833250 ]
+        }
+      }
+    },
+    {
+      "app": "kitty",
+      "round": 4,
+      "position": 2,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:27.322452+00:00",
+      "completed_at": "2026-12-15T02:18:36.196911+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1470,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": [
+        28,
+        15
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "long-lines",
+        "ascii",
+        "ansi"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 77644916, 77541042, 80868625, 76457250, 76700500, 77676625, 79730542, 77863792, 76914750 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 56698708, 52986666, 52493041, 57027416, 55715875, 53237792, 56419833, 57509167, 58362292 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 59228750, 57402583, 57057541, 56826917, 57905750, 57185917, 56880833, 57718875, 57887209 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 66206417, 70580833, 66568417, 66910791, 67433208, 64936334, 65129834, 64513833, 65052334 ]
+        }
+      }
+    },
+    {
+      "app": "alacritty",
+      "round": 4,
+      "position": 3,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:36.304036+00:00",
+      "completed_at": "2026-12-15T02:18:44.980643+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1372,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": null,
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "long-lines",
+        "ascii",
+        "ansi"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 61046125, 61178542, 64110875, 61389000, 60800666, 61479916, 60835209, 61212708, 60847375 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 59065417, 58500500, 58736375, 58054875, 58757708, 57884125, 58339291, 58432625, 58344834 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 59636041, 59456458, 58454750, 57954167, 56748125, 58070333, 58101209, 59959375, 57739750 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 58897084, 59230958, 58669292, 58739875, 58436000, 58832459, 59265333, 58397375, 58340334 ]
+        }
+      }
+    },
+    {
+      "app": "cmux",
+      "round": 4,
+      "position": 4,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:45.097912+00:00",
+      "completed_at": "2026-12-15T02:18:52.960057+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 690,
+        "ypixel": 350
+      },
+      "cell_pixels_height_width": [
+        14,
+        7
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "long-lines",
+        "ascii",
+        "ansi"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 46896375, 46499209, 47177542, 47286917, 47282333, 46761125, 46605458, 47096417, 46498459 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24523208, 26161625, 25446334, 25562875, 25490792, 24919334, 26732709, 27865917, 31553542 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 25509625, 24617417, 26834292, 24649000, 23709417, 23503417, 24846209, 26105333, 25518000 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 41110250, 41070125, 41888459, 41725167, 41946875, 41637500, 41515791, 41516042, 41452208 ]
+        }
+      }
+    },
+    {
+      "app": "ghostty",
+      "round": 4,
+      "position": 5,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:18:53.049471+00:00",
+      "completed_at": "2026-12-15T02:18:59.943415+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1376,
+        "ypixel": 716
+      },
+      "cell_pixels_height_width": [
+        28,
+        14
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "long-lines",
+        "ascii",
+        "ansi"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 36309542, 36131042, 36436417, 36287791, 36156875, 36078458, 35795792, 35853083, 35910542 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 25640792, 26296875, 26426584, 33460292, 26904083, 24827667, 25774209, 25975791, 24599417 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 25917208, 25974500, 26663833, 26669167, 26111458, 25932500, 26700042, 27138292, 25918125 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 30961375, 28993500, 29081042, 29628000, 28525042, 28147875, 28050625, 27669834, 27874084 ]
+        }
+      },
+      "configured_window_cells": [
+        96,
+        27
+      ]
+    },
+    {
+      "app": "akitty",
+      "round": 4,
+      "position": 6,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:00.052211+00:00",
+      "completed_at": "2026-12-15T02:19:06.550216+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "cjk",
+        "long-lines",
+        "ascii",
+        "ansi"
+      ],
+      "timings": {
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 24337666, 24717167, 24059708, 24135000, 24846541, 24580791, 24356208, 24291000, 23799583 ],
+          "process_cpu_ns": [ 47189417, 48034042, 46063458, 45425333, 48359000, 48211000, 46740125, 46070708, 45277000 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 22555583, 23663042, 29533666, 23574875, 25517625, 23091750, 21428291, 22762334, 22528458 ],
+          "process_cpu_ns": [ 30570375, 31891750, 38419542, 31875000, 33934958, 31417625, 29582792, 30882083, 30762042 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 22151750, 21291834, 21887166, 21801667, 22684417, 22127666, 21501875, 21876334, 21476667 ],
+          "process_cpu_ns": [ 29680500, 28655000, 29426958, 29175583, 30287583, 29497042, 28952917, 29266750, 28943292 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 25691750, 23245375, 21754750, 21443042, 22216541, 21658417, 22769792, 21519875, 22079333 ],
+          "process_cpu_ns": [ 39963417, 37470625, 35701833, 35552292, 36248917, 35616208, 37022833, 36014292, 36228833 ]
+        }
+      }
+    },
+    {
+      "app": "kitty",
+      "round": 5,
+      "position": 1,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:06.673548+00:00",
+      "completed_at": "2026-12-15T02:19:15.650768+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1470,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": [
+        28,
+        15
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "long-lines",
+        "ansi",
+        "ascii",
+        "cjk"
+      ],
+      "timings": {
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 59641208, 59691958, 59551333, 56443166, 52861709, 52324667, 56942917, 52129666, 52439167 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 67950917, 67451708, 64943333, 66063375, 65314625, 66080167, 66019500, 66472458, 65464750 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 62165041, 56640792, 61335458, 57342084, 57742917, 58243584, 61074666, 57839167, 60832541 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 77720709, 77545917, 77608542, 76956792, 78067750, 78828208, 78500208, 78643416, 77680125 ]
+        }
+      }
+    },
+    {
+      "app": "cmux",
+      "round": 5,
+      "position": 2,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:15.763562+00:00",
+      "completed_at": "2026-12-15T02:19:23.575854+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 690,
+        "ypixel": 350
+      },
+      "cell_pixels_height_width": [
+        14,
+        7
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "long-lines",
+        "ansi",
+        "ascii",
+        "cjk"
+      ],
+      "timings": {
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24294125, 26006750, 26469208, 24835083, 25829958, 25895375, 22621958, 23220916, 25471958 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 41603500, 41483750, 41654542, 41537416, 41654875, 41365167, 41408250, 43090833, 42213708 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 24566292, 25541583, 23965500, 27487500, 26749083, 26482459, 25732625, 24208458, 25067250 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 47245208, 47633791, 47022375, 46983667, 47287958, 46888792, 47149833, 46600458, 46674709 ]
+        }
+      }
+    },
+    {
+      "app": "akitty_v270",
+      "round": 5,
+      "position": 3,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:23.666514+00:00",
+      "completed_at": "2026-12-15T02:19:30.599501+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "long-lines",
+        "ansi",
+        "ascii",
+        "cjk"
+      ],
+      "timings": {
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24475333, 24032875, 23330042, 22976208, 24558417, 24540000, 24155208, 27247375, 25328667 ],
+          "process_cpu_ns": [ 34607458, 34195667, 33633375, 33076750, 36080750, 34698333, 34353458, 38205542, 35671667 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 23320333, 24854708, 22555083, 23448542, 23622500, 24499875, 23142000, 24448875, 25312125 ],
+          "process_cpu_ns": [ 39504125, 40965167, 38634500, 39530750, 39699250, 40764000, 39094667, 40607333, 41770292 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23595750, 24304917, 23300792, 22375500, 22064625, 24291625, 24389750, 23890291, 22496333 ],
+          "process_cpu_ns": [ 33273458, 33982625, 32686500, 31714542, 31234833, 33890250, 33972292, 33301417, 31907292 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 35015208, 35769125, 34786292, 35486417, 34842500, 34683500, 34742459, 34737833, 35620375 ],
+          "process_cpu_ns": [ 59030958, 59636667, 58370583, 60763500, 57982750, 58563417, 59125458, 58473583, 58832125 ]
+        }
+      }
+    },
+    {
+      "app": "akitty",
+      "round": 5,
+      "position": 4,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:30.726880+00:00",
+      "completed_at": "2026-12-15T02:19:37.137637+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "long-lines",
+        "ansi",
+        "ascii",
+        "cjk"
+      ],
+      "timings": {
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 20335459, 23030083, 24213875, 21733000, 22920417, 20905292, 20973375, 21161458, 20823417 ],
+          "process_cpu_ns": [ 28325542, 31235458, 32454083, 29804542, 30956125, 28910625, 30517833, 29197667, 29006208 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 20845667, 21339625, 20820750, 21018167, 21852250, 22932791, 23433667, 21598042, 21590917 ],
+          "process_cpu_ns": [ 34727083, 35223417, 34704833, 34860708, 36528458, 37087542, 37603167, 35703625, 35669458 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 22298792, 25866959, 22527000, 23859583, 26689125, 24074959, 23070958, 24123459, 23179875 ],
+          "process_cpu_ns": [ 29693500, 34303917, 30066583, 31336208, 34575333, 31528042, 30595375, 31699917, 30682875 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 24022250, 24550542, 25162167, 26390667, 25168959, 24814166, 23968875, 24602667, 24465417 ],
+          "process_cpu_ns": [ 46305500, 48005042, 48596500, 50415792, 48340750, 48057750, 46451333, 47937667, 48381208 ]
+        }
+      }
+    },
+    {
+      "app": "alacritty",
+      "round": 5,
+      "position": 5,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:37.237187+00:00",
+      "completed_at": "2026-12-15T02:19:46.020578+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1372,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": null,
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "long-lines",
+        "ansi",
+        "ascii",
+        "cjk"
+      ],
+      "timings": {
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 60661250, 57544417, 57268250, 57144875, 57812417, 57609666, 60272375, 57521000, 57570000 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 58413375, 58664416, 58340000, 59162583, 58013833, 58397833, 58291334, 58412125, 58619459 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 59341709, 58497541, 59440334, 57733084, 58473417, 58927792, 57432166, 58017750, 58048916 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 61467083, 61346500, 61168125, 61176708, 60486292, 60969792, 60639916, 60602084, 60607333 ]
+        }
+      }
+    },
+    {
+      "app": "ghostty",
+      "round": 5,
+      "position": 6,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:46.133964+00:00",
+      "completed_at": "2026-12-15T02:19:53.143944+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1376,
+        "ypixel": 716
+      },
+      "cell_pixels_height_width": [
+        28,
+        14
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "long-lines",
+        "ansi",
+        "ascii",
+        "cjk"
+      ],
+      "timings": {
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 26579667, 27587250, 26513375, 25775750, 26471750, 25482416, 26673833, 28622167, 28711084 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 26911792, 28443958, 26635750, 25500292, 25622500, 26934209, 24315708, 24541833, 26486375 ]
+        },
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 25620667, 26216000, 26797042, 24994542, 25461917, 25648208, 25710875, 24869250, 25444208 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 36525084, 36441833, 36399542, 36296167, 36388666, 38525375, 36396625, 36553958, 36482833 ]
+        }
+      },
+      "configured_window_cells": [
+        96,
+        27
+      ]
+    },
+    {
+      "app": "cmux",
+      "round": 6,
+      "position": 1,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:19:53.248391+00:00",
+      "completed_at": "2026-12-15T02:20:01.063149+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 690,
+        "ypixel": 350
+      },
+      "cell_pixels_height_width": [
+        14,
+        7
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 26244083, 25898833, 26277542, 25113708, 24704709, 25057541, 25798459, 28715625, 27432791 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24853708, 24690416, 26270208, 24813125, 25038209, 25920292, 26984917, 24295875, 23701958 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 47496125, 46693833, 47253000, 46816375, 47047500, 46821000, 47382875, 47483875, 47434375 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 41655167, 41835833, 40944250, 41849000, 41925792, 41712833, 41688042, 41877250, 41865625 ]
+        }
+      }
+    },
+    {
+      "app": "akitty",
+      "round": 6,
+      "position": 2,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:20:01.147013+00:00",
+      "completed_at": "2026-12-15T02:20:07.542005+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 23435792, 22513250, 22483542, 23106333, 21447209, 22795625, 24284333, 24700458, 23489417 ],
+          "process_cpu_ns": [ 31081125, 30009125, 29998333, 30614667, 28836375, 30161875, 33126917, 32478750, 31045375 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 21832208, 21841417, 21971000, 24019542, 22236875, 21824667, 24545709, 23979375, 23116792 ],
+          "process_cpu_ns": [ 29796083, 29897417, 30033500, 32648417, 30383875, 29920792, 32829792, 32123083, 31114125 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 23947417, 23882959, 23952667, 24191292, 23976375, 23879459, 23998583, 23887209, 23851875 ],
+          "process_cpu_ns": [ 45775292, 45546500, 46382208, 45144458, 45651167, 44948333, 44626250, 44350417, 44438792 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 21412375, 23034042, 21699000, 21632208, 20945000, 22549167, 23020041, 22993750, 25188333 ],
+          "process_cpu_ns": [ 35605250, 37346208, 35694667, 35776333, 35047000, 36731667, 37340167, 37111042, 40229083 ]
+        }
+      }
+    },
+    {
+      "app": "kitty",
+      "round": 6,
+      "position": 3,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:20:07.654405+00:00",
+      "completed_at": "2026-12-15T02:20:16.652032+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1470,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": [
+        28,
+        15
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 57922042, 58166667, 58154334, 57926000, 58343000, 57916250, 57995458, 58151375, 61237500 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 57159750, 60006875, 53036041, 57351875, 60099667, 61066833, 56665750, 53395959, 57458834 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 79402250, 78627792, 77758583, 78107500, 78412375, 78259917, 78726625, 78424584, 78554375 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 66822875, 67329167, 67701916, 66196042, 67273375, 65886750, 68067208, 67884583, 66513875 ]
+        }
+      }
+    },
+    {
+      "app": "ghostty",
+      "round": 6,
+      "position": 4,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:20:16.776831+00:00",
+      "completed_at": "2026-12-15T02:20:23.651918+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1376,
+        "ypixel": 716
+      },
+      "cell_pixels_height_width": [
+        28,
+        14
+      ],
+      "mode_2027_reply": [
+        2
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 25269417, 25482125, 25660041, 26168875, 24702875, 27036625, 24710875, 24512791, 25747833 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 29307708, 29251291, 26566292, 25025500, 25183917, 25389709, 26358167, 25509250, 28182750 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 36237500, 38137916, 37081084, 36777458, 36565583, 36334167, 36315583, 36362917, 36478583 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 26238417, 26670500, 25485625, 25872750, 26550625, 26704375, 27089167, 28051708, 27422125 ]
+        }
+      },
+      "configured_window_cells": [
+        96,
+        27
+      ]
+    },
+    {
+      "app": "akitty_v270",
+      "round": 6,
+      "position": 5,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:20:23.753005+00:00",
+      "completed_at": "2026-12-15T02:20:30.597013+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1568,
+        "ypixel": 900
+      },
+      "cell_pixels_height_width": [
+        36,
+        16
+      ],
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 21654667, 21403667, 21625500, 22778834, 23595875, 24911375, 24925041, 25002625, 23868292 ],
+          "process_cpu_ns": [ 30798417, 30548042, 30754750, 32101917, 32839667, 35435292, 34407417, 34425875, 33417958 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 24621958, 22553458, 24512917, 23890000, 23430625, 23587458, 22110167, 24566042, 23757500 ],
+          "process_cpu_ns": [ 34620125, 32416375, 34426917, 33827000, 33323000, 33571917, 31890500, 34858458, 33758250 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 35906041, 37291291, 34618292, 34497959, 34364125, 34759625, 34736208, 35143291, 36290250 ],
+          "process_cpu_ns": [ 59120708, 65577333, 59487875, 57565625, 56153625, 58194083, 59237667, 60703958, 63753583 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 22666083, 24753958, 23640125, 23398000, 25337500, 23251583, 22885042, 23817125, 22343959 ],
+          "process_cpu_ns": [ 39029000, 41770042, 40087583, 39810250, 41831333, 39558375, 39541583, 40390708, 38672875 ]
+        }
+      }
+    },
+    {
+      "app": "alacritty",
+      "round": 6,
+      "position": 6,
+      "attempt": 1,
+      "started_at": "2026-12-15T02:20:30.681088+00:00",
+      "completed_at": "2026-12-15T02:20:39.312716+00:00",
+      "pty_geometry": {
+        "rows": 25,
+        "cols": 98,
+        "xpixel": 1372,
+        "ypixel": 700
+      },
+      "cell_pixels_height_width": null,
+      "mode_2027_reply": [
+        0
+      ],
+      "width_probes": {
+        "ascii": [
+          1,
+          66
+        ],
+        "ansi": [
+          1,
+          49
+        ],
+        "cjk": [
+          1,
+          36
+        ],
+        "long-lines": [
+          6,
+          25
+        ]
+      },
+      "workload_order": [
+        "ascii",
+        "long-lines",
+        "cjk",
+        "ansi"
+      ],
+      "timings": {
+        "ascii": {
+          "bytes": 8388601,
+          "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+          "elapsed_ns": [ 58328709, 58084333, 57373500, 57941208, 57771458, 57377542, 57586125, 57796834, 59910375 ]
+        },
+        "long-lines": {
+          "bytes": 8388096,
+          "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+          "elapsed_ns": [ 57938916, 57501750, 58027375, 57314500, 57943333, 59983042, 58221792, 57741458, 58222208 ]
+        },
+        "cjk": {
+          "bytes": 8388607,
+          "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+          "elapsed_ns": [ 60574959, 60723875, 66679625, 60711458, 61028875, 61055792, 60702333, 61399917, 61389792 ]
+        },
+        "ansi": {
+          "bytes": 8388576,
+          "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+          "elapsed_ns": [ 58420375, 58246375, 58474916, 58208500, 58566625, 58682625, 58495458, 59308000, 58694292 ]
+        }
+      }
+    }
+  ],
+  "excluded_launches": [],
+  "recovered_launches": [],
+  "workloads": {
+    "ascii": {
+      "payload_bytes": 8388601,
+      "payload_sha256": "26b092780fc8d92f6c12b18417e94ae1521b730e5ca3aa71f276ea698431df21",
+      "apps": {
+        "akitty": {
+          "sample_count": 54,
+          "median_mib_s": 355.237519,
+          "launch_median_mib_s": [
+            363.221245,
+            358.410597,
+            343.205578,
+            365.69168,
+            335.294767,
+            346.225138
+          ]
+        },
+        "ghostty": {
+          "sample_count": 54,
+          "median_mib_s": 309.686905,
+          "launch_median_mib_s": [
+            306.241327,
+            296.905431,
+            350.283492,
+            306.378653,
+            312.24766,
+            313.945298
+          ]
+        },
+        "alacritty": {
+          "sample_count": 54,
+          "median_mib_s": 137.803264,
+          "launch_median_mib_s": [
+            137.229589,
+            137.79184,
+            138.277309,
+            137.690652,
+            136.814192,
+            138.415771
+          ]
+        },
+        "akitty_v270": {
+          "sample_count": 54,
+          "median_mib_s": 340.066789,
+          "launch_median_mib_s": [
+            329.213876,
+            338.320348,
+            363.96073,
+            339.804072,
+            339.043825,
+            339.042029
+          ]
+        },
+        "kitty": {
+          "sample_count": 54,
+          "median_mib_s": 137.926956,
+          "launch_median_mib_s": [
+            137.972449,
+            128.943502,
+            139.170758,
+            139.366435,
+            137.35407,
+            137.571869
+          ]
+        },
+        "cmux": {
+          "sample_count": 54,
+          "median_mib_s": 315.915994,
+          "launch_median_mib_s": [
+            314.028481,
+            327.965463,
+            310.65573,
+            321.980441,
+            313.214468,
+            308.893969
+          ]
+        }
+      }
+    },
+    "ansi": {
+      "payload_bytes": 8388576,
+      "payload_sha256": "963255804094c5d974b2a344fbfd68d9777730dad21f54b52cc14323783c3afb",
+      "apps": {
+        "akitty": {
+          "sample_count": 54,
+          "median_mib_s": 358.502227,
+          "launch_median_mib_s": [
+            352.164297,
+            369.651611,
+            346.166053,
+            362.328404,
+            370.524767,
+            354.778936
+          ]
+        },
+        "ghostty": {
+          "sample_count": 54,
+          "median_mib_s": 299.782452,
+          "launch_median_mib_s": [
+            295.335326,
+            326.946951,
+            303.102339,
+            280.454258,
+            302.040935,
+            299.955737
+          ]
+        },
+        "alacritty": {
+          "sample_count": 54,
+          "median_mib_s": 136.669214,
+          "launch_median_mib_s": [
+            136.756386,
+            135.84213,
+            135.864529,
+            136.193165,
+            136.957344,
+            136.762233
+          ]
+        },
+        "akitty_v270": {
+          "sample_count": 54,
+          "median_mib_s": 334.62991,
+          "launch_median_mib_s": [
+            303.967532,
+            311.745832,
+            349.087668,
+            332.08846,
+            338.658884,
+            341.908261
+          ]
+        },
+        "kitty": {
+          "sample_count": 54,
+          "median_mib_s": 120.225905,
+          "launch_median_mib_s": [
+            119.564179,
+            118.465124,
+            121.076519,
+            120.833748,
+            121.09538,
+            118.91732
+          ]
+        },
+        "cmux": {
+          "sample_count": 54,
+          "median_mib_s": 192.49031,
+          "launch_median_mib_s": [
+            192.618733,
+            193.871873,
+            193.307768,
+            192.695862,
+            192.29078,
+            191.222904
+          ]
+        }
+      }
+    },
+    "cjk": {
+      "payload_bytes": 8388607,
+      "payload_sha256": "9cf72663b3cfe2b6bb8ad16c090b8efeed90d9959540d277661e02fa3702b1a5",
+      "apps": {
+        "akitty": {
+          "sample_count": 54,
+          "median_mib_s": 330.875276,
+          "launch_median_mib_s": [
+            331.278909,
+            329.791471,
+            332.802889,
+            328.708556,
+            325.16796,
+            334.065217
+          ]
+        },
+        "ghostty": {
+          "sample_count": 54,
+          "median_mib_s": 220.704594,
+          "launch_median_mib_s": [
+            223.796805,
+            221.118397,
+            221.405505,
+            221.416228,
+            219.527899,
+            219.306738
+          ]
+        },
+        "alacritty": {
+          "sample_count": 54,
+          "median_mib_s": 131.066951,
+          "launch_median_mib_s": [
+            131.217255,
+            130.578831,
+            131.224431,
+            130.764788,
+            131.212504,
+            131.085475
+          ]
+        },
+        "akitty_v270": {
+          "sample_count": 54,
+          "median_mib_s": 228.567323,
+          "launch_median_mib_s": [
+            227.267051,
+            230.216906,
+            230.56967,
+            225.677627,
+            229.604622,
+            230.152053
+          ]
+        },
+        "kitty": {
+          "sample_count": 54,
+          "median_mib_s": 102.52734,
+          "launch_median_mib_s": [
+            103.072902,
+            102.235321,
+            102.877448,
+            103.033134,
+            102.932657,
+            102.008817
+          ]
+        },
+        "cmux": {
+          "sample_count": 54,
+          "median_mib_s": 170.201806,
+          "launch_median_mib_s": [
+            170.370882,
+            170.676357,
+            170.126926,
+            170.588858,
+            170.131752,
+            169.3014
+          ]
+        }
+      }
+    },
+    "long-lines": {
+      "payload_bytes": 8388096,
+      "payload_sha256": "8a0605cb9a2d3702745d7a5b5f993cf4afa7ff35a5b7f71e289b25fa65230280",
+      "apps": {
+        "akitty": {
+          "sample_count": 54,
+          "median_mib_s": 350.082295,
+          "launch_median_mib_s": [
+            346.991434,
+            326.742403,
+            364.836504,
+            346.422931,
+            378.022711,
+            359.740823
+          ]
+        },
+        "ghostty": {
+          "sample_count": 54,
+          "median_mib_s": 310.376634,
+          "launch_median_mib_s": [
+            330.47072,
+            305.78881,
+            315.745264,
+            307.960274,
+            300.963579,
+            303.492717
+          ]
+        },
+        "alacritty": {
+          "sample_count": 54,
+          "median_mib_s": 137.396718,
+          "launch_median_mib_s": [
+            137.234767,
+            137.163193,
+            137.435863,
+            136.901461,
+            138.952783,
+            138.0575
+          ]
+        },
+        "akitty_v270": {
+          "sample_count": 54,
+          "median_mib_s": 331.170447,
+          "launch_median_mib_s": [
+            334.505822,
+            334.251916,
+            331.16959,
+            318.438691,
+            326.83975,
+            336.715215
+          ]
+        },
+        "kitty": {
+          "sample_count": 54,
+          "median_mib_s": 141.112136,
+          "launch_median_mib_s": [
+            141.309682,
+            140.252296,
+            141.399083,
+            141.785455,
+            141.726843,
+            139.481259
+          ]
+        },
+        "cmux": {
+          "sample_count": 54,
+          "median_mib_s": 317.339147,
+          "launch_median_mib_s": [
+            319.492706,
+            320.795829,
+            316.344619,
+            312.934743,
+            314.0517,
+            321.863913
+          ]
+        }
+      }
+    }
+  },
+  "measured_at": "2026-12-15T02:16:00.365769+00:00",
+  "finished_at": "2026-12-15T02:20:39.312716+00:00"
+}

@@ -1,19 +1,21 @@
 # Performance measurements and history
 
-This is AkiTTY's performance log. Each section records one change: what was
-measured, on which machine, the result, and whether the change was kept.
-Sections are in the order the work happened, so later sections supersede
-earlier numbers. Native Mac app and browser rendering need separate measurements.
+This log records the machine, workload, result and decision for each
+experiment. Check the commit and settings before comparing measurements.
+The PTY and reference engine sections put recent measurements first.
+Native Mac app and browser rendering need separate measurements.
 
 **Current headline results**
 
-- [macOS PTY throughput](#macos-pty-throughput): end-to-end app comparison
-  shown in the README.
-- [Reference engine throughput](#reference-engine-throughput): headless parser
-  and grid comparison with libghostty-vt, Alacritty, and Kitty.
-- [Idle cost](#idle-cost): CPU and context switches with several idle windows.
-- [Benchmark harness](../benchmarks/README.md): how to reproduce the
-  Native/WASM engine benchmark.
+- [macOS PTY throughput](#macos-pty-throughput) covers development comparisons
+  and the earlier app measurements shown in the README.
+- [Reference engine throughput](#reference-engine-throughput) compares headless
+  parsing and grid updates with libghostty-vt, Alacritty and Kitty.
+- [Foreground checks](#post-270-foreground-checks-on-apple-m3-max) measure
+  CPU use and presentation times during typing and scrolling.
+- [Idle cost](#idle-cost) covers CPU and context switches with several idle windows.
+- The [benchmark harness](../benchmarks/README.md) explains how to reproduce
+  the native and WASM engine benchmark.
 
 Rejected experiments are kept with their measurements so they are not retried
 without new evidence, for example the
@@ -2130,6 +2132,40 @@ In that zero-history run, AkiTTY recorded the higher median on each workload.
 
 ## Reference engine throughput
 
+### Post-2.7.0 reference run on Apple M3 Max
+
+The [first run](../benchmarks/results/reference-engine-post-270-2026-12-15.json)
+and [repeat](../benchmarks/results/reference-engine-post-270-2026-12-15-repeat.json)
+compared the VT source from 2.7.0 (`a6ee743`) with `5ac17bc`,
+libghostty-vt 1.0.1 and a local build of 1.0.2-dev (`f3e1f65bb`).
+The filenames use 2026-12-15 UTC. The runner recorded 2026-12-14 local
+time in Toronto. The two libraries passed the version, ReleaseFast and
+SIMD checks. Both AkiTTY adapters used Rust 1.100.1, thin LTO and one
+codegen unit on macOS 27.2.1 (26B131).
+
+| MiB/s | 2.7.0 | Development | 1.0.1 | 1.0.2-dev | Change from 2.7.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 876.14 | 858.60 | 765.64 | 785.14 | −2.00% |
+| ANSI color | 471.52 | 461.73 | 435.63 | 436.05 | −2.08% |
+| Unicode | 157.47 | 168.73 | 148.73 | 149.97 | +7.15% |
+| Long lines | 779.73 | 784.82 | 449.10 | 453.41 | +0.65% |
+| Alternate screen | 178.60 | 179.54 | 164.45 | 164.16 | +0.52% |
+| Synchronized screen | 1340.59 | 1332.45 | 906.27 | 924.32 | −0.61% |
+| Geometric mean | 479.44 | 482.12 | 386.24 | 390.25 | +0.56% |
+
+The development geometric mean exceeded the faster reference build by
+23.54%. The [runner](../benchmarks/reference/compare.py) checked visible
+text and foreground color, cursor, active screen and retained row count.
+Each sample used 32 fresh 120×40 grids, four feeds per grid, a 1,000-row
+history and grapheme clustering enabled. This exercises the history
+accounting change and excludes the new unclustered writer. It also
+excludes the PTY, native notification source and renderer.
+
+The table takes the median of 48 pass rates per engine and workload.
+Each run covered all 24 engine orders with three warmups and 24 samples
+per pass. For each pass the rate uses the median raw duration. Use
+`--baseline a6ee743` with the [reference comparison](../benchmarks/README.md#headless-comparison-with-libghostty-vt).
+
 ### Scrollback growth on Apple M5 Max, 2026-12-15
 
 The development build led both libghostty-vt builds on all six medians.
@@ -2250,6 +2286,96 @@ comparison adapters were built locally outside the product build.
 · [Earlier v1.4.0 measurements](../benchmarks/results/reference-engine-throughput-2026-11-19.json)
 
 ## macOS PTY throughput
+
+### Post-2.7.0 development comparison on Apple M3 Max
+
+On 2026-12-15 UTC the target was 20% higher throughput than the fastest other
+application by geometric mean across four workloads. The host ran macOS
+27.2.1 (26B131). Each block included the signed, stapled [2.7.0 download](https://github.com/defai-digital/akitty/releases/tag/v2.7.0)
+(`a6ee743`), a local ad-hoc release build and four pinned competitors.
+The development build keeps the 2.7.0 bundle version. Its clean commit and
+executable hash in the raw records identify it.
+
+The first [five-app check](../benchmarks/results/macos-pty-throughput-v2.7.0-2026-12-15.json)
+gave 300.95 MiB/s for 2.7.0 and 278.96 for Ghostty (+7.88%).
+To control for changes in host load, each subsequent comparison included
+both AkiTTY builds in the same block. Each six-round block places
+every binary in every position once, and each binary follows each other
+binary once. The repeat reverses the orders and uses fresh workload seeds.
+Each launch used a fresh process and home, Menlo 12 pt, a hidden 98×25 PTY
+and zero scrollback. The launch frame was calibrated for AkiTTY, so all
+apps now use the same nominal font size. Actual cell pixels can differ.
+
+For each workload, the child wrote the same roughly 8 MiB payload and
+waited for a cursor position report after a completion marker. It checked
+the grid, cursor width and wrap probes, payload hashes, visibility and
+replies. DEC mode 2027 was requested off. Three warmups preceded nine timed
+samples per workload and launch. Each table rate divides payload bytes by
+the median of all 108 durations for that binary and workload across both
+blocks. Percentages use unrounded rates. Each comparison pools only runs
+of the same executables. [Recompute the aggregates](../benchmarks/README.md#pooling-macos-pty-runs).
+
+In the [first development block](../benchmarks/results/macos-pty-unicode-2026-12-15.json)
+and its [repeat](../benchmarks/results/macos-pty-unicode-2026-12-15-repeat.json),
+`5d80a51` led Ghostty by 19.02% and 15.83% respectively. Pooled it reached
+328.14 versus 279.16 MiB/s (+17.55%). Its mixed Unicode writer uses fresh
+blank suffixes when grapheme clustering is off, keeps marks on their lead
+cell and hands long ASCII suffixes back to the bulk writer. History storage
+recounts exclude only blank cells known to hold no side data. Compared
+with the release, CJK gained 42.47% while ASCII fell 1.38%, ANSI fell 2.48%
+and long lines fell 0.22%. This build missed the target.
+
+The second [development block](../benchmarks/results/macos-pty-post-270-2026-12-15.json)
+and [reverse-order repeat](../benchmarks/results/macos-pty-post-270-2026-12-15-repeat.json)
+used `5ac17bc`. Its native view pauses notification delivery while a
+background pane has a trailing refresh scheduled. Parsing continues. The
+next poll drains outstanding hints. Input, focus and resize can rearm
+the source earlier. All 72 launches qualified, giving 2,592 timed transfers.
+The 2.7.0 column below uses the release binary measured alongside this build.
+
+| MiB/s | Development | 2.7.0 | Ghostty 1.4.0 | cmux 0.65.2.2 | Alacritty 0.17.0 | Kitty 0.51.0 | Gain over 2.7.0 | Lead over fastest competitor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 351.96 | 345.33 | 306.71 | 314.89 | 138.30 | 137.96 | +1.92% | +11.77% |
+| ANSI color | 358.50 | 332.82 | 304.79 | 192.42 | 136.71 | 120.86 | +7.72% | +17.62% |
+| CJK and combining text | 328.80 | 228.76 | 221.23 | 170.12 | 131.78 | 102.53 | +43.74% | +48.62% |
+| Long lines | 349.07 | 331.17 | 310.83 | 319.49 | 137.56 | 141.18 | +5.40% | +9.26% |
+| Geometric mean | **346.90** | 305.47 | **283.16** | 239.56 | 136.06 | 124.64 | **+13.56%** | **+22.51%** |
+
+Ghostty had the highest competing geometric mean. AkiTTY led it by
+23.41% in the first block and 20.63% in the repeat. Across the 12 individual
+rounds, leads ranged from 15.98% to 26.68% and eight reached 20%.
+Omitting each round in turn gave pooled leads of 21.74% to 22.81%.
+Selecting the highest competing median on *each row* before taking
+their geometric mean gave a 20.88% lead. Only the CJK workload cleared
+20% individually.
+
+App CPU time per MiB fell from 5.07 to 4.46 ms by geometric mean
+(−11.91%). These results cover output through the cursor reply under
+the stated settings. They do not establish foreground latency, energy
+use, SSH performance or a general ranking of terminals. See the separate
+[foreground measurements](#post-270-foreground-checks-on-apple-m3-max).
+
+#### Default scrollback
+
+A separate [three-build comparison](../benchmarks/results/macos-pty-scrollback-2026-12-15.json)
+used the same PTY workloads at the default 5,000 lines of history. All
+six execution orders ran once. The producer cleared the display and history
+before each sample. Each workload filled history and then evicted older
+rows. Each column uses 54 timed samples per workload.
+
+| MiB/s | 2.7.0 | Mixed writer (`5d80a51`) | With wake coalescing (`5ac17bc`) | Gain over release | App CPU ms/MiB, release → combined |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 316.39 | 313.37 | 324.79 | +2.65% | 4.90 → 4.58 |
+| ANSI color | 313.08 | 312.80 | 324.09 | +3.52% | 5.59 → 5.24 |
+| CJK and combining text | 174.93 | 261.20 | 264.02 | +50.93% | 8.91 → 6.87 |
+| Long lines | 314.67 | 312.98 | 326.51 | +3.76% | 4.82 → 4.46 |
+| Geometric mean | 271.74 | 299.20 | 308.64 | +13.58% | 5.86 → 5.21 |
+
+Grouping wakeups added 3.16% throughput and reduced CPU time per MiB
+by 5.85% over the mixed writer alone. Relative to the release the combined
+changes reduced CPU time per MiB by 11.05%. These CPU measurements use
+the AkiTTY process's user and system time bracketing each transfer. They
+exclude the writer process and do not measure energy.
 
 ### 2026-12-14 AkiTTY 2.6.0 candidate
 
@@ -3161,3 +3287,39 @@ Measured on an Apple M5 Max (macOS 27.2, release build, idle zsh, 60-second
 second, and eight used 0.21% and about 63, with almost no idle wakeups. Hiding
 the app changed neither. Each pane adds about eight switches a second, which
 matches the PTY worker's 250 ms idle poll for a silent child exit.
+
+## Post-2.7.0 foreground checks on Apple M3 Max
+
+We built a [native probe](../scripts/benchmark-native.sh) from each of
+`a6ee743` and `5ac17bc` with Xcode 27.3 on macOS 27.2.1. Both used a 1360×900 point
+Metal window at 2× scale, Menlo 13 pt and 512 lines of history. A single
+pane held 168×44 cells. Each of the four panes held 83×21 cells. The
+[raw timings](../benchmarks/results/native-post-270-2026-12-15.json)
+include the probe hashes, per-pane counts and scene order.
+
+We ran four pairs in eight fresh processes. The 2.7.0 source ran first
+in pairs 1 and 3. Each pair used the same scene order for both builds,
+with three warmups and 60 timed inputs per scene. Each cell with an arrow
+shows 2.7.0 → development. CPU is the median of four process percentages.
+Paired change is the median of the four relative changes. Presentation
+times use nearest ranks across 240 inputs per build and scene. The count
+columns show how many pairs had lower CPU or p95 in the development build.
+
+| Scene | Process CPU (%) | Paired change | Lower CPU | Presentation p50 (ms) | Presentation p95 (ms) | Lower p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| single-typing | 5.99 → 5.97 | +0.22% | 1/4 | 28.37 → 28.02 | 31.97 → 32.28 | 2/4 |
+| four-ascii-burst | 28.91 → 27.07 | -5.70% | 3/4 | 27.28 → 27.30 | 31.21 → 30.96 | 2/4 |
+| four-unicode-scroll | 25.61 → 23.92 | -7.17% | 4/4 | 23.59 → 22.78 | 29.66 → 28.95 | 3/4 |
+| four-unicode-burst | 28.95 → 27.08 | -6.36% | 4/4 | 26.99 → 27.20 | 31.26 → 31.18 | 3/4 |
+| four-unicode-typing | 26.28 → 24.59 | -6.77% | 4/4 | 27.50 → 27.13 | 31.24 → 31.25 | 2/4 |
+
+Process CPU fell in all 12 paired Unicode comparisons. Presentation p95
+fell by 0.71 ms for Unicode scrolling and rose by 0.31 ms for single-pane
+typing. The other three changes were 0.25 ms or less in either direction.
+These measurements show no consistent reduction in presentation latency.
+
+The [input trace](../benchmarks/native-input-trace.swift) rejected
+37 presentation callbacks with invalid timestamps. All 2,400 measured
+inputs had a valid GPU completion and presentation time for their target
+frames. No run lost focus. These timings start at synthetic input and
+end at Metal presentation. They exclude physical input and display response.

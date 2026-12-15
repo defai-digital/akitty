@@ -75,3 +75,49 @@ and retained row count after the last grid in every sample. Empty and wide
 placeholder cells compare as spaces. The JSON records raw nanoseconds and the
 median of pass rates in MiB/s. See the [measurements](../docs/PERFORMANCE.md#reference-engine-throughput)
 for the workload definitions and limitations.
+
+## Pooling macOS PTY runs
+
+The [development comparison](../docs/PERFORMANCE.md#macos-pty-throughput)
+includes raw per-launch nanosecond timings for two balanced blocks on the
+same host. To reproduce the table from the repository root with Python 3,
+pool the timed samples for each workload **before** taking its median.
+`akitty` identifies the development executable and `akitty_v270` the signed
+release. The comparison uses the fastest other application's geometric
+mean across all four workloads. An individual row can have a different
+leader.
+
+```sh
+python3 - <<'PY'
+import json
+from pathlib import Path
+from statistics import geometric_mean, median
+
+base = Path("benchmarks/results")
+blocks = [json.loads((base / f"macos-pty-post-270-2026-12-15{suffix}.json").read_bytes())
+          for suffix in ("", "-repeat")]
+a, b = blocks
+assert a["apps"] == b["apps"] and a["host"] == b["host"]
+runs = a["runs"] + b["runs"]
+rates = {app: [] for app in a["apps"]}
+for workload, fixture in a["workloads"].items():
+    for app in rates:
+        rows = [r["timings"][workload] for r in runs if r["app"] == app]
+        assert all(row["payload_sha256"] == fixture["payload_sha256"] and
+                   row["bytes"] == fixture["payload_bytes"] for row in rows)
+        times = [ns for row in rows for ns in row["elapsed_ns"]]
+        assert len(rows) == 12 and len(times) == 108 and min(times) > 0
+        rates[app].append(fixture["payload_bytes"] * 1e9 / (2**20 * median(times)))
+    print(workload, {app: round(v[-1], 2) for app, v in rates.items()})
+means = {app: geometric_mean(v) for app, v in rates.items()}
+print("MiB/s", {app: round(v, 2) for app, v in means.items()})
+best = max((app for app in rates if not app.startswith("akitty")), key=means.get)
+for ref in (best, "akitty_v270"):
+    print(ref, f"{means['akitty'] / means[ref] - 1:+.2%}")
+PY
+```
+
+Each `process_cpu_ns` sample covers the AkiTTY process. For CPU time in
+milliseconds per MiB, divide its median in nanoseconds by one million and
+by the payload size in MiB. This excludes the child writing the stream.
+Use the foreground probe separately to measure presentation and input.

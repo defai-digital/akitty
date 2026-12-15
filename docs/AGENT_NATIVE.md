@@ -306,7 +306,7 @@ admitted commands and permission requests. Opening a pane has its own
 approval and does not create a command record. Pending entries appear oldest
 first. **Show Approval** requires the original request, pane and sheet to
 still be live. It never advances to a replacement. The displayed ID and
-workspace name are labels, not credentials.
+workspace name identify the record without granting authority.
 
 **Initially Unknown** keeps the original dispatches visible even when a
 later check confirms queued input. **Check Receipt** reads the daemon's
