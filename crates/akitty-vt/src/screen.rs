@@ -326,7 +326,15 @@ impl Row {
                 );
                 base + charge.total
             }
-            None => base + crate::cell::side_bytes(&self.cells),
+            None => {
+                // A detached combining record invalidates the incremental charge.
+                // An untouched suffix can only contribute if its blanks own heap.
+                let end = if Cell::blank_owns_heap(self.blank_bg) { self.cells.len() } else { self.blank_from() };
+                let bytes = crate::cell::side_bytes(&self.cells[..end]);
+                #[cfg(test)]
+                assert_eq!(bytes, crate::cell::side_bytes(&self.cells));
+                base + bytes
+            }
         }
     }
     /// Account for `count` cells written at `col` with the side record `side`.
@@ -561,8 +569,7 @@ impl Screen {
         debug_assert_eq!(self.rows[index].id, pending.row_id, "only the bottom row is left pending");
         Some(index)
     }
-    /// The pending row's cells `written` were just stored by a heap-free write; refill
-    /// the rest of the pending cells.
+    /// A run replaced `written` without reading the old cells. Refill the rest.
     pub(crate) fn finish_pending(&mut self, written: std::ops::Range<usize>) {
         if let Some(pending) = self.pending.take() {
             self.fill_pending(pending, written);

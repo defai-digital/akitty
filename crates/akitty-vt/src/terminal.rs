@@ -524,7 +524,7 @@ impl Terminal {
         }
     }
     /// Complete any pending blank refill (see `Screen::materialize`). Every path that
-    /// reads or writes cells calls it first, except the ASCII write that resolves it.
+    /// reads or writes cells calls it first, except runs that resolve it themselves.
     /// `blank_pending` is set whenever a screen may hold one, so the common case is
     /// one flag test.
     #[inline(always)]
@@ -824,7 +824,7 @@ impl Terminal {
     /// one cell store instead of a full scalar dispatch. Synchronized output queues the
     /// whole run instead. Anything protocol-sensitive stays on the scalar path one
     /// character at a time: insert mode, character-set translation, a pending wrap,
-    /// wide-cell repair, a combining mark, or a possible grapheme join.
+    /// wide-cell repair, a leading combining mark, or a possible grapheme join.
     /// `ascii` promises that `text` is all ASCII; `false` promises nothing.
     fn print_text(&mut self, mut text: &str, ascii: bool, emit: &mut impl FnMut(Event)) {
         if text.is_empty() {
@@ -929,10 +929,9 @@ impl Terminal {
     /// the same pair again on the scalar path.
     ///
     /// A printable ASCII prefix over single-column cells — the ordinary case — is one
-    /// store per byte against a prepared packed word. Everything else (wide glyphs,
-    /// combining marks, possible grapheme joins, hyperlinks and presentations with a
-    /// side record) goes through the per-character loop below, which applies exactly
-    /// the checks `print` applies.
+    /// store per byte against a prepared packed word. A plain mixed run can also
+    /// write directly into a fresh blank suffix when clustering is off. Other
+    /// runs check for repairs, joins and side records at each character.
     fn write_run(&mut self, text: &str, all_ascii: bool, template: &CellStyle) -> RunWrite {
         debug_assert!(!all_ascii || text.is_ascii());
         let cols = self.cols();
@@ -944,9 +943,8 @@ impl Terminal {
         }
         let pos = cursor.position;
         // A pending refill is the cursor row's: only a line feed leaves one, and any
-        // other way of moving the cursor (a CSI or escape) completes it first. It stays
-        // pending only for the ASCII store into blanks below, which completes it; any
-        // other write fills the row first.
+        // other way of moving the cursor (a CSI or escape) completes it first. A run
+        // can consume it by filling the blanks around its freshly written cells.
         debug_assert!(!self.blank_pending || self.screen().pending_row().is_none_or(|row| row == pos.row));
         if self.plain_ascii_run_start(text) {
             let span = (cols - pos.col).min(text.len());
@@ -1006,7 +1004,75 @@ impl Terminal {
                 }
             }
         }
+        if !self.modes.grapheme_clusters && let Some(words) = template.plain_words() {
+            let row = &self.screen().rows[pos.row];
+            if row.heap_free() && pos.col >= row.blank_from() {
+                return self.write_unclustered_blanks(text, pos, cols, words);
+            }
+        }
         self.write_run_cells(text, pos, cols, template)
+    }
+
+    /// With grapheme clustering off, a zero-width scalar extends the preceding
+    /// cell without changing its width. A fresh blank suffix needs no neighbour
+    /// repairs. A mark can allocate behind the cursor, but every forward store
+    /// still lands on a cell that owns no side record.
+    #[inline(never)]
+    fn write_unclustered_blanks(&mut self, text: &str, pos: Position, cols: usize, words: [u32; 3]) -> RunWrite {
+        let finish = std::mem::replace(&mut self.blank_pending, false);
+        let screen = self.screen_mut();
+        let row = &mut screen.rows[pos.row];
+        let mut col = pos.col;
+        let mut last_col = col;
+        let mut last = ' ';
+        let mut chars = text.chars();
+        let mut bytes = text.len();
+        while let Some(ch) = chars.next() {
+            // Hand long ASCII tails back to the packed bulk writer.
+            if ch.is_ascii()
+                && let Some(&next) = chars.as_str().as_bytes().first_chunk::<ASCII_HANDOFF>()
+                && u128::from_ne_bytes(next) & u128::from_ne_bytes([0x80; ASCII_HANDOFF]) == 0
+            {
+                bytes -= 1 + chars.as_str().len();
+                break;
+            }
+            let width = grapheme::simple_width(ch).map_or_else(|| char_width(ch, cols), |w| usize::from(w).min(cols));
+            if width == 0 {
+                // A mark at the start may belong to a cell outside this run.
+                if col == pos.col {
+                    bytes = 0;
+                    break;
+                }
+                if row.cells[last_col].push_combining_from(ch, &mut screen.pool) {
+                    row.record_write(last_col + 1, 1);
+                    row.mark_heap();
+                    row.charge_unknown();
+                }
+            } else {
+                if col + width > cols {
+                    bytes -= ch.len_utf8() + chars.as_str().len();
+                    break;
+                }
+                row.cells[col].store_heap_free(Cell::from_packed(ch, words[width - 1]));
+                if width == 2 {
+                    row.cells[col + 1].store_heap_free(Cell::from_packed(' ', words[2]));
+                }
+                last_col = col;
+                last = ch;
+                col += width;
+            }
+        }
+        if finish { screen.finish_pending(pos.col..col); }
+        if bytes != 0 {
+            let row = &mut screen.rows[pos.row];
+            row.record_write(col, (col - pos.col) as u64);
+            row.charge_write(pos.col, col - pos.col, None);
+            screen.cursor.position.col = col.min(cols - 1);
+            screen.cursor.pending_wrap = col >= cols;
+            self.last_printed = Some(last);
+            self.grapheme_target = Some(Position { row: pos.row, col: last_col });
+        }
+        RunWrite { bytes, join: None }
     }
     /// One character at a time, for everything the batched prefix cannot take.
     #[allow(clippy::too_many_lines)]
@@ -1298,7 +1364,7 @@ impl Terminal {
                 col = col.saturating_sub(1);
             }
             if row.cells[col].push_combining_from(ch, &mut screen.pool) {
-                row.record_full_write(1);
+                row.record_write(col + 1, 1);
                 row.cells[col].set_written(true);
                 row.mark_heap();
                 // The cell now owns a detached record, so the row must recount.
@@ -3295,6 +3361,40 @@ mod tests {
                     feed_scalar(&mut scalar, &rewrite, 0);
                 }
                 assert_eq!(state(&fast), state(&scalar), "{before} {after} {setup}");
+            }
+        }
+    }
+
+    #[test]
+    fn mixed_blank_runs_preserve_marks_wrap_and_ascii_handoff() {
+        let mut term = Terminal::new(98, 2, 0).unwrap();
+        let template = term.style_template();
+        let text = format!("界\u{301}{}", "a".repeat(91));
+        let prefix = term.write_run(&text, false, &template);
+        assert_eq!(prefix.bytes, "界\u{301}".len(), "leave the long suffix for bulk ASCII stores");
+        assert_eq!(term.screen().rows[0].blank_from(), 2);
+        assert_eq!(term.screen().rows[0].cells[0].combining(), &['\u{301}']);
+        feed(&mut term, &text.as_bytes()[prefix.bytes..]);
+        assert_eq!(term.cursor().col, 93);
+        feed(&mut term, "\u{308}".as_bytes());
+        assert_eq!(term.screen().rows[0].blank_from(), 93, "a split mark only touches its lead cell");
+        assert_eq!(term.screen().rows[0].cells[92].combining(), &['\u{308}']);
+
+        let excess = format!("語{}다\u{302}\x1b[3b\x1b[6n\r\n", "\u{301}".repeat(crate::cell::MAX_COMBINING + 2));
+        let corpus = [
+            "stale text 界𠮷\r\nold 文字\r\n", &text, "\r\n", &excess,
+            "漢\u{301}한字🇯🇵\u{fe0f}e\u{308}\x1b[6n\r\n",
+            "\u{301}あい\u{301}.\x1b[2b\r\n", "\x1b[?7lカナ\u{3099}字\u{301}\x1b[?7h\r\n",
+            "\x1b[48;2;4;8;16m\x1b[2J\x1b[H語\u{301}\r\n続き\r\n\x1b[0m",
+            "\x1b]8;;https://example.test\x1b\\字\u{300}\x1b]8;;\x1b\\\r\n",
+            "\x1b[?2026h変化\u{301}\r\nあ👩🏽‍💻\x1b[?2026l\x1b[6n",
+            "\x1b[?1049h全角\u{301}\x1b[?1049l\r\n\r\n\r\n",
+        ];
+        for cols in [1, 2, 7, 98] {
+            for history in [0, 3] {
+                for chunk in [3, 8192] {
+                    assert_corpus_matches_scalar(cols, 2, history, false, &corpus, chunk);
+                }
             }
         }
     }
