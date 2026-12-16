@@ -95,7 +95,8 @@ final class WorkspaceTests: XCTestCase {
         let restoredScreen = try await waitForScreen(restoredPane) { Self.pid($0) == pid }
         XCTAssertEqual(Self.pid(restoredScreen), pid)
 
-        try await Task.detached { try second.endWorkspace() }.value
+        _ = try await Task.detached { try second.endWorkspace() }.value
+        XCTAssertTrue(second.workspaceDisconnected)
     }
 
     @MainActor func testFindNextWhileInitialSearchIsPending() async throws {

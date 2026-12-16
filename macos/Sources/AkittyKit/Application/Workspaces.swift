@@ -151,8 +151,16 @@ extension AkittyApplication {
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak controller] in
             let result = Result { try session.endWorkspace() }
             DispatchQueue.main.async {
-                do { try result.get(); controller?.window?.close() }
-                catch { self?.presentWorkspaceError(error) }
+                do {
+                    let warning = try result.get()
+                    controller?.window?.close()
+                    if let warning {
+                        let alert = NSAlert()
+                        alert.messageText = "Workspace ended"
+                        alert.informativeText = warning
+                        alert.runModal()
+                    }
+                } catch { self?.presentWorkspaceError(error) }
             }
         }
     }

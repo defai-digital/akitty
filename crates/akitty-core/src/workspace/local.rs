@@ -552,6 +552,14 @@ mod tests {
         assert!(matches!(before, Err(ref e) if e.kind() == io::ErrorKind::WouldBlock), "{before:?}");
         assert_eq!(client.read(&mut [0]).unwrap(), 0);
         assert!(!sessions.lock().unwrap()["handoff"].as_ref().unwrap().attached);
+        // Let the test shell exit normally. The lifecycle suite covers killing
+        // live PTY children and verifies that deferred cleanup reaps them.
+        workspace.session.input("exit 0\n".into(), false).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !workspace.session.workspace_exited() {
+            assert!(Instant::now() < deadline, "handoff fixture shell did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         workspace.session.close().unwrap();
     }
 }

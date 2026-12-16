@@ -405,6 +405,13 @@ impl Session {
     pub(crate) fn hold_model(&self) -> impl Drop + '_ {
         self.model.lock().unwrap()
     }
+    #[cfg(test)]
+    pub(crate) fn fail_worker_cleanup(&self, error: &str) {
+        let error = error.to_owned();
+        let mut worker = self.worker.lock().unwrap();
+        assert!(worker.is_none(), "use a headless test session");
+        *worker = Some(std::thread::spawn(move || Err(error)));
+    }
     pub(crate) fn workspace_exited(&self) -> bool {
         self.state().is_ok_and(|model| model.exited)
     }

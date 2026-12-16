@@ -130,6 +130,8 @@ has already exited, attach again and resize the window to review the retained
 output. The workspace is not restarted.
 
 Choose **Shell → End Workspace…** to stop the shell and remove the workspace.
+The window closes once the workspace is removed. If the helper needs more
+time to clean up the shell, AkiTTY shows a warning.
 A workspace whose shell exited stays listed until you end it. The daemon
 retains up to 32 workspaces per account. Scrollback is the length from
 **Settings → Sessions** at the moment you create the workspace: 0–20,000

@@ -1,8 +1,10 @@
 # AkiTTY documentation
 
 Start with the [project README](../README.md) for installation and an overview.
-Read the [AkiTTY 2.7.2 release notes](releases/2.7.2.md) or see
+Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
+
+[AkiTTY 2.7.3 release notes](releases/2.7.3.md)
 
 ## Use the app
 
@@ -46,7 +48,8 @@ Read the [AkiTTY 2.7.2 release notes](releases/2.7.2.md) or see
 ## Writing documentation
 
 - Put user-visible changes in `releases/unreleased.md`.
-- Name the release version only in the README, this index, and release notes.
+- Use the latest published release link for download and release notes navigation.
+  Keep specific versions in release history, compatibility notes, and benchmark results.
   Other guides describe current behavior, so they need no edits at release time.
 - Keep user steps in the user guide or agent workflows, contracts and limits in
   the reference guides, and planned work in the roadmap.

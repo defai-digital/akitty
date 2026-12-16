@@ -646,11 +646,21 @@ public final class TerminalSession: @unchecked Sendable {
             return Self.nextWorkspaceID
         }
     }
-    func endWorkspace() throws {
+    @discardableResult
+    func endWorkspace() throws -> String? {
         guard let connection else { throw AkittyError.core("This terminal is not a workspace.") }
-        _ = try connection.payload(["op": "end"])
-        workspaceApproval?.disconnect()
-        connection.disconnect()
+        let warning: String?
+        do {
+            let payload = try connection.payload(["op": "end"])
+            let result = try? JSONSerialization.jsonObject(with: payload) as? [String: Any]
+            warning = result?["cleanup_warning"] as? String
+        } catch AkittyError.core(let message)
+                    where message == "terminal child did not exit within 1 second; cleanup continues in background" {
+            // Older helpers send this error after removing the workspace.
+            warning = message
+        }
+        try close()
+        return warning
     }
     func recentText() throws -> String {
         let data = try call("recent_text")

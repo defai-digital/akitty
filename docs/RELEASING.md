@@ -36,6 +36,9 @@ Credentials, receipts and private deployment notes never belong in Git.
    It checks GitHub's published digest metadata before reading the Cloudflare token,
    and also publishes `scripts/install.sh` at the mutable `install` key so the curl
    installer always serves the committed copy.
+   The [website download](https://akitty.automatosx.com/download/latest/) follows
+   `latest.json` as soon as the publisher advances it. The website needs no redeploy
+   for a new app release.
 8. Read back the mutable installer and compare it with the committed file:
    `curl -fsS https://download.automatosx.com/akitty/install | cmp - scripts/install.sh`
    plus a `Cache-Control: no-store` header check. Immutability gates do not cover

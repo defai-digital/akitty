@@ -168,8 +168,13 @@ by the queue still reports an error and is never retried.
 
 Protocol 1 handles terminal rendering, interaction and per-pane find. Its
 allowlist excludes agent control, shell identity, `notify_fd`, `find_matches`,
-and `find_reveal`. SSH and terminal-only workspaces use this protocol. The
-app discards workspace clipboard escape requests and ignores control claims
+and `find_reveal`. SSH and terminal-only workspaces use this protocol.
+After `end` removes the workspace and revokes its attachment, it returns an
+empty object or an object with a `cleanup_warning` string. The app closes
+the workspace window and shows the warning if the daemon reported a
+cleanup problem. The child reaper still owns any deferred cleanup.
+
+The app discards workspace clipboard escape requests and ignores control claims
 in snapshots outside an authenticated, review-enabled attachment.
 [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)
 

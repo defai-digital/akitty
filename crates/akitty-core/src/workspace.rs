@@ -294,8 +294,12 @@ fn handle_action<'a>(
             // error the old instance is closed and must not become attachable.
             let result = attachment.session.close();
             attachment.sessions.lock().unwrap().remove(&attachment.name);
-            result?;
-            json!({})
+            // Ending the workspace has committed. Report cleanup separately so
+            // the client can close the pane even if the reaper is still working.
+            match result {
+                Ok(()) => json!({}),
+                Err(warning) => json!({"cleanup_warning": warning}),
+            }
         }
         Action::Image { .. } => unreachable!("image requests use a raw response"),
     };
@@ -802,6 +806,43 @@ mod tests {
             serde_json::from_slice::<serde_json::Value>(&error).unwrap()["ok"],
             false
         );
+    }
+
+    #[test]
+    fn ending_removes_the_workspace_even_when_pty_cleanup_reports_a_warning() {
+        let sessions = Sessions::default();
+        let session = Arc::new(Session::new(20, 3, None, None, true, 0, None).unwrap());
+        let warning = "terminal child did not exit within 1 second; cleanup continues in background";
+        session.fail_worker_cleanup(warning);
+        let name = "finished".to_owned();
+        sessions.lock().unwrap().insert(name.clone(), Some(Entry {
+            session: Arc::clone(&session),
+            attached: true,
+            #[cfg(target_os = "macos")]
+            local: None,
+        }));
+        let mut attached = Some(Attachment {
+            sessions: &sessions,
+            name,
+            session,
+            #[cfg(target_os = "macos")]
+            binding: None,
+        });
+        let request = br#"{"version":1,"op":"end"}"#;
+        let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached) else {
+            panic!("expected a JSON reply");
+        };
+        assert!(attached.is_none());
+        assert!(sessions.lock().unwrap().is_empty());
+        let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response, json!({"version":1, "ok":true, "data":{"cleanup_warning":warning}}));
+
+        // A request on an unattached connection still fails before doing anything.
+        let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached) else {
+            panic!("expected a JSON reply");
+        };
+        let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["ok"], false);
     }
 
     #[test]

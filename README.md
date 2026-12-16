@@ -13,7 +13,10 @@ you review the exact command before anything is sent to the shell.
 
 [Install](#install) · [Features](#everyday-terminal-features) ·
 [Agents](#work-with-ai-agents) · [User guide](docs/USER_GUIDE.md) ·
-[2.7.2 release notes](docs/releases/2.7.2.md) · [All documentation](docs/README.md)
+[Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
+
+AkiTTY 2.7.3 fixes the window left behind when workspace cleanup reports a
+warning. It also processes escape-heavy output faster. [2.7.3 release notes](docs/releases/2.7.3.md)
 
 ## Install
 
