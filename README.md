@@ -13,12 +13,12 @@ you review the exact command before anything is sent to the shell.
 
 [Install](#install) · [Features](#everyday-terminal-features) ·
 [Agents](#work-with-ai-agents) · [User guide](docs/USER_GUIDE.md) ·
-[Release notes](docs/releases/2.7.0.md) · [All documentation](docs/README.md)
+[Release notes](docs/releases/2.7.1.md) · [All documentation](docs/README.md)
 
 ## Install
 
-Download **AkiTTY 2.7.0** for Apple Silicon, unzip it, and move **Akitty.app**
-to Applications. [Download ZIP](https://github.com/defai-digital/akitty/releases/download/v2.7.0/AkiTTY-2.7.0-macOS-arm64.zip) ·
+Download **AkiTTY 2.7.1** for Apple Silicon, unzip it, and move **Akitty.app**
+to Applications. [Download ZIP](https://github.com/defai-digital/akitty/releases/download/v2.7.1/AkiTTY-2.7.1-macOS-arm64.zip) ·
 [Latest release](https://github.com/defai-digital/akitty/releases/latest)
 
 Or use the installer. It verifies the checksum, code signature, and
@@ -87,6 +87,9 @@ shows which CLIs it found and installs the integration for each one.
    for **Needs Input** (a waiting approval or a waiting agent), **Failed**,
    or **Completed**, or turn on **Unread Only**.
    **⌥⇧⌘A** jumps to the next pane that needs attention.
+   Open [Request History](docs/USER_GUIDE.md#find-a-request-and-check-its-receipt)
+   to return to a specific approval or check a local workspace receipt
+   without sending the command again.
 3. **Approve or deny.** Review the exact command and its target pane in the
    native sheet. **Deny** is selected by default. In ordinary panes, an eligible Claude Code or
    Codex Bash prompt can offer **Always Allow** for that agent, exact

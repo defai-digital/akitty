@@ -1,7 +1,7 @@
 # AkiTTY documentation
 
 Start with the [project README](../README.md) for installation and an overview.
-See [AkiTTY 2.7.0](releases/2.7.0.md) for the current release and
+See [AkiTTY 2.7.1](releases/2.7.1.md) for the current release and
 [unreleased changes](releases/unreleased.md) for later work on `main`.
 
 ## Use the app
@@ -9,7 +9,7 @@ See [AkiTTY 2.7.0](releases/2.7.0.md) for the current release and
 | Guide | Covers |
 | --- | --- |
 | [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, window layouts, persistent workspaces, the Quick Terminal, sounds, agent tasks, settings, and keyboard shortcuts. |
-| [Agent workflows](AGENT_NATIVE.md) | Setting up Claude Code, Codex, AX Code, Grok, Muse Code, Kimi Code, and AGY; Quick Start; approvals; Agent Overview filters; resuming conversations; worktree tasks; the event timeline. |
+| [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
 | [Siri and Shortcuts](SIRI.md) | The ten App Shortcuts actions, setup, and troubleshooting. |

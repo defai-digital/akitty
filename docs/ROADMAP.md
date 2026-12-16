@@ -30,6 +30,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Agent Overview filters, Quick Start, and Git worktree agent tasks | 2.5.3 | [User guide](USER_GUIDE.md#work-with-an-agent) |
 | Persistent workspaces: one live shell on this Mac or over SSH | 2.6.0 | [User guide](USER_GUIDE.md#keep-a-workspace-running) |
 | Per-attachment approval and input reclaim in local workspaces | 2.7.0 | [Workspace approvals](AGENT_NATIVE.md#persistent-workspace-approvals) |
+| Agent Request History and local workspace receipt checks | 2.7.1 | [Request History](USER_GUIDE.md#find-a-request-and-check-its-receipt) |
 
 See the [release notes](releases/) for the exact version of each change.
 

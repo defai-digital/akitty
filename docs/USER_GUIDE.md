@@ -266,6 +266,8 @@ Filter for **Needs Input**, **Failed**, or **Completed**, or turn on **Unread
 Only**. **⌥⇧⌘A** cycles through approvals, waiting agents, and unread results. An open approval
 uses its existing approval sheet.
 
+### Find a request and check its receipt
+
 Choose **Request History** in Agent Overview or **AkiTTY → Agent Request
 History** to find a command or a permission request by ID, terminal or local
 workspace. Pending requests come first, with their remaining time. Select one
@@ -281,6 +283,8 @@ enable Local Agent Requests, filter by **Initially Unknown**, select the
 request and choose **Check Receipt**.
 This reads the daemon's record without typing anything. An absent receipt
 cannot tell you whether the command ran.
+
+### Review a command or permission prompt
 
 When the approval sheet appears, review the command and pane. The sheet shows
 how much time remains within the two-minute request lifetime. For a local
