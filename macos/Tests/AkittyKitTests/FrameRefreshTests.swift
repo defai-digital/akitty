@@ -131,7 +131,7 @@ import XCTest
         let terminal = try livePane()
         defer { terminal.shutdown() }
         try await waitForDeferredWake(terminal)
-        try terminal.session.close()
+        try terminal.session.closeForNotificationTest()
         let end = Date().addingTimeInterval(2)
         while terminal.hasCoreWakeSource, Date() < end {
             try await Task.sleep(nanoseconds: 5_000_000)

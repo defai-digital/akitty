@@ -4,6 +4,19 @@ import Metal
 import Darwin
 @testable import AkittyKit
 
+extension TerminalSession {
+    func closeForNotificationTest() throws {
+        do { try close() }
+        catch AkittyError.core("terminal child did not exit within 1 second; cleanup continues in background") {
+            // Rust's lifecycle tests check eventual reaping. Swift must still
+            // revoke the session before we inspect its notification pipe.
+        }
+        do { _ = try snapshot() }
+        catch AkittyError.core("Session is closed") { return }
+        throw AkittyError.core("The closed test session still accepted a snapshot")
+    }
+}
+
 final class AkittyTests: XCTestCase {
     func testABIVersionAndInvalidHandle() throws {
         let data = try CoreBridge.call(["op": "version"])
@@ -73,12 +86,7 @@ final class AkittyTests: XCTestCase {
         let session = try TerminalSession(shell: "/bin/sh")
         let fd = try XCTUnwrap(session.duplicateNotifyFD())
         defer { Darwin.close(fd) }
-        // Close is bounded: on a loaded runner the child can be handed to the background reaper instead
-        // of being reaped inline. The Rust lifecycle tests accept that same documented outcome, and this
-        // test's subject is the descriptor, not the reap — `prepareClose` marks the session closed before
-        // the core call, so every assertion below holds either way.
-        do { try session.close() }
-        catch AkittyError.core(let message) where message.hasPrefix("terminal child did not exit within") {}
+        try session.closeForNotificationTest()
         let flags = fcntl(fd, F_GETFD)
         XCTAssertGreaterThanOrEqual(flags, 0)
         XCTAssertEqual(flags & FD_CLOEXEC, FD_CLOEXEC)
