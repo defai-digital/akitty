@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import AgentIPC
+import LightweightCodeRequirements
 import Security
 
 struct WorkspaceTarget: Equatable, Sendable {
@@ -61,32 +62,59 @@ final class WorkspaceConnection: @unchecked Sendable {
     /// forwarded socket or remote host can stand in for the app or helper.
     init(localSocket: String, helper: URL) throws {
         let handle = try LocalSocket.workspaceChannel(path: localSocket)
-        var token = audit_token_t()
-        var length = socklen_t(MemoryLayout.size(ofValue: token))
-        var guest: SecCode?, bundled: SecStaticCode?, requirement: SecRequirement?
-        let flags = SecCSFlags()
-        guard getsockopt(handle.fileDescriptor, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0,
-              length == MemoryLayout.size(ofValue: token),
-              SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributeAudit: withUnsafeBytes(of: token) { Data($0) }] as CFDictionary, flags, &guest) == errSecSuccess,
-              let guest, SecStaticCodeCreateWithPath(helper as CFURL, flags, &bundled) == errSecSuccess,
-              let bundled, SecCodeCopyDesignatedRequirement(bundled, flags, &requirement) == errSecSuccess,
-              let requirement, SecCodeCheckValidity(guest, flags, requirement) == errSecSuccess else {
+        guard (try? Self.verifyDaemon(handle.fileDescriptor, helper: helper)) == true else {
             throw AkittyError.core("Cannot verify the local workspace daemon against the bundled helper.")
         }
-        #if !DEBUG
-        // An externally replaced bundle file must not be able to supply a
-        // different designated requirement. Accept our earlier signed helpers
-        // across upgrades, with protocol negotiation on the live connection.
-        let policy = #"identifier "akitty-workspace" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = N5ZUZDUJS6"#
-        var required: SecRequirement?
-        guard SecRequirementCreateWithString(policy as CFString, flags, &required) == errSecSuccess,
-              let required, SecCodeCheckValidity(guest, flags, required) == errSecSuccess else {
-            throw AkittyError.core("Local workspace approval requires the signed AkiTTY workspace helper.")
-        }
-        #endif
         process = nil
         isRemote = false
         socket = handle
+    }
+
+    private static func verifyDaemon(_ fd: Int32, helper: URL) throws -> Bool {
+        // After an in-place update the daemon's original executable can be
+        // unlinked. Verify the running task by the socket's kernel audit token
+        // and validate the replacement on disk independently.
+        var token = audit_token_t()
+        var length = socklen_t(MemoryLayout.size(ofValue: token))
+        var bundled: SecStaticCode?
+        let flags = SecCSFlags()
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0,
+              length == MemoryLayout.size(ofValue: token),
+              let task = SecTaskCreateWithAuditToken(nil, token),
+              SecStaticCodeCreateWithPath(helper as CFURL, flags, &bundled) == errSecSuccess,
+              let bundled else { return false }
+        #if DEBUG
+        // Ad hoc fixtures have no Developer ID. Only accept the exact build.
+        var info: CFDictionary?
+        guard SecStaticCodeCheckValidity(bundled, flags, nil) == errSecSuccess,
+              SecCodeCopySigningInformation(bundled, flags, &info) == errSecSuccess,
+              let hash = (info as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return false }
+        let live = try ProcessCodeRequirement.allOf {
+            CodeDirectoryHash(hash)
+            ProcessCodeSigningFlags.isSuperset(of: [.isSigned, .isDynamicallyValid])
+        }
+        #else
+        // Pin both identities in the app. Older signed helpers can serve
+        // their live PTYs, subject to the normal protocol negotiation.
+        let identifier = SigningIdentifier("akitty-workspace")
+        let team = TeamIdentifier("N5ZUZDUJS6")
+        let category = ValidationCategory(.developerID)
+        let disk = try OnDiskCodeRequirement.allOf {
+            identifier
+            team
+            category
+            OnDiskCodeSigningFlags.isSuperset(of: .isHardenedRuntimeEnforced)
+        }
+        let result = SecStaticCodeCheckValidityWithOnDiskRequirement(code: bundled, flags: flags, requirement: disk)
+        guard result.signatureIsValid, result.requirementMatched else { return false }
+        let live = try ProcessCodeRequirement.allOf {
+            identifier
+            team
+            category
+            ProcessCodeSigningFlags.isSuperset(of: [.isSigned, .isDynamicallyValid, .isHardenedRuntimeEnforced])
+        }
+        #endif
+        return try SecTaskValidateForRequirement(task: task, requirement: live)
     }
 
     init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {

@@ -160,8 +160,16 @@ in snapshots outside an authenticated, review-enabled attachment.
 
 An opted-in workspace starts a shell with the helper's bundled bash or zsh
 integration. The signed app uses a local version 2 handshake directly on the
-daemon socket. The app and helper check one another's kernel audit token and
-Developer ID requirement. A same-account connection alone cannot attach.
+daemon socket. The app and helper verify each other's signing identity using
+kernel audit tokens. A same-account connection alone cannot attach.
+
+On each direct connection the app checks the live daemon and the bundled
+executable separately. Both must have the `akitty-workspace` signing
+identifier, AkiTTY's Developer ID team and the hardened runtime. Checking the
+live task by its socket's audit token still works after an in-place update
+removes the original executable. If either check fails, the app closes the
+connection before sending a workspace request.
+
 The daemon permits 80 simultaneous connections, including two per reviewed
 attachment and room for listing and startup. On macOS it raises its own
 file descriptor soft limit to at most 768 when needed, within the existing

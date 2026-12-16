@@ -30,6 +30,22 @@ The canonical [verification gate](../scripts/verify.sh) runs the required automa
 | ProMotion display timing | [Native refresh policy tests](../macos/Tests/AkittyKitTests/AkittyTests.swift), [renderer architecture](ARCHITECTURE.md) | ProMotion is the display target. Use a physical display to measure presentation cadence and key-to-paint latency. The published PTY benchmark measures write-to-reply throughput with the apps hidden. |
 | Native renderer fallback warning | [Pane status tests](../macos/Tests/AkittyKitTests/CalmChromeTests.swift) | Forced software rendering shows a short warning with full diagnostics in the tooltip and accessibility help. The warning and keyboard reclaim action coexist during an agent input lease. |
 
+## Checking local workspace approvals across an app update
+
+The [native approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
+replace an ad hoc app bundle while its daemon runs. They check shell continuity,
+fresh approval and rejection of missing or unrelated helpers. To qualify a
+pair of Developer ID builds, use an isolated account or test environment.
+
+1. Create a local workspace with reviews enabled in the older app. Record
+   the shell PID with `echo $$` and leave a harmless request pending.
+2. Quit the app, keeping the daemon alive. Move the old bundle aside,
+   install the new one at the original path and remove the old copy.
+3. Reattach with reviews off. Check the PID and confirm that the pending
+   command did not run. Detach, opt in again and approve a new request.
+4. Check that the PID is unchanged and that a new workspace on the same
+   daemon also accepts individually reviewed requests.
+
 ## Recording an external qualification
 
 Record the AkiTTY commit/artifact, OS, application versions, terminal dimensions, font, shell/configuration,

@@ -164,6 +164,11 @@ the terminal. Reattachment gives the pane a new ID. List panes again before
 requesting another command. If a receipt was lost, inspect the terminal and
 check request status. Never resend just because the reply was lost.
 
+After an in-place app update, use **Attach Workspace…** to return to the
+same shell if the compatible local helper is still running. Select the review
+checkbox again to receive new requests. Pending reviews from the previous
+attachment are canceled.
+
 Older and terminal-only workspaces cannot be upgraded in place. If the running
 helper predates approvals, finish the existing jobs and end those workspaces
 before restarting the Mac. The new helper starts on demand.

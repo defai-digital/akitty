@@ -58,6 +58,16 @@ import XCTest
             try? FileManager.default.removeItem(at: root)
         }
 
+        func replaceHelper() throws {
+            // An in-place update moves the whole bundle before removing it.
+            // The fixture's replacement has the same ad hoc signing identity.
+            let app = root.appendingPathComponent("Fixture.app")
+            let prior = root.appendingPathComponent("Previous.app")
+            try FileManager.default.moveItem(at: app, to: prior)
+            try FileManager.default.copyItem(at: prior, to: app)
+            try FileManager.default.removeItem(at: prior)
+        }
+
         func open(instance: String? = nil, allowRequests: Bool = true, shell: String = "/bin/bash") async throws -> TerminalView {
             let target = target, environment = environment, helper = helper, root = root
             let session = try await Task.detached {
@@ -108,6 +118,59 @@ import XCTest
             XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
             window.endSheet(sheet, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
         }
+    }
+
+    func testReplacedHelperPreservesTheShellAndRequiresFreshApproval() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let session = terminal.session
+        let original = try XCTUnwrap(session.workspaceApproval)
+        let before = fixture.root.appendingPathComponent("before")
+        let after = fixture.root.appendingPathComponent("after")
+        try await Task.detached { try session.input("echo $$ > before\r") }.value
+        try await fixture.wait { (try? Data(contentsOf: before).isEmpty) == false }
+        terminal.window?.close()
+        try fixture.replaceHelper()
+
+        let observe = try await fixture.open(instance: original.instance, allowRequests: false)
+        XCTAssertNil(observe.session.workspaceApproval)
+        observe.window?.close()
+        let reattached = try await fixture.open(instance: original.instance)
+        let current = try XCTUnwrap(reattached.session.workspaceApproval)
+        XCTAssertEqual(current.instance, original.instance)
+        XCTAssertNotEqual(current.attachment, original.attachment)
+        XCTAssertFalse(original.connected)
+        let panes = try await fixture.list()
+        let pane = try XCTUnwrap(panes.first?["pane"] as? String)
+        let request = Task { try await fixture.send(["op": "request", "pane": pane, "command": "echo $$ > after"]) }
+        try await fixture.wait { reattached.window?.attachedSheet != nil }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: after.path))
+        try await fixture.answer(reattached, allow: true)
+        let reply = try await request.value
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        try await fixture.wait { (try? Data(contentsOf: after).isEmpty) == false }
+        XCTAssertEqual(try Data(contentsOf: before), try Data(contentsOf: after))
+    }
+
+    func testReplacedHelperRejectsAnUnrelatedBundleBeforeCreatingAWorkspace() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let path = fixture.root.appendingPathComponent("daemon/session.sock").path
+        try await fixture.wait { FileManager.default.fileExists(atPath: path) }
+        try fixture.replaceHelper()
+        let helper = fixture.helper
+        try await Task.detached {
+            for other in [URL(fileURLWithPath: "/usr/bin/true"), helper.appendingPathExtension("missing")] {
+                XCTAssertThrowsError(try WorkspaceConnection(localSocket: path, helper: other)) { error in
+                    XCTAssertEqual(error.localizedDescription, "Cannot verify the local workspace daemon against the bundled helper.")
+                }
+            }
+            let connection = try WorkspaceConnection(localSocket: path, helper: helper)
+            XCTAssertTrue(try connection.hello())
+        }.value
+        let terminal = try await fixture.open(shell: "/bin/zsh")
+        XCTAssertTrue(terminal.session.workspaceApproval?.connected == true)
     }
 
     func testRealWorkspaceRequiresIndividualReviewAndReclaimDoesNotStopCommand() async throws {
