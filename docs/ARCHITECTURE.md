@@ -161,6 +161,11 @@ releases the connection. Only ending a workspace closes its PTY. The daemon
 retains shell exit status until the workspace is ended, and the window stays
 open so that output can be reviewed and resized.
 
+The native view admits up to 64 requests on its serial workspace input queue.
+If the queue fills during a resize, the view remembers that a resize is due
+and recomputes the grid and cell pixels when a slot opens. Input rejected
+by the queue still reports an error and is never retried.
+
 Protocol 1 handles terminal rendering, interaction and per-pane find. Its
 allowlist excludes agent control, shell identity, `notify_fd`, `find_matches`,
 and `find_reveal`. SSH and terminal-only workspaces use this protocol. The
@@ -551,6 +556,13 @@ Selection extraction follows soft wraps, preserves significant spaces and includ
 The Web adapter resolves opaque retained-row identities once per core revision and clears selections after
 their rows are evicted or the terminal is resized. Native resizing relocates both live and saved cursors,
 including delayed wrap, and retains the scrolled viewport through height changes and line reflow.
+
+The native view derives the visible UTF-16 selection range from the first and last highlighted cells.
+This tracks scrolled rows and includes a wide character even when a drag starts on its second cell.
+A plain click hides the selection locally because schema 1 has no deselect request. When the view has
+removed marks from its snapshot, it requests a full frame on the next selection. A partial update
+could otherwise omit unchanged highlights. Grid and screen changes invalidate pending drag replies
+and the text held for Copy.
 
 The shared keyboard encoder handles functional-key repeat/release events, keypad identities, lock modifiers
 and alternate keys according to the requested progressive flags. Legacy mouse releases retain modifier bits,

@@ -491,9 +491,10 @@ public struct Snapshot: Codable, Sendable {
 
     /// Drops `selected` marks from this cached snapshot. Used when the host has no selection but
     /// the core still holds one, because schema 1 has no deselect request.
-    mutating func clearSelectionMarks() {
-        guard cells.contains(where: \.selected) else { return }
+    mutating func clearSelectionMarks() -> Bool {
+        guard cells.contains(where: \.selected) else { return false }
         cells = cells.map { $0.clearingSelection() }
+        return true
     }
     /// Cells are ordered by row on both transports. Locate row boundaries without
     /// scanning all retained cells for a small update.

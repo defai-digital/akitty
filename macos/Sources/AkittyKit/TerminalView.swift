@@ -135,11 +135,14 @@ struct RenderReuse: Equatable {
     private var lastStatus: PaneStatus?
     private let imageStore = ImageStore()
     private var lastCellPixels: (Int, Int) = (0, 0)
+    private static let workspaceRequestLimit = 64
     private var workspaceResizePending = false
+    private var workspaceResizeDeferred = false
     private var workspaceRequests = 0
     private var workspaceDisconnectReported = false
     private var selectionRequest = 0
     private var selectionInFlight = false
+    private var selectionMarksHidden = false
     private var pendingSelection: (start: (Int, Int), end: (Int, Int))?
     /// Idle backstop for a missed wakeup; the core drives refreshes in between.
     static let safetyPollInterval: TimeInterval = 1
@@ -169,7 +172,8 @@ struct RenderReuse: Equatable {
     }
     private var mousePressReports: [Int: TrackedMousePress] = [:]
     private var selectionStart: (Int, Int)?
-    private var selectionEnd: (Int, Int)?
+    private var hasSelection = false
+    private var selectionNotificationPending = false
     private var selectedText = ""
     private var pendingClipboard: [String] = []
     private var clipboardPromptOpen = false
@@ -396,6 +400,9 @@ struct RenderReuse: Equatable {
     }
     private func resizeWorkspace(grid: (Int, Int), pixels: (Int, Int)) {
         guard !workspaceResizePending, !session.workspaceDisconnected, grid != lastGrid || pixels != lastCellPixels else { return }
+        // Layout may not run again after a drag ends. Coalesce unsent geometry
+        // until a slot opens without retaining or retrying any user input.
+        guard workspaceRequests < Self.workspaceRequestLimit else { workspaceResizeDeferred = true; return }
         let changePixels = pixels != lastCellPixels, changeGrid = grid != lastGrid, session = self.session
         workspaceResizePending = true
         enqueueWorkspace({
@@ -535,7 +542,11 @@ struct RenderReuse: Equatable {
         if rasterInFlight { pollDeferred = true; return }
         pollInFlight = true
         onNativeFrameEvent?(.snapshotStarted)
-        let session = self.session, base = snapshot, since = snapshot?.revision, store = imageStore
+        // After a local deselection the core may still consider the same rows
+        // highlighted. A diff cannot restore those marks on an identical drag.
+        let restoreMarks = selectionMarksHidden && hasSelection
+        let notifySelection = selectionNotificationPending ? selectionRequest : nil
+        let session = self.session, base = restoreMarks ? nil : snapshot, since = base?.revision, store = imageStore
         snapshotQueue.async { [weak self] in
             let result = Result { try session.snapshot(since: since, base: base) }
             // Pixels are fetched here, off the main thread, before the frame is drawn.
@@ -545,6 +556,12 @@ struct RenderReuse: Equatable {
                 self.pollInFlight = false
                 guard !self.stopped else { return }
                 self.applySnapshot(result)
+                // Only notify accessibility after the poll that follows the
+                // selection reply, when the visible range and copied text agree.
+                if case .success = result, notifySelection == self.selectionRequest {
+                    self.selectionNotificationPending = false
+                    NSAccessibility.post(element: self, notification: .selectedTextChanged)
+                }
                 self.onNativeFrameEvent?(.snapshotFinished((try? result.get())?.revision))
                 self.updatePolling()
                 if self.pollAgain { self.pollAgain = false; self.poll() }
@@ -587,11 +604,17 @@ struct RenderReuse: Equatable {
                     }
                 } else { lastReportedFocus = nil }
                 snapshot = next
-                // The host owns the visible selection; without a drag selection, drop core marks
-                // left over from a cleared selection (schema 1 has no deselect request).
-                if selectionEnd == nil { snapshot?.clearSelectionMarks() }
+                // Resize discards core anchors. A screen switch changes the buffer
+                // entirely. Neither can keep a drag or its outstanding copy reply.
+                let changedGrid = previous.map { $0.cols != next.cols || $0.rows != next.rows || $0.alternate != next.alternate } ?? false
+                let lostSelection = changedGrid && hasSelection
+                if changedGrid { resetSelection() }
+                // Unrelated partial updates can still reuse locally cleared rows.
+                if next.partial != true { selectionMarksHidden = false }
+                if !hasSelection, snapshot?.clearSelectionMarks() == true { selectionMarksHidden = true }
                 // Callbacks can synchronously request another redraw; they must never see new cells with old damage.
                 gridDamage.merge(next)
+                if lostSelection { NSAccessibility.post(element: self, notification: .selectedTextChanged) }
                 if previous == nil, session.workspace != nil, next.focus_reporting, !next.exited {
                     reportFocus(currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self), force: true)
                 }
@@ -887,7 +910,7 @@ struct RenderReuse: Equatable {
         _ action: @escaping @Sendable () throws -> Value,
         completion: @escaping @MainActor @Sendable (Result<Value, Error>) -> Void
     ) {
-        guard !session.workspaceDisconnected, workspaceRequests < 64 else {
+        guard !session.workspaceDisconnected, workspaceRequests < Self.workspaceRequestLimit else {
             completion(.failure(AkittyError.core(session.workspaceDisconnected
                 ? "Workspace disconnected. Attach again from the Shell menu."
                 : "Workspace input queue is full.")))
@@ -899,7 +922,12 @@ struct RenderReuse: Equatable {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.workspaceRequests -= 1
-                if !self.stopped { completion(result) }
+                guard !self.stopped else { return }
+                if self.workspaceResizeDeferred {
+                    self.workspaceResizeDeferred = false
+                    self.resizeTerminal()
+                }
+                completion(result)
             }
         }
     }
@@ -1071,11 +1099,13 @@ struct RenderReuse: Equatable {
     public func hasMarkedText() -> Bool { !composition.text.isEmpty }
     public func markedRange() -> NSRange { hasMarkedText() ? NSRange(location: 0, length: composition.text.utf16.count) : NSRange(location: NSNotFound, length: 0) }
     public func selectedRange() -> NSRange {
-        guard let snapshot, let start = selectionStart, let end = selectionEnd else { return NSRange(location: NSNotFound, length: 0) }
-        let a = snapshot.textOffset(row: start.0, col: start.1), b = snapshot.textOffset(row: end.0, col: end.1)
-        let last = a <= b ? end : start
-        let finish = snapshot.textOffset(row: last.0, col: last.1 + 1)
-        return NSRange(location: min(a,b), length: max(0,finish - min(a,b)))
+        // The core expands both halves of a wide glyph and moves the anchored
+        // rows on scroll. The original mouse coordinates do neither.
+        guard hasSelection, let snapshot, let first = snapshot.cells.first(where: \.selected),
+              let last = snapshot.cells.last(where: \.selected) else { return NSRange(location: NSNotFound, length: 0) }
+        let start = snapshot.textOffset(row: first.row, col: first.col)
+        let finish = snapshot.textOffset(row: last.row, col: last.col + 1)
+        return NSRange(location: start, length: max(0, finish - start))
     }
     public func attributedSubstring(forProposedRange range: NSRange, actualRange: NSRangePointer?) -> NSAttributedString? {
         let text = (snapshot?.text ?? "") as NSString
@@ -1119,11 +1149,10 @@ struct RenderReuse: Equatable {
         }
         if beginMouseReporting(event, button: 0) { return }
         clearSelection()
-        selectionStart = position(convert(event.locationInWindow, from: nil)); selectionEnd = nil
+        selectionStart = position(convert(event.locationInWindow, from: nil))
         if event.clickCount >= 2, let snapshot, let cell = selectionStart {
             let range = snapshot.selectionColumns(row: cell.0, col: cell.1, wholeLine: event.clickCount >= 3)
-            selectionStart = (cell.0, range.lowerBound); selectionEnd = (cell.0, range.upperBound - 1)
-            updateSelection()
+            selectCells(from: (cell.0, range.lowerBound), to: (cell.0, range.upperBound - 1))
         }
     }
     public override func mouseDragged(with event: NSEvent) {
@@ -1132,7 +1161,8 @@ struct RenderReuse: Equatable {
             guard snapshot?.mouse_mode != true || event.modifierFlags.contains(.option) else { return }
             selectionStart = position(convert(event.locationInWindow, from: nil))
         }
-        selectionEnd = position(convert(event.locationInWindow, from: nil)); updateSelection() }
+        if let start = selectionStart { selectCells(from: start, to: position(convert(event.locationInWindow, from: nil))) }
+    }
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let tracking { removeTrackingArea(tracking) }
@@ -1211,30 +1241,28 @@ struct RenderReuse: Equatable {
         guard onFocusChange != nil else { return }
         DispatchQueue.main.async { [weak self] in self?.onFocusChange?() }
     }
-    /// Drops the host selection, its copy/accessibility text, and the cached highlight.
-    /// Schema 1 has no deselect request, so the cached snapshot's marks are cleared too;
-    /// otherwise a plain click would leave the previous highlight and Cmd-C its text.
-    private func clearSelection() {
-        let hadMarks = snapshot?.cells.contains(where: \.selected) == true
-        let hadSelection = hadMarks || !selectedText.isEmpty || selectionStart != nil || selectionEnd != nil
+    private func resetSelection() {
         selectionRequest &+= 1
         pendingSelection = nil
-        selectionStart = nil; selectionEnd = nil; selectedText = ""
-        if hadMarks {
-            snapshot?.clearSelectionMarks()
+        selectionNotificationPending = false
+        selectionStart = nil; hasSelection = false; selectedText = ""
+    }
+    /// Schema 1 has no deselect request, so a plain click also hides cached marks.
+    private func clearSelection() {
+        let hadSelection = hasSelection
+        resetSelection()
+        if snapshot?.clearSelectionMarks() == true {
+            selectionMarksHidden = true
             pendingDamage = nil
             redraw()
         }
         if hadSelection { NSAccessibility.post(element: self, notification: .selectedTextChanged) }
     }
-    private func updateSelection() {
-        guard let start = selectionStart, let end = selectionEnd else { return }
-        selectCells(from: start, to: end)
-    }
     /// Applies a visible-cell selection and publishes its text. Internal so tests can
     /// exercise selection without synthesising drag events.
     func selectCells(from start: (Int, Int), to end: (Int, Int)) {
         guard !stopped else { return }
+        selectionStart = start
         // Drag events can outpace an SSH round trip. Keep just the latest
         // coordinates so intermediate selections cannot fill the input queue.
         if selectionInFlight {
@@ -1255,9 +1283,10 @@ struct RenderReuse: Equatable {
             guard self.selectionRequest == request else { return }
             do {
                 self.selectedText = (try JSONSerialization.jsonObject(with: result.get()) as? [String: Any])?["text"] as? String ?? ""
-                NSAccessibility.post(element: self, notification: .selectedTextChanged)
+                self.hasSelection = true
+                self.selectionNotificationPending = true
                 self.poll()
-            } catch { self.show(error) }
+            } catch { self.clearSelection(); self.show(error) }
         }
     }
     public override func scrollWheel(with event: NSEvent) {

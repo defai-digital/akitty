@@ -45,6 +45,100 @@ final class AccessibilityTests: XCTestCase {
         XCTFail("accessible snapshot did not update")
     }
 
+    @MainActor func testDraggingFromEitherHalfOfAWideGlyphSelectsItsFullUTF16Range() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let window = NSWindow(contentRect: terminal.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentView = terminal
+        defer { terminal.shutdown(); window.close() }
+        _ = try terminal.session.call("feed", ["text": "x中🙂e\u{301}"])
+        try await waitForSnapshot(terminal) { $0.text.hasPrefix("x中🙂e\u{301}") }
+
+        func event(_ type: NSEvent.EventType, _ col: Int) throws -> NSEvent {
+            let point = terminal.convert(NSPoint(x: 8 + (CGFloat(col) + 0.5) * terminal.cellSize.width,
+                                                y: 8 + terminal.cellSize.height / 2), to: nil)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        for (start, end, expected, offset) in [(2, 5, "中🙂e\u{301}", 1), (5, 2, "中🙂e\u{301}", 1),
+                                               (4, 4, "🙂", 2), (3, 3, "🙂", 2), (5, 5, "e\u{301}", 4)] {
+            let revision = try XCTUnwrap(terminal.snapshot?.revision)
+            terminal.mouseDown(with: try event(.leftMouseDown, start))
+            terminal.mouseDragged(with: try event(.leftMouseDragged, end))
+            terminal.mouseUp(with: try event(.leftMouseUp, end))
+            try await waitForSnapshot(terminal) { $0.revision > revision && $0.cells.contains(where: \.selected) }
+            XCTAssertEqual(terminal.accessibilitySelectedText(), expected)
+            let range = terminal.accessibilitySelectedTextRange()
+            XCTAssertEqual(range, NSRange(location: offset, length: expected.utf16.count))
+            XCTAssertEqual(terminal.accessibilityString(for: range), expected)
+        }
+    }
+
+    @MainActor func testReselectingTheSameCellsAfterAnUnrelatedRowUpdateRestoresTheHighlight() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        _ = try terminal.session.call("feed", ["text": "same"])
+        try await waitForSnapshot(terminal) { $0.text.hasPrefix("same") }
+        terminal.selectCells(from: (0, 0), to: (0, 3))
+        try await waitForSnapshot(terminal) { $0.cells.contains(where: \.selected) }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        terminal.mouseDown(with: click)
+        _ = try terminal.session.call("feed", ["text": "\r\nunrelated"])
+        try await waitForSnapshot(terminal) { $0.text.contains("unrelated") }
+        let cleared = try XCTUnwrap(terminal.snapshot)
+        XCTAssertFalse(cleared.cells.contains(where: \.selected))
+        terminal.selectCells(from: (0, 3), to: (0, 0))
+        try await waitForSnapshot(terminal) { $0.revision > cleared.revision }
+        XCTAssertEqual(terminal.snapshot?.cells.filter(\.selected).map(\.text).joined(), "same")
+        XCTAssertEqual(terminal.accessibilitySelectedTextRange(), NSRange(location: 0, length: 4))
+    }
+
+    @MainActor func testAccessibleSelectionFollowsItsRowThroughOutputAndScrollback() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        _ = try terminal.session.call("resize", ["cols": 20, "rows": 3])
+        _ = try terminal.session.call("feed", ["text": "first\r\ntarget\r\nbottom"])
+        try await waitForSnapshot(terminal) { $0.rows == 3 && $0.lines[1].hasPrefix("target") }
+        terminal.selectCells(from: (1, 0), to: (1, 5))
+        try await waitForSnapshot(terminal) { $0.cells.contains(where: \.selected) }
+        XCTAssertEqual(terminal.accessibilitySelectedTextRange(), NSRange(location: 21, length: 6))
+        _ = try terminal.session.call("feed", ["text": "\r\nmore"])
+        try await waitForSnapshot(terminal) { $0.lines[0].hasPrefix("target") }
+        XCTAssertEqual(terminal.accessibilitySelectedTextRange(), NSRange(location: 0, length: 6))
+        _ = try terminal.session.call("scroll", ["lines": 1])
+        try await waitForSnapshot(terminal) { $0.offset == 1 }
+        XCTAssertEqual(terminal.accessibilitySelectedTextRange(), NSRange(location: 21, length: 6))
+        XCTAssertEqual(terminal.accessibilityString(for: terminal.accessibilitySelectedTextRange()), "target")
+    }
+
+    @MainActor func testResizeAndScreenChangesDiscardThePreviousSelection() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        _ = try terminal.session.call("feed", ["text": "hello world"])
+        try await waitForSnapshot(terminal) { $0.text.hasPrefix("hello") }
+        for resize in [true, false] {
+            terminal.selectCells(from: (0, 0), to: (0, 4))
+            XCTAssertEqual(terminal.accessibilitySelectedText(), "hello")
+            if resize {
+                _ = try terminal.session.call("resize", ["cols": 50, "rows": 12])
+                try await waitForSnapshot(terminal) { $0.cols == 50 && $0.rows == 12 }
+            } else {
+                _ = try terminal.session.call("feed", ["text": "\u{1b}[?1049hother screen"])
+                try await waitForSnapshot(terminal) { $0.alternate }
+            }
+            XCTAssertEqual(terminal.accessibilitySelectedText(), "")
+            XCTAssertEqual(terminal.accessibilitySelectedTextRange().location, NSNotFound)
+            XCTAssertFalse(try XCTUnwrap(terminal.snapshot).cells.contains(where: \.selected))
+        }
+        _ = try terminal.session.call("feed", ["text": "\u{1b}[?1049l"])
+        try await waitForSnapshot(terminal) { !$0.alternate }
+        XCTAssertFalse(try XCTUnwrap(terminal.snapshot).cells.contains(where: \.selected))
+    }
+
     @MainActor func testLineNavigationUsesUTF16AndRejectsInvalidRanges() async throws {
         _ = NSApplication.shared
         let terminal = try TerminalView(headless: true, forceSoftware: true)

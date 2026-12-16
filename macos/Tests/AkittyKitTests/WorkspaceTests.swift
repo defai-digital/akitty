@@ -119,6 +119,53 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(screen.cells.filter(\.activeSearch).map(\.col), Array(0..<6))
     }
 
+    @MainActor func testBusyWorkspaceAppliesTheLastResizeWhenAQueueSlotOpens() async throws {
+        let (app, _, _) = try await newWorkspace()
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let pane = try XCTUnwrap(window.active)
+        window.window?.layoutIfNeeded()
+        pane.changeFont(-100)
+        func columns() -> Int { min(512, max(2, Int((pane.bounds.width - 16) / pane.cellSize.width))) }
+        let initial = columns()
+        _ = try await waitForScreen(pane) { $0.cols == initial }
+        // A snapshot and the input queue can complete in either order.
+        // Wait for the initial layout's completion before filling the queue.
+        let ready = expectation(description: "initial geometry delivered")
+        pane.terminalRequest("find", ["clear": true]) { result in
+            if case .failure(let error) = result { XCTFail(error.localizedDescription) }
+            ready.fulfill()
+        }
+        await fulfillment(of: [ready], timeout: 5)
+        var errors: [String] = []
+        pane.onStatus = { if $0.contains("queue is full") { errors.append($0) } }
+        // No completions can run on the main actor until this burst has finished.
+        let drained = expectation(description: "all admitted workspace requests complete")
+        drained.expectedFulfillmentCount = 64
+        for _ in 0..<64 {
+            pane.terminalRequest("find", ["clear": true]) { result in
+                if case .failure(let error) = result { XCTFail(error.localizedDescription) }
+                drained.fulfill()
+            }
+        }
+        var overflow = false
+        pane.terminalRequest("find", ["clear": true]) { result in
+            if case .failure(let error) = result { overflow = error.localizedDescription.contains("queue is full") }
+        }
+        XCTAssertTrue(overflow, "the input queue must stay bounded")
+        pane.changeFont(100)
+        pane.changeFont(-6)
+        let final = columns()
+        XCTAssertNotEqual(initial, final)
+        XCTAssertEqual(errors, [])
+        await fulfillment(of: [drained], timeout: 5)
+        let screen = try await waitForScreen(pane) { $0.cols == final }
+        XCTAssertEqual(screen.cols, final)
+        pane.send("printf '\\nsize='; /bin/stty size\r")
+        let expected = "size=\(screen.rows) \(final)"
+        _ = try await waitForScreen(pane) { $0.lines.contains { $0.trimmingCharacters(in: .whitespaces) == expected } }
+    }
+
     @MainActor func testLongDragKeepsFinalWorkspaceSelection() async throws {
         let (app, _, _) = try await newWorkspace()
         let window = try XCTUnwrap(app.windows.last)
@@ -135,6 +182,18 @@ final class WorkspaceTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTAssertEqual(pane.accessibilitySelectedText(), "selected")
+        _ = try await waitForScreen(pane) { $0.cells.filter(\.selected).map(\.text).joined() == "selected" }
+        XCTAssertEqual(pane.accessibilityString(for: pane.accessibilitySelectedTextRange()), "selected")
+
+        // A rejected endpoint, such as one from a wider viewport, must not
+        // leave the previous drag available for Copy.
+        let rejected = expectation(description: "invalid endpoint rejected")
+        pane.onStatus = { if $0.contains("selection outside viewport") { rejected.fulfill() } }
+        pane.selectCells(from: (row, 0), to: (row, screen.cols))
+        await fulfillment(of: [rejected], timeout: 5)
+        XCTAssertEqual(pane.accessibilitySelectedText(), "")
+        XCTAssertEqual(pane.accessibilitySelectedTextRange().location, NSNotFound)
+        XCTAssertFalse(try XCTUnwrap(pane.snapshot).cells.contains(where: \.selected))
 
         // A plain click cancels both the outstanding and trailing drag.
         pane.selectCells(from: (row, 0), to: (row, 3))
