@@ -2380,6 +2380,11 @@ These ranges describe variation on this machine.
 
 #### How we measured the release downloads
 
+The [chart](images/macos-pty-throughput.svg) labels each app by its release
+tag. The [download and setup guide](../benchmarks/README.md#macos-pty-apps-and-settings)
+lists the exact macOS builds and payloads. For cmux, release `v0.65.2.2`
+contains app version `0.65.2`, build `113`.
+
 Each block put every binary in each launch position once and after every
 other binary once. The repeat reversed the order and used six fresh
 workload seeds. Each process had a separate home directory and a hidden
@@ -2414,7 +2419,9 @@ used the same two AkiTTY binaries and payloads. Six pairs alternated
 the launch order. Each version has 54 timed transfers per workload.
 Output fills the history and then evicts older rows. Before timing, the
 executable check rejected a symbolic link. We resolved the path and
-verified the executable before collecting the 12 launches.
+verified the executable before collecting the 12 launches. The original
+2.7.0 setup process stayed open without a benchmark child during this test.
+The zero-scrollback comparison had already finished.
 
 | Workload | 2.7.0 MiB/s | 2.7.1 MiB/s | Change | 2.7.0 CPU ms/MiB | 2.7.1 CPU ms/MiB | CPU change |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

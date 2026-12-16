@@ -89,6 +89,92 @@ for the workload definitions and limitations. For the pooled table, calculate
 each pass rate from `bytes_per_sample` and the median of its `ns` array.
 Take the median of the 48 rates per engine and workload across both files.
 
+## macOS PTY apps and settings
+
+The [README chart](../docs/images/macos-pty-throughput.svg) uses macOS
+release tags. Match the **bundle version and build** as well as the tag.
+For example, the arm64 download for cmux v0.65.2.2 reports version 0.65.2
+and build 113.
+
+| Release | App version | Build | Tested archive |
+| --- | --- | --- | --- |
+| [AkiTTY 2.7.1](https://github.com/defai-digital/akitty/releases/tag/v2.7.1) | 2.7.1 | 20701 | [AkiTTY-2.7.1-macOS-arm64.zip](https://download.automatosx.com/akitty/releases/download/v2.7.1/AkiTTY-2.7.1-macOS-arm64.zip) |
+| [AkiTTY 2.7.0](https://github.com/defai-digital/akitty/releases/tag/v2.7.0) | 2.7.0 | 20700 | [AkiTTY-2.7.0-macOS-arm64.zip](https://download.automatosx.com/akitty/releases/download/v2.7.0/AkiTTY-2.7.0-macOS-arm64.zip) |
+| [Ghostty 1.4.0](https://ghostty.org/docs/install/release-notes/1-4-0) | 1.4.0 | 18457 | [Ghostty.dmg](https://release.files.ghostty.org/1.4.0/Ghostty.dmg) |
+| [cmux 0.65.2.2](https://github.com/manaflow-ai/cmux/releases/tag/v0.65.2.2) | 0.65.2 | 113 | [cmux-macos-arm64.dmg](https://github.com/manaflow-ai/cmux/releases/download/v0.65.2.2/cmux-macos-arm64.dmg) |
+| [Alacritty 0.17.0](https://github.com/alacritty/alacritty/releases/tag/v0.17.0) | 0.17.0 | 1 | [Alacritty-v0.17.0.dmg](https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0.dmg) |
+| [Kitty 0.51.0](https://github.com/kovidgoyal/kitty/releases/tag/v0.51.0) | 0.51.0 | 0.51.0 | [kitty-0.51.0.dmg](https://github.com/kovidgoyal/kitty/releases/download/v0.51.0/kitty-0.51.0.dmg) |
+
+Compare `shasum -a 256` for the archive and the executable under
+`Contents/MacOS` with `apps.<id>.archive_sha256` and `executable_sha256`
+in the [first block](results/macos-pty-throughput-v2.7.1-2026-12-16.json)
+and [repeat](results/macos-pty-throughput-v2.7.1-2026-12-16-repeat.json).
+The two blocks record launch order, workload order, actual PTY dimensions
+and each transfer time. The separate `-cli-` runs use a different launch
+method and do not contribute to this chart.
+
+To collect comparable timings on an unlocked Mac, follow the recorded
+`configuration.app_order_per_round` and the `workload_order` for each run.
+
+1. Launch a fresh arm64 instance through Launch Services with a separate
+   home directory. Use Menlo 12 pt, zero scrollback and the padding in
+   `configuration.app_settings`. Hide the app before timing. Verify that
+   the actual PTY is 98×25 cells. Ghostty needed a 96×27 window request
+   on the test machine. Keep the app hidden and the grid unchanged.
+2. Use a child process with echo, canonical input and output processing
+   disabled. Hide the cursor, request DEC mode 2027 off and enable
+   autowrap. For each pattern below, print one copy without its final
+   CRLF from the home position and compare the cursor response with
+   `width_probes` before timing.
+3. Before each transfer, clear the display and history and home the cursor.
+   Verify row 1, column 1. Start the clock immediately before the first
+   payload write. Write in chunks of up to 65,536 bytes, then write
+   `\x1b[HAPP_BENCH_END\r\n` and request the cursor position with
+   `\x1b[6n`. Stop after receiving `\x1b[2;1R`. Count only payload bytes.
+4. For each workload in each launch, discard three warmups and keep nine
+   durations. Pool the 12 launches per app as [shown below](#pooling-macos-pty-runs).
+
+This Python 3 example checks the exact workload bytes against the saved
+hashes. It does not launch any apps. Run it from the repository root.
+
+```sh
+python3 - <<'PY'
+import hashlib
+import json
+from pathlib import Path
+
+record = json.loads(Path("benchmarks/results/macos-pty-throughput-v2.7.1-2026-12-16.json").read_bytes())
+patterns = {
+    "ascii": b"The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJ\r\n",
+    "ansi": b"\x1b[38;2;80;180;240mcolored output\x1b[0m normal text 0123456789 ABCDEFGHIJ\r\n",
+    "cjk": "漢字 日本語 한국어 e\u0301 log 0123456789\r\n".encode("utf-8"),
+    "long-lines": b"long wrapped line 0123456789 " + b"x" * 485 + b"\r\n",
+}
+for name, line in patterns.items():
+    payload = line * (record["configuration"]["bytes_target"] // len(line))
+    fixture = record["workloads"][name]
+    assert len(payload) == fixture["payload_bytes"]
+    assert hashlib.sha256(payload).hexdigest() == fixture["payload_sha256"]
+    print(name, len(payload), fixture["payload_sha256"])
+PY
+```
+
+## Rebuild the PTY chart
+
+From the repository root, use Python 3.9 or later and the standard
+library to redraw the SVG from the two published timing blocks.
+This verifies the chart without running a new benchmark.
+
+```sh
+python3 benchmarks/plot-pty.py | cmp - docs/images/macos-pty-throughput.svg
+```
+
+The [plotter](plot-pty.py) reads the release tags and builds from the
+same records as the timings. Each dot represents one transfer. Vertical
+offsets separate overlapping dots. The thin line spans the full range,
+the thick bar spans the middle 50% and the ring marks the throughput
+calculated from the median elapsed time.
+
 ## Pooling macOS PTY runs
 
 The [2.7.1 app comparison](../docs/PERFORMANCE.md#macos-pty-throughput)

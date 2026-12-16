@@ -150,7 +150,11 @@ CJK and combining text showed the largest gain over 2.7.0 at 34.19%.
 | Long lines | 308.3 | 295.6 | 281.8 | 286.5 | 135.1 | 132.2 |
 | **Geometric mean** | **305.6** | **275.7** | **263.7** | **225.7** | **133.5** | **119.1** |
 
-<img src="docs/images/macos-pty-throughput.png" width="900" alt="Distribution of 108 timed transfers per application and workload. Rings show throughput calculated from median elapsed time. The table above gives the rates in MiB/s.">
+[![PTY throughput for AkiTTY 2.7.1, AkiTTY 2.7.0, Ghostty 1.4.0, cmux 0.65.2.2, Alacritty 0.17.0 and Kitty 0.51.0. Each row shows 108 transfers. Rings mark the rates in the table above.](docs/images/macos-pty-throughput.svg)](docs/images/macos-pty-throughput.svg)
+
+[Exact builds, downloads and settings](benchmarks/README.md#macos-pty-apps-and-settings) ·
+[Raw timings](docs/PERFORMANCE.md#macos-pty-throughput) ·
+[Rebuild the chart](benchmarks/README.md#rebuild-the-pty-chart)
 
 We tested the signed AkiTTY downloads on December 16, 2026 (UTC) with
 macOS 27.2.1. The table uses zero scrollback and 108 transfers per
@@ -167,7 +171,6 @@ In a [separate run](docs/PERFORMANCE.md#separate-run-with-the-ghostty-command-li
 with different launch and console conditions, the lead over Ghostty was
 12.75%.
 
-[Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
 [Recompute the table](benchmarks/README.md#pooling-macos-pty-runs) ·
 [Foreground measurements](docs/PERFORMANCE.md#akitty-271-foreground-checks) ·
 [Native and WASM engines](docs/PERFORMANCE.md#reference-engine-throughput)
