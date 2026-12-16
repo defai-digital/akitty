@@ -140,7 +140,34 @@ uses the same calculation on one file with only the two AkiTTY releases.
 Each version has six launches and 54 samples per workload. Compare the
 versions directly for this control.
 
+To recompute the [separate launch comparison](../docs/PERFORMANCE.md#separate-run-with-the-ghostty-command-line-launcher),
+replace `macos-pty-throughput-v2.7.1` in the snippet with
+`macos-pty-throughput-cli-v2.7.1`. Keep the two launch methods separate.
+
 Each `process_cpu_ns` sample covers the AkiTTY process. For CPU time in
 milliseconds per MiB, divide its median in nanoseconds by one million and
 by the payload size in MiB. This excludes the child writing the stream.
 Use the foreground probe separately to measure presentation and input.
+
+## Foreground Metal timings
+
+The [2.7.1 foreground comparison](../docs/PERFORMANCE.md#akitty-271-foreground-checks)
+used a release-mode probe from each tag. On an unlocked Apple Silicon Mac,
+run this from a clean checkout of each version. The probe opens a window
+and sends synthetic input to its own terminal views. Leave the window in
+focus during the run. Use a fresh output path for each run.
+
+```sh
+AKITTY_NATIVE_PROBE_SCENES=single-typing,four-ascii-burst,four-unicode-scroll,four-unicode-burst,four-unicode-typing \
+  bash scripts/benchmark-native.sh build/foreground-1.json 60
+```
+
+The command shows the first pair's scene order. For the other three,
+follow `scene_order` in the [recorded runs](results/native-v2.7.1-2026-12-16.json).
+Alternate the version that runs first in each pair. We used the same
+compiled probe for each version's four launches. Each scene discards
+three warmups. For the latency columns, pool each version's valid
+`event_to_present_ms` samples per scene, sort them and take ranks 120
+and 228 of 240. For the paired CPU change, divide 2.7.1's process CPU
+percentage by 2.7.0's within each pair, subtract one and take the median
+of those four relative changes.

@@ -2351,30 +2351,32 @@ comparison adapters were built locally outside the product build.
 We tested the public, signed [2.7.1](https://github.com/defai-digital/akitty/releases/tag/v2.7.1)
 (`a967847`) and [2.7.0](https://github.com/defai-digital/akitty/releases/tag/v2.7.0)
 (`a6ee743`) downloads alongside four other released apps on December 16,
-2026 UTC. On macOS 27.2.1 (26B131), AkiTTY 2.7.1 reached **295.57 MiB/s**
-across the four workloads, 9.53% higher than 2.7.0. CJK and combining
-text changed the most (+30.83%).
+2026 UTC. On macOS 27.2.1 (26B131), AkiTTY 2.7.1 reached **305.61 MiB/s**
+across the four workloads, 10.83% higher than 2.7.0. CJK and combining
+text changed the most (+34.19%).
 
 | MiB/s | AkiTTY 2.7.1 | AkiTTY 2.7.0 | Ghostty 1.4.0 | cmux 0.65.2.2 | Alacritty 0.17.0 | Kitty 0.51.0 | vs 2.7.0 | vs fastest other app |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| ASCII | 294.58 | 287.73 | 279.46 | 274.39 | 135.48 | 129.03 | +2.38% | +5.41% vs Ghostty |
-| ANSI color | 295.18 | 287.75 | 276.00 | 187.17 | 133.46 | 116.61 | +2.58% | +6.95% vs Ghostty |
-| CJK and combining text | 293.82 | 224.58 | 218.95 | 165.88 | 128.21 | 99.31 | +30.83% | +34.19% vs Ghostty |
-| Long lines | 298.71 | 285.15 | 279.67 | 274.38 | 134.73 | 131.56 | +4.76% | +6.81% vs Ghostty |
-| **Geometric mean** | **295.57** | **269.84** | **262.15** | **219.88** | **132.94** | **118.41** | **+9.53%** | **+12.75% vs Ghostty** |
+| ASCII | 307.88 | 295.39 | 281.62 | 284.30 | 135.70 | 130.20 | +4.23% | +8.29% vs cmux |
+| ANSI color | 303.65 | 293.56 | 279.34 | 189.80 | 133.92 | 116.76 | +3.44% | +8.70% vs Ghostty |
+| CJK and combining text | 302.63 | 225.52 | 218.04 | 167.87 | 129.26 | 100.12 | +34.19% | +38.79% vs Ghostty |
+| Long lines | 308.32 | 295.65 | 281.81 | 286.53 | 135.08 | 132.21 | +4.29% | +7.60% vs cmux |
+| **Geometric mean** | **305.61** | **275.75** | **263.68** | **225.71** | **133.46** | **119.10** | **+10.83%** | **+15.90% vs Ghostty** |
 
 #### The 20% target
 
 The target was a 20% lead over the competing app with the highest
-geometric mean. Ghostty led the other terminals at 262.15 MiB/s.
-AkiTTY's 12.75% lead fell short. CJK and combining text was the only
-workload above the target (+34.19%).
+geometric mean. Ghostty led the other terminals at 263.68 MiB/s.
+AkiTTY 2.7.1's 15.90% lead fell short of the target. If we choose the
+fastest competitor separately for each workload, the lead drops to
+15.15%. Only CJK and combining text cleared 20% individually.
 
-The lead over Ghostty was 14.04% in the [first block](../benchmarks/results/macos-pty-throughput-v2.7.1-2026-12-16.json)
-and 10.32% in the [reversed repeat](../benchmarks/results/macos-pty-throughput-v2.7.1-2026-12-16-repeat.json).
+The lead over Ghostty was 15.58% in the [first block](../benchmarks/results/macos-pty-throughput-v2.7.1-2026-12-16.json)
+and 16.44% in the [reversed repeat](../benchmarks/results/macos-pty-throughput-v2.7.1-2026-12-16-repeat.json).
 Across 12 rounds, the lead over the fastest competitor in each round
-ranged from 2.00% to 17.05%. Leaving out one round at a time gave pooled
-leads of 12.08% to 13.56%. These ranges describe variation on this machine.
+ranged from 6.10% to 29.59%. It reached 20% in 1 of 12 rounds.
+Leaving out one round at a time gave pooled leads of 15.66% to 16.23%.
+These ranges describe variation on this machine.
 
 #### How we measured the release downloads
 
@@ -2386,23 +2388,20 @@ varied. We calibrated window dimensions before timing and verified the
 resulting PTY size, cursor and wrapping probes, payload hashes, visibility
 and cursor replies. We requested DEC mode 2027 off.
 
-Ghostty did not open a PTY through Launch Services while the screen was
-locked. After four startup timeouts, we discarded the entire partial
-block, including one AkiTTY launch. Both complete blocks used the
-command-line entry point of the same signed Ghostty app and requested
-96×27 cells to get the measured 98×25 grid. The other apps started
-through Launch Services. Startup fell outside the timer. The console
-was locked at the start and unlocked before the repeat ended.
+These blocks use the same Launch Services launcher, PTY producer and
+visibility probe as the post-2.7.0 development comparison. The console
+was unlocked at each launch boundary. Ghostty requested 96×27 cells
+to reach the measured 98×25 grid. The timed interval excludes startup.
 All 72 launches in the two complete blocks passed validation on their
-first attempt. These measurements cannot isolate the effects of the
-launcher, system load or console state.
+first attempt.
 
 For each transfer the child cleared the display and history, wrote
 about 8 MiB and waited for a cursor position reply after a final marker.
 Timing started at the first payload write and ended at that reply.
-After three warmups per workload and launch, we collected nine durations, giving
-108 per binary and workload and 2,592 in total. Rates use payload bytes
-divided by the pooled median duration. Percentages use unrounded rates.
+Each launch included three warmups and nine timed transfers per workload.
+That gave us 108 timings per binary and workload, or 2,592 in total.
+We divided payload bytes by the pooled median duration and used the
+unrounded rates to calculate percentages.
 The raw records identify the app binaries, release archives and payloads.
 The 2.7.1 ZIP SHA-256 is
 `fe1378ce7eb727270bd1a4f99f9be0f7d847e699d759ae8ccb7580ba5940e69d`.
@@ -2413,22 +2412,51 @@ The 2.7.1 ZIP SHA-256 is
 The [default scrollback run](../benchmarks/results/macos-pty-scrollback-v2.7.1-2026-12-16.json)
 used the same two AkiTTY binaries and payloads. Six pairs alternated
 the launch order. Each version has 54 timed transfers per workload.
-Output fills the history and then evicts older rows.
+Output fills the history and then evicts older rows. Before timing, the
+executable check rejected a symbolic link. We resolved the path and
+verified the executable before collecting the 12 launches.
 
 | Workload | 2.7.0 MiB/s | 2.7.1 MiB/s | Change | 2.7.0 CPU ms/MiB | 2.7.1 CPU ms/MiB | CPU change |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ASCII | 280.07 | 292.28 | +4.36% | 5.43 | 4.97 | −8.39% |
-| ANSI color | 281.94 | 287.51 | +1.97% | 6.05 | 5.73 | −5.29% |
-| CJK and combining text | 170.03 | 258.00 | +51.74% | 9.43 | 7.27 | −22.86% |
-| Long lines | 277.67 | 293.26 | +5.61% | 5.37 | 4.89 | −9.06% |
-| **Geometric mean** | **247.10** | **282.38** | **+14.28%** | **6.39** | **5.64** | **−11.67%** |
+| ASCII | 292.97 | 304.12 | +3.80% | 5.23 | 4.83 | −7.67% |
+| ANSI color | 291.01 | 305.43 | +4.95% | 5.92 | 5.48 | −7.44% |
+| CJK and combining text | 172.29 | 259.28 | +50.49% | 9.18 | 7.10 | −22.58% |
+| Long lines | 290.73 | 306.99 | +5.59% | 5.17 | 4.69 | −9.12% |
+| **Geometric mean** | **255.64** | **293.23** | **+14.71%** | **6.19** | **5.45** | **−11.94%** |
 
-With 5,000 lines of history, throughput rose 14.28% and CPU time per MiB
-fell 11.67%. With zero scrollback, CPU time went from 5.66 to
-5.03 ms/MiB (−11.02%). This counts user and system CPU time
+With 5,000 lines of history, throughput rose 14.71% and CPU time per MiB
+fell 11.94%. With zero scrollback, CPU time went from 5.53 to
+4.92 ms/MiB (−11.08%). This counts user and system CPU time
 in AkiTTY around each transfer and excludes the child writing the data.
 These measurements cannot predict power use, SSH performance or visible
 latency. See the [foreground checks](#akitty-271-foreground-checks) for presentation timing.
+
+#### Separate run with the Ghostty command-line launcher
+
+In a preliminary attempt, Ghostty did not create its PTY through Launch
+Services while the Mac was locked. After four startup timeouts we stopped
+and excluded that partial block, including its one AkiTTY launch. We
+then ran two complete blocks using Ghostty's signed executable from the
+command line. The console was locked at the start and unlocked before
+the repeat ended. These measurements predate the Launch Services runs
+above. We kept them separate because the launch path and session state
+differed. The measurements cannot isolate the effect of either change.
+
+| MiB/s | AkiTTY 2.7.1 | AkiTTY 2.7.0 | Ghostty 1.4.0 | cmux 0.65.2.2 | Alacritty 0.17.0 | Kitty 0.51.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 294.58 | 287.73 | 279.46 | 274.39 | 135.48 | 129.03 |
+| ANSI color | 295.18 | 287.75 | 276.00 | 187.17 | 133.46 | 116.61 |
+| CJK and combining text | 293.82 | 224.58 | 218.95 | 165.88 | 128.21 | 99.31 |
+| Long lines | 298.71 | 285.15 | 279.67 | 274.38 | 134.73 | 131.56 |
+| **Geometric mean** | **295.57** | **269.84** | **262.15** | **219.88** | **132.94** | **118.41** |
+
+The [first block](../benchmarks/results/macos-pty-throughput-cli-v2.7.1-2026-12-16.json)
+and [repeat](../benchmarks/results/macos-pty-throughput-cli-v2.7.1-2026-12-16-repeat.json)
+used the same verified executables, grid, font, payloads and sample counts.
+AkiTTY 2.7.1 led Ghostty by 12.75% and 2.7.0 by 9.53% on geometric
+mean throughput. The [separate 5,000-line run](../benchmarks/results/macos-pty-scrollback-cli-v2.7.1-2026-12-16.json)
+measured 282.38 MiB/s for 2.7.1 and 247.10 MiB/s for 2.7.0
+(+14.28%). Only the two AkiTTY binaries ran in this control.
 
 ### Post-2.7.0 development comparison on Apple M3 Max
 
@@ -3439,35 +3467,37 @@ on the same M3 Max. Each instrumented app used a 1360×900 point Metal
 window at 2× scale, Menlo 13 pt and 512 lines of history. One pane held
 168×44 cells. Four panes held 83×21 cells each. The [raw traces](../benchmarks/results/native-v2.7.1-2026-12-16.json)
 include probe hashes, scene order and timing samples.
+[Repeat the probe](../benchmarks/README.md#foreground-metal-timings).
 
-We ran two pairs in four fresh processes, alternating which version ran
+We ran four pairs in eight fresh processes, alternating which version ran
 first. Both probes in a pair ran the five scenes in the same order. Each
 scene included three warmups and 60 synthetic inputs. Arrows show
-2.7.0 → 2.7.1. CPU is the median of two process percentages. Paired
-change is the median of two relative differences. Presentation p50
-and p95 use nearest ranks across 120 inputs per scene and version.
+2.7.0 → 2.7.1. CPU is the median of four process percentages. Paired
+change is the median of four relative differences. Presentation p50
+and p95 use nearest ranks across 240 inputs per scene and version.
 Counts show how often 2.7.1 used less CPU or had a lower p95 in a pair.
 
 | Scene | Process CPU (%) | Paired change | Lower CPU | Presentation p50 (ms) | Presentation p95 (ms) | Lower p95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| single-typing | 5.41 → 6.13 | +13.60% | 0/2 | 28.94 → 28.36 | 33.79 → 33.69 | 1/2 |
-| four-ascii-burst | 33.56 → 31.92 | −4.68% | 1/2 | 28.46 → 28.77 | 33.17 → 33.80 | 1/2 |
-| four-unicode-scroll | 27.07 → 25.48 | −2.46% | 1/2 | 24.74 → 24.56 | 31.16 → 31.50 | 1/2 |
-| four-unicode-burst | 27.12 → 33.50 | +23.57% | 0/2 | 28.11 → 28.90 | 33.02 → 33.56 | 0/2 |
-| four-unicode-typing | 24.17 → 28.03 | +15.94% | 0/2 | 28.12 → 28.88 | 32.75 → 33.62 | 0/2 |
+| single-typing | 5.87 → 5.96 | +3.62% | 2/4 | 29.56 → 28.70 | 35.34 → 33.83 | 2/4 |
+| four-ascii-burst | 33.08 → 31.52 | −4.09% | 2/4 | 28.46 → 29.01 | 33.35 → 33.47 | 3/4 |
+| four-unicode-scroll | 26.54 → 27.09 | +6.13% | 2/4 | 24.74 → 24.57 | 31.19 → 31.50 | 2/4 |
+| four-unicode-burst | 28.42 → 33.50 | +19.03% | 1/4 | 28.73 → 28.98 | 33.32 → 33.37 | 2/4 |
+| four-unicode-typing | 24.64 → 28.23 | +13.92% | 1/4 | 28.56 → 28.88 | 34.23 → 33.44 | 1/4 |
 
-CPU use increased in both pairs for single-pane typing, four-pane Unicode
-bursts and four-pane Unicode typing. For Unicode bursts, the median of
-the paired CPU changes was +23.57%. Presentation p95 increased in four
-of five scenes. The largest increase was 0.87 ms for four-pane Unicode
-typing. Two pairs give limited evidence about run-to-run variation.
+The largest CPU increases were in four-pane Unicode bursts (+19.03%)
+and typing (+13.92%). CPU use rose in three of four pairs for both.
+Single-pane typing p95 fell by 1.51 ms. Unicode typing p95 fell by
+0.80 ms when we pooled inputs, although only one pair had a lower p95.
+The p95 in the other three scenes rose by 0.05 to 0.31 ms. Presentation latency
+varied across scenes and pairs.
 
-The [input trace](../benchmarks/native-input-trace.swift) rejected 37
-presentation callbacks with invalid timestamps. All 1,200 inputs in the
-two complete pairs had a valid GPU completion and presentation time.
-The third pair lost focus as the screen locked. We excluded that start
-and two further starts that failed the visible-window check. These
-timings exclude physical keyboard and display response times.
+The [input trace](../benchmarks/native-input-trace.swift) rejected 72
+presentation callbacks with invalid timestamps. All 2,400 measured inputs
+had a valid GPU completion time and presentation time. Four attempts to run
+the third pair failed the focus or visibility check. The screen locked
+during testing. We excluded all four attempts and kept the earlier pairs.
+The measurements exclude physical keyboard and display response times.
 
 ## Post-2.7.0 foreground checks on Apple M3 Max
 

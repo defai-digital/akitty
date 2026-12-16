@@ -137,18 +137,18 @@ authentication. [Siri and Shortcuts guide](docs/SIRI.md)
 
 ## Performance
 
-AkiTTY 2.7.1 reached **295.6 MiB/s** on an Apple M3 Max. Across four PTY
-workloads, its geometric mean was **9.53% higher than 2.7.0** and 12.75%
+AkiTTY 2.7.1 reached **305.6 MiB/s** on an Apple M3 Max. Across four PTY
+workloads, its geometric mean was **10.83% higher than 2.7.0** and 15.90%
 higher than Ghostty 1.4.0, the fastest of the other terminals tested.
-CJK and combining text showed the largest gain over 2.7.0 at 30.83%.
+CJK and combining text showed the largest gain over 2.7.0 at 34.19%.
 
 | MiB/s | AkiTTY 2.7.1 | AkiTTY 2.7.0 | Ghostty 1.4.0 | cmux 0.65.2.2 | Alacritty 0.17.0 | Kitty 0.51.0 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ASCII | 294.6 | 287.7 | 279.5 | 274.4 | 135.5 | 129.0 |
-| ANSI color | 295.2 | 287.8 | 276.0 | 187.2 | 133.5 | 116.6 |
-| CJK and combining text | 293.8 | 224.6 | 219.0 | 165.9 | 128.2 | 99.3 |
-| Long lines | 298.7 | 285.1 | 279.7 | 274.4 | 134.7 | 131.6 |
-| **Geometric mean** | **295.6** | **269.8** | **262.2** | **219.9** | **132.9** | **118.4** |
+| ASCII | 307.9 | 295.4 | 281.6 | 284.3 | 135.7 | 130.2 |
+| ANSI color | 303.7 | 293.6 | 279.3 | 189.8 | 133.9 | 116.8 |
+| CJK and combining text | 302.6 | 225.5 | 218.0 | 167.9 | 129.3 | 100.1 |
+| Long lines | 308.3 | 295.6 | 281.8 | 286.5 | 135.1 | 132.2 |
+| **Geometric mean** | **305.6** | **275.7** | **263.7** | **225.7** | **133.5** | **119.1** |
 
 <img src="docs/images/macos-pty-throughput.png" width="900" alt="Distribution of 108 timed transfers per application and workload. Rings show throughput calculated from median elapsed time. The table above gives the rates in MiB/s.">
 
@@ -157,9 +157,15 @@ macOS 27.2.1. The table uses zero scrollback and 108 transfers per
 workload and app in hidden 98×25 terminals with Menlo 12 pt. We timed
 output from the first PTY write to the cursor position reply.
 
-With 5,000 lines of scrollback, AkiTTY 2.7.1 improved throughput by 14.28%
-over 2.7.0. In two paired foreground runs, the 95th percentile of time
-from simulated input to screen presentation rose in four of five scenes.
+With 5,000 lines of scrollback, AkiTTY 2.7.1 improved throughput by 14.71%
+over 2.7.0. In separate foreground tests, the 95th percentile of the time
+from input to presentation fell by 1.51 ms for single-pane typing. CPU use
+rose by 19.03% during four-pane Unicode bursts.
+
+The table uses the same launcher as the previous development comparison.
+In a [separate run](docs/PERFORMANCE.md#separate-run-with-the-ghostty-command-line-launcher)
+with different launch and console conditions, the lead over Ghostty was
+12.75%.
 
 [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
 [Recompute the table](benchmarks/README.md#pooling-macos-pty-runs) ·
