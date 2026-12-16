@@ -13,13 +13,12 @@ you review the exact command before anything is sent to the shell.
 
 [Install](#install) · [Features](#everyday-terminal-features) ·
 [Agents](#work-with-ai-agents) · [User guide](docs/USER_GUIDE.md) ·
-[Release notes](docs/releases/2.7.1.md) · [All documentation](docs/README.md)
+[2.7.2 release notes](docs/releases/2.7.2.md) · [All documentation](docs/README.md)
 
 ## Install
 
-Download **AkiTTY 2.7.1** for Apple Silicon, unzip it, and move **Akitty.app**
-to Applications. [Download ZIP](https://github.com/defai-digital/akitty/releases/download/v2.7.1/AkiTTY-2.7.1-macOS-arm64.zip) ·
-[Latest release](https://github.com/defai-digital/akitty/releases/latest)
+Download the macOS arm64 ZIP from the [latest AkiTTY release](https://github.com/defai-digital/akitty/releases/latest),
+unzip it, and move **Akitty.app** to Applications.
 
 Or use the installer. It verifies the checksum, code signature, and
 notarization before installing the app in **~/Applications**. Add `--system`

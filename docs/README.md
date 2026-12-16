@@ -1,8 +1,8 @@
 # AkiTTY documentation
 
 Start with the [project README](../README.md) for installation and an overview.
-See [AkiTTY 2.7.1](releases/2.7.1.md) for the current release and
-[unreleased changes](releases/unreleased.md) for later work on `main`.
+Read the [AkiTTY 2.7.2 release notes](releases/2.7.2.md) or see
+[unreleased changes](releases/unreleased.md) for other work on `main`.
 
 ## Use the app
 
