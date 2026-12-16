@@ -4,7 +4,7 @@
 mod peer;
 mod shell;
 
-use super::{Attachment, Launch, Sessions, TimedFd, attach, create, read_frame, write_frame};
+use super::{Attachment, Launch, Sessions, TimedFd, attach, create, random_id, read_frame, write_frame};
 use crate::session::{Session, ShellIntegration};
 use crate::{Reply, response_bytes};
 use serde::Deserialize;
@@ -156,15 +156,6 @@ impl Drop for Binding {
             let _ = control.shutdown(Shutdown::Both);
         }
     }
-}
-
-fn random_id() -> Result<String, String> {
-    let mut bytes = [0u8; 32];
-    // SAFETY: bytes is a writable buffer smaller than getentropy's 256-byte limit.
-    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
-        return Err("Cannot create a workspace identity.".into());
-    }
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Darwin CLOCK_MONOTONIC includes sleep. Both ends use the same absolute

@@ -174,6 +174,17 @@ empty object or an object with a `cleanup_warning` string. The app closes
 the workspace window and shows the warning if the daemon reported a
 cleanup problem. The child reaper still owns any deferred cleanup.
 
+Current helpers can notify the app of terminal changes over a separate
+read-only connection. An attached data connection issues a single-use offer.
+The subscriber waits on the session's existing change pipe, with a bounded
+heartbeat to keep the SSH relay responsive during silence. The notification
+carries no terminal content or approval information. The app coalesces
+hints into revision-based snapshots on the data connection. Detach or end
+revokes the offer and shuts down the notification connection. A 15-second
+data poll is a backstop on an active subscription. Older helpers, or a
+failed notification connection, use the existing 250 ms timer. The app
+tries once to restore a subscription that had been active.
+
 The app discards workspace clipboard escape requests and ignores control claims
 in snapshots outside an authenticated, review-enabled attachment.
 [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)
@@ -192,8 +203,8 @@ live task by its socket's audit token still works after an in-place update
 removes the original executable. If either check fails, the app closes the
 connection before sending a workspace request.
 
-The daemon permits 80 simultaneous connections, including two per reviewed
-attachment and room for listing and startup. On macOS it raises its own
+The daemon permits 112 simultaneous connections, including up to three per
+reviewed attachment and room for listing, startup and reconnection. On macOS it raises its own
 file descriptor soft limit to at most 768 when needed, within the existing
 hard limit. The limit on the number of PTYs stays at 32.
 

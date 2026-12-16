@@ -19,14 +19,16 @@ use std::time::{Duration, Instant};
 
 const VERSION: u32 = 1;
 const MAX_SESSIONS: usize = 32;
-// A governed local workspace has an independent, small control channel.
-const MAX_CONNECTIONS: usize = 2 * MAX_SESSIONS + 16;
+// Data, optional approvals, and optional output notifications each get a
+// connection. The remaining slots cover listings, startup, and handoff.
+const MAX_CONNECTIONS: usize = 3 * MAX_SESSIONS + 16;
 const MAX_IMAGE: usize = 32 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(target_os = "macos")]
 mod local;
+mod updates;
 
 #[derive(Deserialize)]
 struct Frame {
@@ -51,6 +53,12 @@ enum Action {
     Call {
         request: Request,
     },
+    PrepareUpdates,
+    SubscribeUpdates {
+        name: String,
+        key: String,
+    },
+    WaitUpdate,
     Image {
         image: u32,
         bytes: usize,
@@ -61,11 +69,18 @@ enum Action {
 struct Entry {
     session: Arc<Session>,
     attached: bool,
+    updates: Option<Arc<updates::Subscription>>,
     #[cfg(target_os = "macos")]
     local: Option<Arc<local::Workspace>>,
 }
 
 impl Entry {
+    fn revoke_updates(&mut self) {
+        if let Some(subscription) = self.updates.take() {
+            subscription.revoke();
+        }
+    }
+
     fn instance(&self) -> Option<&str> {
         #[cfg(target_os = "macos")]
         if let Some(local) = &self.local {
@@ -116,6 +131,7 @@ impl Drop for Attachment<'_> {
         if let Some(Some(entry)) = self.sessions.lock().unwrap().get_mut(&self.name)
             && Arc::ptr_eq(&entry.session, &self.session)
         {
+            entry.revoke_updates();
             entry.attached = false;
         }
         // The client can reattach as soon as it sees the paired control EOF.
@@ -125,6 +141,15 @@ impl Drop for Attachment<'_> {
             let _ = control.shutdown(std::net::Shutdown::Both);
         }
     }
+}
+
+fn random_id() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    // SAFETY: bytes is a writable buffer smaller than getentropy's 256-byte limit.
+    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+        return Err("Cannot create a workspace identity.".into());
+    }
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 fn workspace_name(name: &str) -> Result<(), String> {
@@ -183,6 +208,7 @@ fn create<'a>(
         Some(Entry {
             session: Arc::clone(&session),
             attached: true,
+            updates: None,
             #[cfg(target_os = "macos")]
             local: None,
         }),
@@ -232,7 +258,8 @@ fn handle_action<'a>(
 ) -> Result<Reply, String> {
     let data = match action {
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
-                                "local_approval": cfg!(target_os = "macos")}),
+                                "local_approval": cfg!(target_os = "macos"),
+                                "output_updates": true}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
             let entries = sessions
@@ -284,12 +311,33 @@ fn handle_action<'a>(
                 _ => Err("This operation is unavailable in workspaces.".into()),
             };
         }
+        Action::PrepareUpdates => {
+            let attachment = attached.as_ref().ok_or("Attach to a workspace first.")?;
+            let key = random_id()?;
+            let mut entries = sessions.lock().unwrap();
+            let entry = entries.get_mut(&attachment.name).and_then(Option::as_mut)
+                .filter(|entry| entry.attached && Arc::ptr_eq(&entry.session, &attachment.session))
+                .ok_or("Workspace attachment is unavailable.")?;
+            if entry.updates.is_some() {
+                return Err("This attachment already requested updates.".into());
+            }
+            entry.updates = Some(Arc::new(updates::Subscription::new(key.clone())));
+            json!({"key": key})
+        }
+        Action::SubscribeUpdates { .. } | Action::WaitUpdate => {
+            return Err("Start workspace updates on a new connection.".into());
+        }
         Action::End => {
             #[cfg(target_os = "macos")]
             if let Some(active) = attached.as_mut() {
                 drop(active.binding.take());
             }
             let attachment = attached.take().ok_or("Attach to a workspace first.")?;
+            if let Some(Some(entry)) = sessions.lock().unwrap().get_mut(&attachment.name)
+                && Arc::ptr_eq(&entry.session, &attachment.session)
+            {
+                entry.revoke_updates();
+            }
             // Reserve the name until the child is cleaned up. Even on a cleanup
             // error the old instance is closed and must not become attachable.
             let result = attachment.session.close();
@@ -400,6 +448,12 @@ fn serve_client(stream: UnixStream, sessions: &Sessions) -> io::Result<()> {
     let fd = stream.as_raw_fd();
     let mut attached = None;
     let mut next = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)?;
+    if let Some(bytes) = next.as_deref()
+        && let Ok(Frame { version: VERSION, action: Action::SubscribeUpdates { name, key } }) =
+            serde_json::from_slice(bytes)
+    {
+        return updates::serve(&stream, sessions, &name, &key);
+    }
     #[cfg(target_os = "macos")]
     if let Some(request) = next.as_deref()
         && local::is_handshake(request)
@@ -818,6 +872,7 @@ mod tests {
         sessions.lock().unwrap().insert(name.clone(), Some(Entry {
             session: Arc::clone(&session),
             attached: true,
+            updates: None,
             #[cfg(target_os = "macos")]
             local: None,
         }));
@@ -854,6 +909,7 @@ mod tests {
             Some(Entry {
                 session: Arc::clone(&session),
                 attached: false,
+                updates: None,
                 #[cfg(target_os = "macos")]
                 local: None,
             }),

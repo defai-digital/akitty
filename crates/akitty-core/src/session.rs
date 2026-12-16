@@ -11,6 +11,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const MAX_PENDING: usize = 1_048_576;
+#[cfg(target_os = "macos")]
+static OPEN_PTY: Mutex<()> = Mutex::new(());
 /// Host-visible failure text after an engine panic: the pane is done, but restarting it is safe.
 pub(crate) const ENGINE_FAILED: &str = "Terminal engine error. Use Shell → Restart Terminal.";
 enum Command {
@@ -198,9 +200,16 @@ impl Session {
             return Err("working directory does not exist".into());
         }
         let slot = ChildSlot::reserve()?;
-        let pty = portable_pty::native_pty_system()
-            .openpty(pty_size(size, (0, 0)))
-            .map_err(|e| e.to_string())?;
+        let pty = {
+            // Concurrent macOS opens can fail before the daemon reaches its
+            // PTY limit. Only serialize allocation, leaving shell startup
+            // and existing terminal workers independent.
+            #[cfg(target_os = "macos")]
+            let _opening = OPEN_PTY.lock().map_err(|_| "terminal allocation lock unavailable")?;
+            portable_pty::native_pty_system()
+                .openpty(pty_size(size, (0, 0)))
+                .map_err(|e| e.to_string())?
+        };
         let fd = pty.master.as_raw_fd().ok_or("PTY has no file descriptor")?;
         let tty_device = pty.master.tty_name().and_then(|path| {
             use std::os::unix::fs::MetadataExt;
@@ -471,6 +480,32 @@ impl Session {
     pub(crate) fn notify_host(&self) {
         if let Some(notify) = &self.notify { notify.signal(); }
     }
+    /// The daemon's single output subscriber watches the same pipe as the
+    /// ordinary local host. The Session owns the descriptor throughout.
+    pub(crate) fn workspace_notify_fd(&self) -> Option<i32> {
+        self.notify.as_ref().map(|notify| notify.read_fd())
+    }
+
+    pub(crate) fn drain_workspace_notification(&self) -> std::io::Result<bool> {
+        let fd = self.workspace_notify_fd().ok_or_else(|| std::io::Error::other("no workspace notification pipe"))?;
+        // Limit each drain to a single read. Excess hints can trigger another
+        // wake without preventing detach from revoking this subscriber.
+        let mut buffer = [0u8; 4096];
+        // SAFETY: the session owns fd and the destination is writable for its full length.
+        let result = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
+        if result == 0 {
+            return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "workspace notification pipe closed"));
+        }
+        if result < 0 {
+            let error = std::io::Error::last_os_error();
+            return match error.kind() {
+                std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock => Ok(false),
+                _ => Err(error),
+            };
+        }
+        Ok(true)
+    }
+
     pub fn notify_fd(&self) -> Result<Value, String> {
         let notify = self.notify.as_ref().ok_or("headless session has no notification pipe")?;
         Ok(json!({"fd": notify.read_fd()}))

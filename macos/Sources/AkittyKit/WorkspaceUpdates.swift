@@ -1,0 +1,94 @@
+import Foundation
+
+/// Carries readiness hints without holding the data or approval transport's I/O lock.
+final class WorkspaceUpdates: @unchecked Sendable {
+    private let name: String
+    private let data: WorkspaceConnection
+    private let lock = NSLock()
+    private let pending = DispatchSource.makeUserDataOrSource(queue: .main)
+    private var stopped = false
+    private var active = false
+    private var watcher: WorkspaceConnection?
+
+    init(workspaceName: String, data: WorkspaceConnection) {
+        name = workspaceName
+        self.data = data
+    }
+
+    func start(_ receive: @escaping @MainActor (Bool) -> Void) {
+        pending.setEventHandler { [weak self] in
+            guard let self else { return }
+            let active = lock.withLock { self.active }
+            MainActor.assumeIsolated { receive(active) }
+        }
+        pending.activate()
+        DispatchQueue.global(qos: .utility).async { [self] in
+            guard let hello = try? JSONDecoder().decode(Hello.self, from: data.payload(["op": "hello"])),
+                  hello.output_updates == true else { return }
+            if receiveUpdates() && !lock.withLock({ stopped }) {
+                // One reconnect after a working watcher drops. Keep the data
+                // connection polling during the retry and after any failure.
+                Thread.sleep(forTimeInterval: 0.25)
+                _ = receiveUpdates()
+            }
+        }
+    }
+
+    /// Returns whether the subscription was established before disconnecting.
+    private func receiveUpdates() -> Bool {
+        guard !lock.withLock({ stopped }) else { return false }
+        var subscribed = false
+        defer {
+            let connection = lock.withLock {
+                active = false
+                let current = watcher
+                watcher = nil
+                return current
+            }
+            connection?.disconnect()
+            pending.or(data: 1)
+        }
+        do {
+            let offer = try JSONDecoder().decode(Offer.self, from: data.payload(["op": "prepare_updates"]))
+            guard offer.key.utf8.count == 64, offer.key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+                  !lock.withLock({ stopped }) else { return false }
+            let connection = try data.openSibling()
+            let installed = lock.withLock {
+                guard !stopped else { return false }
+                watcher = connection
+                return true
+            }
+            guard installed else { connection.disconnect(); return false }
+            _ = try connection.payload(["op": "subscribe_updates", "name": name, "key": offer.key])
+            subscribed = true
+            lock.withLock { active = !stopped }
+            // Fetch after subscription, including output between the first
+            // draw and the handshake.
+            pending.or(data: 1)
+            while !lock.withLock({ stopped }) {
+                let update = try JSONDecoder().decode(Update.self, from: connection.payload(["op": "wait_update"]))
+                if update.changed { pending.or(data: 1) }
+            }
+        } catch {
+            // A failed watcher leaves the data and approval channels in use.
+        }
+        return subscribed
+    }
+
+    func cancel() {
+        let connection = lock.withLock {
+            stopped = true
+            active = false
+            let current = watcher
+            watcher = nil
+            return current
+        }
+        connection?.disconnect()
+    }
+
+    deinit { pending.cancel() }
+
+    private struct Hello: Decodable { let output_updates: Bool? }
+    private struct Offer: Decodable { let key: String }
+    private struct Update: Decodable { let changed: Bool }
+}

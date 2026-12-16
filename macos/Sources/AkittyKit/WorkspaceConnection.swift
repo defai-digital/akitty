@@ -55,12 +55,14 @@ final class WorkspaceConnection: @unchecked Sendable {
     private var socket: FileHandle?
     private let process: Process?
     private let isRemote: Bool
+    let openSibling: @Sendable () throws -> WorkspaceConnection
     private static let requestLimit = 1_048_576
     private static let snapshotLimit = 8 * 1_048_576
 
     /// Protocol 2 goes directly to the private daemon. No shell, relay,
     /// forwarded socket or remote host can stand in for the app or helper.
     init(localSocket: String, helper: URL) throws {
+        openSibling = { try WorkspaceConnection(localSocket: localSocket, helper: helper) }
         let handle = try LocalSocket.workspaceChannel(path: localSocket)
         guard (try? Self.verifyDaemon(handle.fileDescriptor, helper: helper)) == true else {
             throw AkittyError.core("Cannot verify the local workspace daemon against the bundled helper.")
@@ -118,6 +120,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     }
 
     init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {
+        openSibling = { try WorkspaceConnection(host: host, helper: helper, environment: environment) }
         let command = Process()
         isRemote = host != nil
         if let host {

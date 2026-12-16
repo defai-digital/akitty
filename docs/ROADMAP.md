@@ -54,7 +54,10 @@ stability claims need stress-test evidence. Work in progress:
   discarding them, and distinguish them from an expected PTY close.
 - Multi-day reliability is not established yet. The
   [optional qualification runs](../CONTRIBUTING.md#optional-qualification-runs)
-  cover longer PTY soaks and sleep/wake.
+  cover longer PTY soaks and sleep/wake. The workspace soak now records
+  output latency, reattachments and daemon resources. Run it for 24 hours
+  at eight workspaces before expanding to 32 workspaces and 72 hours.
+  Record live agent runs and sleep/wake qualification separately.
 
 Acceptance: the same workloads compared before and after, snapshot equivalence
 and protocol behavior preserved, `scripts/verify.sh` passing, and an app smoke check.
@@ -89,6 +92,30 @@ scrollback, and behavior during sustained output. See
   SSH workflows. See [recording an external qualification](COMPATIBILITY.md#recording-an-external-qualification).
 - **Conformance:** full external esctest qualification. The curated suite is a
   required gate but does not establish complete xterm conformance.
+
+## Persistent workspace integration
+
+1. Use output notifications on local and SSH workspaces. Verify that idle
+   panes wake on output, slow snapshots do not hold the control channel,
+   and detaching revokes the observer. Keep the old helper polling path.
+2. Establish the single-pane soak baseline before introducing persistent
+   tabs and splits. Give each pane its own stable identity, PTY, scrollback
+   and input owner. Reattach the layout with unchanged pane identities and
+   verify independent resize, output and close for each pane.
+3. Qualify remote approvals separately. Define the authenticated SSH host,
+   workspace and pane identity for each decision and cover disconnect,
+   reclaim, stale decisions and receipt reconciliation before enabling it.
+
+### Follow-up qualification and distribution
+
+- Define retention, deletion and access for durable Request History before
+  persisting command records across app launches.
+- Qualify the Web terminal's package API and WASM loading in independent
+  consumers before publishing it. The existing program SDK has its own
+  package and release process.
+- Expand the external terminal conformance matrix with reproducible reports.
+  Evaluate older macOS versions against the native APIs and fallback paths
+  before changing the deployment target.
 
 ## Feature candidates
 

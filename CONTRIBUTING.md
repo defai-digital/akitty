@@ -107,6 +107,22 @@ hot paths, sleep/wake handling, or agent integrations.
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
 
+For a continuous workspace soak, build the release helper and run the
+following commands. The harness starts a daemon in an isolated socket
+directory, drives deterministic shell output in parallel, and verifies
+PTY identity after reattaching. It emits a JSON report with timing buckets
+and daemon resources before, during and after the run.
+
+```sh
+cargo build --locked -p akitty-core --bin akitty-workspace --release
+mkdir -p build
+python3 scripts/workspace-soak.py --workspaces 8 --seconds 86400 > build/workspace-soak-24h.json
+```
+
+Use `--seconds 30` for a smoke check. The timing starts when input is sent
+and ends when the expected output reaches a snapshot. It excludes drawing.
+Use the live-agent and sleep/wake runs separately to qualify those workflows.
+
 The timing probe includes JSON request overhead and does not measure UI
 latency, GPU behavior, idle power, or long-running stability.
 

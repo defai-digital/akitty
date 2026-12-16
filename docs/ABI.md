@@ -352,6 +352,30 @@ ax-trust service connectivity. Audit is a 64-entry session-local ring, not a dur
 security ledger; sequence cursors reveal eviction. See the host contract for
 retention, sensitive-command handling and uncertain dispatch outcomes.
 
+## Workspace output notifications
+
+Protocol 1 helpers advertise `output_updates: true` in `hello` when
+these optional operations are available. Each reply uses the existing
+schema-1 JSON envelope.
+
+| Operation | Connection | Result |
+| --- | --- | --- |
+| `prepare_updates` | Attached data connection | `{"key":"..."}` with a fresh one-use 64-character hexadecimal key. Each attachment can have one outstanding offer or subscriber. |
+| `subscribe_updates` | First request on a new connection | Empty object after matching `name` and `key` to the current attachment. |
+| `wait_update` | Subscribed connection | `{"changed":true}` when the PTY has signalled a change. Returns `{"changed":false}` after about 10 seconds without a change. |
+
+A subscribed connection accepts only `wait_update`. The client sends one
+request at a time and fetches a fresh snapshot after subscribing. A change
+reply is a hint to fetch the latest snapshot using the existing revision
+rules. Hints can cover multiple changes and are capped at 120 per second
+per subscriber. They carry no terminal data, lease,
+or approval authority. Detaching or ending the data attachment closes its
+subscriber and revokes any outstanding offer. The app can keep the data
+connection open and use periodic snapshots if a helper refuses the offer
+or the subscriber disconnects. After a bound subscriber closes, the data
+attachment can issue a new offer. The bundled helper can relay these frames
+over SSH without a protocol-major change.
+
 ## Local workspace control protocol
 
 This is a private macOS app-to-daemon socket protocol. The C ABI, schema 1,

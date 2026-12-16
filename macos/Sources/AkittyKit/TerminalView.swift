@@ -147,6 +147,9 @@ struct RenderReuse: Equatable {
     /// Idle backstop for a missed wakeup; the core drives refreshes in between.
     static let safetyPollInterval: TimeInterval = 1
     private var timer: Timer?
+    private var workspaceUpdates: WorkspaceUpdates?
+    private var usesWorkspaceUpdates = false
+    var hasWorkspaceUpdateSource: Bool { usesWorkspaceUpdates }
     /// Core wakeup pipe: readable whenever the PTY worker advanced the model, so an idle pane sleeps.
     private var wakeSource: TerminalWakeSource?
     private var accessibilityValueTimer: Timer?
@@ -282,9 +285,12 @@ struct RenderReuse: Equatable {
         } catch { renderFailed(error.localizedDescription) }
         // The core wakes the pane when its model changes; a slow safety tick only recovers a lost
         // wakeup and resumes the display link, so an idle pane no longer polls at display cadence.
-        timer = Timer.scheduledTimer(withTimeInterval: workspaceSession == nil ? Self.safetyPollInterval : hiddenPollInterval, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.timerTick() } }
-        RunLoop.main.add(timer!, forMode: .common)
+        scheduleRefreshTimer()
         startWakeSource()
+        if let updates = session.makeWorkspaceUpdates() {
+            workspaceUpdates = updates
+            updates.start { [weak self] active in self?.receiveWorkspaceUpdates(active) }
+        }
         // Un-occluding or un-hiding must not wait for the safety tick.
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSApplication.didHideNotification, object: nil)
@@ -299,6 +305,7 @@ struct RenderReuse: Equatable {
     required init?(coder: NSCoder) { nil }
     deinit {
         timer?.invalidate(); refreshLink?.invalidate()
+        workspaceUpdates?.cancel()
         NotificationCenter.default.removeObserver(self)
     }
     @objc private func preferencesChanged() {
@@ -319,6 +326,8 @@ struct RenderReuse: Equatable {
             stopped = true
             automaticRefresh.invalidate()
             timer?.invalidate(); timer = nil
+            workspaceUpdates?.cancel(); workspaceUpdates = nil
+            usesWorkspaceUpdates = false
             accessibilityValueTimer?.invalidate(); accessibilityValueTimer = nil
             stopRefreshLink()
             // The cancel handler closes the duplicate; the core closes its own pipe with the session.
@@ -431,7 +440,7 @@ struct RenderReuse: Equatable {
         let visible = paneVisible
         if renderingWasVisible && !visible { releaseRetainedFrames() }
         renderingWasVisible = visible
-        setFastPolling(Self.wantsFastPolling(animating: snapshot?.animating == true, hasWakeSource: wakeSource != nil,
+        setFastPolling(Self.wantsFastPolling(animating: snapshot?.animating == true, hasWakeSource: wakeSource != nil || usesWorkspaceUpdates,
                                             changedAt: lastChange, now: ProcessInfo.processInfo.systemUptime))
     }
     /// The link is only created for a pane that is actually on screen; the safety timer keeps polling otherwise.
@@ -471,6 +480,27 @@ struct RenderReuse: Equatable {
     func requestAutomaticRefresh() {
         guard !stopped else { return }
         automaticRefresh.request()
+    }
+    private func scheduleRefreshTimer() {
+        timer?.invalidate()
+        // The slow tick also keeps the primary data socket alive while the
+        // separate update socket is waiting on an idle PTY.
+        let interval = session.workspace == nil ? Self.safetyPollInterval
+            : (usesWorkspaceUpdates ? 15 : hiddenPollInterval)
+        let next = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.timerTick() }
+        }
+        RunLoop.main.add(next, forMode: .common)
+        timer = next
+    }
+    private func receiveWorkspaceUpdates(_ active: Bool) {
+        guard !stopped else { return }
+        if usesWorkspaceUpdates != active {
+            usesWorkspaceUpdates = active
+            scheduleRefreshTimer()
+            updatePolling()
+        }
+        requestAutomaticRefresh()
     }
     private func timerTick() {
         if paneVisible, refreshLink?.isPaused == true { updatePolling() }

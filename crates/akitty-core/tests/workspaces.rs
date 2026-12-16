@@ -89,7 +89,7 @@ impl Client {
     }
 }
 
-fn rpc(link: &mut (impl Read + Write), mut request: Value) -> Value {
+fn send_request(link: &mut impl Write, mut request: Value) {
     if request["version"].is_null() {
         request["version"] = json!(1);
     }
@@ -97,11 +97,19 @@ fn rpc(link: &mut (impl Read + Write), mut request: Value) -> Value {
     link.write_all(&(bytes.len() as u32).to_be_bytes()).unwrap();
     link.write_all(&bytes).unwrap();
     link.flush().unwrap();
+}
+
+fn read_response(link: &mut impl Read) -> Value {
     let mut header = [0; 4];
     link.read_exact(&mut header).unwrap();
     let mut reply = vec![0; u32::from_be_bytes(header) as usize];
     link.read_exact(&mut reply).unwrap();
     serde_json::from_slice(&reply).unwrap()
+}
+
+fn rpc(link: &mut (impl Read + Write), request: Value) -> Value {
+    send_request(link, request);
+    read_response(link)
 }
 
 fn ok(response: Value) -> Value {
@@ -321,4 +329,69 @@ fn concurrent_create_reserves_the_name_and_failed_launch_returns_it() {
         ok(attached[0].rpc(json!({"op":"end"})));
     });
     assert_eq!(ok(client.rpc(json!({"op":"list"}))), json!([]));
+}
+
+
+#[test]
+fn workspace_updates_wake_on_output_and_revoke_the_old_offer_on_detach() {
+    let daemon = Daemon::start();
+    let mut data = daemon.create("updates");
+    data.input("stty -echo; printf '\\nREADY\\n'; while IFS= read -r line; do printf '\\n%s\\n' \"$line\"; done\r");
+    wait(|| line_with(&data.snapshot(), "READY").map(str::is_empty).filter(|ready| *ready));
+
+    let mut unrelated = daemon.connect();
+    assert_eq!(unrelated.rpc(json!({"op":"prepare_updates"}))["ok"], false);
+    let offer = ok(data.rpc(json!({"op":"prepare_updates"})));
+    let key = offer["key"].as_str().unwrap();
+    let mut updates = daemon.connect();
+    let subscribe = json!({"op":"subscribe_updates","name":"updates","key":key});
+    let wrong = daemon.connect().rpc(json!({"op":"subscribe_updates","name":"updates","key":"wrong"}));
+    assert_eq!(wrong["ok"], false);
+    assert_eq!(wrong["error"], "Workspace update offer is unavailable.");
+    ok(updates.rpc(subscribe.clone()));
+    let mut duplicate = daemon.connect();
+    assert_eq!(duplicate.rpc(subscribe.clone())["ok"], false);
+    assert_eq!(ok(updates.rpc(json!({"op":"wait_update"})))["changed"], true);
+
+    // The quiet fixture is waiting for data. Reading a snapshot must neither
+    // wake the subscriber nor be blocked by its pending wait.
+    send_request(&mut updates.0, json!({"op":"wait_update"}));
+    let before = data.snapshot();
+    updates.0.set_read_timeout(Some(Duration::from_millis(80))).unwrap();
+    assert!(matches!(updates.0.read(&mut [0]), Err(error)
+        if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)));
+    updates.0.set_read_timeout(Some(Duration::from_secs(4))).unwrap();
+    data.input("NOTIFIED\r");
+    assert_eq!(ok(read_response(&mut updates.0))["changed"], true);
+    let after = data.snapshot();
+    assert!(line_with(&after, "NOTIFIED").is_some());
+    assert_ne!(after["revision"], before["revision"]);
+
+    send_request(&mut updates.0, json!({"op":"wait_update"}));
+    drop(data);
+    // The watcher may already have one hint in its reply buffer. It must
+    // reach EOF after the writer detaches even if there is no further output.
+    let mut tail = Vec::new();
+    updates.0.read_to_end(&mut tail).unwrap();
+    let mut replacement = daemon.connect();
+    wait(|| {
+        let entries = ok(replacement.rpc(json!({"op":"list"})));
+        (entries[0]["attached"] == false).then_some(())
+    });
+    ok(replacement.rpc(json!({"op":"attach","name":"updates"})));
+    let expired = daemon.connect().rpc(subscribe);
+    assert_eq!(expired["ok"], false);
+    assert_eq!(expired["error"], "Workspace update offer is unavailable.");
+    let key = ok(replacement.rpc(json!({"op":"prepare_updates"})));
+    let mut watcher = daemon.connect();
+    ok(watcher.rpc(json!({"op":"subscribe_updates","name":"updates","key":key["key"]})));
+    assert_eq!(watcher.rpc(json!({"op":"end"}))["ok"], false);
+    assert_eq!(watcher.0.read(&mut [0]).unwrap(), 0);
+    let retry = ok(replacement.rpc(json!({"op":"prepare_updates"})));
+    assert_ne!(key, retry);
+    let mut new_watcher = daemon.connect();
+    ok(new_watcher.rpc(json!({"op":"subscribe_updates","name":"updates","key":retry["key"]})));
+    assert!(line_with(&replacement.snapshot(), "NOTIFIED").is_some());
+    ok(replacement.rpc(json!({"op":"end"})));
+    assert_eq!(new_watcher.0.read(&mut [0]).unwrap(), 0);
 }

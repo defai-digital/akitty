@@ -646,6 +646,10 @@ public final class TerminalSession: @unchecked Sendable {
             return Self.nextWorkspaceID
         }
     }
+    func makeWorkspaceUpdates() -> WorkspaceUpdates? {
+        guard let connection, let workspace else { return nil }
+        return WorkspaceUpdates(workspaceName: workspace.name, data: connection)
+    }
     @discardableResult
     func endWorkspace() throws -> String? {
         guard let connection else { throw AkittyError.core("This terminal is not a workspace.") }

@@ -24,7 +24,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
-    @MainActor private func newWorkspace() async throws -> (AkittyApplication, URL, [String: String]) {
+    @MainActor private func newWorkspace(reserveUpdateOffer: Bool = false) async throws -> (AkittyApplication, URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
             ?? URL(fileURLWithPath: #filePath)
@@ -53,10 +53,53 @@ final class WorkspaceTests: XCTestCase {
             let connection = try WorkspaceConnection(host: nil, helper: helper, environment: testEnv)
             try connection.hello()
             _ = try connection.payload(["op": "create", "name": target.name, "shell": "/bin/sh"])
+            if reserveUpdateOffer { _ = try connection.payload(["op": "prepare_updates"]) }
             return TerminalSession(workspace: target, connection: connection)
         }.value
         try app.showWorkspaceTerminal(first)
         return (app, helper, testEnv)
+    }
+
+    @MainActor func testIdleWorkspaceRefreshesWhenItsShellWritesWithoutLocalInput() async throws {
+        let (app, _, environment) = try await newWorkspace()
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let pane = try XCTUnwrap(window.active)
+        for _ in 0..<200 where !pane.hasWorkspaceUpdateSource {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(pane.hasWorkspaceUpdateSource)
+        XCTAssertFalse(pane.hasCoreWakeSource)
+        let path = try XCTUnwrap(environment["AKITTY_WORKSPACE_DIR"]) + "/produce"
+        pane.send("printf '\\n%s%s\\n' WORK SPACE_READY; while [ ! -f '\(path)' ]; do sleep 0.05; done; printf '\\n%s%s\\n' OUTPUT _ARRIVED\r")
+        _ = try await waitForScreen(pane) { $0.lines.contains { $0.hasPrefix("WORKSPACE_READY") } }
+        try await Task.sleep(for: .milliseconds(1100))
+        try Data().write(to: URL(fileURLWithPath: path))
+        // The 15-second data backstop is outside this window. Do not
+        // call poll() or send any further input while waiting for the output.
+        for _ in 0..<200 {
+            if pane.snapshot?.lines.contains(where: { $0.hasPrefix("OUTPUT_ARRIVED") }) == true { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The idle workspace did not render its output notification")
+    }
+
+    @MainActor func testWorkspaceWithUnavailableUpdateOfferStillPolls() async throws {
+        let (app, _, _) = try await newWorkspace(reserveUpdateOffer: true)
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let pane = try XCTUnwrap(window.active)
+        _ = try await waitForScreen(pane) { _ in true }
+        pane.send("sleep 0.5; printf '\\n%s%s\\n' POLL _FALLBACK\r")
+        for _ in 0..<200 {
+            if pane.snapshot?.lines.contains(where: { $0.hasPrefix("POLL_FALLBACK") }) == true {
+                XCTAssertFalse(pane.hasWorkspaceUpdateSource)
+                XCTAssertFalse(pane.session.workspaceDisconnected)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("Workspace polling did not pick up delayed output")
     }
 
     @MainActor func testWindowCloseDetachesAndNativePaneReattaches() async throws {
