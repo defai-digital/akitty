@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import XCTest
 @testable import AgentIPC
 @testable import AkittyKit
@@ -271,6 +272,17 @@ final class AgentDecisionTests: XCTestCase {
             XCTAssertEqual(always["decision"] as? String, "allow")
             XCTAssertEqual(approvals.count, 1)
         }
+
+        // Pending event writes can retain the first recorder past stop(). Simulate
+        // process exit by waiting for its writer lock before the new instance starts.
+        let writer = try FileHandle(forUpdating: root.appendingPathComponent("events/writer.lock"))
+        try await waitUntil {
+            if flock(writer.fileDescriptor, LOCK_EX | LOCK_NB) == 0 { return true }
+            let code = errno
+            if code == EWOULDBLOCK { return false }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        try writer.close()
 
         let relaunched = makeService()
         defer { relaunched.stop() }
