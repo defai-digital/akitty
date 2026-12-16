@@ -389,6 +389,22 @@ impl Row {
     pub(crate) fn charge_unknown(&mut self) {
         self.charge = None;
     }
+    /// Only for leads just written without a style record in a blank suffix.
+    /// These marks are private to one cell, so they need no shared-record key.
+    /// The enclosing write advances the prefix after consuming the whole run.
+    #[inline]
+    pub(crate) fn push_fresh_mark(&mut self, col: usize, ch: char, pool: &mut RecordPool) {
+        debug_assert!(self.charge.is_none_or(|charge| col >= charge.prefix));
+        let cell = &mut self.cells[col];
+        let before = cell.side_bytes();
+        if cell.push_combining_from(ch, pool) {
+            if let Some(charge) = &mut self.charge {
+                charge.total += cell.side_bytes() - before;
+            }
+            self.record_write(col + 1, 1);
+            self.mark_heap();
+        }
+    }
     /// The row was rewritten with cells that own no side record (a uniform fill of
     /// plain cells), so nothing is charged while all cells stay above the prefix.
     pub(crate) fn charge_plain(&mut self) {
@@ -482,6 +498,10 @@ impl Row {
     #[inline]
     pub(crate) fn blank_from(&self) -> usize {
         if self.modified_gen == self.generation { self.modified_end } else { self.cells.len() }
+    }
+    #[inline]
+    pub(crate) fn plain_blank_suffix(&self, col: usize) -> bool {
+        col >= self.blank_from() && !Cell::blank_owns_heap(self.blank_bg)
     }
     pub(crate) fn mark_heap(&mut self) {
         self.has_heap = true;
@@ -758,24 +778,49 @@ impl Screen {
         if let Some((cells, end, _, heap)) = &mut self.spare { *end = cells.len(); *heap = true; }
     }
 
-    /// A full-screen scroll during history growth. Leave recycling and
-    /// eviction to the general path.
+    /// Take cells whose old contents will be overwritten without reading them.
+    /// Release owned records first. The suffix beyond end is already blank and
+    /// can be kept only if its colour matches and the blank owns no record.
+    #[inline]
+    fn recycled_plain(&mut self, bg: Color) -> Option<(Vec<Cell>, usize)> {
+        debug_assert!(!Cell::blank_owns_heap(bg));
+        let (mut cells, end, old_bg, heap) = self.spare.take()?;
+        if cells.len() != self.cols { return None; }
+        let end = if old_bg == bg { end } else { cells.len() };
+        if heap { self.pool.keep_all(&mut cells[..end]); }
+        Some((cells, end))
+    }
+
+    /// Full-screen scroll with an optional prefix of packed ASCII. Once the
+    /// history fills, write that prefix directly into the evicted row.
     #[inline(always)]
     pub(crate) fn append_ascii(&mut self, bytes: &[u8], packed: u32, bg: Color) -> bool {
-        if self.history.len() >= self.history_limit || self.pending.is_some() || self.spare.is_some() {
+        if self.pending.is_some() || self.spare.is_some() {
             return false;
         }
-        let first = &self.rows[0];
-        if !first.heap_free() {
-            return false;
-        }
-        let cost = first.storage_bytes();
-        if self.history_bytes + cost > MAX_HISTORY_BYTES {
-            return false;
-        }
-        let top = self.rows.pop_front().expect("a screen has rows");
-        self.push_history(top, cost);
-        let cells = Cell::ascii_row(bg, self.cols, bytes, packed);
+        let cells = if self.history.len() == self.history_limit {
+            // A line feed without a prefix can defer its refill in scroll_deferring.
+            if bytes.is_empty() || Cell::blank_owns_heap(bg) { return false; }
+            let top = self.rows.pop_front().expect("a screen has rows");
+            self.remember(top);
+            if let Some((mut cells, end)) = self.recycled_plain(bg) {
+                Cell::store_ascii_heap_free(&mut cells[..bytes.len()], bytes, packed);
+                if end > bytes.len() {
+                    Cell::fill_heap_free(&mut cells[bytes.len()..end], &Cell::blank(bg));
+                }
+                cells
+            } else {
+                Cell::ascii_row(bg, self.cols, bytes, packed)
+            }
+        } else {
+            let first = &self.rows[0];
+            if !first.heap_free() { return false; }
+            let cost = first.storage_bytes();
+            if self.history_bytes + cost > MAX_HISTORY_BYTES { return false; }
+            let top = self.rows.pop_front().expect("a screen has rows");
+            self.push_history(top, cost);
+            Cell::ascii_row(bg, self.cols, bytes, packed)
+        };
         let mut row = fresh_row(self.next_row_id, cells, bg);
         self.next_row_id = self.next_row_id.wrapping_add(1);
         if !bytes.is_empty() {
@@ -812,6 +857,9 @@ impl Screen {
             return 0;
         }
         let count = lines.unsigned_abs().min((region.end - region.start) as u32) as usize;
+        // Only the bottom row can be pending. A second rotation would move
+        // stale cells into a visible row and overwrite the first refill.
+        let defer = defer && count == 1;
         for _ in 0..count {
             if lines > 0 {
                 let remember = history && region.start == 0 && self.history_limit != 0;
@@ -821,7 +869,16 @@ impl Screen {
                     }
                     let top = self.rows.pop_front().expect("validated scroll region");
                     self.remember(top);
-                    let blank = self.blank(bg);
+                    let blank = if defer && !Cell::blank_owns_heap(bg)
+                        && let Some((cells, end)) = self.recycled_plain(bg)
+                    {
+                        self.pending = Some(PendingBlank { row_id: self.next_row_id, end, background: bg });
+                        let row = fresh_row(self.next_row_id, cells, bg);
+                        self.next_row_id = self.next_row_id.wrapping_add(1);
+                        row
+                    } else {
+                        self.blank(bg)
+                    };
                     self.rows.push_back(blank);
                     continue;
                 }
@@ -835,7 +892,6 @@ impl Screen {
                     }
                     // Only a one-line scroll defers, and it completed any earlier
                     // refill on entry, so no pending row rotates away from the bottom.
-                    debug_assert!(!defer || count == 1);
                     debug_assert!(self.pending.is_none());
                     self.rows.rotate_left(1);
                     let last = self.rows.back_mut().expect("validated scroll region");
@@ -1264,6 +1320,24 @@ mod tests {
         assert_eq!(screen.history.len(), 1);
         screen.scroll_to(i32::MIN);
         assert_eq!(screen.offset, screen.history.len());
+    }
+
+    #[test]
+    fn multi_line_scroll_clears_every_recycled_row_even_if_deferral_is_requested() {
+        for history in [1, 0] {
+            let mut screen = Screen::new(6, 3, history, false);
+            for row in &mut screen.rows {
+                row.cells[4] = Cell::plain('X');
+                row.record_write(5, 1);
+            }
+            screen.scroll(0..3, 1, true, Color::Background);
+            let bg = Color::Indexed(4);
+            assert_eq!(screen.scroll_deferring(0..3, 2, true, bg, true), 2);
+            screen.materialize();
+            for row in screen.rows.iter().skip(1) {
+                assert!(row.cells.iter().all(|cell| *cell == Cell::blank(bg)), "history={history}");
+            }
+        }
     }
 
     #[test]

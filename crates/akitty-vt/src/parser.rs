@@ -100,6 +100,28 @@ struct CachedCsi {
     csi: Csi,
 }
 
+impl CachedCsi {
+    /// Compare up to three words without reading beyond this chunk or the
+    /// cached sequence. The head is shared by all candidates in the lookup.
+    #[inline(always)]
+    fn matches(&self, rest: &[u8], head: Option<u64>) -> bool {
+        const { assert!(CSI_BYTES == 24); }
+        debug_assert!((1..=CSI_BYTES).contains(&self.len));
+        if self.csi.final_byte == 0 { return false; }
+        let Some(head) = head else { return rest.starts_with(&self.body[..self.len]); };
+        let cached = u64::from_le_bytes(*self.body.first_chunk().unwrap());
+        if self.len <= 8 {
+            // Unused bytes in the cached word are zero.
+            let mask = u64::MAX >> (64 - 8 * self.len);
+            return head & mask == cached;
+        }
+        if head != cached || rest.len() < self.len { return false; }
+        // The final word can overlap the first or the middle word.
+        rest[self.len - 8..self.len] == self.body[self.len - 8..self.len]
+            && (self.len <= 16 || rest[8..16] == self.body[8..16])
+    }
+}
+
 #[derive(Default)]
 pub struct Parser {
     state: State,
@@ -433,14 +455,7 @@ impl Parser {
                 if input[index] == 0x1b && input.get(index + 1) == Some(&b'[') {
                     let rest = &input[index + 2..];
                     let head = rest.first_chunk::<8>().copied().map(u64::from_le_bytes);
-                    if let Some(hit) = self.recent.iter_mut().find(|entry| {
-                        if entry.csi.final_byte == 0 { return false; }
-                        if let Some(head) = head && entry.len <= 8 {
-                            let mask = u64::MAX >> (64 - 8 * entry.len);
-                            return head & mask == u64::from_le_bytes(*entry.body.first_chunk().unwrap());
-                        }
-                        rest.starts_with(&entry.body[..entry.len])
-                    }) {
+                    if let Some(hit) = self.recent.iter_mut().find(|entry| entry.matches(rest, head)) {
                         // A callback taking the owned CSI leaves its default
                         // (zero) final byte, invalidating the cache entry.
                         index += 2 + hit.len;
@@ -513,6 +528,8 @@ impl Parser {
                     };
                     emit(Input::Csi(&mut csi, Some(index + 1)));
                     if csi.final_byte != 0 && index - start < CSI_BYTES {
+                        debug_assert!(csi.intermediates.is_empty());
+                        debug_assert!(csi.params.iter().all(|part| part.len() == 1));
                         let len = index + 1 - start;
                         let mut body = [0; CSI_BYTES];
                         body[..len].copy_from_slice(&input[start..=index]);
@@ -522,11 +539,19 @@ impl Parser {
                             let slot = &mut self.recent[self.next_slot];
                             slot.body = body;
                             slot.len = len;
-                            // Reuse the nested vectors even for streams of changing SGRs.
+                            // Only ordinary bodies get here. Each parameter has
+                            // one value and intermediates are empty. Keep the
+                            // parser's scratch capacity separate from the cache.
                             slot.csi.prefix = csi.prefix;
                             slot.csi.final_byte = csi.final_byte;
-                            slot.csi.params.clone_from(&csi.params);
-                            slot.csi.intermediates.clone_from(&csi.intermediates);
+                            if slot.csi.params.len() == csi.params.len() {
+                                for (old, new) in slot.csi.params.iter_mut().zip(&csi.params) {
+                                    debug_assert_eq!(old.len(), 1);
+                                    old[0] = new[0];
+                                }
+                            } else {
+                                slot.csi.params.clone_from(&csi.params);
+                            }
                             self.next_slot = (self.next_slot + 1) % CSI_SLOTS;
                         }
                     }
@@ -1249,9 +1274,61 @@ mod tests {
     }
 
     #[test]
+    fn cached_csi_matches_exactly_the_body_at_every_word_boundary() {
+        for len in 1..=CSI_BYTES {
+            let mut body = [0; CSI_BYTES];
+            body[..len].fill(b'1');
+            body[len - 1] = b'm';
+            let mut entry = CachedCsi { body, len, csi: Csi { final_byte: b'm', ..Csi::default() } };
+            let mut input = body[..len].to_vec();
+            input.extend_from_slice(b"following text");
+            let head = |bytes: &[u8]| bytes.first_chunk().copied().map(u64::from_le_bytes);
+            for end in 0..=input.len() {
+                let rest = &input[..end];
+                assert_eq!(entry.matches(rest, head(rest)), end >= len, "len={len} end={end}");
+            }
+            for at in 0..len {
+                input[at] ^= 1;
+                assert!(!entry.matches(&input, head(&input)), "len={len} changed={at}");
+                input[at] ^= 1;
+            }
+            entry.csi = Csi::default();
+            assert!(!entry.matches(&input, head(&input)));
+        }
+    }
+
+    #[test]
+    fn evicted_csi_parameters_fit_even_when_the_scratch_pool_is_full() {
+        let mut parser = Parser::default();
+        // Fill the cache with longer sequences, then fill scratch with an
+        // uncacheable sequence before each eviction by a much shorter one.
+        let full = format!("\x1b[{}m", ";".repeat(MAX_PARAMETERS - 1));
+        let mut check = |bytes: &[u8]| {
+            let mut actions = Vec::new();
+            parser.feed_runs(bytes, |input| {
+                let Input::Csi(csi, _) = input else { panic!("expected CSI") };
+                actions.push(Action::Csi(csi.clone()));
+            });
+            assert_eq!(actions, parse(&[bytes]));
+            assert!(parser.param_pool.len() + parser.params.len() <= MAX_PARAMETERS);
+            assert!(parser.recent.len() <= CSI_SLOTS);
+        };
+        for i in 0..CSI_SLOTS {
+            check(format!("\x1b[38;2;123;45;{i}m").as_bytes());
+        }
+        for i in 0..CSI_SLOTS * 2 {
+            check(full.as_bytes());
+            check(format!("\x1b[{i}H").as_bytes());
+        }
+    }
+
+    #[test]
     fn cached_sequences_survive_collisions_splits_and_owned_dispatch() {
         let mut parser = Parser::default();
-        let mut sequences = vec![b"\x1b[H".to_vec(), b"\x1b[38;2;12;34;56m".to_vec()];
+        let mut sequences = vec![
+            b"\x1b[H".to_vec(), b"\x1b[38;2;12;34;56m".to_vec(),
+            b"\x1b[0 q".to_vec(), b"\x1b[0q".to_vec(), b"\x1b[0 q".to_vec(),
+        ];
         for n in 1..=CSI_SLOTS * 2 {
             sequences.push(format!("\x1b[{n};1H").into_bytes());
         }

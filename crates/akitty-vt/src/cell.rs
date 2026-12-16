@@ -537,9 +537,8 @@ impl Cell {
             || self.style() != Style::default()
             || self.link().is_some()
     }
-    /// Heap bytes this cell's side record occupies, for accounting tests. Rows account
-    /// with [`side_bytes`], which counts a record shared by a run only once.
-    #[cfg(test)]
+    /// Heap bytes of this cell's record. Shared records must only be charged once per row.
+    #[inline]
     pub(crate) fn side_bytes(&self) -> usize {
         self.extras.as_ref().map_or(0, |record| record.heap_bytes())
     }

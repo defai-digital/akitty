@@ -82,10 +82,17 @@ hosts supply time and enforce clipboard/process policy. Unicode libraries and
 other ordinary dependencies retain their own licenses.
 The parser lends printable UTF-8 runs to the terminal, skipping whole eight-byte
 words of printable ASCII where a run opens and after each multi-byte scalar. Plain
-ASCII uses packed spans, stored without destructor checks on rows certified
-heap-free; ordinary narrow/wide Unicode codepoints use batched cells with each grapheme
+ASCII uses packed spans on rows or blank suffixes known to own no side records.
+An ASCII prefix can wrap in bulk when the first byte cannot extend a grapheme.
+Recycled rows release their records before a bulk overwrite. Only a single-line
+scroll can defer the bottom row's blank fill, which finishes before the host
+can read the screen. With clustering off, marks on freshly written plain cells
+have private records whose storage is charged as they grow. Shared records
+still count once per row.
+
+Ordinary narrow and wide Unicode codepoints use batched cells with each grapheme
 class carried into the next pair decision. Insert mode, character-set shifts,
-contextual grapheme joins, wrapping and wide-cell repair retain scalar handling.
+contextual grapheme joins and wide-cell repair retain scalar handling.
 A per-terminal 16-slot, fixed-key cache reuses exact cluster break/width analyses;
 it has no unbounded map or per-key heap allocation. A synchronized frame whose
 exact `?2026l` arrives in the same chunk as its `?2026h` is applied as it arrives,
@@ -95,6 +102,9 @@ that replay through the row writer when the queue flushes, and copying deferred
 CSIs into recycled records; each item keeps its scalar-action charge against the
 queue bound. A CSI whose introducer arrives whole has its ordinary body (prefix,
 digits, `;`, final byte) collected in one loop before the byte machine resumes.
+The eight-entry cache matches every byte of an ordinary body up to 24 bytes
+long. A replacement with the same parameter count updates the values in place
+and leaves the parser's scratch storage available for split sequences.
 
 ## PTY pipeline
 

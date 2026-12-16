@@ -21,7 +21,8 @@ const SYNC_RETAINED_ENTRIES: usize = 1024;
 const SYNC_RETAINED_TEXT: usize = 64 * 1024;
 /// Deferred CSI records kept for reuse, so their parameter storage is not reallocated.
 const SYNC_SPARE_CSI: usize = 64;
-/// ASCII bytes after a non-ASCII character that send a run back to the packed path.
+/// ASCII bytes after a non-ASCII character that return a general run to the
+/// packed path. The blank-suffix writer can hand off after one 64-bit word.
 const ASCII_HANDOFF: usize = 16;
 /// Parameter vectors kept for reuse between recycled CSI records.
 const SYNC_SPARE_PARAMS: usize = 256;
@@ -790,12 +791,12 @@ impl Terminal {
         }
         line.put_blank(col, bg);
     }
-    /// CRLF and a run that fits on the new bottom row. All other cases
-    /// follow the usual line feed and text paths, including synchronized input.
+    /// An ASCII run that fits on a new bottom row after CRLF or a committed
+    /// wrap. Other cases follow the usual line feed and text paths.
     #[inline(always)]
     fn append_ascii(&mut self, bytes: &[u8], emit: &mut impl FnMut(Event)) -> bool {
         if self.modes.alternate || self.modes.insert || self.charsets[self.charset] || self.single_shift.is_some()
-            || self.main.cursor.position.row + 1 != self.main.rows.len() || bytes.len() >= self.main.cols
+            || self.main.cursor.position.row + 1 != self.main.rows.len() || bytes.len() > self.main.cols
             || self.main.region != (0..self.main.rows.len()) {
             return false;
         }
@@ -805,8 +806,8 @@ impl Terminal {
             || !self.main.append_ascii(bytes, style.template.packed_written_column(), self.style.bg) {
             return false;
         }
-        self.main.cursor.pending_wrap = false;
-        self.main.cursor.position.col = bytes.len();
+        self.main.cursor.pending_wrap = bytes.len() == self.main.cols;
+        self.main.cursor.position.col = bytes.len().min(self.main.cols - 1);
         self.last_printed = Some(char::from(bytes[bytes.len() - 1]));
         self.grapheme_target = Some(Position { row: self.main.rows.len() - 1, col: bytes.len() - 1 });
         emit(Event::Scroll {
@@ -868,6 +869,26 @@ impl Terminal {
                 continue;
             }
             if written.bytes != 0 {
+                continue;
+            }
+            // A printable ASCII run that cannot extend the previous cluster
+            // can commit a pending wrap before storing its first character.
+            if !scalar && self.screen().cursor.pending_wrap && self.modes.wrap
+                && text.as_bytes()[0].is_ascii() && self.plain_ascii_run_start(text)
+            {
+                let row = self.cursor().row;
+                let line = &mut self.screen_mut().rows[row];
+                line.wrap_padding = false;
+                line.wrapped = true;
+                let span = &text.as_bytes()[..self.cols().min(text.len())];
+                let count = if ascii { span.len() } else { ascii_prefix(span) };
+                if self.append_ascii(&span[..count], emit) {
+                    text = &text[count..];
+                } else {
+                    self.grapheme_target = None;
+                    self.screen_mut().cursor.position.col = 0;
+                    self.linefeed_deferring(emit);
+                }
                 continue;
             }
             // Synchronized output was ruled out above, so this is `apply(Print)`.
@@ -936,8 +957,7 @@ impl Terminal {
         debug_assert!(!all_ascii || text.is_ascii());
         let cols = self.cols();
         let cursor = self.screen().cursor;
-        // A pending wrap must go through `print`, which marks the row as wrapped and
-        // moves the cursor before any cell is written.
+        // The caller must handle a pending wrap before writing any cells.
         if cursor.pending_wrap {
             return RunWrite::default();
         }
@@ -966,7 +986,7 @@ impl Terminal {
                     let finish = std::mem::replace(&mut self.blank_pending, false);
                     let screen = self.screen_mut();
                     let row = &mut screen.rows[pos.row];
-                    let heap_free = row.heap_free();
+                    let heap_free = row.heap_free() || row.plain_blank_suffix(pos.col);
                     row.record_write(pos.col + count, count as u64);
                     if let Some(prior) = prior {
                         row.note_single(prior, pos.col, pos.col + count);
@@ -1006,7 +1026,7 @@ impl Terminal {
         }
         if !self.modes.grapheme_clusters && let Some(words) = template.plain_words() {
             let row = &self.screen().rows[pos.row];
-            if row.heap_free() && pos.col >= row.blank_from() {
+            if row.plain_blank_suffix(pos.col) {
                 return self.write_unclustered_blanks(text, pos, cols, words);
             }
         }
@@ -1028,10 +1048,10 @@ impl Terminal {
         let mut chars = text.chars();
         let mut bytes = text.len();
         while let Some(ch) = chars.next() {
-            // Hand long ASCII tails back to the packed bulk writer.
+            // A full word after this byte pays for returning to the bulk writer.
             if ch.is_ascii()
-                && let Some(&next) = chars.as_str().as_bytes().first_chunk::<ASCII_HANDOFF>()
-                && u128::from_ne_bytes(next) & u128::from_ne_bytes([0x80; ASCII_HANDOFF]) == 0
+                && let Some(&next) = chars.as_str().as_bytes().first_chunk::<8>()
+                && u64::from_ne_bytes(next) & u64::from_ne_bytes([0x80; 8]) == 0
             {
                 bytes -= 1 + chars.as_str().len();
                 break;
@@ -1043,11 +1063,7 @@ impl Terminal {
                     bytes = 0;
                     break;
                 }
-                if row.cells[last_col].push_combining_from(ch, &mut screen.pool) {
-                    row.record_write(last_col + 1, 1);
-                    row.mark_heap();
-                    row.charge_unknown();
-                }
+                row.push_fresh_mark(last_col, ch, &mut screen.pool);
             } else {
                 if col + width > cols {
                     bytes -= ch.len_utf8() + chars.as_str().len();
@@ -3190,6 +3206,76 @@ mod tests {
             scalar.main.scroll_display(1);
             assert_eq!(feed_at(&mut fast, text.as_bytes(), 0), feed_scalar(&mut scalar, text.as_bytes(), 0));
             assert_eq!(state(&fast), state(&scalar));
+        }
+    }
+
+    #[test]
+    fn wrapping_ascii_runs_match_scalar_at_margins_and_split_marks() {
+        let corpus = [
+            "01234567", "ab0123456789xyz1234567890\r\n",
+            "123456語", "\u{303}", "go0123456789abcd中e\u{301}終",
+            "\r\nabcdefgh", "\x1b[?7lAB\x1b[?7h\x1b[6n",
+            "\x1b[?1049h012345678901234567890123456789\x1b[?1049l",
+            "\x1b[2;3r\x1b[3;1H12345678abcdefgh \u{301}X\x1b[r",
+            "\x1b[48;2;1;2;3m123456語\u{301}abcde123456789\x1b[0m",
+            "\x1b[?2026h12345678abcdefgh\nyz\x1b[?2026l\x1b[6n",
+        ];
+        for cols in [1, 2, 8] {
+            for history in [0, 1, 5] {
+                for clusters in [false, true] {
+                    for chunk in [1, 9, 256] {
+                        assert_corpus_matches_scalar(cols, 3, history, clusters, &corpus, chunk);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn recycled_rows_keep_only_the_new_prefix_and_erase_background() {
+        let input = [
+            "\x1b[48;2;3;4;5mRGB old row\x1b[0m\r\n",
+            "\x1b]8;;https://example.test\x1b\\linked text\x1b]8;;\x1b\\\r\n",
+            "界\u{301}語\u{302}abcdefghi\u{303}\r\nstale trailing text",
+            "\x1b[44m\r\nx\r\n字\u{300}\r\n\x1b[0my\r\nend\x1b[6n",
+            "\r\n1234567890\r\nshort\r\n\r\n\x1b[2K\r\n漢\x1b[6n",
+        ];
+        for history in [0, 1, 3] {
+            for chunk in [2, 11, 128] {
+                let mut fast = Terminal::new(20, 2, history).unwrap();
+                let mut scalar = Terminal::new(20, 2, history).unwrap();
+                scalar.blank_at_once = true;
+                for text in input.into_iter().cycle().take(input.len() * 2) {
+                    fast.main.scroll_display(1);
+                    scalar.main.scroll_display(1);
+                    for bytes in text.as_bytes().chunks(chunk) {
+                        assert_eq!(feed_at(&mut fast, bytes, 0), feed_scalar(&mut scalar, bytes, 0));
+                        assert!(!fast.main.has_pending());
+                        assert_eq!(state(&fast), state(&scalar), "history={history} chunk={chunk} input={text:?}");
+                        assert_eq!(fast.main.history_bytes_for_test(),
+                                   fast.main.history.iter().map(Row::recount_for_test).sum::<usize>());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_marks_after_a_styled_prefix_keep_the_exact_history_charge() {
+        let marks = format!("{}語{}字", "あ\u{301}".repeat(10), "\u{302}".repeat(cell::MAX_COMBINING + 1));
+        let text = format!("\x1b[48;2;1;2;3mhead\x1b[0m{marks}123456789\u{300}語\u{301}");
+        let edit = "\r\x1b[5Gabc\x1b[6n\r\none\r\ntwo\r\nthree\r\n";
+        for chunk in [1, 7, 16, 256] {
+            let mut fast = Terminal::new(48, 2, 1).unwrap();
+            let mut scalar = Terminal::new(48, 2, 1).unwrap();
+            scalar.blank_at_once = true;
+            for step in [&text[..], "\r\nnext\r\n", &text[..], edit] {
+                for bytes in step.as_bytes().chunks(chunk) {
+                    assert_eq!(feed_at(&mut fast, bytes, 0), feed_scalar(&mut scalar, bytes, 0));
+                    assert_eq!(state(&fast), state(&scalar), "chunk={chunk} step={step:?}");
+                    assert_charges_exact(&fast, step);
+                }
+            }
         }
     }
 
