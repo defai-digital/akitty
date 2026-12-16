@@ -84,6 +84,8 @@ The parser lends printable UTF-8 runs to the terminal, skipping whole eight-byte
 words of printable ASCII where a run opens and after each multi-byte scalar. Plain
 ASCII uses packed spans on rows or blank suffixes known to own no side records.
 An ASCII prefix can wrap in bulk when the first byte cannot extend a grapheme.
+With clustering off, a run of wide text can finish a long ASCII suffix in the
+same write, stopping at the right margin or the next non-ASCII character.
 Recycled rows release their records before a bulk overwrite. Only a single-line
 scroll can defer the bottom row's blank fill, which finishes before the host
 can read the screen. With clustering off, marks on freshly written plain cells

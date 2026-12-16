@@ -1048,12 +1048,21 @@ impl Terminal {
         let mut chars = text.chars();
         let mut bytes = text.len();
         while let Some(ch) = chars.next() {
-            // A full word after this byte pays for returning to the bulk writer.
+            // Finish a long ASCII tail in this run while the blank suffix is known.
             if ch.is_ascii()
                 && let Some(&next) = chars.as_str().as_bytes().first_chunk::<8>()
                 && u64::from_ne_bytes(next) & u64::from_ne_bytes([0x80; 8]) == 0
             {
                 bytes -= 1 + chars.as_str().len();
+                let tail = &text.as_bytes()[bytes..];
+                let count = ascii_prefix(&tail[..tail.len().min(cols - col)]);
+                if count != 0 {
+                    Cell::store_ascii_heap_free(&mut row.cells[col..col + count], &tail[..count], words[0]);
+                    col += count;
+                    bytes += count;
+                    last_col = col - 1;
+                    last = char::from(tail[count - 1]);
+                }
                 break;
             }
             let width = grapheme::simple_width(ch).map_or_else(|| char_width(ch, cols), |w| usize::from(w).min(cols));
@@ -3232,6 +3241,22 @@ mod tests {
     }
 
     #[test]
+    fn ascii_tails_after_wide_text_stop_at_the_margin_and_preserve_join_targets() {
+        let corpus = [
+            "界01234567", "\r\n界012345678", "\r\n界0123456789\u{301}中\x1b[2b",
+            "\r\n字\u{301}0123456789abcdef語", "\u{302}\x1b[6n",
+            "\r\n\x1b[42m漢0123456789\x1b[0m\u{301}\r\n", "\x1b[?7l中0123456789\x1b[?7h",
+        ];
+        for cols in [1, 2, 3, 10, 11, 12, 24] {
+            for history in [0, 1] {
+                for chunk in [1, 11, 13, 128] {
+                    assert_corpus_matches_scalar(cols, 2, history, false, &corpus, chunk);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn recycled_rows_keep_only_the_new_prefix_and_erase_background() {
         let input = [
             "\x1b[48;2;3;4;5mRGB old row\x1b[0m\r\n",
@@ -3475,16 +3500,22 @@ mod tests {
     }
 
     #[test]
-    fn mixed_blank_runs_preserve_marks_wrap_and_ascii_handoff() {
+    fn mixed_blank_runs_preserve_marks_and_pack_the_ascii_tail() {
         let mut term = Terminal::new(98, 2, 0).unwrap();
         let template = term.style_template();
         let text = format!("界\u{301}{}", "a".repeat(91));
-        let prefix = term.write_run(&text, false, &template);
-        assert_eq!(prefix.bytes, "界\u{301}".len(), "leave the long suffix for bulk ASCII stores");
-        assert_eq!(term.screen().rows[0].blank_from(), 2);
+        let written = term.write_run(&text, false, &template);
+        assert_eq!(written.bytes, text.len(), "pack the ASCII suffix in the same write");
+        assert_eq!(term.screen().rows[0].blank_from(), 93);
         assert_eq!(term.screen().rows[0].cells[0].combining(), &['\u{301}']);
-        feed(&mut term, &text.as_bytes()[prefix.bytes..]);
+        assert!(term.screen().rows[0].cells[2..93].iter().all(|cell| *cell == Cell::plain('a')));
         assert_eq!(term.cursor().col, 93);
+        let mut split = Terminal::new(98, 2, 0).unwrap();
+        let (lead, tail) = text.split_at("界\u{301}".len());
+        assert_eq!(split.write_run(lead, false, &template).bytes, lead.len());
+        assert_eq!(split.screen().rows[0].blank_from(), 2);
+        assert_eq!(split.write_run(tail, true, &template).bytes, tail.len());
+        assert_eq!(state(&term), state(&split));
         feed(&mut term, "\u{308}".as_bytes());
         assert_eq!(term.screen().rows[0].blank_from(), 93, "a split mark only touches its lead cell");
         assert_eq!(term.screen().rows[0].cells[92].combining(), &['\u{308}']);

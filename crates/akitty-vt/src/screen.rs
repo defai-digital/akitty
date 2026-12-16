@@ -233,7 +233,11 @@ fn refill_blank(cells: &mut [Cell], heap: bool, background: Color, pool: &mut Re
 
 /// Whether `tabs` holds the default stop every eight columns and no other.
 fn default_tabs(tabs: &[bool]) -> bool {
-    tabs.iter().enumerate().all(|(col, &stop)| stop == (col != 0 && col % 8 == 0))
+    // Column zero has no stop. From column one each complete group ends at a stop.
+    const GROUP: [bool; 8] = [false, false, false, false, false, false, false, true];
+    let Some((&first, rest)) = tabs.split_first() else { return true; };
+    let (groups, tail) = rest.as_chunks::<8>();
+    !first && groups.iter().all(|group| *group == GROUP) && GROUP.starts_with(tail)
 }
 
 #[derive(Clone, Debug)]
@@ -1433,6 +1437,19 @@ mod tests {
         assert_ne!(screen.rows[1].generation, generations[1]);
         assert_eq!(screen.rows[2].generation, generations[2],
                    "a clean blank row keeps its certificates across a clear");
+    }
+
+    #[test]
+    fn default_tab_groups_check_every_stop_and_partial_group() {
+        for cols in 0..=40 {
+            let mut tabs: Vec<_> = (0..cols).map(|col| col != 0 && col % 8 == 0).collect();
+            assert!(default_tabs(&tabs));
+            for changed in 0..cols {
+                tabs[changed] = !tabs[changed];
+                assert!(!default_tabs(&tabs), "cols={cols}, changed={changed}");
+                tabs[changed] = !tabs[changed];
+            }
+        }
     }
 
     #[test]
