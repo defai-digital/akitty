@@ -15,6 +15,9 @@ Native Mac app and browser rendering need separate measurements.
 - [Earlier foreground checks](#akitty-271-foreground-checks) measure
   CPU use and presentation times during typing and scrolling.
 - [Idle cost](#idle-cost) covers CPU and context switches with several idle windows.
+- [Escape-heavy output](#escape-heavy-output-one-filter-scan-and-csi-eviction-without-allocation)
+  measures colour logs, synchronized status lines and cursor-addressed redraws,
+  which the engine limits while plain output reaches the PTY limit.
 - The [benchmark harness](../benchmarks/README.md) explains how to reproduce
   the native and WASM engine benchmark.
 
@@ -2130,6 +2133,123 @@ Against libghostty-vt 1.0.1, rotated, seven passes, history 0
 | Alternate screen | 176.1 | 166.3 | 0.94x |
 
 In that zero-history run, AkiTTY recorded the higher median on each workload.
+
+## Escape-heavy output: one filter scan and CSI eviction without allocation
+
+The chart workloads in the signed 2.7.2 download all finish near 300 MiB/s,
+although the engine processes them at 160 to 1300 MiB/s. A reader that does
+nothing but drain a macOS PTY reached about 264 MiB/s on the same M3 Max,
+receiving 1 KiB per `read`. Those rows measure the PTY, not AkiTTY's
+processing. The additional patterns in the
+[2.7.2 paired checks](#additional-output-patterns) ran at 143 to 157 MiB/s
+for RGB logs, synchronized status lines and cursor redraws. Feeding the same
+bytes to `Model::feed` in 8 KiB pieces, as the PTY worker does, gave 149 to
+168 MiB/s, so the engine set those rates.
+
+A profile of those three patterns found two costs outside the parser:
+
+1. The chrome filter and the graphics filter each checked every escape in a
+   chunk, restarting the search after each one (8 to 17% of the time). If
+   either refused the chunk, all of it went through the byte-by-byte filter
+   path. One refusal was enough: an escape cut by the 8 KiB boundary, an OSC
+   or an APC string. The following chunk then also took that path, because the
+   filter was left inside the sequence.
+2. When a CSI cache slot was evicted for a sequence with a different number of
+   parameters, `clone_from` allocated or freed a parameter vector for each one
+   (2 to 4%).
+
+Changes:
+
+1. `Model::feed` checks escapes for both filters in one scan. An exact SWAR
+   mask finds each ESC in an eight-byte word, and the longest prefix that both
+   filters would pass unchanged goes straight to the shell recorder and the
+   parser. The scan stops at an escape followed by `]`, `_`, another escape or
+   the chunk end, and at `ESC [` while it still matches `CSI 16 t`, including
+   when an escape arrives before the query completes. The graphics filter
+   reads what the chrome filter passes on, so an OSC that the chrome filter
+   removes can join a query prefix to the bytes after it. Only a window
+   starting at that escape goes through the filters. It doubles until both are
+   between sequences, and it never ends on a held `ESC`, `ESC [`, `ESC [ 1` or
+   `ESC [ 1 6`, so ordinary bold cannot hold them in a sequence.
+2. An evicted cache slot swaps parameter vectors with the parser's scratch
+   space, which returns them to the pool, and the pool keeps its bound.
+
+The tests compare the prefix scan with the chrome and graphics filters
+running in sequence. They cover every string of up to five bytes from an
+alphabet of state-changing bytes, escapes in every byte of a word, and query
+prefixes interrupted by removed, retained or held sequences. A model
+comparison with the filters alone checks replies after every feed and the
+final screen, shell and graphics state for 400 random streams. It also
+covers an OSC 52 beyond the forwarding cap, an oversized shell OSC and a
+5 MB graphics body at three chunk sizes. Budgets for filtered bytes and
+windows ensure that a split escape uses one window and a long string uses
+only a few. Another test checks that evictions with different parameter
+counts reuse the same allocations. Mutation tests catch each stop condition,
+the mask iteration, either filter's ground check, the window rounding and
+doubling, `clone_from` in place of the swap, and a missing pool cap. Code
+review found the query joined across a removed OSC in the first version. A
+second review found no further defects.
+
+Feeding 8 KiB pieces to `Model::feed` (98×25, 5,000 lines of scrollback,
+median of nine passes). Before and after ran separately on the same host,
+where changes below about 5% are noise:
+
+| Engine MiB/s | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| RGB log | 166.5 | 188.0 | 1.13x |
+| Synchronized status | 149.7 | 204.8 | 1.37x |
+| Cursor redraw | 148.8 | 187.9 | 1.26x |
+| Color with CJK and emoji | 225.2 | 246.1 | 1.09x |
+| CJK and accents | 354.0 | 356.9 | 1.01x |
+| ANSI color | 530.4 | 572.1 | 1.08x |
+| ASCII | 915.4 | 962.9 | 1.05x |
+
+The filter scan alone accounted for most of the gain: RGB log 1.11x,
+synchronized status 1.17x and cursor redraw 1.20x. The eviction change added
+the remaining gain, mostly for synchronized status.
+
+The [paired app run](../benchmarks/results/macos-pty-escape-heavy-2026-12-16.json)
+compared local release builds of `0f507b6` (the 2.7.2 sources) and the change on
+an Apple M3 Max with macOS 27.2.1. It used six pairs in alternating launch
+order and 54 timed transfers per build and workload. Each launch discarded
+two warmups and timed nine transfers. The app was hidden, used Menlo 12 pt
+and 5,000 lines of scrollback, and had a 123×33 PTY rather than the chart's
+98×25. Timing used the [PTY procedure](../benchmarks/README.md#macos-pty-apps-and-settings)
+with the [mixed payloads](../benchmarks/pty-mixed.py). CPU is the app
+process's time per MiB.
+
+| Workload | Before (MiB/s) | After (MiB/s) | Change | Range across pairs | CPU ms/MiB change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RGB log | 160.6 | 181.6 | +13.1% | +12.9% to +13.3% | −7.7% |
+| Synchronized status | 144.0 | 197.3 | +37.0% | +35.1% to +37.8% | −18.2% |
+| Cursor redraw | 144.2 | 177.9 | +23.4% | +23.0% to +23.8% | −12.9% |
+| Color with CJK and emoji | 215.4 | 235.0 | +9.1% | +7.9% to +9.4% | −5.0% |
+| CJK and accents | 307.8 | 305.8 | −0.6% | −3.4% to +1.7% | +0.3% |
+| ANSI color | 305.3 | 307.3 | +0.7% | −1.7% to +2.4% | −2.9% |
+| ASCII | 305.9 | 304.6 | −0.4% | −3.2% to +1.6% | −0.3% |
+
+Across the five mixed patterns, the geometric mean rose from 185.73 to
+214.88 MiB/s (+15.7%) and CPU fell from 8.64 to 7.87 ms/MiB (−8.9%). ASCII,
+ANSI and CJK were at the PTY limit before and after the change, so their rates
+did not change. These builds are unsigned local builds, not releases, and the
+run does not measure drawing or input latency.
+
+```sh
+python3 - <<'RECOMPUTE'
+import json
+from statistics import geometric_mean, median
+record = json.load(open("benchmarks/results/macos-pty-escape-heavy-2026-12-16.json"))
+rates = {}
+for workload, fixture in record["workloads"].items():
+    for app in ("base", "candidate"):
+        times = [t for r in record["runs"] if r["app"] == app for t in r["timings"][workload]["elapsed_ns"]]
+        assert len(times) == 54
+        rates.setdefault(app, {})[workload] = fixture["payload_bytes"] * 1e9 / (2**20 * median(times))
+    print(workload, round(rates["base"][workload], 2), round(rates["candidate"][workload], 2))
+mixed = ["rgb-log", "synchronized-status", "cjk-accents", "colour-cjk", "cursor-redraw"]
+print({app: round(geometric_mean([r[w] for w in mixed]), 2) for app, r in rates.items()})
+RECOMPUTE
+```
 
 ## Reference engine throughput
 

@@ -313,6 +313,15 @@ pub struct Model {
     /// unchanged by its identity and generation was reused instead of rescanned.
     #[cfg(test)]
     pub(crate) scanned_cells: usize,
+    /// Test-only: send every byte through the filters, the reference the prefix scan must match.
+    #[cfg(test)]
+    pub(crate) filters_only: bool,
+    /// Test-only: bytes the filters took, to check a split escape costs one window, not a chunk.
+    #[cfg(test)]
+    pub(crate) filtered_bytes: usize,
+    /// Test-only: filter windows taken, to check a long string body costs a few of them.
+    #[cfg(test)]
+    pub(crate) filter_windows: usize,
 }
 
 /// One literal hit. `end_col` is exclusive and stays on its row (a hit does not cross a row).
@@ -331,6 +340,75 @@ pub enum FindDirection {
     Next,
     Previous,
 }
+/// First bytes a filter window covers after the unfiltered prefix stops; see [`Model::feed`].
+const FILTER_WINDOW: usize = 64;
+
+/// `len`, capped at `bytes.len()` and moved past an escape it would cut: a lone `ESC` or a prefix
+/// of `ESC [ 1 6`, which the filters hold until the next byte. Ending a filter window there would
+/// keep them out of ground, so ordinary bold (`ESC [ 1 m`) could cost a further window.
+fn window_end(bytes: &[u8], len: usize) -> usize {
+    let mut end = len.min(bytes.len());
+    while end < bytes.len() {
+        let held = |prefix: &[u8]| bytes[..end].ends_with(prefix);
+        if !(held(b"\x1b") || held(b"\x1b[") || held(b"\x1b[1") || held(b"\x1b[16")) { break; }
+        end += 1;
+    }
+    end
+}
+
+/// Length of the longest prefix of `bytes` that the chrome filter and then the graphics filter,
+/// which reads the chrome filter's pass segments, would hand on unchanged, both starting and
+/// ending between sequences. It is one scan for both filters: it ends at the first escape
+/// followed by `]` (OSC), `_` (APC) or another escape, by nothing (a split escape), or by `[`
+/// opening the cell-size query `CSI 16 t`, a prefix of it that the end of `bytes` cuts off, or
+/// a prefix of it followed by an escape. Every other escape passes through both filters, which
+/// return to ground once a byte other than an escape diverges from what they watch for.
+fn unfiltered_prefix(bytes: &[u8]) -> usize {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    #[inline(always)]
+    fn plain_escape(bytes: &[u8], esc: usize) -> bool {
+        match bytes.get(esc + 1) {
+            None | Some(0x1b | b']' | b'_') => false,
+            // Plain only once a byte other than ESC leaves the query. The graphics filter reads
+            // what the chrome filter passes on, so an ESC inside a matching prefix may open an
+            // OSC the chrome filter removes, joining the prefix to bytes after it.
+            Some(b'[') => {
+                let body = &bytes[esc + 2..];
+                for (at, &expected) in b"16t".iter().enumerate() {
+                    match body.get(at) {
+                        Some(&byte) if byte == expected => {}
+                        Some(&byte) => return byte != 0x1b,
+                        None => return false,
+                    }
+                }
+                false
+            }
+            Some(_) => true,
+        }
+    }
+    // `contains` is std's vectorized byte search; most output has no escape at all.
+    if !bytes.contains(&0x1b) { return bytes.len(); }
+    let (words, tail) = bytes.as_chunks::<8>();
+    for (index, word) in words.iter().enumerate() {
+        let difference = u64::from_le_bytes(*word) ^ (ONES * 0x1b);
+        // Exactly the bytes equal to ESC, with no borrow between lanes, so every escape in the
+        // word is visited from this one mask. A follower is never an escape (that stops the scan),
+        // so the next set bit is always the next escape to classify.
+        let mut escapes = !(((difference & LOW) + LOW) | difference | LOW);
+        while escapes != 0 {
+            let esc = index * 8 + escapes.trailing_zeros() as usize / 8;
+            if !plain_escape(bytes, esc) { return esc; }
+            escapes &= escapes - 1;
+        }
+    }
+    let base = words.len() * 8;
+    for (offset, &byte) in tail.iter().enumerate() {
+        if byte == 0x1b && !plain_escape(bytes, base + offset) { return base + offset; }
+    }
+    bytes.len()
+}
+
 impl Model {
     pub fn new(size: Size, scrollback: usize) -> Self {
         Self {
@@ -365,6 +443,12 @@ impl Model {
             find: None,
             #[cfg(test)]
             scanned_cells: 0,
+            #[cfg(test)]
+            filters_only: false,
+            #[cfg(test)]
+            filtered_bytes: 0,
+            #[cfg(test)]
+            filter_windows: 0,
         }
     }
     /// Move to a literal hit and remember it for the next snapshot. `text` is 1..=256 bytes.
@@ -551,41 +635,35 @@ impl Model {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
         let mut replies = Vec::new();
         let mut overflowed = false;
-        if self.chrome_filter.passes_through(bytes) {
-            // Nothing in this run can start a chrome sequence, so it reaches the shell and the
-            // parser without being copied into a pass segment first.
-            self.shell.output(bytes);
-            self.feed_terminal(bytes, &mut replies, &mut overflowed);
-        } else {
-            for segment in self.chrome_filter.feed(bytes) {
-                match segment {
-                    ChromeSegment::Pass(data) => {
-                        self.shell.output(&data);
-                        self.feed_terminal(&data, &mut replies, &mut overflowed);
-                    },
-                    ChromeSegment::Shell(body) => {
-                        // Only accepted notifications drive control state. An oversized body is
-                        // truncated by the filter and rejected by the shell, yet its prefix can
-                        // still look like a prompt or completion; it must not be attributed.
-                        if self.shell.observe(&body) {
-                            if body == b"133;A" { self.control.dirty = false; self.program_status.finish_work(); }
-                            if body.starts_with(b"133;D") { self.control.observed_completion(); }
-                        }
-                    },
-                    // A program sequence is consumed either way, so it never lands in the grid.
-                    // With program chrome off it does not replace the document.
-                    ChromeSegment::Document(payload) => {
-                        if self.program_chrome {
-                            let _ = self.chrome.apply_bytes(&payload);
-                        }
-                    }
-                    ChromeSegment::ProgramStatus(payload) => {
-                        if payload == b"?" {
-                            if self.program_chrome && !overflowed { replies.extend_from_slice(program_status::REPLY); }
-                        } else if self.program_chrome { self.program_status.apply(&payload); }
-                        if replies.len() > 65536 { replies.clear(); overflowed = true; self.error = Some("terminal reply limit exceeded".into()); }
-                    }
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            if self.chrome_filter.is_ground() && self.apc.is_ground() {
+                // Neither filter could act on this prefix, so it reaches the shell and the parser
+                // without being copied into a pass segment first.
+                let plain = unfiltered_prefix(rest);
+                #[cfg(test)]
+                let plain = if self.filters_only { 0 } else { plain };
+                if plain > 0 {
+                    let (head, tail) = rest.split_at(plain);
+                    self.shell.output(head);
+                    self.advance(head, &mut replies, &mut overflowed);
+                    rest = tail;
+                    continue;
                 }
+            }
+            // An escape a filter may act on, or one a chunk boundary cut off: the filters take
+            // bytes until both are between sequences again. Windows double, so a long OSC or
+            // graphics body costs a few calls, and a split escape returns to the prefix scan
+            // after its first window, which never ends inside an escape the filters still hold.
+            let mut window = FILTER_WINDOW;
+            loop {
+                let (head, tail) = rest.split_at(window_end(rest, window));
+                self.feed_filtered(head, &mut replies, &mut overflowed);
+                #[cfg(test)]
+                { self.filtered_bytes += head.len(); self.filter_windows += 1; }
+                rest = tail;
+                if rest.is_empty() || (self.chrome_filter.is_ground() && self.apc.is_ground()) { break; }
+                window = window.saturating_mul(2);
             }
         }
         self.revision = self.revision.saturating_add(1);
@@ -593,6 +671,39 @@ impl Model {
             replies.clear();
         }
         replies
+    }
+    /// Run `bytes` through the chrome filter, then each pass segment through the graphics filter.
+    fn feed_filtered(&mut self, bytes: &[u8], replies: &mut Vec<u8>, overflowed: &mut bool) {
+        for segment in self.chrome_filter.feed(bytes) {
+            match segment {
+                ChromeSegment::Pass(data) => {
+                    self.shell.output(&data);
+                    self.feed_terminal(&data, replies, overflowed);
+                },
+                ChromeSegment::Shell(body) => {
+                    // Only accepted notifications drive control state. An oversized body is
+                    // truncated by the filter and rejected by the shell, yet its prefix can
+                    // still look like a prompt or completion; it must not be attributed.
+                    if self.shell.observe(&body) {
+                        if body == b"133;A" { self.control.dirty = false; self.program_status.finish_work(); }
+                        if body.starts_with(b"133;D") { self.control.observed_completion(); }
+                    }
+                },
+                // A program sequence is consumed either way, so it never lands in the grid.
+                // With program chrome off it does not replace the document.
+                ChromeSegment::Document(payload) => {
+                    if self.program_chrome {
+                        let _ = self.chrome.apply_bytes(&payload);
+                    }
+                }
+                ChromeSegment::ProgramStatus(payload) => {
+                    if payload == b"?" {
+                        if self.program_chrome && !*overflowed { replies.extend_from_slice(program_status::REPLY); }
+                    } else if self.program_chrome { self.program_status.apply(&payload); }
+                    if replies.len() > 65536 { replies.clear(); *overflowed = true; self.error = Some("terminal reply limit exceeded".into()); }
+                }
+            }
+        }
     }
     /// The parser records a deadline; the host must expire it even when output stops.
     /// Return replies to the PTY owner rather than discarding buffered queries.
@@ -1669,6 +1780,225 @@ mod tests {
         assert!(model.expire_sync().is_empty());
     }
     use super::*;
+    #[test]
+    fn the_unfiltered_prefix_is_what_both_filters_pass_unchanged() {
+        use crate::graphics::{ApcFilter, Segment};
+        const ALPHABET: &[u8] = b"a\x1b]_[16t\x07\\\x18";
+        // What the model does with a run: the chrome filter first, then the graphics filter over
+        // each chrome pass segment, in order. Segments are comparable values (parser bytes,
+        // shell, document, program status, graphics, cell-size query), adjacent parser bytes merged.
+        fn pipeline(chrome: &mut ChromeFilter, apc: &mut ApcFilter, bytes: &[u8], out: &mut Vec<(u8, Vec<u8>)>) {
+            for segment in chrome.feed(bytes) {
+                match segment {
+                    ChromeSegment::Pass(data) => {
+                        for segment in apc.feed(&data) {
+                            match segment {
+                                Segment::Pass(data) => push_segment(out, 0, data),
+                                Segment::Apc(data) => push_segment(out, 4, data),
+                                Segment::CellSizeQuery => push_segment(out, 5, Vec::new()),
+                            }
+                        }
+                    }
+                    ChromeSegment::Shell(data) => push_segment(out, 1, data),
+                    ChromeSegment::Document(data) => push_segment(out, 2, data),
+                    ChromeSegment::ProgramStatus(data) => push_segment(out, 3, data),
+                }
+            }
+        }
+        fn push_segment(out: &mut Vec<(u8, Vec<u8>)>, tag: u8, data: Vec<u8>) {
+            match out.last_mut() {
+                Some((0, last)) if tag == 0 => last.extend_from_slice(&data),
+                _ if tag == 0 && data.is_empty() => {}
+                _ => out.push((tag, data)),
+            }
+        }
+        // Handing the prefix to the parser and starting both filters between sequences at the
+        // rest must be indistinguishable from filtering the whole run: the same segments in the
+        // same order, and the same filter states afterwards.
+        fn check(bytes: &[u8], whole: &mut usize) {
+            let plain = unfiltered_prefix(bytes);
+            assert!(plain == bytes.len() || bytes[plain] == 0x1b, "the prefix stops only at an escape: {bytes:?}");
+            let (head, rest) = bytes.split_at(plain);
+            let (mut chrome, mut apc) = (ChromeFilter::default(), ApcFilter::default());
+            let mut filtered = Vec::new();
+            pipeline(&mut chrome, &mut apc, bytes, &mut filtered);
+            let (mut fresh_chrome, mut fresh_apc) = (ChromeFilter::default(), ApcFilter::default());
+            let mut split = Vec::new();
+            push_segment(&mut split, 0, head.to_vec());
+            pipeline(&mut fresh_chrome, &mut fresh_apc, rest, &mut split);
+            assert_eq!(split, filtered, "{bytes:?}");
+            assert_eq!((fresh_chrome.is_ground(), fresh_apc.is_ground()), (chrome.is_ground(), apc.is_ground()), "{bytes:?}");
+            // The scan never accepts a whole run either filter's own check would refuse.
+            if plain == bytes.len() {
+                assert!(ChromeFilter::default().passes_through(bytes) && ApcFilter::default().passes_through(bytes), "{bytes:?}");
+                *whole += 1;
+            }
+        }
+        fn walk(current: &mut Vec<u8>, depth: usize, whole: &mut usize) {
+            check(current, whole);
+            if depth == 0 { return; }
+            for &byte in ALPHABET {
+                current.push(byte);
+                walk(current, depth - 1, whole);
+                current.pop();
+            }
+        }
+        let mut whole = 0;
+        walk(&mut Vec::new(), 5, &mut whole);
+        assert!(whole > 1000, "escape-bearing runs must be accepted whole, got {whole}");
+        // A cell-size query prefix interrupted by a sequence the chrome filter removes, keeps or
+        // holds, then the rest of the query: the graphics filter sees the prefix joined to it.
+        for text in [&b""[..], b"x"] {
+            for prefix in [&b""[..], b"\x1b[", b"\x1b[1", b"\x1b[16"] {
+                for interrupt in [&b"\x1b]133;A\x07"[..], b"\x1b]7;x\x1b\\", b"\x1b]2;t\x07", b"\x1b]133;\x18", b"\x1b\x1b",
+                                  b"\x1b\x1b]133;A\x07", b"\x1b[m", b"\x1b_Gi=1;\x1b\\", b"\x1b", b""] {
+                    for tail in [&b""[..], b"t", b"6t", b"16t", b"x"] {
+                        check(&[text, prefix, interrupt, tail, text].concat(), &mut whole);
+                    }
+                }
+            }
+        }
+        // Escapes in every lane of a word and across word edges, as the mask visits them.
+        for len in 0..40 {
+            for at in 0..len {
+                for follower in [b'm', b'[', b']', b'_', 0x1b] {
+                    let mut bytes = vec![b'x'; len];
+                    bytes[at] = 0x1b;
+                    if at + 1 < len { bytes[at + 1] = follower; }
+                    check(&bytes, &mut whole);
+                    let mut sgr = b"\x1b[0m".repeat(len);
+                    sgr.extend_from_slice(&bytes);
+                    check(&sgr, &mut whole);
+                }
+            }
+        }
+    }
+
+    /// A small deterministic generator, so a failing stream can be replayed from its seed.
+    fn next_random(state: &mut u64) -> u64 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state
+    }
+
+    #[test]
+    fn chunked_output_matches_the_filters_alone() {
+        const TOKENS: &[&[u8]] = &[
+            b"hello ", "中文".as_bytes(), "e\u{301}".as_bytes(), b"\r\n", b"\x1b[38;2;10;20;30m", b"\x1b[0m",
+            b"\x1b[2K", b"\x1b[5;3H", b"\x1b[?2026h", b"\x1b[?2026l", b"\x1b[6n", b"\x1b[16t", b"\x1b[1", b"6t",
+            b"\x1b[161t", b"\x1b\x1b[31m", b"\x1b]2;title\x07", b"\x1b]133;A\x07", b"\x1b]133;C\x07",
+            b"\x1b]133;D;0\x07", b"\x1b]771;{\"v\":1}\x1b\\", b"\x1b_Ga=T,f=24,s=1,v=1,i=7;AAAA\x1b\\",
+            b"\x1b_Gi=7,a=q;\x1b\\", b"\x1b", b"]", b"_", b"\x07", b"\x1b\\", b"\x18", b"\x1b7\x1b8",
+            b"\x1b[", b"\x1b[16", b"t", b"16t",
+        ];
+        for seed in 1..=400u64 {
+            let mut random = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let mut stream = Vec::new();
+            for _ in 0..120 {
+                stream.extend_from_slice(TOKENS[next_random(&mut random) as usize % TOKENS.len()]);
+            }
+            let mut fast = Model::new(Size::validate(30, 6).unwrap(), 50);
+            let mut reference = Model::new(Size::validate(30, 6).unwrap(), 50);
+            reference.filters_only = true;
+            let mut at = 0;
+            while at < stream.len() {
+                let size = match seed % 4 {
+                    0 => 1,
+                    1 => 64,
+                    _ => 1 + next_random(&mut random) as usize % 200,
+                };
+                let chunk = &stream[at..(at + size).min(stream.len())];
+                // Replies are compared per feed: a query held or deferred differently would
+                // answer in a later feed, or never.
+                assert_eq!(fast.feed(chunk), reference.feed(chunk), "seed {seed} at {at}");
+                at += chunk.len();
+            }
+            let (fast, reference) = (fast.snapshot(None), reference.snapshot(None));
+            for key in ["lines", "cells", "cursor", "title", "images", "chrome", "shell"] {
+                assert_eq!(fast[key], reference[key], "seed {seed}: {key}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_query_prefix_joined_across_a_removed_osc_is_still_answered() {
+        // The chrome filter removes the OSC, so the graphics filter sees `ESC [ 1` + `6t`: the
+        // cell-size query, which it answers itself instead of handing to the parser.
+        for sync in [&b""[..], b"\x1b[?2026h"] {
+            let stream = [sync, b"\x1b[1\x1b]133;A\x076t"].concat();
+            for split in 0..=stream.len() {
+                let mut fast = Model::new(Size::validate(20, 4).unwrap(), 10);
+                let mut reference = Model::new(Size::validate(20, 4).unwrap(), 10);
+                reference.filters_only = true;
+                for part in [&stream[..split], &stream[split..]] {
+                    assert_eq!(fast.feed(part), reference.feed(part), "sync={} split={split}", !sync.is_empty());
+                }
+                assert_eq!(fast.snapshot(None)["lines"], reference.snapshot(None)["lines"]);
+            }
+            let mut model = Model::new(Size::validate(20, 4).unwrap(), 10);
+            assert_eq!(model.feed(&stream), b"\x1b[6;16;8t", "sync={}", !sync.is_empty());
+        }
+    }
+
+    #[test]
+    fn oversized_strings_match_the_filters_alone_at_any_chunking() {
+        // A forwarded OSC past its cap (the parser gets CAN, the tail is dropped), an oversized
+        // shell OSC and an oversized graphics body, each followed by output that must reach the grid.
+        let mut stream = b"a\x1b]52;c;".to_vec();
+        stream.extend(b"QUFB".repeat(40_000));
+        stream.extend_from_slice(b"\x07b\x1b]133;");
+        stream.extend(b"x".repeat(70_000));
+        stream.extend_from_slice(b"\x1b\\c\x1b_Ga=t,i=3;");
+        stream.extend(b"A".repeat(5_000_000));
+        stream.extend_from_slice(b"\x1b\\\x1b[31md\x1b[16t");
+        for size in [8192, 4093, 65_536] {
+            let mut fast = Model::new(Size::validate(20, 4).unwrap(), 10);
+            let mut reference = Model::new(Size::validate(20, 4).unwrap(), 10);
+            reference.filters_only = true;
+            for chunk in stream.chunks(size) {
+                assert_eq!(fast.feed(chunk), reference.feed(chunk), "size {size}");
+            }
+            let (fast, reference) = (fast.snapshot(None), reference.snapshot(None));
+            for key in ["lines", "cells", "cursor", "title", "images", "chrome", "shell"] {
+                assert_eq!(fast[key], reference[key], "size {size}: {key}");
+            }
+            assert!(fast["lines"][0].as_str().unwrap().starts_with("abcd"), "{}", fast["lines"][0]);
+        }
+    }
+
+    #[test]
+    fn a_split_escape_costs_one_filter_window() {
+        let mut stream = Vec::new();
+        for i in 0..4000 {
+            stream.extend_from_slice(format!("\x1b[38;2;{};{};9m{i}\x1b[0m ok\r\n", i % 256, i * 7 % 256).as_bytes());
+        }
+        for size in [8192, 8191, 1000, 333] {
+            let mut model = Model::new(Size::validate(98, 25).unwrap(), 100);
+            let chunks = stream.chunks(size).count();
+            for chunk in stream.chunks(size) { model.feed(chunk); }
+            // A window may run on past the four bytes of a held `ESC [ 1 6`.
+            assert!(model.filtered_bytes <= chunks * (FILTER_WINDOW + 4),
+                "{} filtered bytes for {chunks} chunks of {size}", model.filtered_bytes);
+        }
+        // An OSC in the middle of a run leaves the prefix scan only around itself.
+        let mut model = Model::new(Size::validate(98, 25).unwrap(), 100);
+        let mut run = b"x".repeat(10_000);
+        run.extend_from_slice(b"\x1b]2;title\x07");
+        run.extend_from_slice(&b"y\x1b[1m".repeat(2_000));
+        model.feed(&run);
+        assert!(model.filtered_bytes <= FILTER_WINDOW + 4, "{} filtered bytes", model.filtered_bytes);
+        assert_eq!(model.title, "title");
+        // A long graphics body takes doubling windows, not a fixed number of bytes per call.
+        let mut model = Model::new(Size::validate(98, 25).unwrap(), 100);
+        let mut image = b"\x1b_Ga=t,f=32,s=64,v=64,i=9;".to_vec();
+        image.extend(b"A".repeat(64 * 64 * 4 * 4 / 3));
+        image.extend_from_slice(b"\x1b\\after");
+        model.feed(&image);
+        assert!(model.filter_windows <= 16, "{} windows for {} bytes", model.filter_windows, image.len());
+        assert!(model.snapshot(None)["lines"][0].as_str().unwrap().starts_with("after"));
+    }
+
     #[test]
     fn a_plain_run_passes_through_without_disturbing_a_split_osc() {
         let stream: &[u8] = b"pre\x1b]771;{\"v\":1}\x1b\\post";

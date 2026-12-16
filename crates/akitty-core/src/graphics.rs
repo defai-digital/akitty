@@ -123,6 +123,10 @@ pub struct ApcFilter {
 }
 
 impl ApcFilter {
+    /// True between sequences: no escape, APC body or cell-size query prefix is held back.
+    pub fn is_ground(&self) -> bool {
+        self.state == ApcState::Ground
+    }
     /// True when `feed` would hand every byte through unchanged and end in ground state. From ground
     /// that holds when every escape in `bytes` is followed, inside `bytes`, by a byte that neither
     /// starts an APC string nor is another escape (which would replace the pending one), and no

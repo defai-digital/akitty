@@ -527,6 +527,7 @@ impl Parser {
                         final_byte: byte,
                     };
                     emit(Input::Csi(&mut csi, Some(index + 1)));
+                    let mut swapped = false;
                     if csi.final_byte != 0 && index - start < CSI_BYTES {
                         debug_assert!(csi.intermediates.is_empty());
                         debug_assert!(csi.params.iter().all(|part| part.len() == 1));
@@ -550,7 +551,11 @@ impl Parser {
                                     old[0] = new[0];
                                 }
                             } else {
-                                slot.csi.params.clone_from(&csi.params);
+                                // The slot takes the parsed parameters and the scratch takes the
+                                // slot's, which `begin` returns to the pool below. A clone would
+                                // allocate or free a parameter for each one the counts differ by.
+                                std::mem::swap(&mut slot.csi.params, &mut csi.params);
+                                swapped = true;
                             }
                             self.next_slot = (self.next_slot + 1) % CSI_SLOTS;
                         }
@@ -558,6 +563,10 @@ impl Parser {
                     self.params = csi.params;
                     self.intermediates = csi.intermediates;
                     self.begin(State::Text);
+                    if swapped {
+                        // A longer evicted entry can overfill the pool; keep its bound.
+                        self.param_pool.truncate(MAX_PARAMETERS);
+                    }
                     return index + 1;
                 }
                 _ => break,
@@ -1319,6 +1328,40 @@ mod tests {
         for i in 0..CSI_SLOTS * 2 {
             check(full.as_bytes());
             check(format!("\x1b[{i}H").as_bytes());
+        }
+    }
+
+    #[test]
+    fn evicting_entries_of_other_lengths_reuses_their_parameters() {
+        // Truecolor sequences that never repeat alternate with short ones, so every eviction
+        // replaces an entry with a different parameter count.
+        let mut parser = Parser::default();
+        // The parameter allocations the parser owns. Moving them between the pool and the cache
+        // keeps the set; a clone or a free and reallocation changes it.
+        let storage = |parser: &Parser| {
+            let mut owned: Vec<usize> = parser.param_pool.iter().chain(&parser.params)
+                .chain(parser.recent.iter().flat_map(|entry| &entry.csi.params))
+                .map(|part| part.as_ptr() as usize)
+                .collect();
+            owned.sort_unstable();
+            owned
+        };
+        let mut warmed = Vec::new();
+        for round in 0..40u32 {
+            let bytes = format!("\x1b[38;2;{};{};7mx\x1b[0m\x1b[{}H\x1b[2K\x1b[3{}m", round % 251, round / 3, round % 9 + 1, round % 7);
+            let mut actions = Vec::new();
+            parser.feed_runs(bytes.as_bytes(), |input| match input {
+                Input::Csi(csi, _) => actions.push(Action::Csi(csi.clone())),
+                Input::Text(text, _) => actions.extend(text.chars().map(Action::Print)),
+                _ => panic!("unexpected input"),
+            });
+            assert_eq!(actions, parse(&[bytes.as_bytes()]), "round {round}");
+            assert!(parser.param_pool.len() <= MAX_PARAMETERS);
+            for entry in &parser.recent {
+                assert!(entry.csi.params.iter().all(|part| part.len() == 1));
+            }
+            if round == 10 { warmed = storage(&parser); }
+            if round > 10 { assert_eq!(storage(&parser), warmed, "round {round} reallocated parameters"); }
         }
     }
 

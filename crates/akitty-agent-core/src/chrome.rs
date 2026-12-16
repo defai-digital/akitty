@@ -329,6 +329,11 @@ pub fn next_escape(bytes: &[u8]) -> Option<usize> {
 }
 
 impl Filter {
+    /// True between sequences: nothing is held back, so bytes `feed` would pass unchanged may
+    /// bypass it without changing what any later byte means.
+    pub fn is_ground(&self) -> bool {
+        self.state == State::Ground
+    }
     /// True when `feed` would hand every byte through unchanged and end in ground state. That holds
     /// from ground when every escape in `bytes` is followed, inside `bytes`, by a byte that neither
     /// starts an OSC nor is another escape (which would replace the pending one): `feed` then copies
