@@ -6,10 +6,12 @@ From the repository root, with the pinned Rust toolchain and Node installed:
 bash scripts/benchmark.sh --samples 30 --rounds 64 --output build/quality/baseline.json
 ```
 
-Output files are created exclusively; choose a new filename for another run. Both engines consume the same
-[synthetic workload manifest](workloads.json): ASCII, ANSI colors, Unicode, long logical lines and alternate-screen
-changes. Each sample starts from a fresh 120x40 terminal with 1,000 history rows, feeds repeated approximately
-8 KiB chunks, then measures a narrow/restore resize pair. Three warmup samples are discarded per workload/engine.
+Choose a new output filename for each run. Both engines use the same
+[workload manifest](workloads.json) for ASCII, ANSI colors, Unicode, long
+lines, alternate-screen changes and synchronized updates. Each sample
+starts with a fresh 120×40 terminal and 1,000 history rows. The runner
+feeds chunks of about 8 KiB, then measures a narrow/restore resize pair.
+It discards three warmups per workload and engine.
 
 The native executable uses release-mode Rust calls. WASM uses the committed binary in Node, including its export
 call overhead; fixture copying, module compilation, terminal creation, state extraction and destruction are outside
@@ -33,6 +35,11 @@ Timing changes should be evaluated on the same hardware with repeated runs; host
 The checked-in [macOS arm64 baseline](baseline-macos-arm64.json) records one machine's observations,
 including its dirty flag and exact source/harness fingerprints; it is not a release or comparative speed claim.
 
+The [2.7.1 native and WASM run](../docs/PERFORMANCE.md#akitty-271-native-rust-and-webassembly)
+uses the command at the top of this page with the clean `v2.7.1` sources.
+Its [raw timings](results/native-wasm-v2.7.1-2026-12-16.json) include both
+the feed and the narrow/restore pair.
+
 ## Broader product measurements
 
 Measure parser throughput, PTY-to-render throughput and physical key-to-paint latency separately. Pin app versions,
@@ -54,11 +61,15 @@ To include the development build, use Zig 0.17.1 in a separate checkout of
 zig build -Demit-lib-vt -Doptimize=ReleaseFast -Dcpu=baseline -Dlib-version-string=1.0.2-dev+f3e1f65bb
 ```
 
-From the AkiTTY root, run the comparison on an otherwise idle machine.
+For the [2.7.1 comparison](../docs/PERFORMANCE.md#akitty-271-and-libghostty-vt-on-apple-m3-max),
+start at the root of a clean `v2.7.1` checkout with the `v2.7.0` tag available.
+Run both passes on an otherwise idle machine.
 
 ```sh
 python3 benchmarks/reference/compare.py build/ghostty-vt-1.0.1.xcframework.zip \
-  build/reference.json --dev /path/to/ghostty/zig-out
+  build/reference.json --baseline v2.7.0 --dev /path/to/ghostty/zig-out
+python3 benchmarks/reference/compare.py build/ghostty-vt-1.0.1.xcframework.zip \
+  build/reference-repeat.json --baseline v2.7.0 --dev /path/to/ghostty/zig-out
 ```
 
 Omit `--dev` for the released library alone. Both builds must report the expected
@@ -74,16 +85,19 @@ compares visible text and foreground color cell by cell, cursor, active screen
 and retained row count after the last grid in every sample. Empty and wide
 placeholder cells compare as spaces. The JSON records raw nanoseconds and the
 median of pass rates in MiB/s. See the [measurements](../docs/PERFORMANCE.md#reference-engine-throughput)
-for the workload definitions and limitations.
+for the workload definitions and limitations. For the pooled table, calculate
+each pass rate from `bytes_per_sample` and the median of its `ns` array.
+Take the median of the 48 rates per engine and workload across both files.
 
 ## Pooling macOS PTY runs
 
-The [development comparison](../docs/PERFORMANCE.md#macos-pty-throughput)
+The [2.7.1 app comparison](../docs/PERFORMANCE.md#macos-pty-throughput)
 includes raw per-launch nanosecond timings for two balanced blocks on the
 same host. To reproduce the table from the repository root with Python 3,
 pool the timed samples for each workload **before** taking its median.
-`akitty` identifies the development executable and `akitty_v270` the signed
-release. The comparison uses the fastest other application's geometric
+`akitty` and `akitty_v270` identify the signed 2.7.1 and 2.7.0 downloads.
+The two files record archive and executable hashes for both versions.
+The comparison uses the fastest other application's geometric
 mean across all four workloads. An individual row can have a different
 leader.
 
@@ -94,11 +108,14 @@ from pathlib import Path
 from statistics import geometric_mean, median
 
 base = Path("benchmarks/results")
-blocks = [json.loads((base / f"macos-pty-post-270-2026-12-15{suffix}.json").read_bytes())
+blocks = [json.loads((base / f"macos-pty-throughput-v2.7.1-2026-12-16{suffix}.json").read_bytes())
           for suffix in ("", "-repeat")]
 a, b = blocks
 assert a["apps"] == b["apps"] and a["host"] == b["host"]
+assert a["apps"]["akitty"]["release_tag"] == "v2.7.1"
+assert a["apps"]["akitty_v270"]["release_tag"] == "v2.7.0"
 runs = a["runs"] + b["runs"]
+assert len(runs) == 72
 rates = {app: [] for app in a["apps"]}
 for workload, fixture in a["workloads"].items():
     for app in rates:
@@ -106,7 +123,8 @@ for workload, fixture in a["workloads"].items():
         assert all(row["payload_sha256"] == fixture["payload_sha256"] and
                    row["bytes"] == fixture["payload_bytes"] for row in rows)
         times = [ns for row in rows for ns in row["elapsed_ns"]]
-        assert len(rows) == 12 and len(times) == 108 and min(times) > 0
+        assert len(rows) == 12 and all(len(r["elapsed_ns"]) == 9 for r in rows)
+        assert len(times) == 108 and min(times) > 0
         rates[app].append(fixture["payload_bytes"] * 1e9 / (2**20 * median(times)))
     print(workload, {app: round(v[-1], 2) for app, v in rates.items()})
 means = {app: geometric_mean(v) for app, v in rates.items()}
@@ -116,6 +134,11 @@ for ref in (best, "akitty_v270"):
     print(ref, f"{means['akitty'] / means[ref] - 1:+.2%}")
 PY
 ```
+
+The [5,000-line scrollback control](results/macos-pty-scrollback-v2.7.1-2026-12-16.json)
+uses the same calculation on one file with only the two AkiTTY releases.
+Each version has six launches and 54 samples per workload. Compare the
+versions directly for this control.
 
 Each `process_cpu_ns` sample covers the AkiTTY process. For CPU time in
 milliseconds per MiB, divide its median in nanoseconds by one million and

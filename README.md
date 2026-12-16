@@ -137,33 +137,34 @@ authentication. [Siri and Shortcuts guide](docs/SIRI.md)
 
 ## Performance
 
-On 2026-12-14, the AkiTTY 2.6.0 candidate and four released terminals
-ran the same PTY workloads on an Apple M3 Max with macOS 27.2.1. Each app had
-45 timed samples per workload, a hidden 98×25 terminal, and zero scrollback.
-The timer ran from the first payload write to the terminal's reply to a
-trailing cursor-position request. Higher median MiB/s is better.
+AkiTTY 2.7.1 reached **295.6 MiB/s** on an Apple M3 Max. Across four PTY
+workloads, its geometric mean was **9.53% higher than 2.7.0** and 12.75%
+higher than Ghostty 1.4.0, the fastest of the other terminals tested.
+CJK and combining text showed the largest gain over 2.7.0 at 30.83%.
 
-<img src="docs/images/macos-pty-throughput.png" width="840" alt="Box plots of PTY throughput in MiB/s for five apps across four workloads. Dots show individual samples, solid lines show medians, and dashed lines show means. Each red line labels the highest median in its workload.">
+| MiB/s | AkiTTY 2.7.1 | AkiTTY 2.7.0 | Ghostty 1.4.0 | cmux 0.65.2.2 | Alacritty 0.17.0 | Kitty 0.51.0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 294.6 | 287.7 | 279.5 | 274.4 | 135.5 | 129.0 |
+| ANSI color | 295.2 | 287.8 | 276.0 | 187.2 | 133.5 | 116.6 |
+| CJK and combining text | 293.8 | 224.6 | 219.0 | 165.9 | 128.2 | 99.3 |
+| Long lines | 298.7 | 285.1 | 279.7 | 274.4 | 134.7 | 131.6 |
+| **Geometric mean** | **295.6** | **269.8** | **262.2** | **219.9** | **132.9** | **118.4** |
 
-| Workload (median MiB/s) | AkiTTY 2.6.0 candidate | Ghostty 1.4.0 | Alacritty 0.17.0 | Kitty 0.51.0 | cmux 0.65.2.2 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| ASCII | 330.1 | 303.5 | 140.1 | 138.8 | 311.9 |
-| ANSI color | 338.9 | 296.0 | 138.3 | 121.7 | 192.5 |
-| CJK and combining text | 233.2 | 223.5 | 134.2 | 102.7 | 170.8 |
-| Long lines | 334.0 | 306.6 | 139.4 | 142.5 | 318.0 |
+<img src="docs/images/macos-pty-throughput.png" width="900" alt="Distribution of 108 timed transfers per application and workload. Rings show throughput calculated from median elapsed time. The table above gives the rates in MiB/s.">
 
-Key-to-paint latency, idle power, and memory are measured separately.
+We tested the signed AkiTTY downloads on December 16, 2026 (UTC) with
+macOS 27.2.1. The table uses zero scrollback and 108 transfers per
+workload and app in hidden 98×25 terminals with Menlo 12 pt. We timed
+output from the first PTY write to the cursor position reply.
+
+With 5,000 lines of scrollback, AkiTTY 2.7.1 improved throughput by 14.28%
+over 2.7.0. In two paired foreground runs, the 95th percentile of time
+from simulated input to screen presentation rose in four of five scenes.
+
 [Method and raw data](docs/PERFORMANCE.md#macos-pty-throughput) ·
-[Native rendering measurements](docs/PERFORMANCE.md#native-scrolling-cell-decoding-and-metal-uploads)
-
-The app comparison above is the AkiTTY 2.6.0 candidate. It does not include
-the later engine change. In a separate [headless engine test](docs/PERFORMANCE.md#reference-engine-throughput)
-on an Apple M5 Max, the development build had a higher median
-on all six workloads than the AkiTTY 2.6.0 engine at `b11a2f4` and than
-libghostty-vt 1.0.1 and 1.0.2-dev at `f3e1f65bb`. The gain over AkiTTY 2.6.0
-was 2.8% to 71.1%. The lead over the faster Ghostty build was 4.5% to 74.9%.
-This test covers parsing, grid updates and scrollback growth. It excludes
-PTY transport and rendering.
+[Recompute the table](benchmarks/README.md#pooling-macos-pty-runs) ·
+[Foreground measurements](docs/PERFORMANCE.md#akitty-271-foreground-checks) ·
+[Native and WASM engines](docs/PERFORMANCE.md#reference-engine-throughput)
 
 ## Windows and Linux
 
