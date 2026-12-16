@@ -7,11 +7,12 @@ Native Mac app and browser rendering need separate measurements.
 
 **Current headline results**
 
-- [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.1 and 2.7.0
-  apps with four other terminals and measures default scrollback separately.
+- [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
+  with four other terminals. [Paired release checks](#paired-release-checks)
+  measure the effect of upgrading with and without scrollback.
 - [Reference engine throughput](#reference-engine-throughput) compares headless
   parsing and grid updates with libghostty-vt, Alacritty and Kitty.
-- [Foreground checks](#akitty-271-foreground-checks) measure
+- [Earlier foreground checks](#akitty-271-foreground-checks) measure
   CPU use and presentation times during typing and scrolling.
 - [Idle cost](#idle-cost) covers CPU and context switches with several idle windows.
 - The [benchmark harness](../benchmarks/README.md) explains how to reproduce
@@ -2346,6 +2347,111 @@ comparison adapters were built locally outside the product build.
 
 ## macOS PTY throughput
 
+### AkiTTY 2.7.2 release comparison on Apple M3 Max
+
+The signed [AkiTTY 2.7.2 download](https://github.com/defai-digital/akitty/releases/tag/v2.7.2)
+(build `20702`, commit [`19f3a42`](https://github.com/defai-digital/akitty/commit/19f3a42367ed303a610f0b132f58fa102af3f0de))
+reached **297.63 MiB/s** by geometric mean on December 16, 2026
+(UTC). Ghostty led the other four apps at **258.94 MiB/s**. The largest
+gap was in CJK and combining text, where AkiTTY led Ghostty by 35.10%.
+
+| MiB/s | AkiTTY 2.7.2 | Ghostty 1.4.0 | cmux 0.65.2.2 | Alacritty 0.17.0 | Kitty 0.51.0 | vs fastest other app |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 299.90 | 274.28 | 279.71 | 134.87 | 129.49 | +7.22% vs cmux |
+| ANSI color | 296.46 | 274.19 | 188.83 | 133.10 | 116.25 | +8.12% vs Ghostty |
+| CJK and combining text | 293.27 | 217.07 | 166.96 | 128.14 | 99.11 | +35.10% vs Ghostty |
+| Long lines | 300.95 | 275.39 | 279.47 | 134.50 | 132.17 | +7.69% vs cmux |
+| **Geometric mean** | **297.63** | **258.94** | **222.81** | **132.63** | **118.50** | **+14.94% vs Ghostty** |
+
+[![PTY throughput for AkiTTY 2.7.2, Ghostty 1.4.0, cmux 0.65.2.2, Alacritty 0.17.0 and Kitty 0.51.0. Each row shows 110 transfers. Rings mark throughput at the median elapsed time.](images/macos-pty-throughput.svg)](images/macos-pty-throughput.svg)
+
+#### How to read the comparison
+
+The [first block](../benchmarks/results/macos-pty-throughput-v2.7.2-2026-12-16.json)
+and [reversed repeat](../benchmarks/results/macos-pty-throughput-v2.7.2-2026-12-16-repeat.json)
+each include five rounds. Every app ran once in every launch position
+per block. All 50 launches passed validation on the first attempt.
+The lead over the fastest other app by geometric mean was
+15.26% in the first block and 14.50% in the repeat. Omitting
+one round at a time gave pooled leads of 14.71% to 15.11%.
+
+All five apps ran as native arm64 processes on macOS 27.2.1 (26B131).
+Launch Services started fresh instances with isolated home directories.
+We checked the archive and executable hashes, actual 98×25 PTY size,
+hidden window state, cursor width and wrapping probes, payloads and
+cursor replies. All apps used Menlo 12 pt and zero scrollback. Physical
+cell sizes varied. cmux release `v0.65.2.2` reports app version `0.65.2`
+and build `113`.
+
+Each launch discarded three warmups and timed 11 transfers per workload.
+Each transfer wrote about 8 MiB, followed by a marker and a cursor
+position request. Timing ran from the first payload write to the reply.
+We divided payload bytes by the pooled median duration of 110 transfers
+per app and workload, then computed percentages from unrounded rates.
+The 2,200 timed transfers measure PTY output completion on this Mac.
+They do not establish foreground drawing speed, input latency or power use.
+
+[App builds and settings](../benchmarks/README.md#macos-pty-apps-and-settings) ·
+[Recompute the table](../benchmarks/README.md#pooling-macos-pty-runs) ·
+[Regenerate the SVG](../benchmarks/README.md#rebuild-the-pty-chart)
+
+### Paired release checks
+
+We ran the signed 2.7.2 and [2.7.1](https://github.com/defai-digital/akitty/releases/tag/v2.7.1)
+downloads back to back, separately from the five-app comparison.
+Comparing charts from different runs would also count changes in host
+load. Each setting had 12 pairs with six in each launch order. The four
+payloads matched the chart. Each release had 108 timed transfers per
+workload and setting. Rates below are for 2.7.2 and changes are relative
+to 2.7.1. The CPU column shows the change in app process CPU time per MiB
+with 5,000 lines of scrollback. It excludes the writer.
+
+| Workload | 5,000 lines (MiB/s) | Change | CPU ms/MiB change | Zero scrollback (MiB/s) | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ASCII | 295.13 | −0.89% | −4.87% | 298.99 | +1.21% |
+| ANSI color | 296.33 | +0.02% | −1.46% | 295.58 | −0.15% |
+| CJK and combining text | 298.71 | +16.33% | −9.82% | 294.69 | +0.24% |
+| Long lines | 296.61 | −0.48% | −4.80% | 300.08 | +0.23% |
+| **Geometric mean** | **296.69** | **+3.50%** | **−5.29%** | **297.33** | **+0.38%** |
+
+With [5,000 lines of scrollback](../benchmarks/results/macos-pty-scrollback-v2.7.2-2026-12-16.json),
+the default, the geometric mean rose from 286.65 to 296.69 MiB/s.
+AkiTTY 2.7.2 led in all 12 pairs, with gains from 1.88% to 5.54%.
+CJK and combining text accounted for most of the improvement.
+The other three rates changed by less than 1% each. The geometric
+mean CPU cost fell from 5.58 to 5.29 ms/MiB.
+
+With [zero scrollback](../benchmarks/results/macos-pty-paired-v2.7.2-2026-12-16.json),
+the geometric mean rose from 296.20 to 297.33 MiB/s. The difference
+was small compared with the variation across pairs (−15.49% to +3.75%).
+We kept all pairs, including the slowest. These timings come from
+separate launches and do not enter the chart.
+
+#### Additional output patterns
+
+A [separate six-pair run](../benchmarks/results/macos-pty-mixed-v2.7.2-2026-12-16.json)
+used 5,000 lines of scrollback and 54 transfers per release and workload.
+The [generator](../benchmarks/pty-mixed.py) varies the colors, text,
+cursor positions and update sequences within each payload. Compared
+with 2.7.1, throughput rose **17.21%** by geometric mean across these
+five patterns. They are separate from the four workloads in the chart.
+
+| Workload | MiB/s | Change | CPU ms/MiB | Change |
+| --- | ---: | ---: | ---: | ---: |
+| RGB log | 157.23 | +24.63% | 9.73 | −14.40% |
+| Synchronized status | 143.90 | +22.37% | 10.32 | −13.29% |
+| CJK and accents | 294.95 | +13.59% | 6.41 | −10.48% |
+| Color with CJK and emoji | 213.37 | +21.17% | 8.03 | −11.09% |
+| Cursor redraw | 143.38 | +5.40% | 10.37 | −3.63% |
+| **Geometric mean** | **182.81** | **+17.21%** | **8.83** | **−10.65%** |
+
+[Reproduce the paired checks](../benchmarks/README.md#paired-release-checks)
+
+## Earlier macOS PTY measurements
+
+The following results describe earlier releases and development builds.
+The current chart uses only the two five-app blocks linked above.
+
 ### AkiTTY 2.7.1 release comparison on Apple M3 Max
 
 We tested the public, signed [2.7.1](https://github.com/defai-digital/akitty/releases/tag/v2.7.1)
@@ -2380,9 +2486,8 @@ These ranges describe variation on this machine.
 
 #### How we measured the release downloads
 
-The [chart](images/macos-pty-throughput.svg) labels each app by its release
-tag. The [download and setup guide](../benchmarks/README.md#macos-pty-apps-and-settings)
-lists the exact macOS builds and payloads. For cmux, release `v0.65.2.2`
+The [archived setup guide](https://github.com/defai-digital/akitty/blob/v2.7.2/benchmarks/README.md#macos-pty-apps-and-settings)
+lists the macOS builds and payloads for this earlier comparison. For cmux, release `v0.65.2.2`
 contains app version `0.65.2`, build `113`.
 
 Each block put every binary in each launch position once and after every
@@ -2410,7 +2515,7 @@ unrounded rates to calculate percentages.
 The raw records identify the app binaries, release archives and payloads.
 The 2.7.1 ZIP SHA-256 is
 `fe1378ce7eb727270bd1a4f99f9be0f7d847e699d759ae8ccb7580ba5940e69d`.
-[Recompute the table](../benchmarks/README.md#pooling-macos-pty-runs).
+[Recompute the table](https://github.com/defai-digital/akitty/blob/v2.7.2/benchmarks/README.md#pooling-macos-pty-runs).
 
 #### AkiTTY with 5,000 lines of scrollback
 
@@ -2491,7 +2596,7 @@ replies. DEC mode 2027 was requested off. Three warmups preceded nine timed
 samples per workload and launch. Each table rate divides payload bytes by
 the median of all 108 durations for that binary and workload across both
 blocks. Percentages use unrounded rates. Each comparison pools only runs
-of the same executables. [Recompute the aggregates](../benchmarks/README.md#pooling-macos-pty-runs).
+of the same executables. [Recompute the aggregates](https://github.com/defai-digital/akitty/blob/v2.7.2/benchmarks/README.md#pooling-macos-pty-runs).
 
 In the [first development block](../benchmarks/results/macos-pty-unicode-2026-12-15.json)
 and its [repeat](../benchmarks/results/macos-pty-unicode-2026-12-15-repeat.json),
@@ -2587,7 +2692,7 @@ for these fixtures and settings.
 | CJK and combining text | 233.2 | 223.5 | 134.2 | 102.7 | 170.8 |
 | Long lines | 334.0 | 306.6 | 139.4 | 142.5 | 318.0 |
 
-[README chart and medians](../README.md#performance) · [Raw timings and executable hashes](../benchmarks/results/macos-pty-throughput-v2.6.0-candidate-2026-12-14.json)
+[Current README comparison](../README.md#performance) · [Raw timings and executable hashes](../benchmarks/results/macos-pty-throughput-v2.6.0-candidate-2026-12-14.json)
 
 ### 2026-12-14 five-app rerun
 
@@ -2611,7 +2716,7 @@ hashes, geometry, and cursor checks qualified each run.
 The raw record lists 27 rejected startup or visibility attempts (AkiTTY 7, Ghostty 20).
 Only qualified launches contribute timings.
 
-[README chart and medians](../README.md#performance) ·
+[Current README comparison](../README.md#performance) ·
 [Raw timings and app hashes](../benchmarks/results/macos-pty-throughput-v2.5.5-2026-12-14.json) ·
 [AkiTTY 2.5.5 release](https://github.com/defai-digital/akitty/releases/tag/v2.5.5)
 

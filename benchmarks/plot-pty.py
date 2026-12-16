@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Rebuild the README's AkiTTY 2.7.1 PTY chart from the two published timing blocks."""
+"""Rebuild the README's PTY chart from the two published timing blocks."""
 
 import json
 import random
+from datetime import date
 from html import escape
 from pathlib import Path
 from statistics import median, quantiles
 
 
 RESULTS = Path(__file__).resolve().parent / "results"
+RELEASE = "v2.7.2"
+DATE = "2026-12-16"
 APPS = {
     "akitty": ("AkiTTY", "#007557"),
     "ghostty": ("Ghostty", "#a45b11"),
@@ -21,12 +24,31 @@ WORKLOADS = {"ascii": "ASCII", "ansi": "ANSI color", "cjk": "CJK and combining t
 
 def read_results():
     first, repeat = [
-        json.loads((RESULTS / f"macos-pty-throughput-v2.7.1-2026-12-16{suffix}.json").read_bytes())
+        json.loads((RESULTS / f"macos-pty-throughput-{RELEASE}-{DATE}{suffix}.json").read_bytes())
         for suffix in ("", "-repeat")
     ]
     apps = first["apps"]
-    if not set(APPS) <= apps.keys() or apps != repeat["apps"] or first["host"] != repeat["host"]:
+    if apps.keys() != APPS.keys() or apps != repeat["apps"] or first["host"] != repeat["host"]:
         raise ValueError("expected matching apps and host in both timing blocks")
+    release = apps["akitty"]
+    stamp = release["build_stamp"]
+    if (release["release_tag"] != RELEASE or release["version"] != RELEASE.removeprefix("v")
+            or stamp["version"] != release["version"] or stamp["build"] != release["bundle_build"]):
+        raise ValueError(f"expected the {RELEASE} release")
+    expected = {(key, pos) for key in APPS for pos in range(1, len(APPS) + 1)}
+    for block in (first, repeat):
+        config = block["configuration"]
+        if (not block["measured_at"].startswith(DATE) or config["font"] != "Menlo"
+                or config["grid"] != {"cols": 98, "rows": 25}
+                or config["app_settings"]["akitty"]["scrollback"] != 0
+                or any(config["app_settings"][app]["font_pt"] != 12 for app in APPS)):
+            raise ValueError("unexpected chart settings")
+        actual = [(run["app"], run["position"]) for run in block["runs"]]
+        if len(actual) != len(expected) or set(actual) != expected:
+            raise ValueError("expected each app once per launch position in each block")
+    order = first["configuration"]["app_order_per_round"]
+    if repeat["configuration"]["app_order_per_round"] != [row[::-1] for row in reversed(order)]:
+        raise ValueError("expected a second block with reversed launch order")
     labels = {key: name + " " + apps[key]["release_tag"].removeprefix("v") for key, (name, _) in APPS.items()}
     rows = {}
     for key in APPS:
@@ -35,21 +57,23 @@ def read_results():
             times = []
             for block in (first, repeat):
                 runs = [r for r in block["runs"] if r["app"] == key]
-                if len(runs) != 6:
-                    raise ValueError(f"expected six launches of {key} in each block")
                 for run in runs:
                     row = run["timings"][workload]
                     if (row["payload_sha256"] != fixture["payload_sha256"] or row["bytes"] != fixture["payload_bytes"]
-                            or len(row["elapsed_ns"]) != 9 or min(row["elapsed_ns"]) <= 0):
+                            or len(row["elapsed_ns"]) != block["configuration"]["samples_per_launch_and_workload"]
+                            or min(row["elapsed_ns"]) <= 0):
                         raise ValueError(f"unexpected payload or sample count for {key} / {workload}")
                     times.extend(row["elapsed_ns"])
             scale = fixture["payload_bytes"] * 1e9 / 2**20
             rows[key, workload] = ([scale / ns for ns in times], scale / median(times))
-    return apps, labels, rows
+    return apps, labels, rows, first["host"]
 
 
 def plot():
-    apps, labels, rows = read_results()
+    apps, labels, rows, host = read_results()
+    samples = len(rows["akitty", "ascii"][0])
+    measured = date.fromisoformat(DATE)
+    month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()[measured.month - 1]
     # Five rows per panel. Tick labels sit below the last row; the second panel follows.
     tick_y = 236
     panel_pitch = 267
@@ -61,7 +85,7 @@ def plot():
     print(f'''<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="{height}" viewBox="0 0 1120 {height}" role="img" aria-labelledby="title desc">
   <title id="title">Terminal output throughput in MiB/s</title>''')
     print('  <desc id="desc">' + escape(", ".join(labels.values())) +
-          '. Each panel shows 108 transfers per app. The README table lists the rates at median elapsed time.</desc>')
+          f'. Each panel shows {samples} transfers per app. The README table lists the rates at median elapsed time.</desc>')
     print(f"""  <style>
     text {{ font-family: Helvetica, Arial, sans-serif; font-size: 16px; fill: #172e43; }}
     .title {{ font-size: 31px; font-weight: 700; }}
@@ -73,11 +97,11 @@ def plot():
   </style>
   <rect width="1120" height="{height}" fill="white"/>
   <text x="24" y="42" class="title">Terminal output throughput</text>
-  <text x="1096" y="39" class="muted" text-anchor="end">16 Dec 2026 · UTC</text>
-  <text x="24" y="76" class="muted">Apple M3 Max  ·  macOS 27.2.1  ·  Menlo 12 pt  ·  98 × 25 cells  ·  Hidden windows  ·  Zero scrollback</text>
+  <text x="1096" y="39" class="muted" text-anchor="end">{measured.day} {month} {measured.year} · UTC</text>
+  <text x="24" y="76" class="muted">{escape(host["cpu"])}  ·  macOS {escape(host["macos"])}  ·  Menlo 12 pt  ·  98 × 25 cells  ·  Hidden windows  ·  Zero scrollback</text>
   <text x="1096" y="76" class="number" text-anchor="end">Higher is better</text>""")
     # The small vertical offsets separate overlapping observations. Only x encodes throughput.
-    jitter = random.Random(20701)
+    jitter = random.Random(int(apps["akitty"]["bundle_build"]))
     for index, (workload, heading) in enumerate(WORKLOADS.items()):
         print(f'  <g transform="translate({24 + index % 2 * 548} {99 + index // 2 * panel_pitch})">')
         print(f'    <text x="0" y="20" class="heading">{heading}</text>')
@@ -110,7 +134,7 @@ def plot():
     print(f"""  <path d="M24 {rule_y}H1096" stroke="#d9e4ec"/>
   <g transform="translate(24 {legend_y})">
     <g fill="#42677c"><circle cx="4" cy="-2" r="2"/><circle cx="11" cy="3" r="2"/><circle cx="17" cy="-4" r="2"/></g>
-    <text x="30" y="5">108 transfers per row</text>
+    <text x="30" y="5">{samples} transfers per row</text>
     <path d="M252 0h30" stroke="#668198" stroke-width="2"/>
     <text x="295" y="5">Full range</text>
     <path d="M451 0h24" stroke="#42677c" stroke-width="8" stroke-linecap="round"/>

@@ -35,7 +35,7 @@ Timing changes should be evaluated on the same hardware with repeated runs; host
 The checked-in [macOS arm64 baseline](baseline-macos-arm64.json) records one machine's observations,
 including its dirty flag and exact source/harness fingerprints; it is not a release or comparative speed claim.
 
-The [2.7.1 native and WASM run](../docs/PERFORMANCE.md#akitty-271-native-rust-and-webassembly)
+The earlier [2.7.1 native and WASM run](../docs/PERFORMANCE.md#akitty-271-native-rust-and-webassembly)
 uses the command at the top of this page with the clean `v2.7.1` sources.
 Its [raw timings](results/native-wasm-v2.7.1-2026-12-16.json) include both
 the feed and the narrow/restore pair.
@@ -98,8 +98,7 @@ and build 113.
 
 | Release | App version | Build | Tested archive |
 | --- | --- | --- | --- |
-| [AkiTTY 2.7.1](https://github.com/defai-digital/akitty/releases/tag/v2.7.1) | 2.7.1 | 20701 | [AkiTTY-2.7.1-macOS-arm64.zip](https://download.automatosx.com/akitty/releases/download/v2.7.1/AkiTTY-2.7.1-macOS-arm64.zip) |
-| [AkiTTY 2.7.0](https://github.com/defai-digital/akitty/releases/tag/v2.7.0) | 2.7.0 | 20700 | [AkiTTY-2.7.0-macOS-arm64.zip](https://download.automatosx.com/akitty/releases/download/v2.7.0/AkiTTY-2.7.0-macOS-arm64.zip) |
+| [AkiTTY 2.7.2](https://github.com/defai-digital/akitty/releases/tag/v2.7.2) | 2.7.2 | 20702 | [AkiTTY-2.7.2-macOS-arm64.zip](https://download.automatosx.com/akitty/releases/download/v2.7.2/AkiTTY-2.7.2-macOS-arm64.zip) |
 | [Ghostty 1.4.0](https://ghostty.org/docs/install/release-notes/1-4-0) | 1.4.0 | 18457 | [Ghostty.dmg](https://release.files.ghostty.org/1.4.0/Ghostty.dmg) |
 | [cmux 0.65.2.2](https://github.com/manaflow-ai/cmux/releases/tag/v0.65.2.2) | 0.65.2 | 113 | [cmux-macos-arm64.dmg](https://github.com/manaflow-ai/cmux/releases/download/v0.65.2.2/cmux-macos-arm64.dmg) |
 | [Alacritty 0.17.0](https://github.com/alacritty/alacritty/releases/tag/v0.17.0) | 0.17.0 | 1 | [Alacritty-v0.17.0.dmg](https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0.dmg) |
@@ -107,11 +106,12 @@ and build 113.
 
 Compare `shasum -a 256` for the archive and the executable under
 `Contents/MacOS` with `apps.<id>.archive_sha256` and `executable_sha256`
-in the [first block](results/macos-pty-throughput-v2.7.1-2026-12-16.json)
-and [repeat](results/macos-pty-throughput-v2.7.1-2026-12-16-repeat.json).
+in the [first block](results/macos-pty-throughput-v2.7.2-2026-12-16.json)
+and [repeat](results/macos-pty-throughput-v2.7.2-2026-12-16-repeat.json).
 The two blocks record launch order, workload order, actual PTY dimensions
-and each transfer time. The separate `-cli-` runs use a different launch
-method and do not contribute to this chart.
+and each transfer time. Only the five releases listed above appear
+in the chart. Separate two-version controls measure changes between
+releases and do not contribute to these rates.
 
 To collect comparable timings on an unlocked Mac, follow the recorded
 `configuration.app_order_per_round` and the `workload_order` for each run.
@@ -131,8 +131,8 @@ To collect comparable timings on an unlocked Mac, follow the recorded
    payload write. Write in chunks of up to 65,536 bytes, then write
    `\x1b[HAPP_BENCH_END\r\n` and request the cursor position with
    `\x1b[6n`. Stop after receiving `\x1b[2;1R`. Count only payload bytes.
-4. For each workload in each launch, discard three warmups and keep nine
-   durations. Pool the 12 launches per app as [shown below](#pooling-macos-pty-runs).
+4. For each workload in each launch, discard three warmups and keep 11
+   durations. Pool the 10 launches per app as [shown below](#pooling-macos-pty-runs).
 
 This Python 3 example checks the exact workload bytes against the saved
 hashes. It does not launch any apps. Run it from the repository root.
@@ -143,7 +143,7 @@ import hashlib
 import json
 from pathlib import Path
 
-record = json.loads(Path("benchmarks/results/macos-pty-throughput-v2.7.1-2026-12-16.json").read_bytes())
+record = json.loads(Path("benchmarks/results/macos-pty-throughput-v2.7.2-2026-12-16.json").read_bytes())
 patterns = {
     "ascii": b"The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJ\r\n",
     "ansi": b"\x1b[38;2;80;180;240mcolored output\x1b[0m normal text 0123456789 ABCDEFGHIJ\r\n",
@@ -169,23 +169,23 @@ This verifies the chart without running a new benchmark.
 python3 benchmarks/plot-pty.py | cmp - docs/images/macos-pty-throughput.svg
 ```
 
-The [plotter](plot-pty.py) reads the release tags and builds from the
-same records as the timings. Each dot represents one transfer. Vertical
-offsets separate overlapping dots. The thin line spans the full range,
-the thick bar spans the middle 50% and the ring marks the throughput
-calculated from the median elapsed time.
+The [plotter](plot-pty.py) checks the release, app list and launch
+positions, then reads the labels and build numbers from the timing records.
+Each dot represents one transfer. Vertical offsets separate overlapping
+dots. The thin line spans the full range, the thick bar spans the middle
+50% and the ring marks throughput at the median elapsed time.
 
 ## Pooling macOS PTY runs
 
-The [2.7.1 app comparison](../docs/PERFORMANCE.md#macos-pty-throughput)
-includes raw per-launch nanosecond timings for two balanced blocks on the
-same host. To reproduce the table from the repository root with Python 3,
-pool the timed samples for each workload **before** taking its median.
-`akitty` and `akitty_v270` identify the signed 2.7.1 and 2.7.0 downloads.
-The two files record archive and executable hashes for both versions.
-The comparison uses the fastest other application's geometric
-mean across all four workloads. An individual row can have a different
-leader.
+The [2.7.2 app comparison](../docs/PERFORMANCE.md#macos-pty-throughput)
+uses two five-round blocks with the launch order reversed in the second
+block. Each app occupies each position once per block. Across both blocks,
+each app immediately follows every other app twice within a round.
+All apps in a round receive the same workload order.
+
+Pool all 110 durations per app and workload before taking the median.
+Compute the geometric mean from the four unrounded rates. This example
+prints the table and compares AkiTTY with the fastest other app overall.
 
 ```sh
 python3 - <<'PY'
@@ -194,46 +194,81 @@ from pathlib import Path
 from statistics import geometric_mean, median
 
 base = Path("benchmarks/results")
-blocks = [json.loads((base / f"macos-pty-throughput-v2.7.1-2026-12-16{suffix}.json").read_bytes())
+blocks = [json.loads((base / f"macos-pty-throughput-v2.7.2-2026-12-16{suffix}.json").read_bytes())
           for suffix in ("", "-repeat")]
 a, b = blocks
 assert a["apps"] == b["apps"] and a["host"] == b["host"]
-assert a["apps"]["akitty"]["release_tag"] == "v2.7.1"
-assert a["apps"]["akitty_v270"]["release_tag"] == "v2.7.0"
+assert a["apps"]["akitty"]["release_tag"] == "v2.7.2"
 runs = a["runs"] + b["runs"]
-assert len(runs) == 72
-rates = {app: [] for app in a["apps"]}
+assert len(runs) == 50
+rates = {app: [] for app in ("akitty", "ghostty", "cmux", "alacritty", "kitty")}
+assert rates.keys() == a["apps"].keys()
 for workload, fixture in a["workloads"].items():
     for app in rates:
         rows = [r["timings"][workload] for r in runs if r["app"] == app]
         assert all(row["payload_sha256"] == fixture["payload_sha256"] and
                    row["bytes"] == fixture["payload_bytes"] for row in rows)
         times = [ns for row in rows for ns in row["elapsed_ns"]]
-        assert len(rows) == 12 and all(len(r["elapsed_ns"]) == 9 for r in rows)
-        assert len(times) == 108 and min(times) > 0
+        assert len(rows) == 10 and all(len(r["elapsed_ns"]) == 11 for r in rows)
+        assert len(times) == 110 and min(times) > 0
         rates[app].append(fixture["payload_bytes"] * 1e9 / (2**20 * median(times)))
     print(workload, {app: round(v[-1], 2) for app, v in rates.items()})
 means = {app: geometric_mean(v) for app, v in rates.items()}
 print("MiB/s", {app: round(v, 2) for app, v in means.items()})
-best = max((app for app in rates if not app.startswith("akitty")), key=means.get)
-for ref in (best, "akitty_v270"):
-    print(ref, f"{means['akitty'] / means[ref] - 1:+.2%}")
+best = max((app for app in rates if app != "akitty"), key=means.get)
+print(best, f"{means['akitty'] / means[best] - 1:+.2%}")
 PY
 ```
 
-The [5,000-line scrollback control](results/macos-pty-scrollback-v2.7.1-2026-12-16.json)
-uses the same calculation on one file with only the two AkiTTY releases.
-Each version has six launches and 54 samples per workload. Compare the
-versions directly for this control.
+### Paired release checks
 
-To recompute the [separate launch comparison](../docs/PERFORMANCE.md#separate-run-with-the-ghostty-command-line-launcher),
-replace `macos-pty-throughput-v2.7.1` in the snippet with
-`macos-pty-throughput-cli-v2.7.1`. Keep the two launch methods separate.
+The [zero-scrollback](results/macos-pty-paired-v2.7.2-2026-12-16.json)
+and [5,000-line](results/macos-pty-scrollback-v2.7.2-2026-12-16.json)
+controls used the same payloads as the chart. Each setting has 12 pairs,
+six in each launch order, with nine measured transfers per workload per
+launch. The two settings alternated their order between rounds.
+The `akitty` and `akitty_v271` entries in these controls identify the
+current and previous downloads by release tag and executable hash.
+
+The [additional workloads](results/macos-pty-mixed-v2.7.2-2026-12-16.json)
+used six pairs with 5,000 lines of scrollback. The [generator](pty-mixed.py)
+builds 1,024 distinct updates per pattern and repeats that block up to
+8 MiB. Use the same PTY procedure, including the four initial cursor
+probes, and substitute the new payloads for the timed workloads.
+
+```sh
+python3 - <<'PY'
+import json
+import runpy
+from pathlib import Path
+from statistics import geometric_mean, median
+
+base = Path("benchmarks/results")
+mixed = runpy.run_path("benchmarks/pty-mixed.py")["metadata"]()
+for group in ("paired", "scrollback", "mixed"):
+    record = json.loads((base / f"macos-pty-{group}-v2.7.2-2026-12-16.json").read_bytes())
+    rates = {app: [] for app in ("akitty_v271", "akitty")}
+    for key, fixture in record["workloads"].items():
+        if group == "mixed":
+            assert all(fixture[k] == v for k, v in mixed[key].items())
+        for app in rates:
+            rows = [r["timings"][key] for r in record["runs"] if r["app"] == app]
+            assert all(row["bytes"] == fixture["payload_bytes"] and
+                       row["payload_sha256"] == fixture["payload_sha256"] for row in rows)
+            times = [t for row in rows for t in row["elapsed_ns"]]
+            assert len(times) == (54 if group == "mixed" else 108) and min(times) > 0
+            rates[app].append(fixture["payload_bytes"] * 1e9 / (2**20 * median(times)))
+        print(group, key, f"{rates['akitty'][-1] / rates['akitty_v271'][-1] - 1:+.2%}")
+    print(group, "overall", f"{geometric_mean(rates['akitty']) / geometric_mean(rates['akitty_v271']) - 1:+.2%}")
+PY
+```
 
 Each `process_cpu_ns` sample covers the AkiTTY process. For CPU time in
 milliseconds per MiB, divide its median in nanoseconds by one million and
 by the payload size in MiB. This excludes the child writing the stream.
 Use the foreground probe separately to measure presentation and input.
+
+For older data, see the [2.7.1 pooling instructions](https://github.com/defai-digital/akitty/blob/v2.7.2/benchmarks/README.md#pooling-macos-pty-runs).
 
 ## Foreground Metal timings
 

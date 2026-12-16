@@ -32,7 +32,7 @@ Read the [AkiTTY 2.7.2 release notes](releases/2.7.2.md) or see
 | [Architecture](ARCHITECTURE.md) | Component ownership, engine, PTY pipeline, rendering, and known limitations. The [project README](../README.md#components-and-workflow) has the system and workflow diagrams. |
 | [Compatibility](COMPATIBILITY.md) | What each capability is tested against and where qualification stops. |
 | [Roadmap](ROADMAP.md) | Current priorities and feature candidates. |
-| [Performance](PERFORMANCE.md) · [Benchmarks](../benchmarks/README.md) | [2.7.1 app throughput](PERFORMANCE.md#macos-pty-throughput), [engine comparisons](PERFORMANCE.md#reference-engine-throughput), raw timings and reproduction steps. |
+| [Performance](PERFORMANCE.md) · [Benchmarks](../benchmarks/README.md) | [2.7.2 app throughput](PERFORMANCE.md#macos-pty-throughput), [engine comparisons](PERFORMANCE.md#reference-engine-throughput), raw timings and reproduction steps. |
 | [Releasing](RELEASING.md) | Versioning, signing, notarization, publication, and the SDK package. |
 | [Engine provenance](../third_party/TERMINAL_ENGINE.md) · [Web provenance](../packages/akitty-web/PROVENANCE.md) | Engine ownership, historical origins, and WASM build verification. |
 
