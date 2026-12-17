@@ -107,7 +107,7 @@ assertions, timeouts and unexpected successes remain separate. A checksum
 timeout can prevent a screen-content assertion from running. It does not
 establish that the underlying edit or cursor operation failed.
 
-All three arm64 runs on macOS 27.2.1 completed the same 640 cases in 87
+All four arm64 runs on macOS 27.2.1 completed the same 640 cases in 87
 families. Each linked JSON file records the source commit, native library
 digest, per-family results, test revision and run settings. The failure
 total includes unexpected successes under the suite's profile rules.
@@ -117,11 +117,15 @@ total includes unexpected successes under the suite's profile rules.
 | [01617f2](qualification/esctest2-01617f2.json) | 152 | 38 | 106 | 239 | 99 | 6 | 450 |
 | [9abbfd4](qualification/esctest2-9abbfd4.json) | 158 | 38 | 100 | 239 | 99 | 6 | 444 |
 | [3d0b429](qualification/esctest2-3d0b429.json) | 190 | 38 | 75 | 239 | 92 | 6 | 412 |
+| [016360a](qualification/esctest2-016360a.json) | 200 | 38 | 64 | 240 | 92 | 6 | 402 |
 
 The first six additional passes cover screen alignment and horizontal
 indexing. Later gains include palette queries, device status, private
-mode reports, reverse wrapping and saved modes. The core still omits the
-DECRQCRA screen checksum reply. Use the family breakdown to separate
+mode reports, reverse wrapping and saved modes. The fourth run added ten
+passes in cursor movement, column margins and status reports. One more
+autowrap case reached the screen check after passing its cursor assertion.
+It timed out because the core still omits the DECRQCRA screen checksum
+reply. Use the family breakdown to separate
 unsupported queries from behavioral differences. The remaining failures
 preclude a claim of full conformance. This test exercises the native PTY
 and parser, without testing pixel rendering, input methods or Web hosts.
