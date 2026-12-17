@@ -287,23 +287,8 @@ import AppIntents
     private static func reattach(_ app: AkittyApplication, workspace: TerminalWindow,
                                  original: WorkspacePaneEntity) async throws {
         workspace.window?.close()
-        var detached = false
-        for _ in 0..<200 {
-            if try await app.workspaceClient.list(host: nil).first?.attached == false { detached = true; break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        guard detached else { throw AkittyError.core("Timed out detaching the original workspace.") }
-        let picker = Picker()
-        let timer = Timer(timeInterval: 0.03, repeats: true) { _ in MainActor.assumeIsolated { picker.respond() } }
-        RunLoop.main.add(timer, forMode: .modalPanel)
-        defer { timer.invalidate() }
-        let result: [WorkspacePaneEntity]?
-        do { result = try await AttachWorkspaceIntent().perform().value }
-        catch is CancellationError {
-            throw AkittyError.core("Workspace attachment cancelled after \(picker.step) confirmations. \(picker.failure)")
-        }
-        timer.invalidate()
-        guard picker.step == 2, result?.count == 1, let pane = result?.first, pane.id != original.id, pane.name == original.name,
+        let result = try await attach(app, count: 1)
+        guard let pane = result.first, pane.id != original.id, pane.name == original.name,
               try await WorkspacePaneEntityQuery().entities(for: [original.id]).isEmpty else {
             throw AkittyError.core("Attach did not renew workspace pane references.")
         }
@@ -320,6 +305,156 @@ import AppIntents
         guard app.workspaceEntities().isEmpty, try app.terminalEntities().count == 1 else {
             throw AkittyError.core("Ending a workspace changed the ordinary terminal list.")
         }
+    }
+
+    private struct InterruptedPane: Codable {
+        let name, reference: String
+        let pid: Int
+    }
+
+    private static func waitForLayout(_ window: TerminalWindow, count: Int, legacy: Bool = false) async throws {
+        try await wait("a workspace with \(count) live panes") {
+            guard !window.workspaceEditing, window.panes.count == count else { return false }
+            window.window?.layoutIfNeeded()
+            return window.panes.allSatisfy {
+                let view = $0.terminal
+                if view.snapshot == nil { view.poll() }
+                return view.snapshot?.exited == false && view.hasWorkspaceUpdateSource == !legacy
+                    && (view.session.workspacePane == nil) == legacy
+            }
+        }
+    }
+
+    /// A new marker on each side of the interruption distinguishes a live
+    /// shell from its retained output. The fixture sends input, not the intent.
+    private static func shellPID(_ view: TerminalView, marker: String, command: String) async throws -> Int {
+        view.send(command + "\r")
+        var pid: Int?
+        try await wait("a new shell PID marker") {
+            pid = view.snapshot?.lines.lazy.compactMap { line -> Int? in
+                let text = line.trimmingCharacters(in: .whitespaces)
+                // A snapshot can land between any two digits.
+                guard text.hasPrefix(marker), text.hasSuffix("!") else { return nil }
+                return Int(text.dropFirst(marker.count).dropLast())
+            }.first
+            return pid != nil
+        }
+        guard let pid, pid > 1 else { throw AkittyError.core("Missing workspace shell PID.") }
+        return pid
+    }
+
+    static func prepareInterruption(_ app: AkittyApplication, workspace: TerminalWindow, root: URL, legacy: Bool) async throws {
+        try await waitForLayout(workspace, count: 1, legacy: legacy)
+        if !legacy {
+            workspace.perform(.split)
+            try await waitForLayout(workspace, count: 2)
+            workspace.perform(.newTab)
+            try await waitForLayout(workspace, count: 3)
+        }
+        let count = legacy ? 1 : 3
+        guard let panes = try await ListWorkspacePanesIntent().perform().value, panes.count == count,
+              legacy || workspace.workspaceLayout()?.tabs.map(\.panes) == [[1, 2], [3]] else {
+            throw AkittyError.core("Unexpected layout before host interruption.")
+        }
+        var records: [InterruptedPane] = []
+        for pane in panes {
+            let view = try app.resolveWorkspaceIntent(pane.id).1
+            let pid = try await shellPID(view, marker: "prior-pid=", command: ". \"$HOME/detached-work\"")
+            records.append(InterruptedPane(name: pane.name, reference: pane.id, pid: pid))
+        }
+        let entries = try await app.workspaceClient.list(host: nil)
+        guard entries.count == 1, let current = entries.first, current.attached, !current.exited,
+              current.pane_count == (legacy ? nil : count), Set(records.map(\.pid)).count == count,
+              !FileManager.default.fileExists(atPath: root.appendingPathComponent("continue").path),
+              !app.agentRequests.enabled else {
+            throw AkittyError.core("Expected an active writer and a different shell for each pane.")
+        }
+        try JSONEncoder().encode(records).write(to: root.appendingPathComponent("interrupted"), options: .withoutOverwriting)
+    }
+
+    static func recover(_ app: AkittyApplication, root: URL, legacy: Bool) async throws {
+        let old = try JSONDecoder().decode([InterruptedPane].self, from: Data(contentsOf: root.appendingPathComponent("interrupted")))
+        let count = legacy ? 1 : 3
+        guard old.count == count, try await ListWorkspacePanesIntent().perform().value?.isEmpty == true, app.windows.isEmpty else {
+            throw AkittyError.core("Listing should not attach a detached workspace.")
+        }
+        try await wait("detached jobs before attachment") {
+            old.allSatisfy { item in
+                (try? Data(contentsOf: root.appendingPathComponent("done-\(item.pid)"))) == Data("x".utf8)
+            }
+        }
+        let panes = try await attach(app, count: count, legacy: legacy)
+        guard let first = panes.first, panes.map(\.name) == old.map(\.name),
+              try await WorkspacePaneEntityQuery().entities(for: old.map(\.reference)).isEmpty else {
+            throw AkittyError.core("Attachment did not replace the interrupted host's pane references.")
+        }
+        let window = try app.resolveWorkspaceIntent(first.id).0
+        defer { window.window?.close() }
+        try await waitForLayout(window, count: count, legacy: legacy)
+        if !legacy {
+            guard window.workspaceLayout()?.tabs.map(\.panes) == [[1, 2], [3]],
+                  window.active?.session.workspacePane?.id == 3 else {
+                throw AkittyError.core("The recovered workspace lost its split, tabs or selected pane.")
+            }
+        }
+        for (pane, prior) in zip(panes, old) {
+            let view = try app.resolveWorkspaceIntent(pane.id).1
+            let status = GetWorkspacePaneStatusIntent()
+            status.pane = pane
+            try await wait("output produced while the host was absent") {
+                view.snapshot?.lines.contains { $0.trimmingCharacters(in: .whitespaces) == "detached-pid=\(prior.pid)!" } == true
+            }
+            // Wait beyond the display link's one-second activity window.
+            // Only updates from the helper or the legacy timer should
+            // expose the delayed result. Do not send another key or poll.
+            let pid = try await shellPID(view, marker: "current-pid=", command: "sleep 1.3; printf '\\ncurrent-pid=%d!\\n' \"$$\"")
+            guard try await status.perform().value?.state == "Attached", !view.session.acceptsLocalAgentRequests,
+                  pid == prior.pid, view.hasWorkspaceUpdateSource == !legacy,
+                  window.active === window.panes.last?.terminal else {
+                throw AkittyError.core("Recovery changed the shell, focus, updates or review setting.")
+            }
+        }
+        let focus = FocusWorkspacePaneIntent()
+        focus.pane = first
+        _ = try await focus.perform()
+        guard let active = window.active, active === (try app.resolveWorkspaceIntent(first.id).1),
+              !app.agentRequests.enabled, try app.terminalEntities().isEmpty else {
+            throw AkittyError.core("Focus did not select the recovered workspace pane.")
+        }
+        let session = active.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+        guard try await app.workspaceClient.list(host: nil).isEmpty else {
+            throw AkittyError.core("Recovered workspace did not end.")
+        }
+    }
+
+    private static func attach(_ app: AkittyApplication, count: Int, legacy: Bool = false) async throws -> [WorkspacePaneEntity] {
+        var detached = false
+        for _ in 0..<200 {
+            let entries = try await app.workspaceClient.list(host: nil)
+            if entries.count == 1, let entry = entries.first, entry.name == "intent-test",
+               !entry.attached, !entry.exited, entry.pane_count == (legacy ? nil : count) {
+                detached = true; break
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard detached else { throw AkittyError.core("Timed out detaching the original workspace.") }
+        let picker = Picker()
+        let timer = Timer(timeInterval: 0.03, repeats: true) { _ in MainActor.assumeIsolated { picker.respond() } }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        let result: [WorkspacePaneEntity]?
+        do { result = try await AttachWorkspaceIntent().perform().value }
+        catch is CancellationError {
+            throw AkittyError.core("Workspace attachment cancelled after \(picker.step) confirmations. \(picker.failure)")
+        }
+        guard picker.step == 2 else {
+            throw AkittyError.core("Expected two workspace confirmations, got \(picker.step).")
+        }
+        guard let result, result.count == count else {
+            throw AkittyError.core("Attachment did not return the expected pane count.")
+        }
+        return result
     }
 
     @MainActor private final class Picker {

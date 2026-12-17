@@ -74,7 +74,11 @@ The Settings accessibility audit runs in a separate XCTest process to isolate
 its SwiftUI hosting and application activation state.
 The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
 This uses the private test app's own windows and a temporary shell to call
-all 14 Swift App Intents. It leaves the installed AkiTTY app alone.
+all 14 Swift App Intents. It also checks history after relaunch and
+recovers three live shells after abrupt exit. For an optional check
+against an extracted v2.7.3 bundle, follow the
+[App Intents instructions](docs/SIRI.md#test-app-intents-in-a-private-app).
+Neither test changes the installed AkiTTY app.
 
 For a shorter development loop, run the commands for the component being changed;
 the complete gate still applies before merging.

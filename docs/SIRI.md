@@ -291,7 +291,8 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | Command | What it checks |
 | --- | --- |
 | `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
-| `scripts/test-app-intents.sh --check-host` | Calls all 14 actions in the isolated app, then launches a second process to check history and fresh approval. |
+| `scripts/test-app-intents.sh --check-host` | Calls all 14 actions, checks saved summaries and fresh approval across launches, then recovers three live shells after an abrupt exit. |
+| `scripts/test-app-intents.sh --check-upgrade /path/to/Akitty.app` | Checks a single shell with the [v2.7.3 helper](https://github.com/defai-digital/akitty/releases/tag/v2.7.3) and the current client. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
 The [macOS CI job](../.github/workflows/verify.yml) runs `--check-host`
@@ -311,9 +312,26 @@ outcomes and verifies that old pane references have expired. On a fresh
 shell it requests the same command and denies it at the new approval sheet.
 Clearing saved summaries leaves only that latest denial in memory. The
 script checks the output file for exactly one write after each process
-exits. Both use in-memory terminal preferences and leave the agent listener
-off. These checks use a single build and do not establish compatibility
-across upgrades.
+exits. All test processes use in-memory terminal preferences and leave
+the agent listener off.
+
+The third process creates a split and a second tab in a local workspace.
+Each of its three shells reports its PID and waits for a signal. The host
+exits without running window cleanup. The driver signals the shells only
+after that process is gone. The fourth process checks the files the
+shells wrote before it calls **Attach AkiTTY Workspace**. It verifies the
+two tabs, split, selected pane, detached output and fresh references.
+The test sends a new command to each shell and checks that the original
+PIDs arrive without a second key or a manual refresh. The four workspace
+actions never send the test input.
+
+For the optional upgrade check, pass the extracted, unmodified official
+v2.7.3 bundle. The script copies only `Contents/MacOS/akitty-workspace`
+and checks the signature and [pinned digest](COMPATIBILITY.md#checking-local-workspace-approvals-across-an-app-update)
+before starting a private daemon. Both processes use the current Swift
+actions. The first uses the v2.7.3 relay to create one shell. The second
+uses the new relay to recover that shell and checks the older polling
+path. The test leaves the source bundle and the installed app untouched.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
 using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,

@@ -136,6 +136,16 @@ and parser, without testing pixel rendering, input methods or Web hosts.
 
 ## Checking local workspace approvals across an app update
 
+The [App Intents test](SIRI.md#test-app-intents-in-a-private-app) also
+covers a local workspace with reviews off. On macOS 27.2.1 the current
+Swift client and relay recovered the live single shell of a private
+v2.7.3 daemon. The run checked the same PID, retained output, expired
+pane references and delayed output with the polling fallback. The
+published helper SHA-256 was
+`83e97c9c9b72dac3aa4efce641115ad130b16c566b224b8d2987fe866450c5a1`.
+This check does not exercise Sparkle installation or a pair of signed
+applications with approvals enabled.
+
 The [native approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
 replace an ad hoc app bundle while its daemon runs. They check shell continuity,
 fresh approval and rejection of missing or unrelated helpers. To qualify a

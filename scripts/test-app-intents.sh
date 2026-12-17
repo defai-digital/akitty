@@ -1,12 +1,21 @@
 #!/bin/bash
 # Qualify the actual intent types without targeting an installed copy of AkiTTY.
 set -euo pipefail
-cd "$(dirname "$0")/.."
 mode=${1:---build-only}
-if [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode != --run ) ]]; then
-    echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --run]' >&2
+previous=
+if [[ $mode == --check-upgrade && $# == 2 ]]; then
+    previous="$2/Contents/MacOS/akitty-workspace"
+    if [[ $previous != /* ]]; then previous="$PWD/$previous"; fi
+    if [[ ! -f $previous || ! -x $previous ]]; then
+        echo "Expected an extracted AkiTTY v2.7.3 app bundle." >&2
+        exit 2
+    fi
+    mode=--check-host
+elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode != --run ) ]]; then
+    echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-upgrade path/to/v2.7.3/Akitty.app | --run]' >&2
     exit 2
 fi
+cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=27.2
 source scripts/rust-toolchain.sh
@@ -70,6 +79,19 @@ cp "$root/metadata/Resources/Metadata.appintents/extract.actionsdata" "$app/Cont
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 cp "$AKITTY_RUST_LIB_DIR/akitty-workspace" "$root/akitty-workspace"
+server="$root/akitty-workspace"
+if [[ -n $previous ]]; then
+    # The test starts only a private copy of the published v2.7.3 helper.
+    mkdir "$root/previous"
+    server="$root/previous/akitty-workspace"
+    cp "$previous" "$server"
+    expected=83e97c9c9b72dac3aa4efce641115ad130b16c566b224b8d2987fe866450c5a1
+    if [[ $(shasum -a 256 "$server" | awk '{print $1}') != "$expected" ]]; then
+        echo "Use the helper from the official AkiTTY v2.7.3 archive." >&2
+        exit 1
+    fi
+    codesign --verify --strict "$server"
+fi
 if [[ $mode != --check-host ]]; then
     derived=$(mktemp -d "$PWD/build/intent-tests.XXXXXXXX")
     cp -R "$src/IntentTests.xcodeproj" "$src/IntentTests.swift" "$root/"
@@ -82,11 +104,14 @@ if [[ $mode == --build-only ]]; then
     exit 0
 fi
 env -i HOME="$root" SHELL=/bin/sh PATH=/usr/bin:/bin AKITTY_WORKSPACE_DIR="$root/runtime" \
-    "$root/akitty-workspace" serve </dev/null &
+    "$server" serve </dev/null &
 daemon=$!
 for ((n=0; n<250; n++)); do
     if [[ -S $root/runtime/session.sock ]]; then break; fi
-    kill -0 "$daemon"
+    if ! kill -0 "$daemon" 2>/dev/null; then
+        echo 'Test daemon exited before opening its private socket.' >&2
+        exit 1
+    fi
     sleep 0.02
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
@@ -98,11 +123,31 @@ exec /usr/bin/env -i HOME="$HOME" ZDOTDIR="$HOME" SHELL=/bin/zsh PATH=/usr/bin:/
     AKITTY_FOLDER_HISTORY=0 /bin/zsh -d -f -i
 SHELL
     chmod 700 "$root/fixture-shell"
-    # Use a fresh process to reopen only the fixture's event directory.
-    for phase in --check-host --check-relaunch; do
+    # Source this from each private workspace shell to preserve its PID.
+    # Only this driver can release the work between the two host processes.
+    cat >"$root/detached-work" <<'SHELL'
+printf '\nprior-pid=%d!\n' "$$"
+count=0
+while [ ! -f "$HOME/continue" ] && [ "$count" -lt 300 ]; do
+    sleep 0.05
+    count=$((count + 1))
+done
+if [ -f "$HOME/continue" ]; then
+    printf '\ndetached-pid=%d!\n' "$$"
+    printf x > "$HOME/done-$$"
+fi
+SHELL
+    # First reopen the private history, then drop a live attachment without
+    # running app cleanup and recover it from another process.
+    phases=(--check-host --check-relaunch --interrupt-host --check-recovery)
+    if [[ -n $previous ]]; then phases=(--interrupt-host --check-recovery); fi
+    for phase in "${phases[@]}"; do
         env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
             "$app/Contents/MacOS/IntentFixture" "$phase"
-        printf x | cmp - "$root/intent-result"
+        if [[ $phase == --interrupt-host ]]; then
+            touch "$root/continue"
+        fi
+        if [[ -z $previous ]]; then printf x | cmp - "$root/intent-result"; fi
     done
 else
     echo 'The system test requires UI Automation authorization on this Mac.'

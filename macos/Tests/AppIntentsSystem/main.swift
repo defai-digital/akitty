@@ -2,6 +2,7 @@
 // default user shell, updates, or local agent listener should start in this host.
 import AppKit
 import AppIntents
+import Darwin
 @testable import AkittyKit
 
 @MainActor private final class IntentHost: NSObject, NSApplicationDelegate {
@@ -9,7 +10,11 @@ import AppIntents
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let root = Bundle.main.bundleURL.deletingLastPathComponent()
-        let helper = root.appendingPathComponent("akitty-workspace")
+        let interrupt = CommandLine.arguments.contains("--interrupt-host")
+        let previous = root.appendingPathComponent("previous/akitty-workspace")
+        let upgrade = FileManager.default.fileExists(atPath: previous.path)
+        // Old relay and daemon for setup, current relay for recovery.
+        let helper = upgrade && interrupt ? previous : root.appendingPathComponent("akitty-workspace")
         let socket = root.appendingPathComponent("runtime/session.sock")
         guard let id = Bundle.main.bundleIdentifier, id.hasPrefix("com.defai.akitty.tests.host-"),
               id == ProcessInfo.processInfo.environment["AKITTY_TEST_FIXTURE_ID"],
@@ -32,15 +37,32 @@ import AppIntents
                     print("Relaunch verified read-only summaries, expired references and fresh approval.")
                     exit(0)
                 }
-                if checking { try IntentHostChecks.configure(root) }
-                let ordinary = try app.createTerminalWindow(headless: true)
-                ordinary.window?.orderOut(nil)
+                if CommandLine.arguments.contains("--check-recovery") {
+                    try IntentHostChecks.configure(root)
+                    try await IntentHostChecks.recover(app, root: root, legacy: upgrade)
+                    try IntentHostChecks.checkPreferences()
+                    print(upgrade ? "Attach recovered the v2.7.3 shell and detached output through the current relay." :
+                          "Attach recovered both tabs, the split, detached output and all three shells after abrupt host exit.")
+                    exit(0)
+                }
+                if checking || interrupt { try IntentHostChecks.configure(root) }
+                if !interrupt {
+                    let ordinary = try app.createTerminalWindow(headless: true)
+                    ordinary.window?.orderOut(nil)
+                }
                 var preferences = TerminalPreferences()
                 preferences.shell = "/bin/sh"
                 let opening = try await client.open(WorkspaceTarget(host: nil, name: "intent-test"),
                                                     create: true, directory: root.path, instance: nil,
                                                     allowRequests: false, preferences: preferences)
                 let workspace = try app.showWorkspaceTerminal(opening)
+                if interrupt {
+                    try await IntentHostChecks.prepareInterruption(app, workspace: workspace, root: root, legacy: upgrade)
+                    try IntentHostChecks.checkPreferences()
+                    // Exit only this disposable test host. The OS drops the
+                    // writer socket without any window or application cleanup.
+                    Darwin._exit(0)
+                }
                 workspace.window?.orderOut(nil)
                 let listed = try await ListWorkspacePanesIntent().perform()
                 let terminals = try await ListTerminalsIntent().perform()
