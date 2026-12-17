@@ -294,6 +294,7 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | `scripts/test-app-intents.sh --check-host` | Calls all 14 actions, checks saved summaries and fresh approval across launches, then recovers three live shells after an abrupt exit. |
 | `scripts/test-app-intents.sh --check-release` | Runs the same checks with optimized Swift code and the helper and shell integration from the local release build. |
 | `scripts/test-app-intents.sh --check-upgrade /path/to/Akitty.app` | Checks a single shell with the [v2.7.3 helper](https://github.com/defai-digital/akitty/releases/tag/v2.7.3) and the current client. |
+| `scripts/test-app-intents.sh --soak-muse 60 "$(command -v muse)"` | Reads both lists and checks four workspace references and their live CLI output for one minute. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
 The [macOS CI job](../.github/workflows/verify.yml) runs `--check-host`
@@ -348,6 +349,16 @@ path. The test leaves the source bundle and the installed app untouched.
 To repeat this two-process recovery check with the optimized client, use
 `scripts/test-app-intents.sh --check-release --check-upgrade /path/to/Akitty.app`.
 The path names the old bundle. The current build comes from `build/Akitty.app`.
+
+For a longer test on this Mac, use [four local Muse Code processes](../CONTRIBUTING.md#optional-qualification-runs)
+with the echo provider. A hidden window holds two tabs with two panes each.
+The test harness sends a different marker to each pane at startup and every
+ten seconds. It checks the live output, the two list actions, workspace
+references in reverse order and **Get AkiTTY Workspace Pane Status**.
+The test requires all four event sources to remain connected, focus to stay
+put and the agent listener to stay off. It calls Swift directly.
+The report includes process samples and requires all four CLI processes to
+exit normally. Use `--run` separately to test delivery through macOS.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
 using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,

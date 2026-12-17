@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -37,6 +38,25 @@ class WorkspaceSoakTests(unittest.TestCase):
             self.assertLessEqual(row["threads"], baseline["threads"] + 1)
         for key in baseline:
             self.assertEqual(report["daemon_after"][key], report["cycle_samples"][-1][key])
+
+    def test_intent_sampling_includes_first_and_last_round_without_duplicates(self):
+        sample = runpy.run_path(str(ROOT / "scripts/qualify-intent-workspace.py"))["sample_rounds"]
+        self.assertEqual(sample(10), [1, 2])
+        self.assertEqual(sample(300), [1, 31])
+        self.assertEqual(sample(310), [1, 31, 32])
+        self.assertEqual(sample(259200), list(range(1, 25922, 30)))
+
+    def test_invalid_intent_soak_arguments_fail_before_starting_the_private_host(self):
+        check = str(ROOT / "scripts/test-app-intents.sh")
+        for prefix in [[], ["--check-release"]]:
+            for arguments in [["0", sys.executable], ["0010", sys.executable], ["11", sys.executable],
+                              ["259210", sys.executable], ["10"], ["10", str(ROOT)], ["10", sys.executable, "extra"]]:
+                with self.subTest(prefix=prefix, arguments=arguments):
+                    result = subprocess.run(["bash", check, *prefix, "--soak-muse", *arguments],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(result.stdout)
+                    self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
 
     def test_invalid_duration_or_capacity_is_rejected_before_startup(self):
         for options in [

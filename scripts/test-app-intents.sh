@@ -3,17 +3,29 @@
 set -euo pipefail
 mode=${1:---build-only}
 previous=
+soak=
 config=debug
 if [[ $mode == --check-release ]]; then
     config=release
     if [[ $# == 1 ]]; then
         mode=--check-host
-    elif [[ $# == 3 && $2 == --check-upgrade ]]; then
+    elif [[ ( $# == 3 && $2 == --check-upgrade ) || ( $# == 4 && $2 == --soak-muse ) ]]; then
         shift
-        mode=--check-upgrade
+        mode=$1
     fi
 fi
-if [[ $mode == --check-upgrade && $# == 2 ]]; then
+if [[ $mode == --soak-muse && $# == 3 ]]; then
+    if [[ ! $2 =~ ^[1-9][0-9]{0,4}0$ || $2 -gt 259200 || ! -f $3 || ! -x $3 ]]; then
+        echo 'Expected 10–259200 seconds in multiples of 10 and a Muse Code executable.' >&2
+        exit 2
+    fi
+    soak=$2
+    muse=$3
+    if [[ $muse != /* ]]; then muse="$PWD/$muse"; fi
+    # Reserve the original stdout for one validated report.
+    exec 3>&1 1>&2
+    mode=--check-host
+elif [[ $mode == --check-upgrade && $# == 2 ]]; then
     previous="$2/Contents/MacOS/akitty-workspace"
     if [[ $previous != /* ]]; then previous="$PWD/$previous"; fi
     if [[ ! -f $previous || ! -x $previous ]]; then
@@ -22,7 +34,9 @@ if [[ $mode == --check-upgrade && $# == 2 ]]; then
     fi
     mode=--check-host
 elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode != --run ) ]]; then
-    echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-release | [--check-release] --check-upgrade path/to/v2.7.3/Akitty.app | --run]' >&2
+    echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-release | --run]
+       scripts/test-app-intents.sh [--check-release] --check-upgrade path/to/v2.7.3/Akitty.app
+       scripts/test-app-intents.sh [--check-release] --soak-muse SECONDS /path/to/muse' >&2
     exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -123,7 +137,8 @@ swiftc "$optimization" -module-name Akitty -target arm64-apple-macos27.2 -swift-
     -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
     -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
     -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    "$src/main.swift" "$src/IntentHostChecks.swift" macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
+    "$src/main.swift" "$src/IntentHostChecks.swift" "$src/WorkspaceIntentSoak.swift" \
+    macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
     -o "$app/Contents/MacOS/IntentFixture"
 ditto "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 # Verify the normal package metadata. Only copy the typed action definitions
@@ -177,7 +192,9 @@ for ((n=0; n<250; n++)); do
     sleep 0.02
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
-if [[ $mode == --check-host ]]; then
+if [[ -n $soak ]]; then
+    python3 -IB scripts/qualify-intent-workspace.py "$root" "$id" "$daemon" "$soak" "$muse" "$config"
+elif [[ $mode == --check-host ]]; then
     cp "$resources/shell-integration/akitty.zsh" "$root/akitty.zsh"
     cat >"$root/fixture-shell" <<'SHELL'
 #!/bin/sh
@@ -211,17 +228,18 @@ SHELL
         fi
         if [[ -z $previous ]]; then printf x | cmp - "$root/intent-result"; fi
     done
-    if [[ $config == release ]]; then
-        [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || {
-            echo 'The source changed during the release check.' >&2; exit 1;
-        }
-        codesign --verify --deep --strict "$candidate"
-        cmp "$root/akitty-workspace" "$helper"
-        cmp "$AKITTY_RUST_LIB_DIR/libakitty_core.a" "$native/release/libakitty_core.a"
-        cmp "$root/akitty.zsh" "$resources/shell-integration/akitty.zsh"
-        cmp "$root/metadata/Resources/$actions" "$resources/$actions"
-    fi
 else
     echo 'The system test requires UI Automation authorization on this Mac.'
     "${runner[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60 test-without-building
 fi
+if [[ $config == release ]]; then
+    [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || {
+        echo 'The source changed during the release check.' >&2; exit 1;
+    }
+    codesign --verify --deep --strict "$candidate"
+    cmp "$root/akitty-workspace" "$helper"
+    cmp "$AKITTY_RUST_LIB_DIR/libakitty_core.a" "$native/release/libakitty_core.a"
+    if [[ -z $soak ]]; then cmp "$root/akitty.zsh" "$resources/shell-integration/akitty.zsh"; fi
+    cmp "$root/metadata/Resources/$actions" "$resources/$actions"
+fi
+if [[ -n $soak ]]; then cat "$root/intent-soak.json" >&3; fi

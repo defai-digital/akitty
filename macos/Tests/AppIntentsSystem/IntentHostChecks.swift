@@ -37,7 +37,7 @@ import AppIntents
         }
     }
 
-    static func configure(_ root: URL) throws {
+    static func configure(_ root: URL, timeout: Int = 60) throws {
         try checkGuide()
         let shell = root.appendingPathComponent("fixture-shell").path
         // Foundation can shorten /private/tmp to /tmp on this volume.
@@ -53,7 +53,7 @@ import AppIntents
         guard loaded.shell == shell, loaded.directory == root.path, !loaded.shellIntegration else {
             throw AkittyError.core("The fixture shell is unavailable.")
         }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 60) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(timeout)) {
             FileHandle.standardError.write(Data("Timed out checking the App Intents host.\n".utf8))
             exit(1)
         }

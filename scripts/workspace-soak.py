@@ -299,18 +299,24 @@ def settled_resources(daemon, path, baseline):
         time.sleep(0.02)
 
 
+def write_muse_fixture(fixture, cli):
+    work = fixture.parent
+    agent = cli.resolve(strict=True)
+    version = subprocess.check_output([agent, "--version"], env={"HOME": str(work), "PATH": "/usr/bin:/bin"},
+                                      cwd=work, timeout=10, text=True).strip()
+    if not version.startswith("Muse Code ") or len(version) > 128:
+        raise RuntimeError("expected the Muse Code CLI")
+    script = Path(__file__).resolve().with_name("workspace-muse-echo.py")
+    command = shlex.join([sys.executable, "-I", str(script), str(agent)])
+    fixture.write_text(f"#!/bin/sh\nstty -echo\nexec {command}\n")
+    return version
+
+
 def run(args, work):
     fixture = work / "shell"
     evidence = {}
     if args.muse_echo:
-        agent = args.muse_echo.resolve(strict=True)
-        version = subprocess.check_output([agent, "--version"], env={"HOME": str(work), "PATH": "/usr/bin:/bin"},
-                                          cwd=work, timeout=10, text=True).strip()
-        if not version.startswith("Muse Code ") or len(version) > 128:
-            raise RuntimeError("expected the Muse Code CLI")
-        script = Path(__file__).resolve().with_name("workspace-muse-echo.py")
-        command = shlex.join([sys.executable, "-I", str(script), str(agent)])
-        fixture.write_text(f"#!/bin/sh\nstty -echo\nexec {command}\n")
+        version = write_muse_fixture(fixture, args.muse_echo)
         evidence = {"agent": version, "provider": "echo", "protocol": "ACP 1",
                     "verified_agent_exits": 0, "max_workspace_startup_seconds": 0, "agent_groups": []}
     else:
@@ -332,7 +338,7 @@ done
             wait_for(lambda: path.exists() or daemon.poll() is not None)
             if daemon.poll() is not None:
                 log.seek(0)
-                raise RuntimeError(log.read())
+                raise RuntimeError(f"workspace daemon exited during startup ({daemon.returncode}): {log.read(4096)}")
             baseline = resources(daemon.pid)
             peak = dict(baseline)
             started = time.monotonic()

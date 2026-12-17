@@ -29,6 +29,14 @@ import Darwin
         NSApp.delegate = app
         Task {
             do {
+                if CommandLine.arguments.dropFirst().first == "--soak-muse" {
+                    guard CommandLine.arguments.count == 3, let seconds = Int(CommandLine.arguments[2]),
+                          (10...259_200).contains(seconds), seconds.isMultiple(of: 10) else { exit(2) }
+                    try IntentHostChecks.configure(root, timeout: seconds + 240)
+                    try await WorkspaceIntentSoak.run(app, root: root, seconds: seconds)
+                    try IntentHostChecks.checkPreferences()
+                    exit(0)
+                }
                 let checking = CommandLine.arguments.contains("--check-host")
                 if CommandLine.arguments.contains("--check-relaunch") {
                     try IntentHostChecks.configure(root)

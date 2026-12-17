@@ -174,6 +174,22 @@ workspace and includes time spent waiting for other panes in that workspace.
 The echo provider exercises the local CLI and its protocol without testing
 inference or tool execution.
 
+To check [Swift App Intents](docs/SIRI.md#test-app-intents-in-a-private-app)
+during the same kind of activity, build a clean release on the Mac and run
+the private host with four persistent CLI processes. Pass a multiple of
+ten seconds from 10 to 259200. Drop `--check-release` to use the debug build.
+
+```sh
+scripts/test-app-intents.sh --check-release --soak-muse 60 "$(command -v muse)" >build/intent-soak.json
+```
+
+The first round runs immediately. Expect seven rounds and 28 status calls
+for 60 seconds. Only the harness supplies input. It checks that the original
+references still resolve to the right terminals while the window stays hidden.
+The report samples the host, daemon and combined CLI RSS after the first
+round, at five-minute intervals and after the final round. This exercises
+in-process Swift actions with real PTYs and an offline echo provider.
+
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
 temporary home, an ordinary shell pane and one extra pane per named tool.
