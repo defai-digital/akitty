@@ -113,9 +113,9 @@ single-pane polling path.
 
 - Define retention, deletion and access for durable Request History before
   persisting command records across app launches.
-- Qualify the Web terminal's package API and WASM loading in independent
-  consumers before publishing it. The existing program SDK has its own
-  package and release process.
+- Extend the [private Web package check](../packages/akitty-web/README.md#verify-a-standalone-browser-host)
+  beyond Vite to other bundlers and packaged desktop hosts. The existing
+  program SDK has its own package and release process.
 - Expand the external terminal conformance matrix with reproducible reports.
   Evaluate older macOS versions against the native APIs and fallback paths
   before changing the deployment target.

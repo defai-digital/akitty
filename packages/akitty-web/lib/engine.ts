@@ -38,8 +38,12 @@ export class AkittyEngine {
     const url = path === undefined ? new URL('../akitty-vt.wasm', import.meta.url) : path;
     let bytes: Uint8Array;
     const location = String(url);
-    if (typeof process !== 'undefined' && process.versions?.node && (path === undefined || !/^https?:/i.test(location))) {
-      const { readFile } = await import('node:fs/promises');
+    // Consumers compile this source. Keep Node globals and built-in module
+    // declarations out of the browser's TypeScript and bundler requirements.
+    const runtime = globalThis as { process?: { versions?: { node?: string } } };
+    if (runtime.process?.versions?.node && (path === undefined || !/^https?:/i.test(location))) {
+      const moduleName: string = 'node:fs/promises';
+      const { readFile }: { readFile(source: URL | string): Promise<Uint8Array> } = await import(/* @vite-ignore */ moduleName);
       // Vite may rewrite the browser asset URL to localhost during tests. Resolve
       // Node's default relative to the module URL without that asset transform.
       const source = path === undefined ? new URL('../akitty-vt.wasm', new URL(import.meta.url))

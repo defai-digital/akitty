@@ -5,6 +5,17 @@
   "description": "Canvas terminal using the shared AkiTTY Rust VT engine compiled to WebAssembly",
   "license": "MIT",
   "type": "module",
+  "files": [
+    "lib/**/*.ts",
+    "!lib/**/*.test.ts",
+    "!lib/test-helpers.ts",
+    "types/index.d.ts",
+    "akitty-vt.wasm",
+    "wasm-provenance.json",
+    "ENGINE_LICENSES.txt",
+    "LICENSE-GHOSTTY",
+    "PROVENANCE.md"
+  ],
   "exports": {
     ".": {
       "types": "./types/index.d.ts",

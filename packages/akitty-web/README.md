@@ -47,6 +47,21 @@ behavior, physical IME or every OS/font combination.
 - `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.100.1.
   `wasm-provenance.json` binds the binary hash to its source/build inputs.
 
+## Verify a standalone browser host
+
+After installing the development dependencies and Playwright browsers, run
+`npm run test:browser -- browser/package.spec.ts` here. This packs the private
+source package into a temporary directory and installs it offline in a separate
+[browser project](test/consumer). That project compiles with ES2020 and DOM
+types alone. Vite builds it under `/embed/` and Playwright checks the fetched
+WASM digest, canvas, read-only screen output and keyboard input. The test
+exercises both `init()` and a host-supplied URL imported with Vite's `?url`.
+
+To try the same archive locally, run `npm pack --ignore-scripts --pack-destination`
+with an existing destination directory, then reference the tarball as a file
+dependency in a TypeScript-aware host. The host still owns the PTY. The package
+stays private and this check makes no changes to AX Code Desktop.
+
 ## Migrating to 0.6
 
 Ordinary `Terminal`, events, buffers, addons, selection and read-only agent APIs
