@@ -69,6 +69,16 @@ handling the unavailability of `IntentModes` and `NSGlassEffectView`.
 
 ## External terminal tests
 
+Native and Web tests cover DEC left and right margins, origin-relative
+cursor reports, rectangular scrolling and wide characters at the edges.
+Carriage return behavior varies among xterm versions. In a 20 × 8 VT420
+profile with origin mode off and margins at columns 4 and 11, a return
+from column 5 inside the scrolling region reached column 4 in xterm 398
+and column 1 in xterm 414. AkiTTY defaults to column 1. Select the left
+margin with `CSI > 1 e` or use origin mode. An explicit seven-bit DECSCL
+selection limits mode reports at lower levels and enables column margins
+from level four. These controls do not provide complete DEC emulation.
+
 [esctest2](https://github.com/ThomasDickey/esctest2/tree/82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb)
 runs separately from AkiTTY. To run the full xterm profile on a native build
 host, start in this repository with Python 3 and the pinned Rust toolchain.

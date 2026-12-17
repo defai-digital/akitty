@@ -969,5 +969,51 @@
     "cursor": [0, 0],
     "history": 0,
     "replies": "\u001b[?1000;2$y\u001b[?1002;1$y\u001b[?1003;2$y\u001b[?1006;1$y"
+  },
+  {
+    "name": "DEC left and right margins scroll a rectangle without moving the side columns",
+    "cols": 8,
+    "rows": 3,
+    "history_limit": 10,
+    "input": "AA1111aa\r\nBB2222bb\r\nCC3333cc\u001b[?69h\u001b[3;6s\u001b[?6h\u001b[3;1HabcdX\u001b[6n\u001b[?69$p\u001bP$qs\u001b\\",
+    "lines": ["AA2222aa", "BBabcdbb", "CCX   cc"],
+    "cursor": [3, 2],
+    "history": 0,
+    "replies": "\u001b[3;2R\u001b[?69;1$y\u001bP1$r3;6s\u001b\\"
+  },
+  {
+    "name": "a widening grapheme wraps within a subregion in a synchronized update",
+    "cols": 9,
+    "rows": 2,
+    "history_limit": 3,
+    "graphemes": true,
+    "input": "L1     1R\r\nL2     2R\u001b[?2026h\u001b[?69h\u001b[3;7s\u001b[1;7H❤️界!\u001b[?2026l",
+    "lines": ["L1     1R", "L2❤️界!2R"],
+    "cursor": [6, 1],
+    "history": 0,
+    "replies": ""
+  },
+  {
+    "name": "a growing cluster wraps onto the second half of a wide character",
+    "cols": 9,
+    "rows": 2,
+    "history_limit": 0,
+    "graphemes": true,
+    "input": "\u001b[2;1HL界語12AB\u001b[?69h\u001b[3;7s\u001b[1;7H❤️",
+    "lines": ["         ", "L ❤️ 12AB"],
+    "cursor": [4, 1],
+    "history": 0,
+    "replies": ""
+  },
+  {
+    "name": "margin options change the return column without changing absolute addressing",
+    "cols": 8,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "\u001b[?69h\u001b[3;6s\u001b[1;5H\rA\u001b[>1;4e\u001b[2;5H\rB\u001b[?e\u001b[?69l\u001bP$qs\u001b\\",
+    "lines": ["A       ", "  B     "],
+    "cursor": [3, 1],
+    "history": 0,
+    "replies": "\u001b[>0;5e\u001bP1$r1;8s\u001b\\"
   }
 ]

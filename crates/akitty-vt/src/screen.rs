@@ -517,6 +517,14 @@ impl Row {
         self.has_heap |= Cell::blank_owns_heap(bg);
         self.charge = None;
     }
+    /// Before moving a slice, discard a glyph straddling the cut. A spacer
+    /// must never be moved next to the lead of a different wide glyph.
+    pub(crate) fn cut_wide(&mut self, at: usize, bg: Color) {
+        if at > 0 && at < self.cells.len() && self.cells[at].width() == 0 {
+            self.put_blank(at - 1, bg);
+            self.put_blank(at, bg);
+        }
+    }
     /// Fill a column range with blanks, allocating one shared record for the range.
     pub(crate) fn fill_blank(&mut self, range: std::ops::Range<usize>, bg: Color) {
         refill_blank(&mut self.cells[range], self.has_heap, bg, &mut RecordPool::default());
@@ -573,6 +581,35 @@ pub struct Screen {
 }
 
 impl Screen {
+    /// Move just the columns in a DEC scrolling rectangle. Both side panels
+    /// remain on their original rows, so neither row IDs nor history move.
+    pub(crate) fn scroll_columns(
+        &mut self, region: std::ops::Range<usize>, columns: std::ops::Range<usize>, lines: i32, bg: Color,
+    ) {
+        self.materialize();
+        let count = (lines.unsigned_abs() as usize).min(region.len());
+        if count == 0 { return; }
+        let rows = &mut self.rows.make_contiguous()[region];
+        let len = rows.len();
+        for row in rows.iter_mut() {
+            row.cut_wide(columns.start, bg);
+            row.cut_wide(columns.end, bg);
+            row.record_full_write(1);
+            row.wrapped = false;
+            row.wrap_padding = false;
+            // Cells including hyperlink, color and grapheme records can
+            // arrive from another row. Recount before entering history.
+            row.mark_heap();
+            row.charge_unknown();
+        }
+        for i in 0..len - count {
+            let top = if lines > 0 { i } else { len - count - 1 - i };
+            let (before, after) = rows.split_at_mut(top + count);
+            before[top].cells[columns.clone()].swap_with_slice(&mut after[0].cells[columns.clone()]);
+        }
+        let vacated = if lines > 0 { len - count..len } else { 0..count };
+        for row in &mut rows[vacated] { row.fill_blank(columns.clone(), bg); }
+    }
     /// Complete a pending blank refill.
     #[inline(always)]
     pub(crate) fn materialize(&mut self) {

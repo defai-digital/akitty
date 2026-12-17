@@ -29,7 +29,7 @@ const SYNC_SPARE_PARAMS: usize = 256;
 // XTSAVE stores independent switches. A screen transition, cursor save or
 // synchronized frame has its own lifetime and cannot be replayed as a flag.
 const SAVABLE_MODES: &[u16] = &[
-    1, 5, 6, 7, 12, 25, 45, 66, 1004, 1005, 1006, 1007, 1036, 1045, 2004, 2027,
+    1, 5, 6, 7, 12, 25, 45, 66, 69, 1004, 1005, 1006, 1007, 1036, 1045, 2004, 2027,
 ];
 
 #[derive(Debug, Default)]
@@ -306,6 +306,12 @@ pub struct Terminal {
     last_printed: Option<char>,
     sync_deadline: Option<u64>,
     sync: Box<SyncQueue>,
+    /// DECLRMM is shared by both screens. While enabled, CSI s sets the
+    /// column range instead of saving the cursor, even at full width.
+    lr_margins: Option<Range<usize>>,
+    margin_options: u8,
+    /// An explicit 7-bit DECSCL selection restricts level-specific requests.
+    dec_level: Option<u16>,
     grapheme_supported: bool,
     grapheme_target: Option<Position>,
     /// A screen may hold a pending blank refill (see `materialize`).
@@ -420,6 +426,9 @@ impl Terminal {
             last_printed: None,
             sync_deadline: None,
             sync: Box::default(),
+            lr_margins: None,
+            margin_options: 0,
+            dec_level: None,
             grapheme_supported: false,
             grapheme_target: None,
             blank_pending: false,
@@ -488,7 +497,7 @@ impl Terminal {
         let mut last_end = None;
         parser.feed_runs(bytes, |input| match input {
             Input::NextLine(text) => {
-                if self.sync_deadline.is_some() {
+                if self.sync_deadline.is_some() || self.lr_margins.is_some() {
                     // The first control may itself flush a full queue.
                     self.dispatch(Action::Control(b'\r'), now_ms, &mut emit);
                     self.dispatch(Action::Control(b'\n'), now_ms, &mut emit);
@@ -540,9 +549,7 @@ impl Terminal {
                     // A carriage return, half of every line ending, is applied here
                     // as `control` applies it, without the call.
                     if byte == b'\r' {
-                        let cursor = &mut self.screen_mut().cursor;
-                        cursor.position.col = 0;
-                        cursor.pending_wrap = false;
+                        self.carriage_return();
                     } else {
                         self.control(byte, &mut emit);
                     }
@@ -747,6 +754,39 @@ impl Terminal {
             self.apply(action, emit);
         }
     }
+    fn columns(&self) -> Range<usize> {
+        self.lr_margins.clone().unwrap_or_else(|| 0..self.cols())
+    }
+    /// Relative motion stops at the near margin. Starting beyond it still
+    /// permits motion to the physical edge of the screen.
+    fn left_limit(&self, col: usize) -> usize {
+        self.lr_margins.as_ref().map_or(0, |m| if col < m.start { 0 } else { m.start })
+    }
+    fn right_limit(&self, col: usize) -> usize {
+        match &self.lr_margins {
+            Some(m) if col < m.end => m.end,
+            _ => self.cols(),
+        }
+    }
+    fn return_column(&self, pos: Position) -> usize {
+        let Some(columns) = &self.lr_margins else { return 0 };
+        if self.modes.origin { return columns.start; }
+        // XTMARGINS defaults to the physical column one. Options select
+        // the left margin, a right-side exception and row-independent CR.
+        if self.margin_options & 1 != 0 && pos.col >= columns.start
+            && (self.margin_options & 2 == 0 || pos.col < columns.end)
+            && (self.margin_options & 4 != 0 || self.screen().region.contains(&pos.row))
+        {
+            columns.start
+        } else { 0 }
+    }
+    #[inline]
+    fn carriage_return(&mut self) {
+        let col = self.return_column(self.cursor());
+        let cursor = &mut self.screen_mut().cursor;
+        cursor.position.col = col;
+        cursor.pending_wrap = false;
+    }
     /// A C0 control, as `apply(Action::Control(byte))` performs it after clearing the
     /// grapheme target.
     fn control(&mut self, byte: u8, emit: &mut impl FnMut(Event)) {
@@ -758,15 +798,9 @@ impl Terminal {
             9 => self.tab(1, false),
             10..=12 => {
                 self.linefeed_deferring(emit);
-                if self.modes.newline {
-                    self.screen_mut().cursor.position.col = 0;
-                }
+                if self.modes.newline { self.carriage_return(); }
             }
-            13 => {
-                let cursor = &mut self.screen_mut().cursor;
-                cursor.position.col = 0;
-                cursor.pending_wrap = false;
-            }
+            13 => self.carriage_return(),
             14 => self.charset = 1,
             15 => self.charset = 0,
             _ => {}
@@ -868,7 +902,7 @@ impl Terminal {
         // dispatches `Print` — so one presentation serves every chunk this run writes.
         let template = self.style_template();
         while !text.is_empty() {
-            let scalar = self.modes.insert
+            let scalar = self.modes.insert || self.lr_margins.is_some()
                 || self.single_shift.is_some()
                 || self.charsets[self.charset];
             let written = if scalar { RunWrite::default() } else { self.write_run(text, ascii, &template) };
@@ -1396,6 +1430,20 @@ impl Terminal {
     fn print(&mut self, ch: char, emit: &mut impl FnMut(Event)) {
         self.print_with_verdict(ch, None, emit);
     }
+    fn wrap_line(&mut self, padding: bool, emit: &mut impl FnMut(Event)) {
+        let columns = self.columns();
+        // A wrap between side panels cannot join entire physical rows in
+        // selection or reflow. The outside text stays on its own line.
+        let whole = columns.len() == self.cols();
+        let row = self.cursor().row;
+        let screen = self.screen_mut();
+        screen.rows[row].wrapped = whole;
+        screen.rows[row].wrap_padding = whole && padding;
+        // Decide whether to scroll using the original column. Wrapping in
+        // the right panel at the bottom must not shift the middle panel.
+        self.linefeed(emit);
+        self.screen_mut().cursor.position.col = columns.start;
+    }
     fn print_with_verdict(&mut self, mut ch: char, verdict: Option<Join>, emit: &mut impl FnMut(Event)) {
         self.materialize();
         let charset = self.single_shift.take().unwrap_or(self.charset);
@@ -1409,13 +1457,13 @@ impl Terminal {
         if width == 0 {
             let cursor = self.screen().cursor;
             let mut col = cursor.position.col;
-            if !cursor.pending_wrap {
-                col = col.saturating_sub(1);
-            }
+            let left = self.left_limit(col);
+            if !cursor.pending_wrap { col = col.saturating_sub(1).max(left); }
             let screen = self.screen_mut();
             let row = &mut screen.rows[cursor.position.row];
             if row.cells[col].width() == 0 {
-                col = col.saturating_sub(1);
+                if col == left { return; }
+                col -= 1;
             }
             if row.cells[col].push_combining_from(ch, &mut screen.pool) {
                 row.record_write(col + 1, 1);
@@ -1426,25 +1474,24 @@ impl Terminal {
             }
             return;
         }
-        if self.screen().cursor.pending_wrap || self.cursor().col + width > self.cols() {
+        let limit = self.right_limit(self.cursor().col);
+        if self.screen().cursor.pending_wrap || self.cursor().col + width > limit {
             if self.modes.wrap {
                 let row = self.cursor().row;
                 // The last column is padding only when it holds nothing. A wide glyph wrapping while the
                 // cursor sits on an already-written last column leaves that text visible, and claiming the
                 // column as padding would drop it from selection and from a wrapped-row join.
-                let last = &self.screen().rows[row].cells[self.cols() - 1];
+                let last = &self.screen().rows[row].cells[limit - 1];
                 let empty = last.width() == 1 && !last.written();
-                self.screen_mut().rows[row].wrap_padding = !self.screen().cursor.pending_wrap && empty;
-                self.screen_mut().rows[row].wrapped = true;
-                self.screen_mut().cursor.position.col = 0;
-                self.linefeed(emit);
+                self.wrap_line(!self.screen().cursor.pending_wrap && empty, emit);
             } else {
                 self.screen_mut().cursor.pending_wrap = false;
             }
         }
         let pos = self.cursor();
         let width = width.min(self.cols());
-        if pos.col + width > self.cols() {
+        let cols = self.right_limit(pos.col);
+        if pos.col + width > cols {
             return;
         }
         if self.modes.insert {
@@ -1480,7 +1527,6 @@ impl Terminal {
             row.mark_heap();
         }
         row.charge_write(pos.col, width, template.side_identity());
-        let cols = self.cols();
         let cursor = &mut self.screen_mut().cursor;
         cursor.position.col = (pos.col + width).min(cols - 1);
         cursor.pending_wrap = pos.col + width >= cols;
@@ -1572,13 +1618,14 @@ impl Terminal {
                 width
             }
         };
+        let limit = self.right_limit(position.col);
         let mut width = measured.clamp(1, 2).min(self.cols());
         // DECAWM off: keep the cluster inside the last column instead of
         // wrapping and advancing a row (print() clamps the same way).
-        if position.col + width > self.cols() && !self.modes.wrap {
-            width = self.cols() - position.col;
+        if position.col + width > limit && !self.modes.wrap {
+            width = limit - position.col;
         }
-        if width == usize::from(old_width) && position.col + width <= self.cols() {
+        if width == usize::from(old_width) && position.col + width <= limit {
             self.cluster_scratch = cluster;
             let screen = self.screen_mut();
             let row = &mut screen.rows[position.row];
@@ -1607,11 +1654,11 @@ impl Terminal {
             && !insert_growth
             && old_width == 1
             && width == 2
-            && position.col + 2 <= self.cols()
+            && position.col + 2 <= limit
             && self.screen().rows[position.row].cells[position.col + 1].width() == 1
         {
             self.cluster_scratch = cluster;
-            let cols = self.cols();
+            let cols = limit;
             let screen = self.screen_mut();
             let row = &mut screen.rows[position.row];
             let cell = &mut row.cells[position.col];
@@ -1640,13 +1687,10 @@ impl Terminal {
         self.cluster_scratch = cluster;
         cell.push_combining_from(ch, &mut self.screen_mut().pool);
         cell.set_width(width as u8);
-        let wrapped = position.col + width > self.cols();
+        let wrapped = position.col + width > limit;
         if wrapped {
             self.clear_wide(position.row, position.col, bg, old_width);
-            self.screen_mut().rows[position.row].wrapped = true;
-            self.screen_mut().rows[position.row].wrap_padding = true;
-            self.screen_mut().cursor.position.col = 0;
-            self.linefeed(emit);
+            self.wrap_line(true, emit);
             position = self.cursor();
         }
         if insert_growth {
@@ -1656,7 +1700,13 @@ impl Terminal {
                             width - inserted, true, false);
         }
         if width != usize::from(old_width) {
-            self.clear_wide(position.row, position.col, bg, old_width);
+            if wrapped {
+                // The target is on a different row. Its first cell may be a
+                // spacer whose lead sits just outside the left margin.
+                self.clear_wide_at(position.row, position.col, bg);
+            } else {
+                self.clear_wide(position.row, position.col, bg, old_width);
+            }
             if width == 2 {
                 self.clear_wide_at(position.row, position.col + 1, bg);
             }
@@ -1671,7 +1721,7 @@ impl Terminal {
         row.mark_heap();
         row.charge_unknown();
         self.cluster_scratch_at = Some((position, row.id, row.generation));
-        let cols = self.cols();
+        let cols = self.right_limit(position.col);
         self.screen_mut().cursor = Cursor {
             position: Position {
                 row: position.row,
@@ -1803,6 +1853,21 @@ impl Terminal {
         defer: bool,
         emit: &mut impl FnMut(Event),
     ) {
+        if let Some(columns) = &self.lr_margins
+            && columns.len() < self.cols()
+        {
+            // A partial shift leaves the outside cells, images and history
+            // anchored on the same rows. Report it as ordinary cell damage.
+            let columns = columns.clone();
+            let bg = self.style.bg;
+            self.screen_mut().scroll_columns(region, columns, lines, bg);
+            return;
+        }
+        self.scroll_rows(region, lines, to_history, defer, emit);
+    }
+    fn scroll_rows(
+        &mut self, region: Range<usize>, lines: i32, to_history: bool, defer: bool, emit: &mut impl FnMut(Event),
+    ) {
         let alternate = self.modes.alternate;
         let to_history = to_history && !alternate && region.start == 0;
         let bg = self.style.bg;
@@ -1840,7 +1905,7 @@ impl Terminal {
         let pos = self.cursor();
         let region = self.screen().region.clone();
         if pos.row + 1 == region.end {
-            self.scroll_deferring(region, 1, true, defer, emit);
+            if self.columns().contains(&pos.col) { self.scroll_deferring(region, 1, true, defer, emit); }
         } else if pos.row + 1 < self.rows() {
             self.screen_mut().cursor.position.row += 1;
         }
@@ -1849,24 +1914,26 @@ impl Terminal {
     fn reverse_index(&mut self, emit: &mut impl FnMut(Event)) {
         let region = self.screen().region.clone();
         if self.cursor().row == region.start {
-            self.scroll(region, -1, false, emit);
+            if self.columns().contains(&self.cursor().col) { self.scroll(region, -1, false, emit); }
         } else {
             self.screen_mut().cursor.position.row = self.cursor().row.saturating_sub(1);
         }
         self.screen_mut().cursor.pending_wrap = false;
     }
     fn tab(&mut self, count: usize, backward: bool) {
+        let columns = self.columns();
+        let low = if self.modes.origin { columns.start } else { 0 };
         for _ in 0..count.min(self.cols()) {
             let start = self.cursor().col;
             let col = if backward {
-                (0..start)
+                (low..start)
                     .rev()
                     .find(|&i| self.screen().tabs[i])
-                    .unwrap_or(0)
+                    .unwrap_or(low)
             } else {
-                (start + 1..self.cols())
+                (start + 1..columns.end)
                     .find(|&i| self.screen().tabs[i])
-                    .unwrap_or(self.cols() - 1)
+                    .unwrap_or(columns.end - 1)
             };
             self.screen_mut().cursor.position.col = col;
         }
@@ -1907,6 +1974,7 @@ impl Terminal {
         }
         if intermediate == b"#" && byte == b'8' {
             self.screen_mut().region = 0..self.rows();
+            if self.lr_margins.is_some() { self.lr_margins = Some(0..self.cols()); }
             self.goto(0, 0, false);
             for row in &mut self.screen_mut().rows {
                 row.wrapped = false;
@@ -1926,8 +1994,8 @@ impl Terminal {
             b'8' => self.restore_cursor(),
             b'D' => self.linefeed(emit),
             b'E' => {
-                self.screen_mut().cursor.position.col = 0;
                 self.linefeed(emit);
+                self.carriage_return();
             }
             b'M' => self.reverse_index(emit),
             b'H' => {
@@ -1946,16 +2014,18 @@ impl Terminal {
     /// DECBI / DECFI move one column. At a horizontal edge, shift only
     /// the active scrolling region and discard the column at the far end.
     fn horizontal_index(&mut self, forward: bool) {
-        let last = self.cols() - 1;
+        let columns = self.columns();
+        let first = columns.start;
+        let last = columns.end - 1;
         let screen = self.screen_mut();
         let cursor = &mut screen.cursor;
         cursor.pending_wrap = false;
-        if forward && cursor.position.col < last {
-            cursor.position.col += 1;
+        if forward && cursor.position.col != last {
+            cursor.position.col = (cursor.position.col + 1).min(screen.cols - 1);
             return;
         }
-        if !forward && cursor.position.col > 0 {
-            cursor.position.col -= 1;
+        if !forward && cursor.position.col != first {
+            cursor.position.col = cursor.position.col.saturating_sub(1);
             return;
         }
         if !screen.region.contains(&cursor.position.row) { return; }
@@ -1963,14 +2033,16 @@ impl Terminal {
             let row = &mut screen.rows[index];
             row.record_full_write(1);
             row.wrapped = false;
-            // Only the cut edge can split a double-width character.
+            row.wrap_padding = false;
+            row.cut_wide(first, Color::Background);
+            row.cut_wide(columns.end, Color::Background);
             if forward {
-                row.cells.rotate_left(1);
+                row.cells[columns.clone()].rotate_left(1);
                 row.put_blank(last, Color::Background);
-                if row.cells[0].width() == 0 { row.put_blank(0, Color::Background); }
+                if row.cells[first].width() == 0 { row.put_blank(first, Color::Background); }
             } else {
-                row.cells.rotate_right(1);
-                row.put_blank(0, Color::Background);
+                row.cells[columns.clone()].rotate_right(1);
+                row.put_blank(first, Color::Background);
                 if row.cells[last].width() == 2 { row.put_blank(last, Color::Background); }
             }
         }
@@ -1982,16 +2054,23 @@ impl Terminal {
         } else {
             row.min(self.rows() - 1)
         };
-        let col = col.min(self.cols() - 1);
+        let col = if origin && self.modes.origin {
+            self.origin_column(col)
+        } else { col.min(self.cols() - 1) };
         self.screen_mut().cursor = Cursor {
             position: Position { row, col },
             pending_wrap: false,
         };
     }
+    fn origin_column(&self, col: usize) -> usize {
+        let columns = self.columns();
+        if self.modes.origin { col.saturating_add(columns.start).min(columns.end - 1) } else { col }
+    }
     fn backward(&mut self, mut count: usize) {
         let Position { mut row, mut col } = self.cursor();
+        let left = self.left_limit(col);
         if !self.modes.wrap || !(self.modes.reverse_wrap || self.modes.extended_reverse_wrap) {
-            self.goto(row, col.saturating_sub(count), false);
+            self.goto(row, col.saturating_sub(count).max(left), false);
             return;
         }
         // With reverse wrap, the first step at a pending wrap returns to
@@ -1999,12 +2078,13 @@ impl Terminal {
         if self.screen().cursor.pending_wrap { count = count.saturating_sub(1); }
         let region = &self.screen().region;
         let (top, bottom) = if region.contains(&row) { (region.start, region.end) } else { (0, self.rows()) };
-        let cols = self.cols();
+        let cols = self.right_limit(col) - left;
+        col -= left;
         if self.modes.extended_reverse_wrap {
             // 1045 treats the region as a ring, even at a hard line break.
             let area = (bottom - top) * cols;
             let offset = ((row - top) * cols + col + area - count % area) % area;
-            self.goto(top + offset / cols, offset % cols, false);
+            self.goto(top + offset / cols, left + offset % cols, false);
             return;
         }
         // 45 crosses only actual soft wraps and stops at the first hard break.
@@ -2013,7 +2093,7 @@ impl Terminal {
             row -= 1;
             col = cols - 1;
         }
-        self.goto(row, col.saturating_sub(count), false);
+        self.goto(row, left + col.saturating_sub(count), false);
     }
     fn vertical(&mut self, count: usize, up: bool, cr: bool) {
         let pos = self.cursor();
@@ -2030,7 +2110,7 @@ impl Terminal {
         } else {
             pos.row.saturating_add(count).min(high)
         };
-        self.goto(row, if cr { 0 } else { pos.col }, false);
+        self.goto(row, if cr { self.return_column(Position { row, col: pos.col }) } else { pos.col }, false);
     }
     /// Erase whole rows to blanks of the current background. A row that already holds
     /// only such blanks, with no wrap state, would come out identical: it is left as it
@@ -2097,7 +2177,7 @@ impl Terminal {
                         .iter()
                         .rposition(|row| row.used() != 0)
                         .map_or(0, |i| i + 1);
-                    self.scroll(0..rows, used as i32, true, emit);
+                    self.scroll_rows(0..rows, used as i32, true, false, emit);
                 }
                 self.erase_rows(0..rows);
             }
@@ -2109,7 +2189,11 @@ impl Terminal {
         }
     }
     fn edit_chars(&mut self, pos: Position, count: usize, insert: bool, erase_only: bool) {
-        let cols = self.cols();
+        let mut cols = self.cols();
+        if !erase_only && let Some(margins) = &self.lr_margins {
+            if !margins.contains(&pos.col) { return; }
+            cols = margins.end;
+        }
         let count = count.min(cols - pos.col);
         let bg = self.style.bg;
         // ICH, DCH and ECH edit in place; the next print must not wrap first.
@@ -2120,8 +2204,9 @@ impl Terminal {
             return;
         }
         let row = &mut self.screen_mut().rows[pos.row];
+        row.cut_wide(cols, bg);
         if insert {
-            row.cells[pos.col..].rotate_right(count);
+            row.cells[pos.col..cols].rotate_right(count);
             row.fill_blank(pos.col..pos.col + count, bg);
         } else {
             // A delete that starts inside a wide pair leaves that glyph's lead outside the range and
@@ -2129,7 +2214,7 @@ impl Terminal {
             // spacer from the lead's own, so the lead would survive carrying another glyph's
             // presentation. Blank the split lead first, as an overwrite that splits one does.
             if count > 0 && pos.col > 0 && row.cells[pos.col].width() == 0 { row.put_blank(pos.col - 1, bg); }
-            row.cells[pos.col..].rotate_left(count);
+            row.cells[pos.col..cols].rotate_left(count);
             row.fill_blank(cols - count..cols, bg);
         }
         // Edits can split either boundary of a wide cell. Repair orphan halves; the
@@ -2157,6 +2242,7 @@ impl Terminal {
         let n = c.count(0);
         let pos = self.cursor();
         if c.intermediates == b"$" && c.final_byte == b'p' && matches!(c.prefix, None | Some(b'?')) {
+            if self.dec_level.is_some_and(|level| level < 63) { return; }
             for param in &c.params {
                 let mode = param.first().copied().flatten().unwrap_or(0);
                 let ansi = c.prefix.is_none();
@@ -2183,7 +2269,14 @@ impl Terminal {
             self.modes.cursor_blink = c.value(0, 0) < 2 || c.value(0, 0) % 2 == 1;
             return;
         }
-        if c.prefix.is_none() && c.intermediates == b"!" && c.final_byte == b'p' {
+        let soft_reset = c.prefix.is_none() && c.intermediates == b"!" && c.final_byte == b'p';
+        // Only select levels with explicit 7-bit replies. Do not claim to
+        // transmit raw C1 controls when the host uses UTF-8.
+        let select_level = c.prefix.is_none() && c.intermediates == b"\"" && c.final_byte == b'p'
+            && c.params.len() == 2 && c.params.iter().all(|p| p.len() == 1)
+            && (61..=65).contains(&c.value(0, 0)) && c.value(1, 0) == 1;
+        if soft_reset || select_level {
+            if select_level { self.dec_level = Some(c.value(0, 0)); }
             self.style = Style::default();
             self.style_changed();
             self.modes.cursor_visible = true;
@@ -2199,6 +2292,8 @@ impl Terminal {
             self.modes.wrap = true;
             self.modes.reverse_wrap = false;
             self.modes.extended_reverse_wrap = false;
+            self.lr_margins = None;
+            self.screen_mut().cursor.pending_wrap = false;
             self.saved_modes = SavedModes::default();
             self.screen_mut().region = 0..self.rows();
             return;
@@ -2224,12 +2319,33 @@ impl Terminal {
         match (c.prefix, c.final_byte) {
             (None, b'A') => self.vertical(n, true, false),
             (None, b'B' | b'e') => self.vertical(n, false, false),
-            (None, b'C' | b'a') => self.goto(pos.row, pos.col.saturating_add(n), false),
+            (Some(b'>'), b'e') => {
+                if c.params.is_empty() { self.margin_options = 0; }
+                for p in &c.params {
+                    match p.as_slice() {
+                        [None | Some(0)] => self.margin_options = 0,
+                        [Some(bits)] => self.margin_options |= (bits & 7) as u8,
+                        _ => {}
+                    }
+                }
+            }
+            (Some(b'?'), b'e') if c.params.is_empty() => {
+                let response = if self.margin_options == 0 { "\x1b[>0e".into() }
+                    else { format!("\x1b[>0;{}e", self.margin_options) };
+                emit(Event::Reply(response.into_bytes()));
+            }
+            (None, b'C' | b'a') => self.goto(pos.row, (pos.col + n).min(self.right_limit(pos.col) - 1), false),
             (None, b'D') => self.backward(n),
             (None, b'E') => self.vertical(n, false, true),
             (None, b'F') => self.vertical(n, true, true),
-            (None, b'G' | b'`') => self.goto(pos.row, n - 1, false),
-            (None, b'd') => self.goto(n - 1, pos.col, true),
+            (None, b'G' | b'`') => self.goto(pos.row, self.origin_column(n - 1), false),
+            (None, b'd') => {
+                let row = if self.modes.origin {
+                    let region = &self.screen().region;
+                    (region.start + n - 1).min(region.end - 1)
+                } else { n - 1 };
+                self.goto(row, pos.col, false);
+            }
             (None, b'H' | b'f') => self.goto(n - 1, c.count(1) - 1, true),
             (None, b'I') => self.tab(n, false),
             (None, b'Z') => self.tab(n, true),
@@ -2251,7 +2367,8 @@ impl Terminal {
             (None, b'X') => self.edit_chars(pos, n, false, true),
             (None, b'L' | b'M') => {
                 let region = self.screen().region.clone();
-                if region.contains(&pos.row) {
+                let columns = self.columns();
+                if region.contains(&pos.row) && columns.contains(&pos.col) {
                     self.scroll(
                         pos.row..region.end,
                         (n as i32) * if c.final_byte == b'L' { -1 } else { 1 },
@@ -2259,7 +2376,7 @@ impl Terminal {
                         emit,
                     );
                     // IL and DL return the cursor to the left margin (VT510, xterm).
-                    self.goto(pos.row, 0, false);
+                    self.goto(pos.row, columns.start, false);
                 }
             }
             (None, b'S' | b'T') => self.scroll(
@@ -2314,6 +2431,17 @@ impl Terminal {
                     }
                 }
             }
+            (None, b's') if self.lr_margins.is_some() => {
+                let left = n - 1;
+                let right = match c.value(1, 0) {
+                    0 => self.cols(),
+                    value => usize::from(value).min(self.cols()),
+                };
+                if left + 1 < right && c.params.len() <= 2 && c.params.iter().all(|p| p.len() <= 1) {
+                    self.lr_margins = Some(left..right);
+                    self.goto(0, 0, true);
+                }
+            }
             (None, b's') => self.save_cursor(),
             (None, b'u') => self.restore_cursor(),
             (None | Some(b'?'), b'n') if c.value(0, 0) == 6 => {
@@ -2323,8 +2451,9 @@ impl Terminal {
                 } else {
                     pos.row
                 };
+                let col = if self.modes.origin { pos.col.saturating_sub(self.columns().start) } else { pos.col };
                 emit(Event::Reply(
-                    format!("\x1b[{}{};{}R", if c.prefix.is_some() { "?" } else { "" }, row + 1, pos.col + 1)
+                    format!("\x1b[{}{};{}R", if c.prefix.is_some() { "?" } else { "" }, row + 1, col + 1)
                         .into_bytes(),
                 ));
             }
@@ -2399,6 +2528,7 @@ impl Terminal {
             45 => self.modes.reverse_wrap,
             47 | 1047 | 1049 => self.modes.alternate,
             66 => self.modes.app_keypad,
+            69 if self.dec_level.is_none_or(|level| level >= 64) => self.lr_margins.is_some(),
             1000 => self.modes.mouse_click,
             1002 => self.modes.mouse_drag,
             1003 => self.modes.mouse_motion,
@@ -2427,6 +2557,7 @@ impl Terminal {
             1 => self.modes.app_cursor = enabled,
             3 => {
                 self.screen_mut().region = 0..self.rows();
+                if self.lr_margins.is_some() { self.lr_margins = Some(0..self.cols()); }
                 self.erase_display(2, emit);
                 self.goto(0, 0, false);
             }
@@ -2457,6 +2588,10 @@ impl Terminal {
                 emit(Event::Alternate(enabled));
             }
             66 => self.modes.app_keypad = enabled,
+            69 if self.mode(69, false) == Some(!enabled) => {
+                self.lr_margins = enabled.then_some(0..self.cols());
+                self.screen_mut().cursor.pending_wrap = false;
+            }
             1000 | 1002 | 1003 => self.modes.set_mouse_tracking(if enabled { mode } else { 0 }),
             1004 => self.modes.focus_reporting = enabled,
             1005 => self.modes.mouse_utf8 = enabled,
@@ -2788,6 +2923,11 @@ impl Terminal {
             let query = &payload[2..];
             let answer = match query {
                 b"m" => Some(self.sgr_report()),
+                b"\"p" => self.dec_level.map(|level| format!("{level};1\"p")),
+                b"s" if self.mode(69, false).is_some() => {
+                    let columns = self.columns();
+                    Some(format!("{};{}s", columns.start + 1, columns.end))
+                }
                 b"r" => Some(format!(
                     "{};{}r",
                     self.screen().region.start + 1,
@@ -2824,6 +2964,7 @@ impl Terminal {
         self.cluster_scratch_at = None;
         let resized = self.main.resize_with_map(cols, rows, true);
         let alternate_delta = self.alternate.resize(cols, rows, false);
+        if self.lr_margins.is_some() { self.lr_margins = Some(0..cols); }
         emit(Event::Resize {
             old_history: resized.old_history,
             history_delta: resized.history_delta,
@@ -2849,6 +2990,9 @@ impl Terminal {
         self.main.cursor = Cursor::default();
         self.main.saved_cursor = Cursor::default();
         self.main.region = 0..rows;
+        self.lr_margins = None;
+        self.margin_options = 0;
+        self.dec_level = None;
         self.main.keyboard_stack.clear();
         self.main.keyboard_flags = 0;
         self.main.selection = None;
@@ -3145,7 +3289,8 @@ mod tests {
             (&term.modes, &term.palette, term.style, term.cell_pixels, term.revision,
              &term.title, &term.link, term.link_id, &term.title_stack, &term.saved_state, &term.saved_modes),
             (term.charsets, term.charset, term.single_shift, term.last_printed, term.sync_deadline,
-             scalar_queue(term), term.sync.bytes, term.grapheme_supported, term.grapheme_target),
+             scalar_queue(term), term.sync.bytes, term.grapheme_supported, term.grapheme_target,
+             &term.lr_margins, term.margin_options, term.dec_level),
             (&term.cluster_scratch, term.preserve_erased_screen, term.title_max_bytes, term.title_max_chars))
     }
     /// The synchronized queue as the per-character action list it stands for, so a
@@ -4836,6 +4981,231 @@ mod tests {
         feed(&mut term, b"\x1b7\x1b[?7l\x1b8abcde");
         assert_eq!(term.screen().rows[0].text(), "abcd");
         assert_eq!(term.screen().rows[1].text(), "e   ");
+    }
+
+    #[test]
+    fn column_margins_keep_side_columns_fixed_during_wrapping_and_scrolling() {
+        let mut t = Terminal::new(8, 3, 8).unwrap();
+        feed(&mut t, b"AA1111aa\r\nBB2222bb\r\nCC3333cc");
+        let ids: Vec<_> = t.screen().rows.iter().map(|row| row.id).collect();
+        let events = feed(&mut t, b"\x1b[?69h\x1b[3;6s\x1b[3;3HabcdX");
+        assert_eq!(t.screen().rows.iter().map(Row::text).collect::<Vec<_>>(),
+                   ["AA2222aa", "BBabcdbb", "CCX   cc"]);
+        assert_eq!(t.cursor(), Position { row: 2, col: 3 });
+        assert!(t.screen().history.is_empty());
+        assert_eq!(t.screen().rows.iter().map(|row| row.id).collect::<Vec<_>>(), ids);
+        assert!(!events.iter().any(|e| matches!(e, Event::Scroll { .. })));
+        feed(&mut t, b"\x1b[>1e\r\nZ\x1b[1;4H\x1bM");
+        assert_eq!(t.screen().rows.iter().map(Row::text).collect::<Vec<_>>(),
+                   ["AA    aa", "BBabcdbb", "CCX   cc"]);
+        feed(&mut t, b"\x1b[3;7H\n\x1b[1;2H\x1bM");
+        assert_eq!(t.screen().rows[1].text(), "BBabcdbb");
+        feed(&mut t, b"\x1b[?69l\x1b[3;7H\r\nZ");
+        assert_eq!(t.screen().history.len(), 1);
+        assert_eq!(t.screen().rows[2].text(), "Z       ");
+    }
+
+    #[test]
+    fn column_margins_address_relative_to_origin_and_restore_dec_cursor_semantics() {
+        let mut t = Terminal::new(20, 8, 0).unwrap();
+        feed(&mut t, b"\x1b[2;6r\x1b[?69h\x1b[4;11s\x1b[?6h");
+        assert_eq!(t.cursor(), Position { row: 1, col: 3 });
+        feed(&mut t, b"\x1b[3;8H\x1b[9d\x1b[3G");
+        assert_eq!(t.cursor(), Position { row: 5, col: 5 });
+        let replies: Vec<_> = feed(&mut t, b"\x1b[?69$p\x1bP$qs\x1b\\\x1b[6n")
+            .into_iter().filter_map(|e| if let Event::Reply(b) = e { Some(b) } else { None }).flatten().collect();
+        assert_eq!(replies, b"\x1b[?69;1$y\x1bP1$r4;11s\x1b\\\x1b[5;3R");
+        feed(&mut t, b"\x1b[?6l\x1b[4;9H\x1b[4;4s\x1b[19;2s");
+        assert_eq!(t.cursor(), Position { row: 3, col: 8 });
+        for (start, movement, expected) in [
+            (4, "\x08", 4), (3, "\x08", 2), (8, "\x1b[55D", 4), (5, "\x1b[55C", 11),
+            (19, "\x1b[55D", 4), (1, "\x1b[55C", 11),
+            (12, "\x1b[55C", 20), (5, "\x1b[2I", 11), (19, "\r", 1), (3, "\r", 1),
+        ] {
+            feed(&mut t, format!("\x1b[3;{start}H{movement}").as_bytes());
+            assert_eq!(t.cursor().col + 1, expected, "{movement:?} at {start}");
+        }
+        feed(&mut t, b"\x1b[3;8H\x1b7\x1b[5;9H\x1b[s\x1b8");
+        assert_eq!(t.cursor(), Position { row: 2, col: 7 });
+        feed(&mut t, b"\x1b[?69l\x1b[s\x1b[5;9H\x1b[u");
+        assert_eq!(t.cursor(), Position { row: 2, col: 7 });
+        assert_eq!(t.mode(69, false), Some(false));
+    }
+
+    #[test]
+    fn column_margins_distinguish_origin_and_explicit_return_options() {
+        let mut t = Terminal::new(12, 6, 0).unwrap();
+        feed(&mut t, b"\x1b[?69h\x1b[4;9s\x1b[2;5r");
+        // The options accumulate. Bits 2 and 4 only modify the behavior
+        // requested by bit 1 and do not select the left margin alone.
+        for (arg, cols) in [
+            ("0;2", [1, 1, 1, 1]), ("0;4", [1, 1, 1, 1]),
+            ("0", [1, 1, 1, 1]), ("1", [1, 4, 4, 1]), ("2", [1, 4, 1, 1]),
+            ("4", [1, 4, 1, 4]), ("0;5", [1, 4, 4, 4]), ("", [1, 1, 1, 1]),
+        ] {
+            feed(&mut t, format!("\x1b[>{arg}e").as_bytes());
+            for ((y, x), expected) in [(3, 2), (3, 6), (3, 11), (6, 6)].into_iter().zip(cols) {
+                feed(&mut t, format!("\x1b[{y};{x}H\r").as_bytes());
+                assert_eq!(t.cursor().col + 1, expected, "options {arg} at {y};{x}");
+            }
+        }
+        assert_eq!(feed(&mut t, b"\x1b[?e\x1b[>1;4e\x1b[?e"),
+                   [Event::Reply(b"\x1b[>0e".to_vec()), Event::Reply(b"\x1b[>0;5e".to_vec())]);
+        feed(&mut t, b"\x1b[>0e\x1b[?6h\x1b[2;4H\r");
+        assert_eq!(t.cursor(), Position { row: 2, col: 3 });
+        feed(&mut t, b"\x1b[?6l\x1b[2;6H\x1b[2E");
+        assert_eq!(t.cursor(), Position { row: 3, col: 0 });
+    }
+
+    #[test]
+    fn column_margins_require_level_four_after_explicit_conformance_selection() {
+        let mut t = Terminal::new(10, 2, 0).unwrap();
+        assert!(feed(&mut t, b"\x1b[62;1\"p\x1b[4$p").is_empty());
+        assert_eq!(feed(&mut t, b"\x1b[63;1\"p\x1b[4$p"), [Event::Reply(b"\x1b[4;2$y".to_vec())]);
+        feed(&mut t, b"\x1b[?69h\x1b[3;6s\x1b[9G");
+        assert_eq!(t.mode(69, false), None);
+        assert_eq!(t.cursor().col, 8);
+        feed(&mut t, b"\x1b[64;1\"p\x1b[?69h\x1b[3;6s");
+        assert_eq!(t.columns(), 2..6);
+        assert_eq!(feed(&mut t, b"\x1bP$q\"p\x1b\\"), [Event::Reply(b"\x1bP1$r64;1\"p\x1b\\".to_vec())]);
+        feed(&mut t, b"\x1b[?69s\x1b[?69l\x1b[?69r");
+        assert_eq!(t.mode(69, false), Some(true));
+        assert_eq!(t.columns(), 0..10);
+    }
+
+    #[test]
+    fn column_margins_keep_right_panel_wraps_and_left_edge_marks_out_of_other_cells() {
+        let mut t = Terminal::new(8, 3, 3).unwrap();
+        feed(&mut t, "a界12xyz\r\nBB3456bb\r\nCC7890cc\x1b[?69h\x1b[3;6s".as_bytes());
+        feed(&mut t, "\x1b[1;3H\u{0301}".as_bytes());
+        assert_eq!(t.screen().rows[0].cells[1].combining_len(), 0);
+        feed(&mut t, b"\x1b[3;8HAB");
+        assert_eq!(t.screen().rows[1].text(), "BB3456bb");
+        assert_eq!(t.screen().rows[2].text(), "CCB890cA");
+        assert_eq!(t.cursor(), Position { row: 2, col: 3 });
+        feed(&mut t, b"\x1b[2;8H\t");
+        assert_eq!(t.cursor(), Position { row: 1, col: 5 });
+        feed(&mut t, b"\x1b[3;5H\x1bE");
+        assert_eq!(t.screen().rows[1].text(), "BBB890bb");
+        assert_eq!(t.cursor(), Position { row: 2, col: 0 });
+    }
+
+    #[test]
+    fn column_margins_keep_line_and_character_edits_inside_the_rectangle() {
+        let mut t = Terminal::new(8, 4, 0).unwrap();
+        feed(&mut t, b"top\r\nAA1234aa\r\nBB5678bb\r\nbottom\x1b[?69h\x1b[3;6s\x1b[2;3r");
+        feed(&mut t, b"\x1b[2;1H\x1b[2L\x1b[3;7H\x1b[2M\x1b[3;2H\x1b[P");
+        assert_eq!(t.screen().rows[2].text(), "BB5678bb");
+        feed(&mut t, b"\x1b[2;2H\x1bM");
+        assert_eq!(t.cursor(), Position { row: 1, col: 1 });
+        feed(&mut t, b"\x1b[3;7H\n");
+        assert_eq!(t.cursor(), Position { row: 2, col: 6 });
+        feed(&mut t, b"\x1b[2;4H\x1b[P\x1b[2@");
+        assert_eq!(t.screen().rows[1].text(), "AA1  3aa");
+        feed(&mut t, b"\x1b[2;6H\x1b9");
+        assert_eq!(t.screen().rows[1].text(), "AA  3 aa");
+        assert_eq!(t.screen().rows[2].text(), "BB678 bb");
+        feed(&mut t, b"\x1b[2;3H\x1b6\x1b[2;5H\x1b[M");
+        assert_eq!(t.cursor(), Position { row: 1, col: 2 });
+        assert_eq!(t.screen().rows.iter().map(Row::text).collect::<Vec<_>>(),
+                   ["top     ", "AA 678aa", "BB    bb", "bottom  "]);
+        feed(&mut t, b"\x1b[L");
+        assert_eq!(t.screen().rows[2].text(), "BB 678bb");
+    }
+
+    #[test]
+    fn column_margins_handle_incremental_grapheme_growth_and_crlf_in_sync_frames() {
+        let mut t = Terminal::new(9, 3, 8).unwrap();
+        t.enable_grapheme_support(true);
+        feed(&mut t, b"L1     1R\r\nL2     2R\r\nL3     3R\x1b[?69h\x1b[3;7s\x1b[>1e\x1b[1;7H");
+        for byte in "❤\u{fe0f}".as_bytes() { feed(&mut t, &[*byte]); }
+        assert_eq!(t.screen().rows[0].text(), "L1     1R");
+        assert!(!t.screen().rows[0].wrap_padding && !t.screen().rows[0].wrapped);
+        assert_eq!(t.screen().rows[1].cells[2].ch, '❤');
+        assert_eq!(t.screen().rows[1].cells[2].width(), 2);
+        assert_eq!(t.cursor(), Position { row: 1, col: 4 });
+        feed(&mut t, "\x1b[?2026h\x1b[48;2;10;30;50m界-\r\nABCDE".as_bytes());
+        assert_eq!(t.screen().rows[2].text(), "L3     3R");
+        feed(&mut t, b"\r\nZ\x1b[?2026l");
+        assert_eq!(t.screen().rows[0].cells[2].ch, '❤');
+        assert_eq!(t.screen().rows[0].cells[4].ch, '界');
+        assert_eq!(t.screen().rows[0].cells[6].ch, '-');
+        assert_eq!(t.screen().rows[0].cells[7].ch, '1');
+        assert_eq!(t.screen().rows[1].text(), "L2ABCDE2R");
+        assert_eq!(t.screen().rows[2].text(), "L3Z    3R");
+        assert_eq!(t.screen().rows[2].cells[6].style().bg, Color::rgb(10, 30, 50));
+        assert_eq!(t.screen().rows[2].cells[7].style().bg, Color::Background);
+        assert_charges_exact(&t, "partial scroll");
+        feed(&mut t, b"\x1b[?69l\r\nz\r\nz\r\nz");
+        assert_eq!(t.screen().history.len(), 3);
+        assert_charges_exact(&t, "history after partial scroll");
+    }
+
+    #[test]
+    fn wrapped_grapheme_repairs_wide_glyphs_at_its_new_position() {
+        for insert in [false, true] {
+            let mut t = Terminal::new(9, 2, 0).unwrap();
+            t.enable_grapheme_support(true);
+            feed(&mut t, "\x1b[2;1HL界語12AB\x1b[?69h\x1b[3;7s\x1b[1;7H".as_bytes());
+            if insert { feed(&mut t, b"\x1b[4h"); }
+            feed(&mut t, "❤".as_bytes());
+            feed(&mut t, "\u{fe0f}".as_bytes());
+            let cells = &t.screen().rows[1].cells;
+            assert_eq!((cells[0].ch, cells[1].ch, cells[2].ch), ('L', ' ', '❤'));
+            assert_eq!((cells[2].width(), cells[3].width()), (2, 0));
+            assert_eq!(cells[4].ch, ' ');
+            assert_eq!(cells[5].ch, if insert { '語' } else { '1' });
+            assert_eq!((cells[7].ch, cells[8].ch), ('A', 'B'));
+            assert_charges_exact(&t, "grapheme wrapped into a spacer");
+        }
+    }
+
+    #[test]
+    fn column_margins_cut_wide_pairs_cleanly_and_reset_on_resize_and_soft_reset() {
+        for op in ["\x1b[S", "\x1b[T", "\x1b[3;3H\x1b6", "\x1b[2;6H\x1b9",
+                   "\x1b[2;4H\x1b[2P", "\x1b[3;3H\x1b[2@", "\x1b[2;5H\x1b[4h語"] {
+            let mut t = Terminal::new(8, 3, 3).unwrap();
+            feed(&mut t, "l界12界r\r\nl好34好r\r\nl語56語r\x1b[?69h\x1b[3;6s".as_bytes());
+            feed(&mut t, op.as_bytes());
+            for row in &t.screen().rows {
+                assert_eq!((row.cells[0].ch, row.cells[7].ch), ('l', 'r'));
+                for (i, cell) in row.cells.iter().enumerate() {
+                    assert_eq!(cell.width() == 0, i > 0 && row.cells[i - 1].width() == 2, "{op:?} at {i}");
+                }
+                assert_ne!(row.cells[7].width(), 2);
+            }
+            assert_charges_exact(&t, op);
+            t.resize(2, 2, |_| {}).unwrap();
+            assert_eq!(t.columns(), 0..2);
+            feed(&mut t, b"\x1b[?6h\x1b[2;3H\x1b[!p");
+            assert_eq!(t.mode(69, false), Some(false));
+            feed(&mut t, b"\x1b[?69h\x1bc");
+            assert_eq!(t.mode(69, false), Some(false));
+        }
+    }
+
+    #[test]
+    fn column_margins_scroll_both_ways_for_every_vertical_region_and_distance() {
+        for top in 0..5 {
+            for end in top + 2..=6 {
+                for distance in [-65535_i32, -4, -2, -1, 1, 2, 4, 65535] {
+                    let mut t = Terminal::new(5, 6, 3).unwrap();
+                    feed(&mut t, b"A111a\r\nB222b\r\nC333c\r\nD444d\r\nE555e\r\nF666f");
+                    let command = if distance < 0 { 'T' } else { 'S' };
+                    feed(&mut t, format!("\x1b[?69h\x1b[2;4s\x1b[{};{end}r\x1b[{}{command}",
+                                         top + 1, distance.abs()).as_bytes());
+                    for (i, row) in t.screen().rows.iter().enumerate() {
+                        let source = i as i32 + if (top..end).contains(&i) { distance } else { 0 };
+                        let mid = if (top..end).contains(&i) && !(top..end).contains(&(source as usize)) {
+                            ' '
+                        } else { char::from(b'1' + source as u8) };
+                        assert_eq!(row.text(), format!("{}{mid}{mid}{mid}{}",
+                                                       char::from(b'A' + i as u8), char::from(b'a' + i as u8)));
+                    }
+                    assert!(t.screen().history.is_empty());
+                }
+            }
+        }
     }
 
     #[test]

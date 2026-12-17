@@ -116,6 +116,19 @@ one value per supported private switch. Mouse tracking modes 1000, 1002 and
 1003 share the selected event protocol. The saved values exclude screen transitions,
 cursor saves and synchronized output, which have separate lifetimes.
 
+DEC private mode 69 (DECLRMM) switches CSI s from cursor save to column
+margin selection (DECSLRM). With origin mode enabled, cursor addresses
+and reports start at the top left of the scrolling rectangle. By default
+carriage return goes to the first physical column when origin mode is
+off. Programs can change this with [XTMARGINS](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html).
+Resizing resets enabled column margins to the full width.
+
+A partial-width scroll moves only cells in the rectangle. It leaves row
+IDs, history, image anchors and the two side panels in place. A double-width
+character spanning a cut is cleared as a unit. A wrap within those columns
+does not join whole rows during selection or reflow. Whole-width scrolling
+still uses the regular row and history path.
+
 DEC status queries describe a virtual terminal with no printer, writable
 user-defined keys, locator, macro storage or DEC multi-session support.
 These replies do not inspect the host. The engine distinguishes fixed

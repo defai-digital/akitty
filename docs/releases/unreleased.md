@@ -36,6 +36,9 @@
 - The screen alignment pattern resets the scrolling region and moves the
   cursor home. DEC Back Index and Forward Index now move the cursor or
   shift text at the screen edge in both the native and Web terminals.
+- Terminal programs can set left and right scrolling margins. Log output
+  inside a rectangular region can now scroll without moving text on either
+  side, including in the Web terminal.
 - Terminal programs can enable reverse wrapping, save and restore individual
   private switches and query more device states. OSC colors now accept
   three, six, nine and twelve hexadecimal digits using X11 conventions.

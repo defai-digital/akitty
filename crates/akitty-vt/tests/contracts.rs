@@ -59,6 +59,21 @@ fn shared_protocol_contracts() {
 
 #[test]
 fn random_edits_resizes_and_screen_switches_preserve_grid_invariants() {
+    exercise_grid(&[]);
+}
+
+#[test]
+fn column_margins_with_resizes_and_styled_wide_cells_preserve_grid_invariants() {
+    exercise_grid(&[
+        "\x1b[?69h\x1b[2;5s", "\x1b[?69h\x1b[3;8s", "\x1b[?69l", "\x1b[;3s",
+        "\x1b[?6;69h\x1b[4;8s", "\x1b[>1;4e", "\x1b[1;4H", "\x1b[?1045h\x1b[65535D",
+        "\x1b[38;5;24m界", "\x1b[48;2;9;8;7m好", "\x1b[0m", "\x1b[1;6H",
+        "\x1b]8;;https://example.org/\x1b\\語", "\x1b]8;;\x1b\\", "\x1b6", "\x1b9",
+        "\x1b[!p", "\x1b[2;4H\x1b[3P", "\x1b[3;4H\x1b[3@", "\x1b[?45h",
+    ]);
+}
+
+fn exercise_grid(extra: &[&str]) {
     let commands = [
         "x",
         "中",
@@ -101,6 +116,7 @@ fn random_edits_resizes_and_screen_switches_preserve_grid_invariants() {
         "\x1b[3;3r",
         "\x1bc",
     ];
+    let commands = [commands.as_slice(), extra].concat();
     for seed in [
         0x5a17_c301_u32,
         1,
