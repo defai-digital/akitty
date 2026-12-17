@@ -482,6 +482,14 @@ A local hook on the Linux host instead starts a one-request connection
 directly to that account's daemon. Requests and control responses are
 bounded to 32 KiB. Replies use the existing version 1 response envelope.
 
+The daemon derives the route from the Linux socket peer. A hook can
+belong to the pane's shell session or to a child session whose leader
+has a live, same-account parent in that shell session. The second case
+requires readable Linux procfs status records for both processes. The
+daemon reads at most 4 KiB per record per check and holds two descriptors
+per pending child session. Reparenting or losing the launcher withdraws
+the pending request. Neither path accepts a caller-supplied process ID.
+
 | Operation | Fields | Result |
 | --- | --- | --- |
 | `bind` | `name`, `pane`, `key` | Consume the key once. The app compares both returned identifiers with the original offer. |

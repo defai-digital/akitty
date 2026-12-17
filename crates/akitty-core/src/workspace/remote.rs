@@ -1,7 +1,9 @@
 //! Linux permission hooks return a decision to the original caller. They
 //! never acquire an input lease, write to a terminal or run a command.
 mod hook;
+mod origin;
 
+use self::origin::Origin;
 use super::{Attachment, Sessions, TimedFd, random_id, read_frame, uid, write_frame};
 use crate::session::Session;
 use crate::{Reply, response_bytes};
@@ -100,7 +102,7 @@ struct Pending {
     ticket: String,
     review: Review,
     caller: UnixStream,
-    pid: libc::pid_t,
+    origin: Origin,
     expires: Instant,
     presented: bool,
 }
@@ -209,20 +211,29 @@ impl Channel {
     }
 
     fn caller_current(&self, pending: &Pending) -> bool {
-        // An orphan can retain the original session ID after its leader exits.
         let Some(shell) = self.session.shell_pid else { return false; };
-        pending.expires > Instant::now() && live(&pending.caller)
-            && session_id(pending.pid) == Some(shell) && session_id(shell as libc::pid_t) == Some(shell)
+        pending.expires > Instant::now() && live(&pending.caller) && pending.origin.current(shell)
     }
 
-    fn submit(&self, caller: &UnixStream, pid: libc::pid_t, review: Review) -> Result<(), String> {
+    fn withdraw_stale(&self, state: &mut State, exited: bool) {
+        if state.binding.as_ref().and_then(|b| b.pending.as_ref())
+            .is_some_and(|p| exited || !self.caller_current(p))
+        {
+            state.withdraw();
+            self.changed.notify_all();
+        }
+    }
+
+    fn submit(&self, caller: &UnixStream, origin: Origin, review: Review) -> Result<(), String> {
         if !review.valid() || self.session.workspace_exited() { return Err(UNAVAILABLE.into()); }
         let ticket = random_id()?;
         let pending = Pending {
-            ticket: ticket.clone(), review, pid, presented: false, expires: Instant::now() + REVIEW_LIFETIME,
+            ticket: ticket.clone(), review, origin, presented: false, expires: Instant::now() + REVIEW_LIFETIME,
             caller: caller.try_clone().map_err(|e| e.to_string())?,
         };
         let mut state = self.state.lock().unwrap();
+        // A fresh request can race the previous waiter's periodic check.
+        self.withdraw_stale(&mut state, false);
         let binding = state.binding().filter(|b| b.connected() && b.pending.is_none()).ok_or(UNAVAILABLE)?;
         if !self.caller_current(&pending) { return Err(UNAVAILABLE.into()); }
         binding.pending = Some(pending);
@@ -249,12 +260,9 @@ impl Channel {
         loop {
             let exited = self.session.workspace_exited();
             let mut state = self.state.lock().unwrap();
-            let binding = state.binding.as_ref()
+            state.binding.as_ref()
                 .filter(|b| b.attachment == attachment && b.connected()).ok_or(UNAVAILABLE)?;
-            if binding.pending.as_ref().is_some_and(|p| exited || !self.caller_current(p)) {
-                state.withdraw();
-                self.changed.notify_all();
-            }
+            self.withdraw_stale(&mut state, exited);
             let binding = state.binding.as_mut().unwrap();
             match &operation {
                 Operation::Next {} => {
@@ -264,7 +272,7 @@ impl Channel {
                     {
                         pending.presented = true;
                         return Ok(json!({"request": {
-                            "ticket":pending.ticket, "review":pending.review, "pid":pending.pid,
+                            "ticket":pending.ticket, "review":pending.review, "pid":pending.origin.pid,
                             "remaining_ms":pending.expires.saturating_duration_since(Instant::now()).as_millis()
                         }}));
                     }
@@ -371,16 +379,10 @@ pub(super) fn serve(stream: &UnixStream, bytes: &[u8], sessions: &Sessions) -> i
         }
         Ok(Operation::Request { review }) => {
             let pid = peer_pid(stream).ok_or_else(|| io::Error::other(UNAVAILABLE))?;
-            let Some(sid) = session_id(pid) else { return send(stream, Err(UNAVAILABLE.into())); };
-            // The peer supplies no workspace name or pane number. The Linux
-            // session leader must be the original shell of exactly one pane.
-            let channels: Vec<_> = sessions.lock().unwrap().values().flatten()
-                .filter(|entry| entry.attached)
-                .flat_map(|entry| entry.panes.values())
-                .filter(|pane| pane.session.shell_pid == Some(sid))
-                .filter_map(|pane| pane.remote.clone()).collect();
-            let [channel] = channels.as_slice() else { return send(stream, Err(UNAVAILABLE.into())); };
-            match channel.submit(stream, pid, review) {
+            let Some((channel, origin)) = Origin::resolve(pid, sessions) else {
+                return send(stream, Err(UNAVAILABLE.into()));
+            };
+            match channel.submit(stream, origin, review) {
                 Ok(()) => Ok(()),
                 Err(error) => send(stream, Err(error)),
             }

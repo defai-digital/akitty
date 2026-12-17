@@ -319,10 +319,20 @@ including room for one waiting hook per pane.
 
 A hook uses the existing Unix socket on the Linux host. It cannot select
 a target. The daemon reads the peer PID and account from the socket and
-matches the Linux session leader to one live, attached pane. This binds
-routing to a shell session. It does not attest the remote executable,
-account, reported directory or command. The user must trust the SSH host,
-account and helper. Local signing checks apply only to local approvals.
+matches the Linux session leader to exactly one shell. A direct match
+always takes precedence, including a pane with reviews off.
+
+Claude Code and Codex can launch a hook in a new Linux session. In that
+case the session leader's direct parent must still belong to the pane's
+shell session. The daemon keeps the leader's and parent's
+[procfs files](https://docs.kernel.org/filesystems/proc.html) open until
+the review ends. It checks the original processes, their account and
+their relationship while waiting and again when delivering the decision.
+An unavailable process record or another session boundary ends this path.
+Both paths require a live, attached pane with review enabled. The user
+must trust the SSH host, account and helper. The daemon cannot attest the
+remote executable, reported directory or command. Local signing checks
+apply only to local approvals.
 
 AkiTTY shows the remote request through the same human review queue and
 records a command digest, a human choice and the delivery outcome separately.

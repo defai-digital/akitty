@@ -231,7 +231,7 @@ option is unavailable in 2.7.3. Only enable it on a trusted host and account.
    Choose **Shell → Review SSH Agent Requests…** and check the destination,
    workspace and pane number before choosing **Review This Pane**. Agent
    Overview shows **SSH permission review** when the connection is ready.
-3. Run the agent in that pane. Check the exact Bash command in each prompt.
+3. Run the agent directly in that pane. Check the exact Bash command in each prompt.
    **Deny** is the default. **Allow Once** returns a single answer to the
    agent. AkiTTY never types the command. The agent name, directory and
    reason are reported by the remote host.
@@ -240,6 +240,10 @@ option is unavailable in 2.7.3. Only enable it on a trusted host and account.
    reviews. Start again explicitly after reconnecting.
 
 The helper accepts one request per pane at a time for up to 45 seconds.
+If the agent starts a separate Linux session for its hook, the helper
+needs access to the session leader's and launcher's status under `/proc`.
+Extra session layers such as a separate terminal multiplexer can prevent
+the helper from identifying the pane.
 If a request expires or cannot be shown, the agent follows its own
 permission settings. Check its prompt. If an answer is unconfirmed, re-enable
 review in the original SSH pane and choose **Check Receipt** in Request

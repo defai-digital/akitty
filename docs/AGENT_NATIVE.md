@@ -116,6 +116,9 @@ no approval. Clients retain their own permission behavior when the hook
 prints nothing. The helper never queues PTY input or grants an input lease.
 
 The native review uses the selected SSH destination, workspace and pane.
+Launch the agent directly in that pane. The daemon supports a hook that
+shares its shell session or starts one child session from it. A child
+session needs readable Linux process records and a live launching process.
 The agent label, directory and explanation come from the remote account.
 The remote host and account must be trusted. Other programs running there
 can report events, and the agent remains responsible for execution. This

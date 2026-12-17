@@ -17,14 +17,18 @@ impl Client {
     }
 
     fn hook(&mut self, daemon: &Daemon, tail: &str) {
+        self.launch_hook(daemon, 1, "", tail);
+    }
+
+    fn launch_hook(&mut self, daemon: &Daemon, pane: u32, launcher: &str, tail: &str) {
         let event = json!({"hook_event_name":"PermissionRequest","tool_name":"Bash",
                            "tool_input":{"command":"pwd","description":"Read current location"}});
         let directory = daemon.path.display();
         let helper = HELPER.replace('\'', "'\\''");
         let command = format!(
-            "printf '%s' '{event}' | AKITTY_WORKSPACE_DIR={directory} '{helper}' permission-hook codex >{directory}/answer.tmp && mv {directory}/answer.tmp {directory}/answer{tail}\r"
+            "printf '%s' '{event}' | AKITTY_WORKSPACE_DIR={directory} {launcher} '{helper}' permission-hook codex >{directory}/answer.tmp && mv {directory}/answer.tmp {directory}/answer{tail}\r"
         );
-        self.pane_call(1, json!({"op":"input","text":command}));
+        self.pane_call(pane, json!({"op":"input","text":command}));
     }
 }
 
@@ -75,6 +79,77 @@ fn permission_is_one_time_and_stopping_one_review_does_not_end_the_shell() {
     assert_eq!(answer(&daemon), "");
     assert_eq!(ok(replacement.permission(json!({"op":"receipt","ticket":request["ticket"]})))["receipt"], "cancelled");
     ok(writer.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn detached_permission_hooks_follow_only_their_launching_pane() {
+    let daemon = Daemon::start();
+    let mut writer = workspace(&daemon);
+    writer.add(1, "tab");
+    let (mut control, _) = writer.review(&daemon);
+    // The agent can start the helper directly or start a shell that runs it.
+    // Only the first pane has opted in. A second session boundary is unrelated.
+    for (pane, launcher) in [(2, "setsid -fw"), (1, "setsid -fw setsid -fw")] {
+        writer.launch_hook(&daemon, pane, launcher, "");
+        assert_eq!(answer(&daemon), "");
+    }
+    for (launcher, allow) in [("setsid -fw", false), ("setsid -fw sh -c '\"$@\"; :' hook", true)] {
+        writer.launch_hook(&daemon, 1, launcher, "");
+        let request = ok(control.permission(json!({"op":"next"})))["request"].clone();
+        assert_eq!(request["review"]["command"], "pwd");
+        let ticket = &request["ticket"];
+        let receipt = ok(control.permission(json!({"op":"decide","ticket":ticket,"allow":allow})));
+        let expected = if allow { "allow" } else { "deny" };
+        assert_eq!(receipt["receipt"], format!("{expected}_sent"));
+        let response: Value = serde_json::from_str(&answer(&daemon)).unwrap();
+        assert_eq!(response["hookSpecificOutput"]["decision"]["behavior"], expected);
+    }
+    ok(writer.rpc(json!({"op":"end"})));
+}
+
+fn interrupted_hook(detach_leader: bool) {
+    let daemon = Daemon::start();
+    let mut writer = workspace(&daemon);
+    let (mut control, _) = writer.review(&daemon);
+    // The foreground launcher and the surviving hook publish separate
+    // completion markers. Never infer delivery from the launcher's exit.
+    fs::write(daemon.path.join("record"), r#"
+        cd "$AKITTY_WORKSPACE_DIR" || exit 1
+        "$@" >old.tmp && mv old.tmp old
+    "#).unwrap();
+    let (outer, inner) = if detach_leader { ("setsid -fw ", "") } else { ("", "setsid ") };
+    let launcher = format!(
+        "{outer}sh -c 'exec 3<&0; {inner}sh {0}/record \"$@\" <&3 & while [ ! -e {0}/finish ]; do sleep 0.02; done' hook",
+        daemon.path.display()
+    );
+    writer.launch_hook(&daemon, 1, &launcher, "");
+    let ticket = ok(control.permission(json!({"op":"next"})))["request"]["ticket"].clone();
+    assert!(ticket.is_string());
+    fs::write(daemon.path.join("finish"), b"").unwrap();
+    assert_eq!(answer(&daemon), "");
+    // Submit before a control operation or the periodic check cleans up the
+    // previous request. A dead launcher cannot reserve the review slot.
+    writer.hook(&daemon, "");
+    assert_eq!(wait(|| fs::read_to_string(daemon.path.join("old")).ok()), "");
+    assert!(!daemon.path.join("answer").exists(), "fresh hook was rejected");
+    let next = ok(control.permission(json!({"op":"next"})))["request"]["ticket"].clone();
+    assert!(next.is_string() && next != ticket);
+    assert_eq!(ok(control.permission(json!({"op":"check","ticket":ticket})))["current"], false);
+    assert_eq!(control.permission(json!({"op":"decide","ticket":ticket,"allow":true}))["ok"], false);
+    assert_eq!(ok(control.permission(json!({"op":"receipt","ticket":ticket})))["receipt"], "cancelled");
+    ok(control.permission(json!({"op":"cancel","ticket":next})));
+    assert_eq!(answer(&daemon), "");
+    ok(writer.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn detached_permission_is_withdrawn_when_its_launcher_exits() {
+    interrupted_hook(false);
+}
+
+#[test]
+fn detached_permission_is_withdrawn_when_its_session_leader_exits() {
+    interrupted_hook(true);
 }
 
 #[test]
