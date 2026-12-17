@@ -89,7 +89,9 @@ class WorkspaceReports(unittest.TestCase):
         self.assertGreaterEqual(data["elapsed_seconds"], data["requested_seconds"])
         total = data["verified_output_samples"]
         self.assertGreater(total, 0)
-        self.assertEqual(total, sum(data["input_to_snapshot_histogram_upper_ms"].values()))
+        buckets = data["input_to_snapshot_histogram_upper_ms"]
+        self.assertTrue(all(type(n) is int and n > 0 for n in buckets.values()))
+        self.assertEqual(total, sum(buckets.values()))
         rounds, remainder = divmod(total, panes)
         self.assertEqual(remainder, 0)
         every = data["reattach_every"]
@@ -99,14 +101,22 @@ class WorkspaceReports(unittest.TestCase):
         samples = data["daemon_samples"]
         self.assertEqual(samples[0], {"seconds": 0, **data["daemon_baseline"]})
         self.assertEqual([s["seconds"] for s in samples], sorted({s["seconds"] for s in samples}))
+        self.assertLessEqual(samples[-1]["seconds"], data["elapsed_seconds"] + 0.01)
         for key in ("rss_kib", "threads", "descriptors"):
             self.assertLessEqual(max(row[key] for row in samples), data["daemon_peak"][key])
         self.check_settled(data["daemon_baseline"], data["daemon_after"])
         if cycles > 1:
             self.assertEqual(cycles * data["seconds_per_cycle"], data["requested_seconds"])
             self.assertEqual([row["cycle"] for row in data["cycle_samples"]], list(range(1, cycles + 1)))
+            previous = 0
             for row in data["cycle_samples"]:
                 self.check_settled(data["daemon_baseline"], row)
+                # The harness rounds the cycle clocks to hundredths of a second.
+                self.assertGreaterEqual(round(row["seconds"] - previous, 2), data["seconds_per_cycle"])
+                previous = row["seconds"]
+            self.assertAlmostEqual(previous, data["elapsed_seconds"], delta=0.01)
+            for key, value in data["daemon_after"].items():
+                self.assertEqual(data["cycle_samples"][-1][key], value)
         if "agent" in data:
             self.assertEqual((data["provider"], data["protocol"]), ("echo", "ACP 1"))
             self.assertEqual(data["verified_agent_exits"], cycles * workspaces * panes)
@@ -152,7 +162,11 @@ class WorkspaceReports(unittest.TestCase):
             stride = 10 if interval > 10 else 100
             self.assertEqual([s["round"] for s in resources["samples"]],
                              sorted({1, rounds, *range(stride, rounds + 1, stride)}))
+            previous = 0
             for sample in resources["samples"]:
+                self.assertGreater(sample["seconds"], previous)
+                self.assertLessEqual(sample["seconds"], data["elapsed_seconds"] + 0.01)
+                previous = sample["seconds"]
                 self.check_settled(resources["attached"], sample)
             for key in ("rss_kib", "threads", "descriptors"):
                 self.assertEqual(resources["last_attached"][key], resources["samples"][-1][key])
@@ -179,6 +193,10 @@ class WorkspaceReports(unittest.TestCase):
         if data["interval_seconds"] > 10:
             self.assertGreater(data["verified_idle_polls"], 0)
             self.assertEqual(data["verified_idle_polls"] % data["concurrent_hooks"], 0)
+            self.assertIn(f'{data["verified_idle_polls"]:,} empty replies', text)
+            short = json.loads((DOCS / "qualification/workspace-linux-clients-100.json").read_text())
+            self.assertEqual(data["agent_clients"], short["agent_clients"])
+            self.assertEqual(data["helper_sha256"], short["helper_sha256"])
         # The clients swap panes every round. Recover per-client totals
         # from that schedule, independently of the receipt counters.
         expected = {agent: Counter() for agent in agents}
