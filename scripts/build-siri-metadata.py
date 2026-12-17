@@ -123,7 +123,9 @@ def validate_metadata(path):
     for entity in ENTITIES:
         query = entity + "Query"
         details = data["queries"][query]
-        if (details.get("entityType") != entity or details.get("defaultQueryForEntity") is not True
+        if (details.get("identifier") != query or details.get("queryType") != query
+                or details.get("entityType") != entity or details.get("defaultQueryForEntity") is not True
+                or entities[entity].get("fullyQualifiedTypeName") != "AkittyKit." + entity
                 or details.get("resultValueType", {}).get("entity", {}).get("wrapper", {}).get("typeName") != entity
                 or details.get("fullyQualifiedIdentifier") != "AkittyKit." + query
                 or entities[entity].get("defaultQueryIdentifier") != "AkittyKit." + query):
@@ -149,6 +151,9 @@ def validate_metadata(path):
     if any(actions[name].get("supportedModes") != FOREGROUND_IMMEDIATE for name in INTENTS - BACKGROUND_INTENTS):
         raise ValueError("Terminal actions must run in the foreground")
     for name, action in actions.items():
+        if (action.get("identifier") != name or action.get("fullyQualifiedTypeName") != "AkittyKit." + name
+                or ("mangledTypeNameV2" in action and action["mangledTypeNameV2"] != action.get("mangledTypeName"))):
+            raise ValueError(name + " must preserve its App Intents identity")
         if (action.get("authenticationPolicy") != LOCAL_DEVICE_AUTHENTICATION
                 or action.get("isAuthPolExplicit") is not True or action.get("isDiscoverable") is not True):
             raise ValueError(name + " must be discoverable and require local device authentication")
@@ -174,13 +179,14 @@ def validate_linked_types(data, symbols):
     # The metadata compiler consumes source constants independently of the
     # linker. Check the actual bundle executable after stripping, including
     # actions that are not referenced by the default shortcuts provider.
-    types = [data.get("autoShortcutProviderMangledName")]
+    types = [("Akitty.AkittyShortcuts", data.get("autoShortcutProviderMangledName"))]
     for category in ["actions", "entities", "queries"]:
-        types.extend(item.get("mangledTypeName") for item in data[category].values())
+        types.extend(("AkittyKit." + name, item.get("mangledTypeName")) for name, item in data[category].items())
     # Swift type context descriptors use the Mn suffix.
-    for name in types:
+    for qualified, name in types:
         if not name or "_$s" + name + "Mn" not in symbols:
-            raise ValueError(f"Missing linked App Intents type descriptor for {name}")
+            raise ValueError(f"Missing linked App Intents type descriptor for {qualified}")
+    return types
 
 
 def validate_conformances(data, descriptors):
@@ -203,12 +209,17 @@ def validate_conformances(data, descriptors):
 
 def validate_executable(data, binary):
     symbols = set(tool_output("xcrun", "nm", "-j", str(binary)).splitlines())
-    validate_linked_types(data, symbols)
-    # Let the selected toolchain decode Swift's compressed protocol names.
-    inputs = [symbol for symbol in symbols if "AppIntents" in symbol and symbol.endswith("Mc")]
+    types = validate_linked_types(data, symbols)
+    # A pair of swapped action bindings still has every required descriptor
+    # and conformance. Match the decoded type to each metadata key in order.
+    inputs = ["_$s" + name + "Mn" for _, name in types]
+    inputs.extend(symbol for symbol in symbols if "AppIntents" in symbol and symbol.endswith("Mc"))
     decoded = subprocess.check_output(["xcrun", "swift-demangle", "--compact"],
-                                      text=True, input="\n".join(inputs) + "\n")
-    validate_conformances(data, set(decoded.splitlines()))
+                                      text=True, input="\n".join(inputs) + "\n").splitlines()
+    for index, (qualified, _) in enumerate(types):
+        if index >= len(decoded) or decoded[index] != "nominal type descriptor for " + qualified:
+            raise ValueError("Unexpected linked Swift type for " + qualified)
+    validate_conformances(data, set(decoded[len(types):]))
 
 
 def tool_output(*args):

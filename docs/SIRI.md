@@ -226,6 +226,9 @@ It requires a text command for Request Command and a folder-only picker for
 Open Folder. It verifies that the stripped executable still contains the
 Swift types and protocol conformances for the actions, both entity types,
 their string and enumeration queries and the default shortcuts provider.
+For each definition, the check compares its identifier and module with
+the Swift type decoded from the linked executable. Swapping two action
+bindings fails even when both implementations are present.
 Xcode merges the statically linked library's metadata once through the
 static metadata file list.
 `Contents/Resources/Metadata.appintents` is created before code signing.
@@ -279,6 +282,26 @@ If your Xcode includes `sirimetadataanalyzer`, you can also run
 `metadataDigest` with the SHA-256 of `extract.actionsdata`. The separate
 `toolCount` is zero because this app declares no preview Siri tools.
 The analyzer can exit successfully even when it reports findings.
+
+### Compare the v2.7.3 actions with a source build
+
+On 17 December 2026 UTC, we compared the [official v2.7.3 archive](https://github.com/defai-digital/akitty/releases/tag/v2.7.3)
+at `62e5da1` with a local optimized build at `beece34` on macOS 27.2.1
+using Xcode 27.3. Both app signatures verified locally. The ten existing
+actions, their default shortcuts and the terminal query matched as JSON.
+The four existing terminal properties were unchanged. The source build
+added **Pane Location**, four workspace actions and a second entity and query.
+
+| Bundle | Actions | Entities | Default shortcuts | English phrases | SHA-256 of `extract.actionsdata` |
+| --- | ---: | ---: | ---: | ---: | --- |
+| v2.7.3 | 10 | 1 | 10 | 12 | `93240e57c4d3908aa201321fc9b7f1c700b48a32edd9ee5eddfbfc913ab6785e` |
+| `beece34` | 14 | 2 | 10 | 12 | `931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0` |
+
+The training files (`root.ssu.yaml`) were byte-identical. Xcode's
+`sirimetadataanalyzer` returned the corresponding digest and zero
+findings for each bundle. The comparison checks the packaged definitions.
+It cannot confirm how a user's saved workflow or spoken phrase resolves
+on a particular Mac.
 
 ### Test App Intents in a private app
 

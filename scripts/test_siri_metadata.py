@@ -16,6 +16,7 @@ spec.loader.exec_module(metadata)
 class SiriMetadataTests(unittest.TestCase):
     def fixture(self):
         actions = {name: {
+            "identifier": name, "fullyQualifiedTypeName": "AkittyKit." + name,
             "title": {"key": "Title for " + name},
             "supportedModes": metadata.BACKGROUND if name in metadata.BACKGROUND_INTENTS else metadata.FOREGROUND_IMMEDIATE,
             "authenticationPolicy": 2, "isAuthPolExplicit": True, "isDiscoverable": True, "mangledTypeName": name,
@@ -35,8 +36,8 @@ class SiriMetadataTests(unittest.TestCase):
                 action["outputType"] = {"array": {"wrapper": {"memberValueType": entity}}}
             elif name.startswith(("Get", "New", "Open", "Split")):
                 action["outputType"] = entity
-        entities = {name: {"defaultQueryIdentifier": "AkittyKit." + name + "Query", "mangledTypeName": name}
-                    for name in metadata.ENTITIES}
+        entities = {name: {"defaultQueryIdentifier": "AkittyKit." + name + "Query", "mangledTypeName": name,
+                           "fullyQualifiedTypeName": "AkittyKit." + name} for name in metadata.ENTITIES}
         actions["RequestCommandIntent"]["parameters"].append({
             "name": "command", "isOptional": False, "valueType": {"primitive": {"wrapper": {"typeIdentifier": 0}}},
         })
@@ -60,6 +61,7 @@ class SiriMetadataTests(unittest.TestCase):
             "entities": entities,
             "queries": {name + "Query": {
                 "entityType": name, "mangledTypeName": name + "Query", "defaultQueryForEntity": True,
+                "identifier": name + "Query", "queryType": name + "Query",
                 "fullyQualifiedIdentifier": "AkittyKit." + name + "Query",
                 "resultValueType": {"entity": {"wrapper": {"typeName": name}}},
             } for name in metadata.ENTITIES},
@@ -150,6 +152,50 @@ class SiriMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "queries"):
             self.validate(data)
 
+    def test_shortcuts_keep_their_action_entity_and_query_identities(self):
+        for group, key, field, value in [
+            ("actions", "FocusWorkspacePaneIntent", "identifier", "FocusTerminalIntent"),
+            ("actions", "FocusTerminalIntent", "fullyQualifiedTypeName", "Other.FocusTerminalIntent"),
+            ("actions", "NewTerminalIntent", "mangledTypeNameV2", "NewTerminalTabIntent"),
+            ("actions", "ListTerminalsIntent", "mangledTypeNameV2", None),
+            ("entities", "WorkspacePaneEntity", "fullyQualifiedTypeName", "AkittyKit.TerminalEntity"),
+            ("queries", "TerminalEntityQuery", "identifier", "WrongQuery"),
+            ("queries", "WorkspacePaneEntityQuery", "queryType", "TerminalEntityQuery"),
+        ]:
+            data = self.fixture()
+            data[group][key][field] = value
+            with self.subTest(key=key, field=field), self.assertRaisesRegex(ValueError, "identity|queries"):
+                self.validate(data)
+
+    def test_linked_actions_cannot_trade_swift_types_even_when_both_are_present(self):
+        data = self.fixture()
+        types = {"Provider": "Akitty.AkittyShortcuts"}
+        types.update({name: "AkittyKit." + name for group in ["actions", "entities", "queries"] for name in data[group]})
+        symbols = {"_$s" + name + "Mn": "nominal type descriptor for " + qualified for name, qualified in types.items()}
+        symbols.update({f"_$sAppIntents{index}Mc": value for index, value in enumerate(self.conformances(data))})
+
+        def demangle(*args, **kwargs):
+            return "\n".join(symbols[symbol] for symbol in kwargs["input"].splitlines() if symbol)
+
+        with mock.patch.object(metadata, "tool_output", return_value="\n".join(symbols)) as nm, \
+                mock.patch.object(metadata.subprocess, "check_output", side_effect=demangle) as decode:
+            metadata.validate_executable(data, "Akitty")
+            for field in ["autoShortcutProviderMangledName", "action"]:
+                changed = copy.deepcopy(data)
+                if field == "action":
+                    changed["actions"]["FocusTerminalIntent"]["mangledTypeName"] = "FocusWorkspacePaneIntent"
+                    changed["actions"]["FocusWorkspacePaneIntent"]["mangledTypeName"] = "FocusTerminalIntent"
+                else:
+                    changed[field] = "FocusTerminalIntent"
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "linked Swift type"):
+                    metadata.validate_executable(changed, "Akitty")
+            nm.return_value = "\n".join(key for key in symbols if key != "_$sAppIntents0Mc")
+            with self.assertRaisesRegex(ValueError, "Missing linked Swift conformance"):
+                metadata.validate_executable(data, "Akitty")
+            decode.side_effect = lambda *args, **kwargs: symbols["_$sProviderMn"]
+            with self.assertRaisesRegex(ValueError, "linked Swift type"):
+                metadata.validate_executable(data, "Akitty")
+
     def test_shortcuts_metadata_alone_cannot_stand_in_for_linked_implementations(self):
         data = self.fixture()
         symbols = {"_$sProviderMn"}
@@ -166,13 +212,18 @@ class SiriMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "allowlist"):
             self.validate(data)
 
-    def test_shortcuts_require_linked_swift_protocol_conformances(self):
-        data = self.fixture()
+    @staticmethod
+    def conformances(data):
         descriptors = {"protocol conformance descriptor for Akitty.AkittyShortcuts : AppIntents.AppShortcutsProvider in Akitty"}
         for category, protocol in [("actions", "AppIntent"), ("entities", "AppEntity"),
                                    ("queries", "EntityStringQuery"), ("queries", "EnumerableEntityQuery")]:
             for name in data[category]:
                 descriptors.add(f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.{protocol} in AkittyKit")
+        return descriptors
+
+    def test_shortcuts_require_linked_swift_protocol_conformances(self):
+        data = self.fixture()
+        descriptors = self.conformances(data)
         metadata.validate_conformances(data, descriptors)
         for missing in descriptors:
             with self.subTest(missing=missing):
