@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 spec = importlib.util.spec_from_file_location("clients", Path(__file__).with_name("qualify-workspace-agents.py"))
 clients = importlib.util.module_from_spec(spec)
@@ -12,6 +13,27 @@ spec.loader.exec_module(clients)
 
 
 class AgentTurns(unittest.TestCase):
+    def test_idle_turns_wait_without_sending_input_or_answering_an_unexpected_request(self):
+        data = Mock()
+        data.rpc.return_value = [{"name": "fixture", "attached": True, "pane_count": 4}]
+        channels = {i: Mock() for i in range(4)}
+        for channel in channels.values():
+            channel.permission.return_value = {"request": None}
+        with patch.object(clients.ssh, "time") as clock:
+            clock.monotonic.side_effect = [0, 0, 5, 5]
+            self.assertEqual(clients.ssh.wait_between_turns(data, "fixture", channels, 8), 4)
+            clock.sleep.assert_called_once_with(3)
+        data.rpc.assert_called_once_with("list")
+        for channel in channels.values():
+            channel.permission.assert_called_once_with("next")
+        channels[1].permission.return_value = {"request": {"unexpected": True}}
+        with patch.object(clients.ssh, "time") as clock:
+            clock.monotonic.return_value = 0
+            with self.assertRaisesRegex(RuntimeError, "Unexpected permission request"):
+                clients.ssh.wait_between_turns(data, "fixture", channels, 8)
+        for channel in channels.values():
+            self.assertEqual([call.args for call in channel.permission.call_args_list], [("next",), ("next",)])
+
     def test_a_failed_cli_records_its_exit_without_printing_the_mac_success_marker(self):
         with tempfile.TemporaryDirectory(prefix="agent fixture ") as directory:
             work = Path(directory)

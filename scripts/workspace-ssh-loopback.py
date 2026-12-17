@@ -2,6 +2,7 @@
 """Check real OpenSSH relay reconnects inside the disposable, offline Linux test image."""
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import importlib.util
 import json
@@ -197,6 +198,27 @@ def observe(data, pane, marker, pids):
     soak.wait_for(received, timeout=5)
 
 
+def wait_between_turns(data, name, channels, deadline):
+    """Keep the data writer and every idle review channel active without sending input."""
+    polls = 0
+    if deadline - time.monotonic() > 5:
+        with ThreadPoolExecutor(max_workers=len(channels)) as pool:
+            while deadline - time.monotonic() > 5:
+                # Each relay has one caller. The four five-second long polls
+                # overlap, just as they do in separate attached pane views.
+                pending = [pool.submit(channel.permission, "next") for channel in channels.values()]
+                entries = data.rpc("list")
+                if not any(e["name"] == name and e["attached"] and e["pane_count"] == len(channels)
+                           for e in entries):
+                    raise RuntimeError("A workspace disappeared between agent turns")
+                for job in pending:
+                    if job.result(timeout=15) != {"request": None}:
+                        raise RuntimeError("Unexpected permission request between agent turns")
+                    polls += 1
+    time.sleep(max(0, deadline - time.monotonic()))
+    return polls
+
+
 def permission_soak(root, rounds, interval, launch=None):
     """Keep four real hooks pending together before responding in reverse order."""
     home = Path(pwd.getpwnam(USER).pw_dir)
@@ -240,6 +262,7 @@ def permission_soak(root, rounds, interval, launch=None):
     reconnects = 0
     started = time.monotonic()
     starts = []
+    empty_polls = 0
     for sequence in range(1, rounds + 1):
         starts.append(time.monotonic() - started)
         requests, tickets, expected = {}, {}, {}
@@ -288,11 +311,11 @@ def permission_soak(root, rounds, interval, launch=None):
                 latest = soak.resources(daemon)
                 return latest["descriptors"] <= before["descriptors"] and latest["threads"] <= before["threads"] + 1
             soak.wait_for(settled)
-        if sequence == 1 or sequence % 100 == 0 or sequence == rounds:
+        if sequence == 1 or sequence % (10 if interval > 10 else 100) == 0 or sequence == rounds:
             samples.append({"round": sequence, "seconds": round(time.monotonic() - started, 2), **latest})
             print(f"Verified round {sequence}/{rounds}, {reconnects} reconnects", file=sys.stderr, flush=True)
         if sequence < rounds:
-            time.sleep(max(0, started + sequence * interval - time.monotonic()))
+            empty_polls += wait_between_turns(data, name, channels, started + sequence * interval)
     for channel in channels.values():
         channel.close()
     data.rpc("end")
@@ -306,6 +329,7 @@ def permission_soak(root, rounds, interval, launch=None):
                                                  "mean": round(sum(gaps) / len(gaps), 3),
                                                  "max": round(max(gaps), 3)},
             "concurrent_hooks": len(panes), "hook_fixtures": ["claude-code", "codex"],
+            "verified_idle_polls": empty_polls,
             "ssh_reconnects": reconnects, "verified_receipts": counts, "unique_shells": len(set(pids.values())),
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "resources": {"attached": before, "peak_samples": peak, "last_attached": latest,

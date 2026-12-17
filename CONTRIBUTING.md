@@ -246,7 +246,12 @@ with matching directories, then answers in reverse order or drops the
 writer. It compares the receipts, structured CLI results and file contents.
 Allow must append exactly one byte. Deny and disconnect must leave no
 file. Each agent and pane must exercise all three outcomes. Use 5–1,000
-rounds and an interval of 1–10 seconds. This tests the pinned Linux
+rounds and a target interval of 1–300 seconds for up to 72 hours.
+During longer gaps the four channels wait concurrently for unexpected
+requests. Each empty five-second reply counts once in `verified_idle_polls`.
+The data writer checks the attachment and pane count without sending
+input. For a 16-hour run, use `--rounds 321 --interval 180`. The four
+shells persist and each turn starts a new CLI process. This tests the pinned Linux
 clients with these settings and a noninteractive fallback. It cannot
 predict an interactive agent's behavior when no hook answers.
 

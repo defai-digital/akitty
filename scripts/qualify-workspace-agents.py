@@ -301,6 +301,6 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--interval", type=int, default=8)
     args = parser.parse_args()
-    if not 5 <= args.rounds <= 1000 or not 1 <= args.interval <= 10:
-        parser.error("Use 5–1,000 rounds, at intervals of 1–10 seconds")
+    if not 5 <= args.rounds <= 1000 or not 1 <= args.interval <= 300 or (args.rounds - 1) * args.interval > 72 * 3600:
+        parser.error("Use 5–1,000 rounds at intervals of 1–300 seconds for at most 72 hours")
     ssh.run_server(lambda root: check(root, args), native_server=args.native_server)
