@@ -41,6 +41,8 @@ def request(process, identifier, method, params, expected=None):
             if update["content"]["type"] != "text":
                 raise RuntimeError("expected a text echo")
             chunks.append(update["content"]["text"])
+        elif update["sessionUpdate"] not in {"available_commands_update", "usage_update"}:
+            raise RuntimeError("unexpected activity during an echo-only turn")
     raise RuntimeError("agent exceeded the notification limit")
 
 

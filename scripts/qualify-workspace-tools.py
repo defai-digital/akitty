@@ -96,6 +96,12 @@ def exercise(args, work, path, shell, tools, env):
                 running[pane] = expect(data, pane, watchers[pane], r"editor-(\d+)")[1]
         if len(set(running.values()) | set(original.values())) != 2 * len(panes) - 1:
             raise RuntimeError("expected a different process for each program")
+        for pane, tool in programs.items():
+            if tool in ("shell", "tmux"):
+                # Keep the shell in the foreground group while stty runs so
+                # a delayed tmux resize also reaches the shell's trap.
+                send(data, pane, r"""set +m; resized=0; trap 'resized=1' WINCH && printf '\nwatching-%s\n' "$$" """)
+                expect(data, pane, watchers[pane], f"watching-{running[pane]}")
 
         for index in range(1, args.rounds + 1):
             detach(stack, path)
@@ -118,8 +124,8 @@ def exercise(args, work, path, shell, tools, env):
                 else:
                     # tmux propagates SIGWINCH to its own PTY asynchronously.
                     send(data, pane, f"""n=0; while [ "$n" -lt 40 ]; do set -- $(stty size); """
-                         f"""[ "$1 $2" = "{rows} {cols}" ] && break; n=$((n + 1)); sleep 0.05; done; """
-                         f"""printf '\\n{marker}-%s-%sx%s\\n' "$$" "$1" "$2" """)
+                         f"""[ "$resized $1 $2" = "1 {rows} {cols}" ] && break; n=$((n + 1)); sleep 0.05; done; """
+                         f"""[ "$resized" = 1 ] && printf '\\n{marker}-%s-%sx%s\\n' "$$" "$1" "$2"; resized=0""")
             for pane, tool in programs.items():
                 before = f"{tool}-{index}-中文"
                 result = expect(data, pane, watchers[pane], rf"{before}-(\d+)-{rows}x{cols}")
@@ -143,7 +149,8 @@ def exercise(args, work, path, shell, tools, env):
         soak.rpc(data, "end")
     return {"panes": len(panes), "tabs": len(layout["tabs"]), "reattachments": args.rounds,
             "verified_files_after_writes": len(expected) * args.rounds,
-            "verified_program_grids": len(panes) * args.rounds}
+            "verified_program_grids": len(panes) * args.rounds,
+            "verified_shell_resize_signals": (len(panes) - len(expected)) * args.rounds}
 
 
 def run(args, work, tools):

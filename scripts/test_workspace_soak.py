@@ -66,13 +66,20 @@ class AgentEchoTests(unittest.TestCase):
         done = {"jsonrpc": "2.0", "id": 8, "result": {"stopReason": "end_turn"}}
         params = {"sessionId": "target"}
         expected = "echo: abc中文"
-        agent = self.stream(self.chunk("echo: "), self.chunk("abc中文"), done)
+        def update(kind):
+            return {"jsonrpc": "2.0", "method": "session/update",
+                    "params": {"sessionId": "target", "update": {"sessionUpdate": kind}}}
+
+        agent = self.stream(update("available_commands_update"), self.chunk("echo: "),
+                            self.chunk("abc中文"), update("usage_update"), done)
         self.assertEqual(echo.request(agent, 8, "session/prompt", params, expected), done["result"])
         self.assertEqual(json.loads(agent.stdin.getvalue())["id"], 8)
         wrong_content = self.chunk(expected)
         wrong_content["params"]["update"]["content"]["type"] = "image"
         for frames in [
             [wrong_content, done],
+            [self.chunk(expected), update("tool_call"), done],
+            [update("unknown"), self.chunk(expected), done],
             [done], [self.chunk(expected, "stale"), done], [self.chunk("wrong"), done],
             [self.chunk(expected), {**done, "id": 7}], [self.chunk(expected), {**done, "error": {}}],
             [self.chunk(expected), {**done, "result": {"stopReason": "cancelled"}}],
