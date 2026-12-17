@@ -49,7 +49,7 @@ class WorkspaceReports(unittest.TestCase):
                 if "workspaces" in data:
                     self.check_pty(data)
                 elif "verified_program_grids" in data:
-                    self.check_programs(data)
+                    self.check_programs(data, path.name)
                 else:
                     self.check_ssh(data)
                     if path.name.startswith("workspace-linux-clients-"):
@@ -68,7 +68,7 @@ class WorkspaceReports(unittest.TestCase):
         elif "verified_program_grids" in data:
             row = row.split("|")[-2]  # Exclude the tool versions in the load column.
             values = [data["reattachments"], data["verified_files_after_writes"], data["verified_program_grids"],
-                      data["verified_shell_resize_signals"]]
+                      data.get("verified_shell_resize_signals", data["elapsed_seconds"])]
         elif "verified_receipts" in data:
             receipts = data["verified_receipts"]
             values = [data["rounds"], data["concurrent_hooks"], receipts["allow_sent"],
@@ -117,7 +117,7 @@ class WorkspaceReports(unittest.TestCase):
                 self.assertGreaterEqual(len(rows), 2)
                 self.assertTrue(all(row["rss_kib"] > 0 for row in rows))
 
-    def check_programs(self, data):
+    def check_programs(self, data, filename):
         rounds = data["reattachments"]
         editors = len({"vim", "nvim"} & data["versions"].keys())
         self.assertEqual(data["panes"], 1 + len(data["versions"]))
@@ -125,7 +125,16 @@ class WorkspaceReports(unittest.TestCase):
         self.assertEqual(data["verified_program_grids"], rounds * data["panes"])
         self.assertGreaterEqual(data["elapsed_seconds"], rounds * data["detached_seconds_per_round"])
         self.check_settled(data["daemon_before"], data["daemon_after"])
-        self.assertEqual(data["verified_shell_resize_signals"], rounds * (data["panes"] - editors))
+        if filename == "workspace-linux-editors-1000.json":
+            # This run started before the separate SIGWINCH counter was added.
+            self.assertNotIn("verified_shell_resize_signals", data)
+            self.assertEqual((rounds, data["detached_seconds_per_round"]), (1000, 60))
+            self.assertEqual((data["tabs"], data["panes"], editors), (2, 4, 2))
+            short = json.loads((DOCS / "qualification/workspace-linux-editors.json").read_text())
+            self.assertEqual(data["versions"], short["versions"])
+            self.assertEqual(data["helper_sha256"], short["helper_sha256"])
+        else:
+            self.assertEqual(data["verified_shell_resize_signals"], rounds * (data["panes"] - editors))
 
     def check_ssh(self, data):
         self.assertEqual((data["tabs"], data["unique_shells"]), (2, 4))

@@ -20,6 +20,7 @@ the summary counts.
 | [macOS shell cycles](qualification/workspace-macos-churn.json) | 8 workspaces × 4 panes, 50 cycles on one daemon | 1,600 PTYs created and ended, 62,076 output checks and 2,803 reattachments in 523.65 s |
 | [macOS Vim 9.1](qualification/workspace-macos-vim.json) | Vim and a shell in one tab | 1,000 reattachments, 1,000 file checks, 2,000 grid checks and 1,000 shell resize signals |
 | [Linux editors and tmux](qualification/workspace-linux-editors.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell across two tabs | 1,000 reattachments, 2,000 file checks, 4,000 grid checks and 2,000 resize signals across the shell and tmux panes |
+| [Linux editors and tmux, one minute away per round](qualification/workspace-linux-editors-1000.json) | The same versions and layout, detached for 60 s each time | 1,000 reattachments, 2,000 file checks and 4,000 grid checks in 60,022.586 s |
 
 The shell cycle test sent a different marker to each pane, waited for
 notifications and checked the resulting snapshots and process IDs. It
@@ -37,11 +38,17 @@ The peak can exceed any value in the coarser series. The SSH hook harness
 samples after each round and retains the first, every hundredth and last.
 For intervals above ten seconds it retains every tenth round instead.
 
-The interactive tests detached and immediately reattached, alternating
-86 × 24 and 112 × 36. They compared layout and program identity, checked
-the actual grid size and read back the exact file bytes after each edit
-containing Chinese text. The shell and tmux checks required a resize signal
-as well as the new dimensions. All programs had to exit successfully.
+The editor tests alternated 86 × 24 and 112 × 36. They compared layout
+and process IDs, checked each program's own grid size and read back the
+exact file bytes after every edit containing Chinese text. All programs
+had to exit successfully. The two immediate reattachment tests also
+checked resize signals in the shell and tmux panes.
+
+The longer Linux test kept the original programs alive across 1,000
+one-minute absences over 16 hours and 40 minutes. The daemon returned
+to five descriptors and two threads after the last pane closed. This
+earlier harness checked the dimensions reported by the shell and tmux
+without counting their resize signals.
 
 ## Concurrent agent sessions
 
@@ -140,6 +147,15 @@ snapshot. They include other panes sharing the workspace data connection.
 They exclude rendering and should not be compared with application PTY
 throughput or keyboard-to-screen latency.
 
+## Reproduce the longer runs
+
+Use the revisions below to repeat the recorded checks. The current editor
+harness also checks resize signals during the longer test.
+
+```sh
+python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux --rounds 1000 --detached-seconds 60
+```
+
 ## Build identities
 
 Use the helper source and harness revisions below for historical comparisons.
@@ -149,5 +165,5 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | --- | --- | --- | --- |
 | Mac shell cycles | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac Vim and Muse | `3d0b429` | `552bfe3` for Vim and the two-cycle run, `4e945f0` for 32 agents | `b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9` |
-| Linux editors, SSH and permission hooks | `3d0b429` | `552bfe3` for editors with the `fcd7402` soak utilities, `3e65c48` for SSH and hooks | `8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790` |
+| Linux editors, SSH and permission hooks | `3d0b429` | `552bfe3` for immediate reattachment and `0a539428` for one-minute absences, both with `fcd7402` soak utilities. `3e65c48` for SSH and hooks | `8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790` |
 | Linux CLI clients | `3e80323` | `1f892d3` | `8b9de096ab1f1228b2904060e51df5ddaea733b4999633c60d1401b26e4186d3` |
