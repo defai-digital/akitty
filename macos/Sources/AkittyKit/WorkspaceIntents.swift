@@ -39,7 +39,15 @@ public struct WorkspacePaneEntityQuery: EntityStringQuery, EnumerableEntityQuery
     @MainActor public func entities(matching string: String) async throws -> [WorkspacePaneEntity] {
         try Task.checkCancellation()
         guard string.utf8.count <= PaneQueryLimits.searchBytes else { return [] }
-        return try AkittyApplication.intentApplication().workspaceEntities().filter { $0.name.localizedStandardContains(string) }
+        let search = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entities = try AkittyApplication.intentApplication().workspaceEntities()
+        // A workspace can reach Pane 10 after closing earlier panes. Match
+        // whole label components so Pane 1 and Window 1 stay unambiguous.
+        if search.contains("·") || search.range(of: #"^(?:Pane|Window) [0-9]+$"#,
+                                                 options: [.regularExpression, .caseInsensitive]) != nil {
+            return entities.filter { " · \($0.name) · ".localizedCaseInsensitiveContains(" · \(search) · ") }
+        }
+        return entities.filter { $0.name.localizedStandardContains(search) }
     }
     @MainActor public func suggestedEntities() async throws -> [WorkspacePaneEntity] { try await allEntities() }
     @MainActor public func allEntities() async throws -> [WorkspacePaneEntity] {

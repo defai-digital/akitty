@@ -73,12 +73,15 @@ public struct TerminalEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     @MainActor public func entities(matching string: String) async throws -> [TerminalEntity] {
         try Task.checkCancellation()
         guard string.utf8.count <= PaneQueryLimits.searchBytes else { return [] }
-        // Let people search for the displayed position when titles repeat.
-        // Match the whole label so Tab 1 never selects Tab 10 by prefix.
-        let location = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        return try AkittyApplication.intentApplication().terminalEntities().filter {
-            $0.name.localizedStandardContains(string) || $0.paneLocation.localizedCaseInsensitiveCompare(location) == .orderedSame
+        let search = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        let entities = try AkittyApplication.intentApplication().terminalEntities()
+        // A program can set its own title. A complete position must only
+        // match the host's layout, even when that position no longer exists.
+        let position = #"^(?:Window [0-9]+|Quick Terminal), Tab [0-9]+, Pane [0-9]+$"#
+        if search.range(of: position, options: [.regularExpression, .caseInsensitive]) != nil {
+            return entities.filter { $0.paneLocation.caseInsensitiveCompare(search) == .orderedSame }
         }
+        return entities.filter { $0.name.localizedStandardContains(search) }
     }
     @MainActor public func suggestedEntities() async throws -> [TerminalEntity] { try await allEntities() }
     @MainActor public func allEntities() async throws -> [TerminalEntity] {

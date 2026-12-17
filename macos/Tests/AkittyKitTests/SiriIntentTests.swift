@@ -103,6 +103,35 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertThrowsError(try app.resolveIntentTerminal(entity.id))
     }
 
+    @MainActor func testShortcutsLocationSearchIgnoresTitlesThatLookLikePanePositions() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication(); NSApp.delegate = app
+        let window = try app.createTerminalWindow(headless: true)
+        defer {
+            window.panes.forEach { $0.terminal.shutdown() }; window.window?.close()
+            NSApp.delegate = previous
+        }
+        let first = try XCTUnwrap(window.active)
+        let second = try window.splitPane(containing: first)
+        let position = try app.intentEntity(for: first).paneLocation
+        _ = try second.session.call("feed", ["text": "\u{1b}]2;Build \(position)\u{7}"])
+        let query = TerminalEntityQuery()
+        let title = try await query.entities(matching: "Build")
+        XCTAssertEqual(title.map(\.id), [app.intentID(for: second)])
+        let byPosition = try await query.entities(matching: position)
+        XCTAssertEqual(byPosition.map(\.id), [app.intentID(for: first)])
+        _ = try second.session.call("feed", ["text": "\u{1b}]2;\(position)\u{7}"])
+        let exact = try await query.entities(matching: position)
+        XCTAssertEqual(exact.map(\.id), [app.intentID(for: first)])
+        for label in ["Window 8, Tab 1, Pane 9", "Quick Terminal, Tab 1, Pane 1"] {
+            _ = try second.session.call("feed", ["text": "\u{1b}]2;\(label)\u{7}"])
+            let missing = try await query.entities(matching: label.lowercased())
+            XCTAssertTrue(missing.isEmpty)
+        }
+        XCTAssertTrue(window.active === second)
+    }
+
     @MainActor func testSameTitlePanesHaveDistinctLocationsThatFollowTabMoves() async throws {
         _ = NSApplication.shared
         let previous = NSApp.delegate
@@ -552,6 +581,8 @@ final class SiriIntentTests: XCTestCase {
         status.terminal = try XCTUnwrap(list.value?.first)
         let hidden = try await status.perform()
         XCTAssertEqual(hidden.value?.paneLocation, "Quick Terminal, Tab 1, Pane 1")
+        let quickMatches = try await TerminalEntityQuery().entities(matching: "Quick Terminal, Tab 1, Pane 1")
+        XCTAssertEqual(quickMatches.map(\.id), [status.terminal.id])
         XCTAssertFalse(quick.window?.isVisible == true)
     }
 

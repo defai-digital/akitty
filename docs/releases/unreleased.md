@@ -25,7 +25,8 @@
   voice phrases and build a shortcut that switches to a workspace pane.
 - Search by the full **Pane Location** in Shortcuts to distinguish ordinary
   terminals with the same title. Terminal Status refreshes the position
-  after you move a tab.
+  after you move a tab. Searching for a position ignores program titles.
+  In workspaces, a search for **Pane 1** excludes **Pane 10**.
 - The SDK bounds shell working directories to 4096 characters and rejects
   control and invisible formatting characters. It also bounds status text
   before sanitizing it and rejects invisible formatting characters in actor names.

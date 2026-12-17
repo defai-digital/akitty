@@ -504,6 +504,43 @@ final class WorkspaceTests: XCTestCase {
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
+    @MainActor func testShortcutsWorkspaceSearchKeepsTheEntirePaneNumber() async throws {
+        let (app, _, _) = try await newWorkspace(layouts: true)
+        let previous = NSApp.delegate
+        NSApp.delegate = app
+        defer {
+            app.windows.forEach { $0.window?.close() }
+            NSApp.delegate = previous
+        }
+        let window = try XCTUnwrap(app.windows.last)
+        let host = try XCTUnwrap(window.window)
+        try await waitForLayout(window, count: 1)
+        let first = try XCTUnwrap(window.active)
+        for id in 2...10 {
+            window.perform(.newTab)
+            try await waitForLayout(window, count: 2)
+            XCTAssertEqual(window.active?.session.workspacePane?.id, UInt32(id))
+            if id < 10 {
+                window.perform(.closePane)
+                host.endSheet(try XCTUnwrap(host.attachedSheet), returnCode: .alertFirstButtonReturn)
+                try await waitForLayout(window, count: 1)
+            }
+        }
+        let last = try XCTUnwrap(window.active)
+        let query = WorkspacePaneEntityQuery()
+        let both = try await query.entities(matching: "NATIVE")
+        XCTAssertEqual(both.map(\.name), ["native · Pane 1", "native · Pane 10"])
+        for label in ["Pane 1", "native · Pane 1", "  NATIVE · PANE 1  "] {
+            let hits = try await query.entities(matching: label)
+            XCTAssertEqual(hits.map(\.id), [app.workspaceIntentID(for: first)])
+        }
+        let tenth = try await query.entities(matching: "Pane 10")
+        XCTAssertEqual(tenth.map(\.id), [app.workspaceIntentID(for: last)])
+        XCTAssertTrue(window.active === last)
+        let session = last.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
     @MainActor func testShortcutsExposeOnlyTheWorkspaceNamePaneAndConnectionKindForSSH() async throws {
         // Exercise SSH presentation with a private local fixture transport.
         let (app, _, _) = try await newWorkspace(displayHost: "user@private.example")
@@ -543,6 +580,12 @@ final class WorkspaceTests: XCTestCase {
         let second = try await reattach(app, helper: helper, env: env, target: target)
         let options = try await WorkspacePaneEntityQuery().allEntities()
         XCTAssertEqual(options.map(\.name), ["native · Pane 1 · Window 1", "native · Pane 1 · Window 2"])
+        let together = try await query.entities(matching: "native · Pane 1")
+        XCTAssertEqual(together.map(\.id), options.map(\.id))
+        let byWindow = try await query.entities(matching: "Window 2")
+        XCTAssertEqual(byWindow.map(\.id), [try XCTUnwrap(options.last?.id)])
+        let individual = try await query.entities(matching: try XCTUnwrap(options.first?.name))
+        XCTAssertEqual(individual.map(\.id), [pane.id])
         XCTAssertEqual(options.first?.id, pane.id)
         XCTAssertFalse(options.contains { $0.summary.contains("example") })
         let selected = try app.resolveWorkspaceIntent(try XCTUnwrap(options.last?.id))

@@ -92,6 +92,11 @@ them in the picker. That label may change when a window closes. An attached
 pane can show an exited shell's retained screen.
 The state does not verify job completion or remote connectivity.
 
+Search by part of a workspace name or by a complete label such as
+**Pane 1** or **build · Pane 1**. A numbered search excludes **Pane 10**.
+If two SSH windows match, include the last label, for example
+**build · Pane 1 · Window 2**.
+
 To recover after a disconnect, start with **Attach AkiTTY Workspace** and
 pass its result to **Choose from List**. Leave the host blank for this Mac
 or enter an SSH alias. **List Workspaces** contacts that machine to fetch
@@ -166,8 +171,9 @@ In the current source build, **Pane Location** helps distinguish terminals
 with the same title. For example, two panes named `zsh` can appear in
 **Window 1, Tab 1, Pane 2** and **Window 1, Tab 2, Pane 1**. List Terminals
 includes the location when speaking a repeated name. Search by part of a
-title or the complete location, ignoring capitalization. Check the results
-before selecting a pane, since a program can set its own title. The quick terminal has
+title or the complete location, ignoring capitalization. A complete position
+matches only the current layout, even if a program sets its title to that
+position. Check the results before selecting a pane. The quick terminal has
 its own label. Ordinary windows are numbered in creation order among those
 still open. Tabs and splits follow the current layout. After moving a tab,
 use Terminal Status to refresh its position. Pass the pane reference to
