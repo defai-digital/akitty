@@ -25,3 +25,6 @@
   local and SSH helpers. Older helpers continue to use the polling timer.
 - On macOS, opening many terminals or workspaces at once serializes PTY
   allocation to avoid intermittent failures during startup.
+- The screen alignment pattern resets the scrolling region and moves the
+  cursor home. DEC Back Index and Forward Index now move the cursor or
+  shift text at the screen edge in both the native and Web terminals.

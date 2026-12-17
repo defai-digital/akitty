@@ -1877,6 +1877,8 @@ impl Terminal {
             return;
         }
         if intermediate == b"#" && byte == b'8' {
+            self.screen_mut().region = 0..self.rows();
+            self.goto(0, 0, false);
             for row in &mut self.screen_mut().rows {
                 row.wrapped = false;
                 row.record_full_write(1);
@@ -1890,6 +1892,7 @@ impl Terminal {
             return;
         }
         match byte {
+            b'6' | b'9' => self.horizontal_index(byte == b'9'),
             b'7' => self.save_cursor(),
             b'8' => self.restore_cursor(),
             b'D' => self.linefeed(emit),
@@ -1909,6 +1912,38 @@ impl Terminal {
             b'c' => self.reset(emit),
             b'Z' => emit(Event::Reply(b"\x1b[?62;22c".to_vec())),
             _ => {}
+        }
+    }
+    /// DECBI / DECFI move one column. At a horizontal edge, shift only
+    /// the active scrolling region and discard the column at the far end.
+    fn horizontal_index(&mut self, forward: bool) {
+        let last = self.cols() - 1;
+        let screen = self.screen_mut();
+        let cursor = &mut screen.cursor;
+        cursor.pending_wrap = false;
+        if forward && cursor.position.col < last {
+            cursor.position.col += 1;
+            return;
+        }
+        if !forward && cursor.position.col > 0 {
+            cursor.position.col -= 1;
+            return;
+        }
+        if !screen.region.contains(&cursor.position.row) { return; }
+        for index in screen.region.clone() {
+            let row = &mut screen.rows[index];
+            row.record_full_write(1);
+            row.wrapped = false;
+            // Only the cut edge can split a double-width character.
+            if forward {
+                row.cells.rotate_left(1);
+                row.put_blank(last, Color::Background);
+                if row.cells[0].width() == 0 { row.put_blank(0, Color::Background); }
+            } else {
+                row.cells.rotate_right(1);
+                row.put_blank(0, Color::Background);
+                if row.cells[last].width() == 2 { row.put_blank(last, Color::Background); }
+            }
         }
     }
     fn goto(&mut self, row: usize, col: usize, origin: bool) {
@@ -4697,6 +4732,34 @@ mod tests {
         feed(&mut term, b"\x1b7\x1b[?7l\x1b8abcde");
         assert_eq!(term.screen().rows[0].text(), "abcd");
         assert_eq!(term.screen().rows[1].text(), "e   ");
+    }
+
+    #[test]
+    fn horizontal_index_preserves_scroll_boundaries_styles_and_history_charges() {
+        let mut term = Terminal::new(5, 4, 8).unwrap();
+        feed(&mut term, "\x1b[48;2;1;2;3mtop\r\n界abc\r\nxyz界\r\nend\x1b[2;3r".as_bytes());
+        let first = term.screen().rows[0].generation;
+        let last = term.screen().rows[3].generation;
+        let before: Vec<_> = term.screen().rows.iter().map(Row::text).collect();
+        feed(&mut term, b"\x1b[1;1H\x1b6\x1b[4;5H\x1b9");
+        assert_eq!(term.screen().rows.iter().map(Row::text).collect::<Vec<_>>(), before);
+        feed(&mut term, b"\x1b[2;5H\x1b9");
+        assert_eq!(term.screen().rows[1].text(), " abc ");
+        assert_eq!(term.screen().rows[1].cells[4].style().bg, Color::Background);
+        assert_charges_exact(&term, "forward index");
+        feed(&mut term, b"\x1b[3;1H\x1b6");
+        assert_eq!(term.screen().rows[2].text(), " yz界");
+        assert_eq!(term.screen().rows[0].generation, first);
+        assert_eq!(term.screen().rows[3].generation, last);
+        assert!(term.screen().history.is_empty());
+        assert_charges_exact(&term, "back index");
+
+        let mut narrow = Terminal::new(1, 1, 1).unwrap();
+        for bytes in [b"x\x1b6", b"y\x1b9"] {
+            feed(&mut narrow, bytes);
+            assert_eq!(narrow.screen().rows[0].text(), " ");
+            assert!(!narrow.screen().cursor.pending_wrap);
+        }
     }
 
     #[test]

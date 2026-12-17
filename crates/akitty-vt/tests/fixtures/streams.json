@@ -836,5 +836,61 @@
     ],
     "history": 0,
     "replies": ""
+  },
+  {
+    "name": "alignment pattern resets margins and pending wrap",
+    "cols": 6,
+    "rows": 4,
+    "history_limit": 8,
+    "input": "\u001b[2;3r\u001b[?6h123456\u001b#8\u001b[6n\u001bP$qr\u001b\\Z\u001b[4;3HX",
+    "lines": [
+      "ZEEEEE",
+      "EEEEEE",
+      "EEEEEE",
+      "EEXEEE"
+    ],
+    "cursor": [
+      3,
+      3
+    ],
+    "history": 0,
+    "replies": "\u001b[1;1R\u001bP1$r1;4r\u001b\\"
+  },
+  {
+    "name": "back index shifts the scrolling region without leaving a wide lead",
+    "cols": 6,
+    "rows": 4,
+    "history_limit": 8,
+    "input": "header\r\nabcd界\r\n123456\r\nfooter\u001b[2;3r\u001b[2;2H\u001b6\u001b6\u001b[6n",
+    "lines": [
+      "header",
+      " abcd ",
+      " 12345",
+      "footer"
+    ],
+    "cursor": [
+      0,
+      1
+    ],
+    "history": 0,
+    "replies": "\u001b[2;1R"
+  },
+  {
+    "name": "forward index drops a clipped spacer and cancels pending wrap",
+    "cols": 6,
+    "rows": 3,
+    "history_limit": 8,
+    "input": "界abcd\r\n123456\u001b9#\u001b[3;1H\u001b9x",
+    "lines": [
+      " abcd ",
+      "23456#",
+      " x    "
+    ],
+    "cursor": [
+      2,
+      2
+    ],
+    "history": 0,
+    "replies": ""
   }
 ]
