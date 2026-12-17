@@ -5,8 +5,15 @@ import Foundation
 /// A direct, attachment-scoped channel to the local daemon. The agent socket
 /// never carries the bind secret, control tickets or raw terminal operations.
 final class WorkspaceApproval: @unchecked Sendable {
-    private struct Opened: Decodable {
+    struct Opened: Decodable {
+        let pane: UInt32?
         let instance, attachment, secret: String
+
+        var valid: Bool {
+            [instance, attachment, secret].allSatisfy { value in
+                value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            }
+        }
     }
     private struct Bound: Decodable {
         let tty_device, audit_seq: UInt64
@@ -36,6 +43,7 @@ final class WorkspaceApproval: @unchecked Sendable {
     private let state = NSLock()
     private var generation = UUID()
     private var reclaiming = false
+    private var retired = false
     private let heartbeat: DispatchSourceTimer
 
     private init(data: WorkspaceConnection, control: WorkspaceConnection, opened: Opened, bound: Bound) {
@@ -61,7 +69,8 @@ final class WorkspaceApproval: @unchecked Sendable {
 
     static func open(_ target: WorkspaceTarget, instance: String?, allowRequests: Bool,
                      preferences: TerminalPreferences, directory: String?, helper: URL? = nil,
-                     environment: [String: String] = ProcessInfo.processInfo.environment) throws -> TerminalSession {
+                     environment: [String: String] = ProcessInfo.processInfo.environment,
+                     layouts: Bool = false) throws -> WorkspaceOpening {
         guard target.host == nil, WorkspaceTarget.validName(target.name),
               let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace"),
               let root = environment["AKITTY_WORKSPACE_DIR"] ?? environment["HOME"].map({ $0 + "/.akitty-workspaces-v1" }),
@@ -70,39 +79,55 @@ final class WorkspaceApproval: @unchecked Sendable {
         let data = try WorkspaceConnection(localSocket: path, helper: binary)
         var request: [String: Any] = ["name": target.name]
         if let instance {
-            request["op"] = "attach"
+            request["op"] = layouts ? "attach_layout" : "attach"
             request["instance"] = instance
         } else {
             let shell = preferences.shell.isEmpty ? environment["SHELL"] ?? "/bin/zsh" : preferences.shell
             guard allowRequests, preferences.shellIntegration, ["bash", "zsh"].contains((shell as NSString).lastPathComponent) else {
                 throw AkittyError.core("Enable shell integration and choose bash or zsh in Settings → Sessions to use workspace approvals.")
             }
-            request["op"] = "create"
+            request["op"] = layouts ? "create_layout" : "create"
             request["shell"] = shell
             request["scrollback"] = preferences.scrollback
             request["folder_history"] = preferences.folderHistory
             if let directory { request["cwd"] = directory }
         }
-        let opened = try JSONDecoder().decode(Opened.self, from: CoreBridge.payload(data.localRequest(request)))
-        guard instance == nil || instance == opened.instance,
-              [opened.instance, opened.attachment, opened.secret].allSatisfy({ $0.utf8.count == 64 && $0.allSatisfy(\.isHexDigit) }) else {
+        let response = try CoreBridge.payload(data.localRequest(request))
+        if layouts {
+            return try WorkspaceAttachment.open(target, data: data, response: response, local: true,
+                                                instance: instance, allowRequests: allowRequests)
+        }
+        let opened = try JSONDecoder().decode(Opened.self, from: response)
+        guard instance == nil || instance == opened.instance, opened.valid else {
             throw AkittyError.core("Invalid workspace identity. List workspaces again.")
         }
-        guard allowRequests else { return TerminalSession(workspace: target, connection: data) }
-        let control = try WorkspaceConnection(localSocket: path, helper: binary)
+        let approval = allowRequests ? try bind(target, data: data, opened: opened) : nil
+        return WorkspaceOpening(single: TerminalSession(workspace: target, connection: data, approval: approval))
+    }
+
+    static func bind(_ target: WorkspaceTarget, data: WorkspaceConnection, opened: Opened) throws -> WorkspaceApproval {
+        guard target.host == nil, opened.valid else { throw AkittyError.core("Invalid local workspace binding.") }
+        let control = try data.openSibling()
         let reply = try control.localRequest(["op": "bind", "name": target.name, "instance": opened.instance,
                                               "attachment": opened.attachment, "secret": opened.secret])
         let bound = try JSONDecoder().decode(Bound.self, from: CoreBridge.payload(reply))
         guard bound.tty_device > 0, bound.tty_device < UInt32.max else { throw AkittyError.core("Workspace terminal device unavailable.") }
-        return TerminalSession(workspace: target, connection: data,
-                               approval: WorkspaceApproval(data: data, control: control, opened: opened, bound: bound))
+        return WorkspaceApproval(data: data, control: control, opened: opened, bound: bound)
     }
 
     var connected: Bool { data.isConnected && control.isConnected }
-    func disconnect() {
+
+    /// Retiring one pane is intentional. A concurrent heartbeat failure on
+    /// that control channel must leave the shared data connection intact.
+    func retire() {
+        state.withLock { retired = true; generation = UUID() }
         heartbeat.cancel()
         control.disconnect()
-        data.disconnect()
+    }
+
+    func disconnect() {
+        if !state.withLock({ retired }) { data.disconnect() }
+        retire()
     }
 
     func scope(timeout: TimeInterval) -> Scope {

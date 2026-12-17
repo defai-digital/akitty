@@ -14,7 +14,7 @@ Read the [latest published release notes](https://github.com/defai-digital/akitt
 | [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
-| [Siri and Shortcuts](SIRI.md) | The ten App Shortcuts actions, setup, and troubleshooting. |
+| [Siri and Shortcuts](SIRI.md) | The ten default App Shortcuts, three workspace actions in the source build, setup and troubleshooting. |
 | [Accessibility](ACCESSIBILITY.md) | Keyboard and VoiceOver use, and current validation status. |
 
 ## Integrate with AkiTTY

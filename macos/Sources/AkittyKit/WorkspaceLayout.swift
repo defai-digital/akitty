@@ -1,0 +1,200 @@
+import Foundation
+
+/// Layout state belongs to the daemon. Saving it can only reorder or resize
+/// existing panes, never launch shells or remove them.
+struct WorkspaceLayout: Codable, Equatable, Sendable {
+    static let limit = 8
+    struct Tab: Codable, Equatable, Sendable {
+        let panes: [UInt32]
+        let focused: UInt32
+        let weights: [UInt32]
+    }
+    let selected: UInt32
+    let tabs: [Tab]
+    var ids: [UInt32] { tabs.flatMap(\.panes) }
+
+    func validate() throws {
+        guard (1...Self.limit).contains(tabs.count), tabs.contains(where: { $0.focused == selected }),
+              tabs.allSatisfy({ (1...Self.limit).contains($0.panes.count) && $0.panes.contains($0.focused)
+                  && $0.panes.count == $0.weights.count && $0.weights.allSatisfy { (1...1_000_000).contains($0) } }),
+              ids.count <= Self.limit, !ids.contains(0), Set(ids).count == ids.count else {
+            throw AkittyError.core("Invalid workspace layout. Attach again with a compatible helper.")
+        }
+    }
+}
+
+struct WorkspacePane: Sendable {
+    let id: UInt32
+    let attachment: WorkspaceAttachment
+}
+
+struct WorkspaceOpening: Sendable {
+    let layout: WorkspaceLayout?
+    let sessions: [TerminalSession]
+
+    init(single: TerminalSession) { layout = nil; sessions = [single] }
+    init(layout: WorkspaceLayout, sessions: [TerminalSession]) { self.layout = layout; self.sessions = sessions }
+
+    /// If the window cannot mount every pane, retire even the sessions that
+    /// never acquired a view. A retained opening must not keep the writer.
+    func discard() {
+        for session in sessions {
+            session.workspacePane?.attachment.disconnect()
+            // No final geometry or core cleanup is pending on an unopened
+            // workspace. prepareClose retires the control synchronously.
+            _ = session.prepareClose()
+        }
+    }
+}
+
+/// One writer owns the complete layout. Each TerminalSession uses explicit
+/// pane operations, its own update offer and an optional private control socket.
+final class WorkspaceAttachment: @unchecked Sendable {
+    private struct Response: Decodable {
+        let layout: WorkspaceLayout
+        let pane: UInt32?
+        let controls: [WorkspaceApproval.Opened]?
+        let cleanup_warning: String?
+    }
+    private let target: WorkspaceTarget
+    private let data: WorkspaceConnection
+    private let local: Bool
+    private let allowRequests: Bool
+    private let lock = NSLock()
+    private var live: Set<UInt32> = []
+    private var finalLayout: WorkspaceLayout?
+    private var detached = false
+    let changes = DispatchQueue(label: "com.defai.akitty.workspace-layout", qos: .userInitiated)
+    private static let limit = 32_768
+
+    private init(_ target: WorkspaceTarget, data: WorkspaceConnection, local: Bool, allowRequests: Bool) {
+        self.target = target
+        self.data = data
+        self.local = local
+        self.allowRequests = allowRequests
+    }
+
+    static func open(_ target: WorkspaceTarget, data: WorkspaceConnection, response: Data, local: Bool = false,
+                     instance: String? = nil, allowRequests: Bool = false) throws -> WorkspaceOpening {
+        let attachment = WorkspaceAttachment(target, data: data, local: local, allowRequests: allowRequests)
+        do {
+            let value = try decode(response)
+            guard value.pane == nil, !local || target.host == nil, local || !allowRequests,
+                  instance == nil || value.controls?.min(by: { ($0.pane ?? 0) < ($1.pane ?? 0) })?.instance == instance else {
+                throw AkittyError.core("Workspace identity changed. List workspaces again.")
+            }
+            let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
+            return WorkspaceOpening(layout: value.layout, sessions: sessions)
+        } catch {
+            data.disconnect()
+            throw error
+        }
+    }
+
+    private static func decode(_ payload: Data) throws -> Response {
+        guard payload.count <= limit, let response = try? JSONDecoder().decode(Response.self, from: payload) else {
+            throw AkittyError.core("Invalid workspace layout response. Attach again.")
+        }
+        try response.layout.validate()
+        return response
+    }
+
+    private func install(ids: [UInt32], controls: [WorkspaceApproval.Opened]?) throws -> [TerminalSession] {
+        let records = controls ?? []
+        if local {
+            guard records.count == ids.count, Set(records.compactMap(\.pane)) == Set(ids),
+                  Set(records.map(\.instance)).count == ids.count, records.allSatisfy(\.valid) else {
+                throw AkittyError.core("Invalid workspace pane identities. Attach again.")
+            }
+        } else if controls != nil {
+            throw AkittyError.core("Unexpected workspace controls on a terminal connection.")
+        }
+        return try ids.map { id in
+            let approval: WorkspaceApproval?
+            if allowRequests {
+                guard let opened = records.first(where: { $0.pane == id }) else {
+                    throw AkittyError.core("Missing approval identity for this pane.")
+                }
+                approval = try WorkspaceApproval.bind(target, data: data, opened: opened)
+            } else { approval = nil }
+            guard lock.withLock({ !detached && live.insert(id).inserted }) else {
+                throw AkittyError.core("Workspace detached or pane already open.")
+            }
+            return TerminalSession(workspace: target, connection: data, approval: approval,
+                                   pane: WorkspacePane(id: id, attachment: self))
+        }
+    }
+
+    func save(_ layout: WorkspaceLayout) throws {
+        try layout.validate()
+        let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))
+        _ = try data.payload(["op": "save_layout", "layout": fields], limit: Self.limit)
+    }
+
+    func add(relativeTo source: UInt32, split: Bool, layout: WorkspaceLayout) throws -> TerminalSession {
+        try save(layout)
+        let payload = try data.payload(["op": "add_pane", "relative_to": source,
+                                        "placement": split ? "split" : "tab"], limit: Self.limit)
+        do {
+            let response = try Self.decode(payload)
+            guard let id = response.pane, !layout.ids.contains(id), response.layout.selected == id,
+                  Set(response.layout.ids) == Set(layout.ids).union([id]) else {
+                throw AkittyError.core("The workspace changed while opening a pane. Attach again.")
+            }
+            return try install(ids: [id], controls: response.controls)[0]
+        } catch {
+            // Creation was acknowledged. Never repeat it after an invalid reply
+            // or failed control bind. A fresh attach recovers the live layout.
+            data.disconnect()
+            throw error
+        }
+    }
+
+    func end(_ sessions: [TerminalSession], layout: WorkspaceLayout) throws -> (WorkspaceLayout, String?) {
+        let ids = sessions.compactMap { $0.workspacePane?.id }
+        guard !ids.isEmpty, ids.count == sessions.count, ids.count < layout.ids.count,
+              sessions.allSatisfy({ $0.workspacePane?.attachment === self }) else {
+            throw AkittyError.core("Choose panes in this workspace and leave one open.")
+        }
+        try save(layout)
+        // An expected control EOF must not tear down sibling data channels.
+        sessions.forEach { $0.workspaceApproval?.retire() }
+        do {
+            let payload = try data.payload(["op": "end_panes", "panes": ids], limit: Self.limit)
+            let response = try Self.decode(payload)
+            guard Set(response.layout.ids) == Set(layout.ids).subtracting(ids), response.controls == nil else {
+                throw AkittyError.core("The remaining workspace panes could not be verified. Attach again.")
+            }
+            return (response.layout, response.cleanup_warning)
+        } catch {
+            data.disconnect()
+            throw error
+        }
+    }
+
+    /// Drain the last geometry edit off the main actor during normal shutdown.
+    /// Control sockets are revoked synchronously as each pane closes.
+    func finish(with layout: WorkspaceLayout) {
+        lock.withLock { finalLayout = layout }
+    }
+
+    func release(_ id: UInt32) -> @Sendable () throws -> Void {
+        let last = lock.withLock { () -> (Bool, WorkspaceLayout?) in
+            live.remove(id)
+            guard live.isEmpty else { return (false, nil) }
+            detached = true
+            return (true, finalLayout)
+        }
+        guard last.0 else { return {} }
+        guard let layout = last.1, data.isConnected else { data.disconnect(); return {} }
+        return { [self] in
+            defer { data.disconnect() }
+            try changes.sync { try save(layout) }
+        }
+    }
+
+    func disconnect() {
+        lock.withLock { detached = true; finalLayout = nil }
+        data.disconnect()
+    }
+}

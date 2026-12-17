@@ -9,7 +9,7 @@ use crate::session::{Session, ShellIntegration};
 use crate::{Reply, response_bytes};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
@@ -36,6 +36,8 @@ struct Frame<T> {
 enum Start {
     Create { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
     Attach { name: String, instance: String },
+    CreateLayout { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
+    AttachLayout { name: String, instance: String },
     Bind { name: String, instance: String, attachment: String, secret: String },
 }
 
@@ -346,14 +348,60 @@ impl Binding {
     }
 }
 
+impl Workspace {
+    pub(super) fn new(session: &Arc<Session>, shell: &Path) -> Result<Arc<Self>, String> {
+        Ok(Arc::new(Self {
+            instance: random_id()?,
+            session: Arc::clone(session),
+            shell: shell::Shell::new(session, shell)?,
+            state: Mutex::default(),
+        }))
+    }
+}
+
+/// One authenticated data socket can own several independent control sockets.
+/// Every pane gets a new binding on each attachment, even with reviews off.
+pub(super) struct Reviews {
+    peer: peer::Token,
+    data: UnixStream,
+    bindings: BTreeMap<u32, Binding>,
+}
+
+impl Reviews {
+    pub(super) fn open(&mut self, pane: u32, workspace: &Arc<Workspace>) -> Result<Value, String> {
+        let attachment = random_id()?;
+        let secret = random_id()?;
+        let response = json!({"pane":pane, "instance":workspace.instance, "attachment":attachment, "secret":secret});
+        let owner = Owner {
+            attachment: attachment.clone(),
+            peer: self.peer,
+            secret: Some(secret),
+            data: self.data.try_clone().map_err(|_| STALE)?,
+            control: None,
+            pending: None,
+            lease: None,
+        };
+        let mut state = workspace.state.lock().map_err(|_| STALE)?;
+        if state.owner.is_some() { return Err(STALE.into()); }
+        state.owner = Some(owner);
+        drop(state);
+        self.bindings.insert(pane, Binding { workspace: Arc::clone(workspace), attachment });
+        Ok(response)
+    }
+
+    pub(super) fn remove(&mut self, pane: u32) {
+        self.bindings.remove(&pane);
+    }
+
+    pub(super) fn revoke(self) -> Vec<UnixStream> {
+        self.bindings.into_values().filter_map(|binding| binding.revoke()).collect()
+    }
+}
+
 fn lookup(sessions: &Sessions, name: &str, instance: &str) -> Result<Arc<Workspace>, String> {
-    sessions
-        .lock()
-        .unwrap()
-        .get(name)
-        .and_then(Option::as_ref)
-        .and_then(|entry| entry.local.clone())
-        .filter(|w| w.instance == instance)
+    sessions.lock().unwrap().get(name).and_then(Option::as_ref)
+        .and_then(|entry| entry.panes.values().filter_map(|pane| pane.local.as_ref())
+            .find(|workspace| workspace.instance == instance).cloned())
         .ok_or_else(|| STALE.into())
 }
 
@@ -364,43 +412,23 @@ fn open<'a>(
     sessions: &'a Sessions,
     attached: &mut Option<Attachment<'a>>,
 ) -> Result<(Value, Option<Binding>), String> {
-    let attachment = random_id()?;
-    let secret = random_id()?;
     let data = stream.try_clone().map_err(|_| STALE)?;
-    let (mut terminal, workspace) = match start {
-        Start::Create { name, shell, cwd, scrollback, folder_history } => {
-            let instance = random_id()?;
+    let creating = matches!(start, Start::Create { .. } | Start::CreateLayout { .. });
+    let layouts = matches!(start, Start::CreateLayout { .. } | Start::AttachLayout { .. });
+    let mut terminal = match start {
+        Start::Create { name, shell, cwd, scrollback, folder_history }
+        | Start::CreateLayout { name, shell, cwd, scrollback, folder_history } => {
             // Never accept an integration directory from a wire request.
             let executable = std::env::current_exe().map_err(|_| STALE)?;
             let resources =
                 executable.parent().and_then(Path::parent).ok_or(STALE)?.join("Resources/shell-integration");
             let integration =
                 ShellIntegration { directory: resources.to_str().ok_or(STALE)?.into(), folder_history };
-            let launch = Launch { shell: Some(shell.clone()), cwd, scrollback: Some(scrollback) };
-            let terminal = create(sessions, name.clone(), launch, Some(integration))?;
-            let shell = match shell::Shell::new(&terminal.session, Path::new(&shell)) {
-                Ok(shell) => shell,
-                Err(error) => {
-                    let _ = terminal.session.close();
-                    sessions.lock().unwrap().remove(&name);
-                    return Err(error);
-                }
-            };
-            let workspace = Arc::new(Workspace {
-                instance,
-                session: Arc::clone(&terminal.session),
-                shell,
-                state: Mutex::default(),
-            });
-            sessions.lock().unwrap().get_mut(&name).and_then(Option::as_mut).ok_or(STALE)?.local =
-                Some(Arc::clone(&workspace));
-            (terminal, workspace)
+            let launch = Launch { shell: Some(shell), cwd, scrollback: Some(scrollback) };
+            create(sessions, name, launch, Some(integration), layouts)?
         }
-        Start::Attach { name, instance } => {
-            let terminal = attach(sessions, name.clone(), Some(&instance))?;
-            let workspace = lookup(sessions, &name, &instance)?;
-            (terminal, workspace)
-        }
+        Start::Attach { name, instance } | Start::AttachLayout { name, instance } =>
+            attach(sessions, name, Some(&instance), layouts)?,
         Start::Bind { name, instance, attachment, secret } => {
             let workspace = lookup(sessions, &name, &instance)?;
             let mut state = workspace.state.lock().map_err(|_| STALE)?;
@@ -419,19 +447,41 @@ fn open<'a>(
             return Ok((response, Some(binding)));
         }
     };
-    let response = json!({"instance":workspace.instance, "attachment":attachment, "secret":secret});
-    workspace.state.lock().map_err(|_| STALE)?.owner = Some(Owner {
-        attachment: attachment.clone(),
-        peer,
-        secret: Some(secret),
-        data,
-        control: None,
-        pending: None,
-        lease: None,
-    });
-    terminal.binding = Some(Binding { workspace, attachment });
+    let response = match open_reviews(&mut terminal, data, peer) {
+        Ok(response) => response,
+        Err(error) => {
+            // No successful create response was produced. An attach failure
+            // instead keeps the pre-existing shells for a later attempt.
+            if creating { terminal.end(None)?; }
+            return Err(error);
+        }
+    };
     *attached = Some(terminal);
     Ok((response, None))
+}
+
+fn open_reviews(terminal: &mut Attachment<'_>, data: UnixStream, peer: peer::Token) -> Result<Value, String> {
+    let panes = {
+        let mut entries = terminal.sessions.lock().unwrap();
+        terminal.entry(&mut entries)?.panes.iter().map(|(&id, pane)| {
+            Ok((id, pane.local.clone().ok_or(STALE)?))
+        }).collect::<Result<Vec<_>, String>>()?
+    };
+    let mut reviews = Reviews { peer, data, bindings: BTreeMap::new() };
+    let mut controls = Vec::new();
+    for (pane, workspace) in panes {
+        controls.push(reviews.open(pane, &workspace)?);
+    }
+    let response = if terminal.layouts {
+        json!({"layout":terminal.layout()?, "controls":controls})
+    } else {
+        // Existing clients pass the entire response into the strict bind frame.
+        let mut record = controls.pop().ok_or(STALE)?;
+        record.as_object_mut().ok_or(STALE)?.remove("pane");
+        record
+    };
+    terminal.reviews = Some(reviews);
+    Ok(response)
 }
 
 pub(super) fn is_handshake(bytes: &[u8]) -> bool {
@@ -505,7 +555,8 @@ mod tests {
     fn data_detach_does_not_signal_control_eof_before_freeing_the_writer() {
         let sessions = Sessions::default();
         let launch = Launch { shell: Some("/bin/sh".into()), cwd: Some("/tmp".into()), scrollback: Some(0) };
-        let mut attached = create(&sessions, "handoff".into(), launch, None).unwrap();
+        let mut attached = create(&sessions, "handoff".into(), launch, None, false).unwrap();
+        let session = attached.session(None).unwrap();
         let (data, _data_client) = UnixStream::pair().unwrap();
         let (control, mut client) = UnixStream::pair().unwrap();
         let owner = Owner {
@@ -519,11 +570,15 @@ mod tests {
         };
         let workspace = Arc::new(Workspace {
             instance: "instance".into(),
-            shell: shell::Shell::new(&attached.session, Path::new("/bin/sh")).unwrap(),
-            session: Arc::clone(&attached.session),
+            shell: shell::Shell::new(&session, Path::new("/bin/sh")).unwrap(),
+            session: Arc::clone(&session),
             state: Mutex::new(State { owner: Some(owner), ..State::default() }),
         });
-        attached.binding = Some(Binding { workspace: Arc::clone(&workspace), attachment: "first".into() });
+        attached.reviews = Some(Reviews {
+            peer: Default::default(),
+            data: _data_client,
+            bindings: BTreeMap::from([(1, Binding { workspace: Arc::clone(&workspace), attachment: "first".into() })]),
+        });
         // Hold exactly the lock needed to publish the vacant slot. The old
         // authority must already be revoked, but the client must not see EOF yet.
         client.set_nonblocking(true).unwrap();

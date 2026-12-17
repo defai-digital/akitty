@@ -13,11 +13,34 @@ spec.loader.exec_module(metadata)
 
 class SiriMetadataTests(unittest.TestCase):
     def fixture(self):
+        actions = {name: {
+            "supportedModes": metadata.BACKGROUND if name in metadata.BACKGROUND_INTENTS else metadata.FOREGROUND_IMMEDIATE,
+            "authenticationPolicy": 2, "isAuthPolExplicit": True, "isDiscoverable": True, "mangledTypeName": name,
+        } for name in metadata.INTENTS}
+        for name, action in actions.items():
+            workspace = name in metadata.WORKSPACE_ACTIONS
+            entity = {"entity": {"wrapper": {"typeName": "WorkspacePaneEntity" if workspace else "TerminalEntity"}}}
+            if name in {"RequestCommandIntent", "FocusTerminalIntent", "GetTerminalStatusIntent",
+                        "NewTerminalTabIntent", "SplitTerminalPaneIntent", "FocusWorkspacePaneIntent",
+                        "GetWorkspacePaneStatusIntent"}:
+                action["parameters"] = [{
+                    "name": "pane" if workspace else "terminal",
+                    "isOptional": name in {"NewTerminalTabIntent", "SplitTerminalPaneIntent"},
+                    "valueType": copy.deepcopy(entity),
+                }]
+            if name.startswith("List"):
+                action["outputType"] = {"array": {"wrapper": {"memberValueType": entity}}}
+            elif name.startswith(("Get", "New", "Open", "Split")):
+                action["outputType"] = entity
+        entities = {name: {"defaultQueryIdentifier": "AkittyKit." + name + "Query", "mangledTypeName": name}
+                    for name in metadata.ENTITIES}
+        entities["WorkspacePaneEntity"]["properties"] = [{"identifier": key} for key in ["name", "connection", "state"]]
         return {
-            "actions": {name: {"supportedModes": metadata.BACKGROUND if name in metadata.BACKGROUND_INTENTS else metadata.FOREGROUND_IMMEDIATE}
-                        for name in metadata.INTENTS},
-            "autoShortcuts": [{"actionIdentifier": name, "phraseTemplates": [{"key": "Action in ${applicationName}"}]} for name in sorted(metadata.INTENTS)],
-            "entities": {"TerminalEntity": {}},
+            "actions": actions,
+            "autoShortcutProviderMangledName": "Provider",
+            "autoShortcuts": [{"actionIdentifier": name, "phraseTemplates": [{"key": "Action in ${applicationName}"}]} for name in sorted(metadata.SHORTCUTS)],
+            "entities": entities,
+            "queries": {name + "Query": {"entityType": name, "mangledTypeName": name + "Query"} for name in metadata.ENTITIES},
         }
 
     def validate(self, value):
@@ -47,8 +70,11 @@ class SiriMetadataTests(unittest.TestCase):
                     self.validate(data)
 
     def test_only_read_only_actions_may_run_in_the_background(self):
-        self.assertEqual(len(metadata.INTENTS), 10)
-        self.assertEqual(metadata.BACKGROUND_INTENTS, {"ListTerminalsIntent", "GetTerminalStatusIntent"})
+        self.assertEqual(len(metadata.SHORTCUTS), 10)
+        self.assertEqual(len(metadata.INTENTS), 13)
+        self.assertEqual(metadata.BACKGROUND_INTENTS, {
+            "ListTerminalsIntent", "GetTerminalStatusIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent",
+        })
         self.validate(self.fixture())
         data = self.fixture(); data["actions"]["ListTerminalsIntent"]["supportedModes"] = metadata.FOREGROUND_IMMEDIATE
         with self.assertRaisesRegex(ValueError, "background"):
@@ -58,6 +84,53 @@ class SiriMetadataTests(unittest.TestCase):
                 data = self.fixture(); data["actions"][name]["supportedModes"] = metadata.BACKGROUND
                 with self.assertRaisesRegex(ValueError, "foreground"):
                     self.validate(data)
+
+    def test_workspace_queries_targets_and_device_authentication_are_required(self):
+        for field, value in [("authenticationPolicy", 0), ("isDiscoverable", False), ("isAuthPolExplicit", False)]:
+            data = self.fixture()
+            data["actions"]["ListWorkspacePanesIntent"][field] = value
+            with self.assertRaisesRegex(ValueError, "device authentication"):
+                self.validate(data)
+        data = self.fixture()
+        del data["queries"]["WorkspacePaneEntityQuery"]
+        with self.assertRaisesRegex(ValueError, "queries"):
+            self.validate(data)
+        data = self.fixture()
+        parameter = data["actions"]["RequestCommandIntent"]["parameters"][0]
+        parameter["valueType"]["entity"]["wrapper"]["typeName"] = "WorkspacePaneEntity"
+        with self.assertRaisesRegex(ValueError, "wrong TerminalEntity"):
+            self.validate(data)
+        data = self.fixture()
+        data["actions"]["FocusWorkspacePaneIntent"]["parameters"][0]["isOptional"] = True
+        with self.assertRaisesRegex(ValueError, "wrong WorkspacePaneEntity"):
+            self.validate(data)
+
+    def test_shortcut_chains_require_typed_references_and_limited_properties(self):
+        for name in ["ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "ListTerminalsIntent", "NewTerminalIntent"]:
+            with self.subTest(action=name):
+                data = self.fixture()
+                del data["actions"][name]["outputType"]
+                with self.assertRaisesRegex(ValueError, "must return"):
+                    self.validate(data)
+        data = self.fixture()
+        data["entities"]["WorkspacePaneEntity"]["properties"].append({"identifier": "host"})
+        with self.assertRaisesRegex(ValueError, "only the name"):
+            self.validate(data)
+        data = self.fixture()
+        data["queries"]["WorkspacePaneEntityQuery"]["entityType"] = "TerminalEntity"
+        with self.assertRaisesRegex(ValueError, "queries"):
+            self.validate(data)
+
+    def test_shortcuts_metadata_alone_cannot_stand_in_for_linked_implementations(self):
+        data = self.fixture()
+        symbols = {"_$sProviderMn"}
+        for category in ["actions", "entities", "queries"]:
+            symbols.update("_$s" + item["mangledTypeName"] + "Mn" for item in data[category].values())
+        metadata.validate_linked_types(data, symbols)
+        for missing in ["Provider", "ListWorkspacePanesIntent", "TerminalEntity", "WorkspacePaneEntityQuery"]:
+            with self.subTest(missing=missing):
+                with self.assertRaisesRegex(ValueError, "Missing linked"):
+                    metadata.validate_linked_types(data, symbols - {"_$s" + missing + "Mn"})
 
     def test_unlisted_action_fails_packaging_even_without_a_shortcut(self):
         data = self.fixture(); data["actions"]["UnlistedIntent"] = {"supportedModes": metadata.BACKGROUND}
@@ -104,6 +177,23 @@ class SiriMetadataTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
             self.assertEqual(metadata.module_sources(root), sources)
+
+    def test_incremental_workspace_change_beats_stale_whole_module_or_deleted_constants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            objects = root / "Objects-normal/arm64"
+            objects.mkdir(parents=True)
+            anchor, primary, workspace, removed = [
+                objects / (name + ".swiftconstvalues")
+                for name in ["SiriIntents", "AkittyKit-primary", "WorkspaceIntents", "Removed"]
+            ]
+            for index, path in enumerate([anchor, primary, workspace, removed], start=1):
+                path.write_text("[]")
+                os.utime(path, times=(index, index))
+            args = (root, "AkittyKit", "SiriIntents", "arm64", {"SiriIntents", "WorkspaceIntents"})
+            self.assertEqual(metadata.module_constants(*args), [anchor, workspace])
+            os.utime(workspace, times=(2, 2))
+            self.assertEqual(metadata.module_constants(*args), [primary])
 
 
 if __name__ == "__main__":

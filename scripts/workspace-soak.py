@@ -62,68 +62,91 @@ def wait_for(predicate, timeout=5):
         time.sleep(0.02)
 
 
-def watch(path, data, name, stack):
-    key = rpc(data, "prepare_updates")["key"]
+def watch(path, data, name, pane, stack):
+    offer = rpc(data, "prepare_pane_updates", pane=pane) if pane else rpc(data, "prepare_updates")
     watcher = stack.enter_context(connect(path))
-    rpc(watcher, "subscribe_updates", name=name, key=key)
+    rpc(watcher, "subscribe_updates", name=name, key=offer["key"])
     return watcher
 
 
-def call(sock, op, **fields):
-    return rpc(sock, "call", request=dict(op=op, id=0, **fields))
+def call(sock, pane, op, **fields):
+    request = dict(op=op, id=0, **fields)
+    if pane:
+        return rpc(sock, "pane_call", pane=pane, request=request)
+    return rpc(sock, "call", request=request)
+
+
+def open_workspace(data, name, fixture, count):
+    if count == 1:
+        rpc(data, "create", name=name, shell=str(fixture), scrollback=100)
+        return [None], None
+    layout = rpc(data, "create_layout", name=name, shell=str(fixture), scrollback=100)["layout"]
+    panes = [layout["selected"]]
+    for index in range(1, count):
+        added = rpc(data, "add_pane", relative_to=panes[-1], placement="tab" if index % 2 == 0 else "split")
+        panes.append(added["pane"])
+        layout = added["layout"]
+    if len(set(panes)) != count or panes != [pane for tab in layout["tabs"] for pane in tab["panes"]]:
+        raise RuntimeError("workspace pane identities did not match the layout")
+    return panes, layout
+
+
+def collect_sample(data, watcher, pane, sent, marker, pids, samples):
+    while time.monotonic() - sent < 15:
+        if not rpc(watcher, "wait_update")["changed"]:
+            continue
+        snapshot = call(data, pane, "snapshot", compact=True)
+        lines = [line.strip() for line in snapshot["lines"]]
+        observed = next((int(line[4:]) for line in lines if line.startswith("pid=") and line[4:].isdigit()), None)
+        if "output=" + marker in lines and observed is not None:
+            break
+    else:
+        raise TimeoutError("no snapshot with the expected PID and output after its notification")
+    if pids.setdefault(pane, observed) != observed or len(set(pids.values())) != len(pids):
+        raise RuntimeError("workspace shell PID changed or duplicated")
+    elapsed = (time.monotonic() - sent) * 1000
+    bucket = next((bound for bound in BUCKETS_MS if elapsed <= bound), "over")
+    samples[str(bucket)] += 1
 
 
 def one_workspace(path, fixture, name, args, stop):
     samples = Counter()
     rounds = attachments = 0
-    pid = None
+    pids = {}
     started = time.monotonic()
     with ExitStack() as stack:
         data = stack.enter_context(connect(path))
-        rpc(data, "create", name=name, shell=str(fixture), scrollback=100)
+        panes, layout = open_workspace(data, name, fixture, args.panes)
         failure = None
         try:
-            watcher = watch(path, data, name, stack)
+            watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
             while not stop.is_set() and time.monotonic() - started < args.seconds:
-                marker = f"sample-{rounds:06d}"
-                sent = time.monotonic()
-                call(data, "input", text=marker + "\r")
-                deadline = sent + 15
-                snapshot = None
-                while time.monotonic() < deadline:
-                    if not rpc(watcher, "wait_update")["changed"]:
-                        continue
-                    snapshot = call(data, "snapshot", compact=True)
-                    lines = [line.strip() for line in snapshot["lines"]]
-                    observed = next((int(line[4:]) for line in lines if line.startswith("pid=") and line[4:].isdigit()), None)
-                    if marker in lines and observed is not None:
-                        break
-                else:
-                    raise TimeoutError("no snapshot with the expected PID and output after its notification")
-                if pid is None:
-                    pid = observed
-                if observed != pid:
-                    raise RuntimeError("workspace shell PID changed")
-                elapsed = (time.monotonic() - sent) * 1000
-                bucket = next((bound for bound in BUCKETS_MS if elapsed <= bound), "over")
-                samples[str(bucket)] += 1
+                # Send to all shells before waiting for any one response.
+                pending = {}
+                for pane in panes:
+                    marker = f"{name}-{pane}-{rounds:06d}"
+                    pending[pane] = (time.monotonic(), marker)
+                    call(data, pane, "input", text=marker + "\r")
+                for pane, (sent, marker) in pending.items():
+                    collect_sample(data, watchers[pane], pane, sent, marker, pids, samples)
                 rounds += 1
                 if rounds % args.reattach_every == 0:
-                    # Use a fresh scope for sockets each time so a multi-day
-                    # run retains no per-attachment objects.
                     data.close()
-                    watcher.settimeout(5)
-                    if watcher.recv(1):
-                        raise RuntimeError("revoked notification connection produced an unsolicited frame")
+                    for watcher in watchers.values():
+                        watcher.settimeout(5)
+                        if watcher.recv(1):
+                            raise RuntimeError("revoked notification connection produced an unsolicited frame")
                     stack.close()
                     with connect(path) as listing:
                         wait_for(lambda: any(
                             item["name"] == name and not item["attached"] for item in rpc(listing, "list")
                         ))
-                    replacement = stack.enter_context(connect(path))
-                    rpc(replacement, "attach", name=name)
-                    data = replacement
-                    watcher = watch(path, data, name, stack)
+                    data = stack.enter_context(connect(path))
+                    if layout is None:
+                        rpc(data, "attach", name=name)
+                    elif rpc(data, "attach_layout", name=name)["layout"] != layout:
+                        raise RuntimeError("workspace layout changed on reattachment")
+                    watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
                     attachments += 1
                 stop.wait(args.interval)
         except BaseException as error:
@@ -140,7 +163,7 @@ def one_workspace(path, fixture, name, args, stop):
                     failure.add_note(f"Workspace cleanup also failed: {error}")
     if rounds == 0:
         raise RuntimeError("No output samples were collected for this workspace")
-    return rounds, attachments, samples
+    return sum(samples.values()), attachments, samples
 
 
 def resources(pid):
@@ -173,7 +196,7 @@ def run(args, work):
 stty -echo
 trap 'exit 0' HUP TERM
 while IFS= read -r marker; do
-    printf '\033[2J\033[Hpid=%d\n%s\n' "$$" "$marker"
+    printf '\033[2J\033[Hpid=%d\noutput=%s\n' "$$" "$marker"
 done
 ''')
     fixture.chmod(0o700)
@@ -181,7 +204,8 @@ done
     path = directory / "session.sock"
     with (work / "daemon.log").open("w+") as log:
         daemon = subprocess.Popen([args.helper, "serve"], stdin=subprocess.DEVNULL,
-                                  stdout=log, stderr=log, env={**os.environ, "AKITTY_WORKSPACE_DIR": str(directory)})
+                                  stdout=log, stderr=log, env={**os.environ, "HOME": str(work),
+                                                               "AKITTY_WORKSPACE_DIR": str(directory)})
         stop = threading.Event()
         try:
             wait_for(lambda: path.exists() or daemon.poll() is not None)
@@ -233,6 +257,7 @@ done
             return {
                 "elapsed_seconds": round(time.monotonic() - started, 3),
                 "workspaces": args.workspaces,
+                "panes_per_workspace": args.panes,
                 "verified_output_samples": samples,
                 "verified_reattachments": reattachments,
                 "input_to_snapshot_histogram_upper_ms": dict(totals),
@@ -256,13 +281,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--helper", type=Path, default=Path("target/release/akitty-workspace"))
     parser.add_argument("--workspaces", type=int, default=8)
+    parser.add_argument("--panes", type=int, default=1)
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--interval", type=float, default=1)
     parser.add_argument("--reattach-every", type=int, default=10)
     args = parser.parse_args()
-    if not (1 <= args.workspaces <= 32 and 1 <= args.seconds <= 72 * 3600
+    if not (1 <= args.workspaces <= 32 and 1 <= args.panes <= 8 and args.workspaces * args.panes <= 32
+            and 1 <= args.seconds <= 72 * 3600
             and 0.25 <= args.interval <= 30 and 1 <= args.reattach_every <= 1000):
-        parser.error("workspaces 1–32, seconds 1–259200, interval 0.25–30, reattach-every 1–1000")
+        parser.error("workspaces 1–32, panes 1–8 (maximum 32 PTYs), seconds 1–259200, interval 0.25–30, reattach-every 1–1000")
     args.helper = args.helper.resolve(strict=True)
     binary = hashlib.sha256(args.helper.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="ak-soak-", dir="/tmp") as work:

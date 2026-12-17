@@ -3,6 +3,7 @@ import Foundation
 /// Carries readiness hints without holding the data or approval transport's I/O lock.
 final class WorkspaceUpdates: @unchecked Sendable {
     private let name: String
+    private let pane: UInt32?
     private let data: WorkspaceConnection
     private let lock = NSLock()
     private let pending = DispatchSource.makeUserDataOrSource(queue: .main)
@@ -10,7 +11,8 @@ final class WorkspaceUpdates: @unchecked Sendable {
     private var active = false
     private var watcher: WorkspaceConnection?
 
-    init(workspaceName: String, data: WorkspaceConnection) {
+    init(workspaceName: String, data: WorkspaceConnection, pane: UInt32? = nil) {
+        self.pane = pane
         name = workspaceName
         self.data = data
     }
@@ -49,7 +51,9 @@ final class WorkspaceUpdates: @unchecked Sendable {
             pending.or(data: 1)
         }
         do {
-            let offer = try JSONDecoder().decode(Offer.self, from: data.payload(["op": "prepare_updates"]))
+            var request: [String: Any] = ["op": "prepare_updates"]
+            if let pane { request = ["op": "prepare_pane_updates", "pane": pane] }
+            let offer = try JSONDecoder().decode(Offer.self, from: data.payload(request, limit: 1024))
             guard offer.key.utf8.count == 64, offer.key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
                   !lock.withLock({ stopped }) else { return false }
             let connection = try data.openSibling()

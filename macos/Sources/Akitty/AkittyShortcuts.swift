@@ -3,7 +3,8 @@ import AkittyKit
 
 struct AkittyShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        // Ten is Apple's maximum per app; a further intent must replace one here.
+        // Keep the ten default voice shortcuts stable. Workspace actions are
+        // available separately in the Shortcuts action picker.
         AppShortcut(intent: NewTerminalIntent(), phrases: ["Open a new terminal in \(.applicationName)", "New \(.applicationName) terminal"], shortTitle: "New Terminal", systemImageName: "terminal")
         AppShortcut(intent: OpenFolderInTerminalIntent(), phrases: ["Open a folder in \(.applicationName)"], shortTitle: "Open Folder", systemImageName: "folder")
         AppShortcut(intent: NewTerminalTabIntent(), phrases: ["New tab in \(.applicationName)"], shortTitle: "New Tab", systemImageName: "plus.square.on.square")

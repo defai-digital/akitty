@@ -880,7 +880,7 @@ struct RenderReuse: Equatable {
     }
     /// Reports a failure. The beep is rate-limited like the bell: a snapshot that keeps failing (an oversized
     /// screen, too many image fragments) fails on every display-rate poll and must not beep continuously.
-    private func show(_ error: Error) {
+    func show(_ error: Error) {
         publishStatus(error.localizedDescription, kind: .failure, force: true)
         playErrorSound()
     }

@@ -48,7 +48,7 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | Keep several tasks in view | Split a tab into side-by-side panes. Switching tabs returns you to the last focused pane. Drag a tab onto another window's title bar to move its running shells. [Organize a project](docs/USER_GUIDE.md#organize-a-project) |
 | Find output you saw earlier | **⌘F** searches the current pane, including a persistent workspace. **⌥⌘F** searches retained output across open ordinary terminals and skips persistent workspaces. |
 | Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
-| Leave a shell running after you close its window | **Shell → New Workspace…** starts one named shell on this Mac, or on a Linux host over SSH. Closing the window detaches it. **Attach Workspace…** reconnects to the same shell. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
+| Leave shells running after you close a window | **Shell → New Workspace…** starts a named workspace on this Mac or on a Linux host over SSH. Close the window to detach. **Attach Workspace…** reconnects to the same processes. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
 | Review requests in a persistent local shell | Enable **Local Agent Requests** and select **Review local agent requests while attached** when creating a workspace on this Mac. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
 | Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
@@ -124,16 +124,22 @@ running in. `akitty-agent` and the MCP bridge stop at the approval sheet.
 [![A native frame is read, parsed, snapshotted, and drawn. An agent command is reviewed before it runs. A workspace survives after its window closes.](docs/images/akitty-workflows.svg)](docs/images/akitty-workflows.svg)
 
 A native frame is read, parsed, snapshotted, and drawn. An agent command is
-reviewed before anything runs. A workspace keeps one shell after the window
-closes. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
+reviewed before anything runs. In the current source build, an updated helper
+keeps up to eight panes in a workspace, including tab order, split widths
+and focus. AkiTTY 2.7.3 supports one pane per workspace.
+[Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
 [Agent approvals](docs/AGENT_NATIVE.md)
 
 ## Siri and Shortcuts
 
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**
-The Shortcuts app has ten AkiTTY actions for opening folders, managing panes,
-and requesting a command for review. Every action requires local device
-authentication. [Siri and Shortcuts guide](docs/SIRI.md)
+The Mac app includes ten default App Shortcuts for opening folders, managing
+ordinary terminals and requesting a command for review. The current source
+build adds three Swift App Intents for attached local and SSH workspaces.
+In Shortcuts, use **List AkiTTY Workspace Panes**, **Choose from List**, then
+**Focus AkiTTY Workspace Pane** or **Get AkiTTY Workspace Pane Status**.
+All 13 actions require local device authentication.
+[Siri and Shortcuts guide](docs/SIRI.md)
 
 <a id="macos-pty-throughput"></a>
 

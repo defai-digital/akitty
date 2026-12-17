@@ -63,12 +63,17 @@ enabled attachments to [local workspaces](USER_GUIDE.md#review-requests-in-a-loc
 The signed Mac app accepts workspace requests only while both Local Agent
 Requests and the current attachment's review option are on. Agent Overview
 also shows terminal-only and SSH windows for observation. Neither appears in
-the agent socket's pane list. Workspace attachments are excluded from Siri,
-Shortcuts, saved layouts and worktree task creation.
+the agent socket's pane list. [Workspace App Intents](SIRI.md#use-an-attached-workspace-in-shortcuts)
+can list, inspect or focus an attached pane independently of this socket.
+The **Request Command** shortcut, saved window layouts and worktree task
+creation still exclude workspaces.
 
 Each workspace list entry includes `local_workspace` and reports
-`execution: "request_requires_human_approval"`. Use the opaque `pane` ID for a
-request. The name can be reused after ending a workspace. Reattachment
+`execution: "request_requires_human_approval"`. Layout-capable attachments
+also include `workspace_pane`, a number for display within that workspace.
+Each shell has a separate queue, input lease, control channel and receipt
+history. Closing one pane leaves the others attached. Use the opaque
+`pane` ID for a request. The name can be reused after ending a workspace. Reattachment
 changes the ID and starts with requests disabled. A valid trusted token
 targeting a workspace returns `workspace_requires_human`. Use a client without
 `AKITTY_AGENT_TOKEN`. The bridge never silently drops a supplied credential.

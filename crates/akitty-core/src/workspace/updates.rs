@@ -62,12 +62,14 @@ pub(super) fn serve(stream: &UnixStream, sessions: &Sessions, name: &str, key: &
         let entries = sessions.lock().unwrap();
         let entry = entries.get(name).and_then(Option::as_ref)
             .filter(|entry| entry.attached).ok_or("Workspace update offer is unavailable.")?;
-        let subscription = entry.updates.as_ref().ok_or("Workspace update offer is unavailable.")?;
-        let notify = entry.session.workspace_notify_fd().ok_or("Workspace has no notification pipe.")?;
+        let (id, pane, subscription) = entry.panes.iter().find_map(|(&id, pane)| {
+            pane.updates.as_ref().filter(|offer| offer.key == key).map(|offer| (id, pane, offer))
+        }).ok_or("Workspace update offer is unavailable.")?;
+        let notify = pane.session.workspace_notify_fd().ok_or("Workspace has no notification pipe.")?;
         subscription.bind(key, stream)?;
-        Ok::<_, String>((Arc::clone(subscription), Arc::clone(&entry.session), notify))
+        Ok::<_, String>((id, Arc::clone(subscription), Arc::clone(&pane.session), notify))
     })();
-    let (subscription, session, notify) = match acquired {
+    let (id, subscription, session, notify) = match acquired {
         Ok(acquired) => acquired,
         Err(error) => return write_frame(&mut TimedFd::frame(socket), &response_bytes(Err(error))),
     };
@@ -103,9 +105,10 @@ pub(super) fn serve(stream: &UnixStream, sessions: &Sessions, name: &str, key: &
     let mut entries = sessions.lock().unwrap();
     subscription.revoke();
     if let Some(Some(entry)) = entries.get_mut(name)
-        && entry.updates.as_ref().is_some_and(|active| Arc::ptr_eq(active, &subscription))
+        && let Some(pane) = entry.panes.get_mut(&id)
+        && pane.updates.as_ref().is_some_and(|active| Arc::ptr_eq(active, &subscription))
     {
-        entry.updates = None;
+        pane.updates = None;
     }
     result
 }

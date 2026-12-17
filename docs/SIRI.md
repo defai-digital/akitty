@@ -10,10 +10,11 @@ can meet the minimum deployment requirement, but 27.3-specific integration and
 behavior are outside the current qualification scope. Installing a beta SDK or
 upgrading the OS is not part of the macOS 27.2 setup.
 
-AkiTTY includes ten App Intents and matching App Shortcuts. The shortcuts ship
-with the app; users do not need to build their own workflow first. The bundled
-trigger phrases are in English. System language, region, device support, and
-Siri settings affect discovery and speech recognition.
+AkiTTY 2.7.3 includes ten Swift App Intents with matching default App Shortcuts.
+The current source build exposes 13 actions in Shortcuts, including three
+[workspace actions](#use-an-attached-workspace-in-shortcuts). The same ten
+default shortcuts ship with English trigger phrases. System language,
+region, device support and Siri settings affect discovery and speech recognition.
 
 ## Get started on macOS 27.2
 
@@ -21,9 +22,9 @@ Siri settings affect discovery and speech recognition.
    When building from source, use `bash scripts/build-app.sh debug` and open
    `build/Akitty.app`. The packaging script includes the required metadata;
    launching a standalone executable from `swift build` is not the setup path.
-2. Enable Siri in macOS. Open the Shortcuts app and look for AkiTTY's ten
-   actions. You can use these defaults directly or compose a workflow that
-   passes a terminal reference from List Terminals to another action.
+2. Enable Siri in macOS. Open Shortcuts and look for AkiTTY's ten default
+   shortcuts. To compose your own workflow, create a shortcut and search
+   the action picker for AkiTTY.
 3. Try “List terminals in AkiTTY” or “Open a new terminal in AkiTTY.” Use the
    English phrases below; recognition depends on your Siri configuration.
 4. Try “Request a command in AkiTTY,” choose a current terminal, and enter `pwd`.
@@ -34,17 +35,17 @@ Siri and Shortcuts requests do not require **Enable Local Agent Requests**.
 That setting controls the local socket interface used by clients such as
 `akitty-agent`. Command approval still applies to every Siri or Shortcuts request.
 
-## Available actions
+## Default App Shortcuts
 
 | Action | Example Siri phrase | Behavior |
 | --- | --- | --- |
 | New Terminal | “Open a new terminal in AkiTTY” | Creates a window with the configured shell and directory; returns its pane reference. |
 | Open Folder | “Open a folder in AkiTTY” | Asks for an existing folder and opens a window there; returns its pane reference. Never runs a command. |
-| New Tab | “New tab in AkiTTY” | Adds a tab to a chosen window, or to the key window when none is chosen. Creates a window when no terminal window exists. The tab inherits the focused pane's directory. |
+| New Tab | “New tab in AkiTTY” | Adds a tab to a chosen ordinary window or the current ordinary window. Creates a window if needed. The tab inherits the focused pane's directory. |
 | Split Pane | “Split the terminal in AkiTTY” | Splits a chosen pane's tab into two panes; a tab holds at most eight. Returns the new pane reference. |
 | Show Quick Terminal | “Show the quick terminal in AkiTTY” | Shows the persistent quick terminal; repeating the request keeps it visible. |
 | Agent Overview | “Show agents in AkiTTY” | Shows reported activity and input ownership across windows and panes. |
-| List Terminals | “List terminals in AkiTTY” | Returns current panes and speaks a brief list of names, including the total count. Runs without bringing AkiTTY forward. |
+| List Terminals | “List terminals in AkiTTY” | Returns ordinary panes and speaks a brief list of names, including the total count. Runs without bringing AkiTTY forward. |
 | Terminal Status | “Get terminal status in AkiTTY” | Prompts for a pane and reads fresh reported activity, input ownership, and shell readiness. Runs without bringing AkiTTY forward. |
 | Focus Terminal | “Focus a terminal in AkiTTY” | Prompts for a pane and brings its window and tab forward. |
 | Request Command | “Request a command in AkiTTY” | Prompts for a pane and exact command, then opens the native approval sheet. |
@@ -55,6 +56,38 @@ or reviewed carefully in the approval sheet. The App Shortcuts phrases include
 the app name. A terminal reference is valid only while that pane remains open
 in the same app instance; saved shortcuts must query or select current panes.
 
+## Use an attached workspace in Shortcuts
+
+These actions are available in the current source build. First open or attach
+a workspace in AkiTTY. They also work with an older single-pane helper.
+
+| Action in the Shortcuts editor | What it does |
+| --- | --- |
+| **List AkiTTY Workspace Panes** | Returns up to 256 currently attached panes on this Mac and over SSH, without activating a window. |
+| **Get AkiTTY Workspace Pane Status** | Looks up a current reference and returns the last state observed in the app. It leaves keyboard focus alone. |
+| **Focus AkiTTY Workspace Pane** | Brings the chosen window and tab forward and focuses the selected pane. |
+
+For a shortcut that shows a running build, add **List AkiTTY Workspace Panes**
+and pass its result to **Choose from List**. Pass the chosen item directly to
+**Focus AkiTTY Workspace Pane**. To inspect the state first, insert **Get
+AkiTTY Workspace Pane Status** before the focus action. Its result is also
+a workspace pane. Keep the item as a pane reference until the last step.
+Converting it to text exports a summary and loses the reference.
+
+Each `WorkspacePaneEntity` shows the workspace name and pane number, the
+connection kind (**This Mac** or **SSH**) and its last observed state
+(**Waiting for screen**, **Attached**, **Agent controls input** or **Shell
+exited**). It omits the SSH destination, terminal title, output, directory
+and command. If SSH workspaces share a name, a window number distinguishes
+them in the picker. That label may change when a window closes. An attached
+pane can show an exited shell's retained screen.
+The state does not verify job completion or remote connectivity.
+
+The actions never initiate an SSH connection, reattach a workspace, start a
+shell, send input or approve a request. **Request Command** accepts only
+ordinary terminals. Detaching, ending a pane or restarting AkiTTY expires
+the reference. Query again after reattaching, even if the same shell is alive.
+
 ## Troubleshooting
 
 | Symptom | What to check |
@@ -62,6 +95,7 @@ in the same app instance; saved shortcuts must query or select current panes.
 | AkiTTY actions are missing | Confirm the installed app contains this integration, open the app bundle, then reopen Shortcuts. For source builds, use the packaging script above. |
 | Shortcuts works but a spoken phrase does not | Check that Siri is enabled and that its language matches the bundled English phrases. Spoken recognition remains a separate device check. |
 | A saved terminal is no longer available | Run List Terminals or choose a current pane again. Pane references expire when a pane closes or the app restarts. |
+| A workspace is missing from the list | Check that its window is attached and connected. Use List AkiTTY Workspace Panes in the source build. List Terminals only shows ordinary panes. |
 | A command request is rejected | The chosen pane needs an idle integrated shell and must remain open. Finish or cancel any other pending request, then review a new request in AkiTTY. |
 | A command was dispatched but the outcome is unclear | Inspect the terminal before issuing another command. Dispatch does not prove successful completion; avoid automatic retries. |
 
@@ -97,7 +131,7 @@ governed by that agent's permissions; this integration does not intercept them.
 
 ## Terminal references and runtime behavior
 
-AkiTTY models live panes as enumerable, searchable `TerminalEntity` values.
+AkiTTY models ordinary panes as enumerable, searchable `TerminalEntity` values.
 New Terminal, Open Folder, New Tab, and Split Pane return entities. Focus
 Terminal, Terminal Status, Request Command, New Tab, and Split Pane accept an
 entity, allowing Shortcuts workflows to pass exact pane references between
@@ -109,10 +143,10 @@ a previously returned entity. Full terminal output, environment variables,
 command history, and working-directory fields are not exported or persistently
 indexed by this integration. Program reports remain unverified.
 
-All ten actions require local device authentication. List Terminals and
-Terminal Status declare the stable `supportedModes = .background` API: each
-reads only bounded metadata, never shows a window or approval sheet, and can
-answer without bringing AkiTTY forward. The other eight actions use
+All 13 actions require local device authentication. Both list actions and
+both status actions declare `supportedModes = .background`. Each reads only
+bounded metadata and can answer without bringing AkiTTY forward.
+The other nine actions use
 `.foreground(.immediate)`, bringing AkiTTY forward before they run. A cold
 launch for a background request does not activate the app when no window
 exists; a default launch, a folder opened before launch, or a foreground action
@@ -135,9 +169,11 @@ the compiler's `.swiftconstvalues` files. `build-siri-metadata.py` invokes Apple
 metadata extractor for the library and app and the phrase training processor.
 The provider lives in the executable target because merging static library
 action metadata does not preserve that library's default App Shortcuts.
-Packaging fails if required metadata, shortcuts, or intent modes are missing:
-`ListTerminalsIntent` and `GetTerminalStatusIntent` must declare the background
-encoding, and every other action must stay foreground-immediate.
+Packaging checks the action list, local authentication, typed inputs and
+outputs, entity queries, execution modes and default shortcuts. It checks
+the Swift type descriptors in the stripped app executable against the
+extracted metadata. Xcode merges the statically linked library's metadata
+once through the static metadata file list.
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
 also verifies that phrase training contains actual utterances: without a
@@ -154,8 +190,8 @@ bash scripts/build-app.sh debug
 ```
 
 The full gate covers native intent behavior, real PTY dispatch, installer OS
-boundaries, release metadata, and the Web/Rust suites. Packaging checks all ten
-actions, default shortcuts, the read-only background allowlist, and nonempty
+boundaries, release metadata, and the Web/Rust suites. Packaging checks all 13
+actions, ten default shortcuts, the read-only background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
 
@@ -163,8 +199,11 @@ Device qualification still needs the following checks on the installed macOS
 27.2 bundle; calling `perform()` in a unit test does not establish spoken Siri
 recognition or system discovery:
 
-- Confirm that all ten actions appear under AkiTTY in Shortcuts and Spotlight,
-  and that List Terminals and Terminal Status answer without activating AkiTTY.
+- Confirm all ten defaults in Shortcuts and Spotlight. Check all 13 actions
+  in the Shortcuts editor and verify that the four background actions answer
+  without activating AkiTTY.
+- Run the workspace workflow with local and SSH panes. Detach and reattach,
+  confirm the old reference fails and choose the new one.
 - Quit AkiTTY uncleanly (Force Quit, or turn off "Close windows when quitting an app"
   in Desktop & Dock), then ask List Terminals with AkiTTY closed. It must still
   answer without opening a window; a normal launch afterwards must open one.

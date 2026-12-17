@@ -45,6 +45,7 @@ struct WorkspaceListing: Decodable {
     let attached: Bool
     let exited: Bool
     let approval_instance: String?
+    let pane_count: Int?
 }
 
 /// A single request/response transport. Every exchange runs off the main thread
@@ -193,13 +194,23 @@ final class WorkspaceConnection: @unchecked Sendable {
         if let process, process.isRunning { process.terminate() }
     }
 
-    @discardableResult func hello() throws -> Bool {
+    struct Features: Decodable {
+        let `protocol`: Int
+        let workspace_layouts: Bool?
+        let local_approval: Bool?
+    }
+
+    func features() throws -> Features {
         let data = try payload(["op": "hello"])
-        guard let hello = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              hello["protocol"] as? Int == 1 else {
+        guard let hello = try? JSONDecoder().decode(Features.self, from: data), hello.protocol == 1 else {
             throw AkittyError.core("Incompatible workspace protocol. Install a matching AkiTTY workspace helper.")
         }
-        return !isRemote && hello["local_approval"] as? Bool == true
+        return hello
+    }
+
+    @discardableResult func hello() throws -> Bool {
+        let response = try features()
+        return !isRemote && response.local_approval == true
     }
 
     func localRequest(_ request: [String: Any]) throws -> Data {
@@ -207,17 +218,20 @@ final class WorkspaceConnection: @unchecked Sendable {
         return try exchange(["local": request], limit: 1_048_576, version: 2)
     }
 
-    func payload(_ request: [String: Any]) throws -> Data {
-        try CoreBridge.payload(exchange(request))
+    func payload(_ request: [String: Any], limit: Int = snapshotLimit) throws -> Data {
+        try CoreBridge.payload(exchange(request, limit: limit))
     }
 
-    func coreRequest(_ request: [String: Any]) throws -> Data {
-        try exchange(["op": "call", "request": request])
+    func coreRequest(_ request: [String: Any], pane: UInt32? = nil) throws -> Data {
+        if let pane { return try exchange(["op": "pane_call", "pane": pane, "request": request]) }
+        return try exchange(["op": "call", "request": request])
     }
 
-    func pixels(_ image: UInt32, count: Int) -> Data? {
+    func pixels(_ image: UInt32, count: Int, pane: UInt32? = nil) -> Data? {
+        var request: [String: Any] = ["op": "image", "image": image, "bytes": count]
+        if let pane { request["op"] = "pane_image"; request["pane"] = pane }
         guard (1...(32 * 1_048_576)).contains(count),
-              let data = try? exchange(["op": "image", "image": image, "bytes": count], limit: count + 1),
+              let data = try? exchange(request, limit: count + 1),
               data.first == 0, data.count == count + 1 else { return nil }
         return Data(data.dropFirst())
     }

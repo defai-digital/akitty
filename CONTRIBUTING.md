@@ -116,12 +116,33 @@ and daemon resources before, during and after the run.
 ```sh
 cargo build --locked -p akitty-core --bin akitty-workspace --release
 mkdir -p build
-python3 scripts/workspace-soak.py --workspaces 8 --seconds 86400 > build/workspace-soak-24h.json
+python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 86400 > build/workspace-soak-24h.json
 ```
 
-Use `--seconds 30` for a smoke check. The timing starts when input is sent
+Use `--seconds 30` for a smoke check. The default of one pane exercises
+the legacy attachment. With two to eight panes, the harness creates tabs
+and splits and checks every shell and the layout on reattach. The product
+of the workspace and pane counts cannot exceed 32. The timing starts when input is sent
 and ends when the expected output reaches a snapshot. It excludes drawing.
 Use the live-agent and sleep/wake runs separately to qualify those workflows.
+
+To exercise OpenSSH with a Linux helper, use Docker and a committed tree.
+The build downloads pinned Rust dependencies and Debian OpenSSH packages.
+The test runs with loopback only, using a disposable user, new keys and a
+known host inside the container. It requires no host SSH configuration.
+
+```sh
+git archive HEAD Cargo.toml Cargo.lock rust-toolchain.toml crates \
+  scripts/workspace-soak.py scripts/workspace-ssh-loopback.py \
+  scripts/workspace-ssh-loopback.Dockerfile | \
+  docker build -f scripts/workspace-ssh-loopback.Dockerfile -t akitty-workspace-check -
+docker run --init --rm --network none akitty-workspace-check
+```
+
+The fixture terminates the SSH clients 100 times and checks the layout,
+notifications and distinct shell PIDs after each reconnect. It covers the
+real SSH stdio relay on one machine. Test network loss, actual user services
+and GUI behavior on a separate host.
 
 The timing probe includes JSON request overhead and does not measure UI
 latency, GPU behavior, idle power, or long-running stability.

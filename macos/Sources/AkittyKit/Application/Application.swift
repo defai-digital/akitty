@@ -59,10 +59,12 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if tile.badgeLabel != label { tile.badgeLabel = label }
     }
     func registerAgentTerminal(_ terminal: TerminalView) {
-        guard terminal.session.acceptsLocalAgentRequests else { return }
-        agentRequests.register(terminal)
-        guard terminal.session.workspace == nil else { return }
-        terminal.appEntityIdentifier = EntityIdentifier(for: TerminalEntity.self, identifier: intentID(for: terminal))
+        if terminal.session.acceptsLocalAgentRequests { agentRequests.register(terminal) }
+        if terminal.session.workspace != nil {
+            terminal.appEntityIdentifier = EntityIdentifier(for: WorkspacePaneEntity.self, identifier: workspaceIntentID(for: terminal))
+        } else {
+            terminal.appEntityIdentifier = EntityIdentifier(for: TerminalEntity.self, identifier: intentID(for: terminal))
+        }
     }
     @objc private func toggleAgentRequests(_ sender: NSMenuItem) {
         do { try setAgentRequests(!agentRequests.enabled) } catch { NSAlert(error: error).runModal() }
@@ -541,7 +543,16 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         return controller
     }
     func showWorkspaceTerminal(_ session: TerminalSession) throws {
+        try showWorkspaceTerminal(WorkspaceOpening(single: session))
+    }
+    func showWorkspaceTerminal(_ opening: WorkspaceOpening) throws {
+        guard let session = opening.sessions.first else { throw AkittyError.core("No panes in this workspace.") }
+        var mounted = false
+        defer { if !mounted { opening.discard() } }
         let controller = try TerminalWindow(app: self, workspaceSession: session)
+        do { try controller.restoreWorkspace(opening) }
+        catch { controller.window?.close(); throw error }
+        mounted = true
         windows.append(controller)
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -631,6 +642,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         guard !terminals.isEmpty else { return .terminateNow }
         let shutdown = { [self] in
             terminationState = .closing
+            for window in windows where window.workspace != nil { window.prepareWorkspaceDetach() }
             let group = DispatchGroup()
             for terminal in terminals { group.enter(); terminal.shutdown { group.leave() } }
             group.notify(queue: .main) { reply(true) }

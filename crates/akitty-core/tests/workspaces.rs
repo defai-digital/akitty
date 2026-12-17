@@ -276,6 +276,18 @@ fn relay_death_drops_writer_and_thirty_sessions_remain_attachable() {
             .len(),
         30
     );
+    // One two-pane group fills the last two PTY slots. Both launch paths
+    // must count its split, even with fewer than 32 named workspaces.
+    let mut group = daemon.connect();
+    ok(group.rpc(json!({"op":"create_layout","name":"extra","shell":"/bin/sh"})));
+    let second = group.add(1, "split")["pane"].clone();
+    let excess = listing.rpc(json!({"op":"create","name":"overflow","shell":"/bin/sh"}));
+    assert!(excess["error"].as_str().unwrap().contains("limit"));
+    let excess = group.rpc(json!({"op":"add_pane","relative_to":1,"placement":"tab"}));
+    assert!(excess["error"].as_str().unwrap().contains("limit"));
+    ok(group.rpc(json!({"op":"end_panes","panes":[second]})));
+    assert_ne!(group.add(1, "tab")["pane"], second);
+    ok(group.rpc(json!({"op":"end"})));
     for name in
         std::iter::once("relay".to_owned()).chain((1..30).map(|index| format!("build-{index}")))
     {
@@ -395,3 +407,6 @@ fn workspace_updates_wake_on_output_and_revoke_the_old_offer_on_detach() {
     ok(replacement.rpc(json!({"op":"end"})));
     assert_eq!(new_watcher.0.read(&mut [0]).unwrap(), 0);
 }
+
+#[path = "workspaces/layout.rs"]
+mod layout;

@@ -49,7 +49,12 @@ extension AkittyApplication {
             let result = Result {
                 let connection = try WorkspaceConnection(host: host)
                 try connection.hello()
-                return try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"]))
+                let entries = try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"], limit: 32_768))
+                guard entries.count <= 32, Set(entries.map(\.name)).count == entries.count,
+                      entries.allSatisfy({ WorkspaceTarget.validName($0.name) && (1...WorkspaceLayout.limit).contains($0.pane_count ?? 1) }) else {
+                    throw AkittyError.core("Invalid workspace list. Check the workspace helper.")
+                }
+                return entries
             }
             DispatchQueue.main.async {
                 guard let self, self.allowsTabTransfer else { return }
@@ -73,7 +78,9 @@ extension AkittyApplication {
         for entry in entries {
             let state = entry.attached ? " (attached)" : (entry.exited ? " (exited)" : "")
             let local = host == nil && entry.approval_instance != nil ? " · local approvals" : ""
-            picker.addItem(withTitle: entry.name + state + local)
+            let count = entry.pane_count ?? 1
+            let panes = count > 1 ? " · \(count) panes" : ""
+            picker.addItem(withTitle: entry.name + panes + state + local)
         }
         let approval = Self.workspaceApprovalCheckbox()
         if host == nil, entries.contains(where: { $0.approval_instance != nil }) {
@@ -105,24 +112,27 @@ extension AkittyApplication {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let result = Result {
                 let connection = try WorkspaceConnection(host: target.host)
-                let supportsApproval = try connection.hello()
+                let features = try connection.features()
+                let layouts = features.workspace_layouts == true
                 if allowRequests || instance != nil {
-                    guard supportsApproval else {
+                    guard target.host == nil, features.local_approval == true else {
                         throw AkittyError.core("The running helper predates local approvals. You can still attach to existing workspaces. Finish and end those workspaces before restarting your Mac to load the new helper.")
                     }
                     return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
-                                                      preferences: preferences, directory: directory)
+                                                      preferences: preferences, directory: directory, layouts: layouts)
                 }
-                var command: [String: Any] = ["op": create ? "create" : "attach", "name": target.name]
+                let operation = create ? "create" : "attach"
+                var command: [String: Any] = ["op": layouts ? operation + "_layout" : operation, "name": target.name]
                 if create {
                     if let directory { command["cwd"] = directory }
                     if target.host == nil, !preferences.shell.isEmpty { command["shell"] = preferences.shell }
                     command["scrollback"] = preferences.scrollback
                 }
-                _ = try connection.payload(command)
+                let response = try connection.payload(command, limit: 32_768)
+                if layouts { return try WorkspaceAttachment.open(target, data: connection, response: response) }
                 // A new client always starts without a snapshot revision. It cannot
                 // issue input until it has read the terminal's keyboard/mouse modes.
-                return TerminalSession(workspace: target, connection: connection)
+                return WorkspaceOpening(single: TerminalSession(workspace: target, connection: connection))
             }
             DispatchQueue.main.async {
                 guard let self, self.allowsTabTransfer else { return }
@@ -139,14 +149,18 @@ extension AkittyApplication {
 
     @objc func endPersistentWorkspace(_ sender: Any?) {
         guard let controller = NSApp.keyWindow?.windowController as? TerminalWindow,
-              let target = controller.workspace, let terminal = controller.active else { return }
+              let target = controller.workspace, let terminal = controller.active, !controller.workspaceEditing else { return }
         let prompt = NSAlert()
         prompt.messageText = "End \(target.title)?"
-        prompt.informativeText = "The shell and its running terminal processes will be stopped."
+        prompt.informativeText = controller.panes.count == 1
+            ? "The shell and its running terminal processes will be stopped."
+            : "All \(controller.panes.count) shells in this workspace and their running terminal processes will be stopped."
         prompt.addButton(withTitle: "End Workspace")
         prompt.buttons.first?.hasDestructiveAction = true
+        prompt.buttons.first?.keyEquivalent = ""
         prompt.addButton(withTitle: "Cancel")
-        guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        prompt.buttons.last?.keyEquivalent = "\r"
+        guard prompt.runModal() == .alertFirstButtonReturn, controller.beginEndingWorkspace() else { return }
         let session = terminal.session
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak controller] in
             let result = Result { try session.endWorkspace() }
@@ -160,7 +174,10 @@ extension AkittyApplication {
                         alert.informativeText = warning
                         alert.runModal()
                     }
-                } catch { self?.presentWorkspaceError(error) }
+                } catch {
+                    controller?.finishEndingWorkspace()
+                    self?.presentWorkspaceError(error)
+                }
             }
         }
     }

@@ -1,0 +1,173 @@
+use super::*;
+
+impl Client {
+    pub(super) fn pane_call(&mut self, pane: u32, mut request: Value) -> Value {
+        request["id"] = json!(0);
+        ok(self.rpc(json!({"op":"pane_call","pane":pane,"request":request})))
+    }
+
+    pub(super) fn pane_screen(&mut self, pane: u32) -> Value {
+        self.pane_call(pane, json!({"op":"snapshot","compact":true}))
+    }
+
+    pub(super) fn add(&mut self, pane: u32, placement: &str) -> Value {
+        ok(self.rpc(json!({"op":"add_pane","relative_to":pane,"placement":placement})))
+    }
+
+    fn watch(&mut self, daemon: &Daemon, pane: u32) -> Client {
+        let offer = ok(self.rpc(json!({"op":"prepare_pane_updates","pane":pane})));
+        let mut watcher = daemon.connect();
+        ok(watcher.rpc(json!({"op":"subscribe_updates","name":"group","key":offer["key"]})));
+        watcher
+    }
+}
+
+fn layout(daemon: &Daemon) -> Client {
+    let mut client = daemon.connect();
+    assert_eq!(ok(client.rpc(json!({"op":"hello"})))["workspace_layouts"], true);
+    let open = ok(client.rpc(json!({"op":"create_layout","name":"group","shell":"/bin/sh"})));
+    assert_eq!(open["layout"], json!({"selected":1,"tabs":[{"panes":[1],"focused":1,"weights":[1]}]}));
+    assert!(open.get("controls").is_none());
+    client
+}
+
+fn reattach(daemon: &Daemon) -> (Client, Value) {
+    let mut client = daemon.connect();
+    wait(|| (ok(client.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    let state = ok(client.rpc(json!({"op":"attach_layout","name":"group"})));
+    (client, state["layout"].clone())
+}
+
+#[test]
+fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually() {
+    let daemon = Daemon::start();
+    let mut data = layout(&daemon);
+    let split = data.add(1, "split");
+    assert_eq!(split["layout"]["tabs"][0]["panes"], json!([1,2]));
+    assert_eq!(split["pane"], 2);
+    let tab = data.add(2, "tab");
+    assert_eq!(tab["layout"]["tabs"][1]["panes"], json!([3]));
+    let mut other = daemon.connect();
+    assert_eq!(other.rpc(json!({"op":"attach_layout","name":"group"}))["ok"], false);
+    assert_eq!(ok(other.rpc(json!({"op":"list"})))[0]["pane_count"], 3);
+    let mut watchers = (1..=3).map(|id| data.watch(&daemon, id)).collect::<Vec<_>>();
+    let mut pids = Vec::new();
+    for id in 1..=3 {
+        data.pane_call(id, json!({"op":"resize","cols":60 + id,"rows":20 + id}));
+        data.pane_call(id, json!({"op":"input","text":format!(
+            "printf '\\nPID-{id}=%s\\n' \"$$\"; printf 'SIZE='; stty size\r"
+        )}));
+        let snapshot = wait(|| {
+            let snap = data.pane_screen(id);
+            (line_with(&snap, "SIZE=")? == format!("{} {}", 20 + id, 60 + id)).then_some(snap)
+        });
+        let pid = line_with(&snapshot, &format!("PID-{id}=")).unwrap().parse::<u32>().unwrap();
+        assert!(!pids.contains(&pid));
+        pids.push(pid);
+    }
+    let expected = json!({"selected":2,"tabs":[
+        {"panes":[3],"focused":3,"weights":[1]},
+        {"panes":[1,2],"focused":2,"weights":[2,5]}
+    ]});
+    ok(data.rpc(json!({"op":"save_layout","layout":expected})));
+    for watcher in &mut watchers {
+        assert_eq!(ok(watcher.rpc(json!({"op":"wait_update"})))["changed"], true);
+    }
+    data.pane_call(3, json!({"op":"input","text":"printf '\\nresult=%d\\n' 42; exit 7\r"}));
+    drop(data);
+    for watcher in &mut watchers { assert_eq!(watcher.0.read(&mut [0]).unwrap(), 0); }
+    assert_eq!(other.rpc(json!({"op":"attach","name":"group"}))["ok"], false);
+    assert_eq!(other.rpc(json!({"op":"end"}))["ok"], false);
+    let (mut data, saved) = reattach(&daemon);
+    assert_eq!(saved, expected);
+    wait(|| (data.pane_screen(3)["exit_code"] == 7).then_some(()));
+    assert_eq!(line_with(&data.pane_screen(3), "result="), Some("42"));
+    assert_eq!(ok(other.rpc(json!({"op":"list"})))[0]["exited"], false);
+    for id in 1..=3 {
+        let snapshot = data.pane_screen(id);
+        assert_eq!(snapshot["cols"], 60 + id);
+        assert_eq!(snapshot["rows"], 20 + id);
+        assert_eq!(line_with(&snapshot, &format!("PID-{id}=")).unwrap().parse::<u32>().unwrap(), pids[id as usize - 1]);
+        assert!(line_with(&snapshot, &format!("PID-{}=", id % 3 + 1)).is_none());
+    }
+    let mut ended = data.watch(&daemon, 1);
+    let mut kept = data.watch(&daemon, 2);
+    let state = ok(data.rpc(json!({"op":"end_panes","panes":[1,3]})));
+    assert_eq!(state["layout"]["selected"], 2);
+    assert_eq!(state["layout"]["tabs"][0]["panes"], json!([2]));
+    assert_eq!(ended.0.read(&mut [0]).unwrap(), 0);
+    assert_eq!(data.rpc(json!({"op":"pane_call","pane":1,"request":{"op":"snapshot","id":0}}))["ok"], false);
+    data.pane_call(2, json!({"op":"input","text":"printf '\\nalive=%s\\n' \"$$\"\r"}));
+    assert_eq!(ok(kept.rpc(json!({"op":"wait_update"})))["changed"], true);
+    let pid = wait(|| line_with(&data.pane_screen(2), "alive=")?.parse::<u32>().ok());
+    assert_eq!(pid, pids[1]);
+    assert_eq!(data.add(2, "tab")["pane"], 4);
+    ok(data.rpc(json!({"op":"end"})));
+    assert_eq!(kept.0.read(&mut [0]).unwrap(), 0);
+    assert_eq!(ok(other.rpc(json!({"op":"list"}))), json!([]));
+}
+
+#[test]
+fn invalid_edits_keep_the_complete_layout_and_never_redirect_terminal_input() {
+    let daemon = Daemon::start();
+    let mut data = layout(&daemon);
+    let initial = data.add(1, "split")["layout"].clone();
+    for invalid in [
+        json!({"selected":2,"tabs":[]}),
+        json!({"selected":1,"tabs":[{"panes":[1],"focused":1,"weights":[1]}]}),
+        json!({"selected":2,"tabs":[{"panes":[1,2,2],"focused":2,"weights":[1,2,3]}]}),
+        json!({"selected":1,"tabs":[{"panes":[1,2],"focused":2,"weights":[1,2]}]}),
+        json!({"selected":2,"tabs":[{"panes":[1,2],"focused":2,"weights":[1,0]}]}),
+        json!({"selected":2,"tabs":[{"panes":[1,2],"focused":2,"weights":[1,1000001]}]}),
+        json!({"selected":2,"tabs":[{"panes":[1,2],"focused":2,"weights":[1]}]}),
+        json!({"selected":2,"tabs":[{"panes":[2,3],"focused":2,"weights":[1,2]}]}),
+        json!({"selected":2,"tabs":[{"panes":[1,2],"focused":2,"weights":[1,2],"extra":0}]}),
+    ] {
+        assert_eq!(data.rpc(json!({"op":"save_layout","layout":invalid}))["ok"], false);
+    }
+    for invalid in [
+        json!({"op":"add_pane","relative_to":42,"placement":"tab"}),
+        json!({"op":"add_pane","relative_to":1,"placement":"window"}),
+        json!({"op":"end_panes","panes":[1,2]}),
+        json!({"op":"end_panes","panes":[1,1]}),
+        json!({"op":"end_panes","panes":[1,99]}),
+        json!({"op":"end_panes","panes":[]}),
+        json!({"op":"end","pane":1}),
+        json!({"op":"end","panes":[1]}),
+        json!({"op":"call","request":{"id":2,"op":"input","text":"exit\r"}}),
+        json!({"op":"pane_call","pane":3,"request":{"id":1,"op":"input","text":"exit\r"}}),
+        json!({"op":"pane_call","pane":1,"request":{"id":1,"op":"control_acquire","actor":"client"}}),
+        json!({"op":"prepare_updates"}),
+    ] { assert_eq!(data.rpc(invalid.clone())["ok"], false, "{invalid}"); }
+    drop(data);
+    let (mut data, current) = reattach(&daemon);
+    assert_eq!(initial, current);
+    for id in 1..=2 { assert_eq!(data.pane_screen(id)["exited"], false); }
+    ok(data.rpc(json!({"op":"end_panes","panes":[1]})));
+    drop(data);
+    let mut single = daemon.connect();
+    wait(|| (ok(single.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    ok(single.rpc(json!({"op":"attach","name":"group"})));
+    assert_eq!(single.snapshot()["exited"], false);
+    assert_eq!(single.rpc(json!({"op":"add_pane","relative_to":2,"placement":"split"}))["ok"], false);
+    ok(single.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn failed_shell_launch_does_not_leave_a_hidden_pane_or_consume_a_slot() {
+    let daemon = Daemon::start();
+    let cwd = daemon.path.join("start");
+    fs::create_dir(&cwd).unwrap();
+    let mut data = daemon.connect();
+    let initial = ok(data.rpc(json!({"op":"create_layout","name":"group","shell":"/bin/sh","cwd":cwd})));
+    fs::rename(&cwd, daemon.path.join("moved")).unwrap();
+    assert_eq!(data.rpc(json!({"op":"add_pane","relative_to":1,"placement":"tab"}))["ok"], false);
+    drop(data);
+    let (mut data, saved) = reattach(&daemon);
+    assert_eq!(initial["layout"], saved);
+    fs::create_dir(&cwd).unwrap();
+    for _ in 1..8 { data.add(1, "tab"); }
+    assert_eq!(data.rpc(json!({"op":"add_pane","relative_to":1,"placement":"split"}))["ok"], false);
+    assert_eq!(ok(data.rpc(json!({"op":"list"})))[0]["pane_count"], 8);
+    ok(data.rpc(json!({"op":"end"})));
+}

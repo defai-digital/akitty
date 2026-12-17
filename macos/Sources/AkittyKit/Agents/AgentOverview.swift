@@ -35,7 +35,7 @@ struct AgentOverviewRow: Equatable {
         return "\(name) · \(session.sessionID.prefix(8))\(session.sessionID.count > 8 ? "…" : "")\(session.ended ? " (ended)" : "")"
     }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, disconnected: Bool = false) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, disconnected: Bool = false) {
         self.attention = pending == nil ? attention.kind : .approval
         unread = pending != nil || attention.unread
         approvalWait = pending?.oldestWait
@@ -43,7 +43,9 @@ struct AgentOverviewRow: Equatable {
         self.sessionID = sessionID
         self.agentSession = agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
-        title = workspace.map { "Workspace · \($0.title)" } ?? TabTitle.stable(snapshot?.title ?? "")
+        title = workspace.map { target in
+            "Workspace · \(target.title)" + (workspacePane.map { " · Pane \($0)" } ?? "")
+        } ?? TabTitle.stable(snapshot?.title ?? "")
         agentControlled = !disconnected && snapshot?.control?.agent == true
         let trustedOwner = workspace == nil ? snapshot?.control?.trustedAgentName : nil
         controller = disconnected ? "—" : trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human")
@@ -207,7 +209,7 @@ struct AgentOverviewRow: Equatable {
                 let row = AgentOverviewRow(sessionID: id, snapshot: terminal.snapshot, requestsEnabled: requestsEnabled() && terminal.session.acceptsLocalAgentRequests,
                                            pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id),
                                            attention: terminal.agentAttention, taskLabel: terminal.agentTask?.label,
-                                           workspace: terminal.session.workspace, disconnected: terminal.session.workspaceDisconnected)
+                                           workspace: terminal.session.workspace, workspacePane: terminal.session.workspacePane?.id, disconnected: terminal.session.workspaceDisconnected)
                 return Entry(window: window, terminal: terminal, row: row)
             }
         }

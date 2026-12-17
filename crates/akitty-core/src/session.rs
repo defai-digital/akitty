@@ -117,6 +117,7 @@ fn lock_model(model: &Mutex<Model>) -> std::sync::MutexGuard<'_, Model> {
     model.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 /// The bundled bash/zsh integration a session starts with.
+#[derive(Clone)]
 pub struct ShellIntegration {
     pub directory: String,
     /// False starts the shell with AKITTY_FOLDER_HISTORY=0.

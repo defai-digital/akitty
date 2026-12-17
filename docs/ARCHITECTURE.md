@@ -143,23 +143,39 @@ guarded, asynchronous window sheets; Cancel and Escape preserve the session.
 
 ## Persistent workspaces
 
-A named workspace owns one `akitty-core::Session` in a per-account daemon. The
+A named workspace owns a layout and one to eight `akitty-core::Session`
+instances in a per-account daemon. Each pane has its own PTY, grid, scrollback,
+input lease, revision and stable number for the lifetime of that workspace. The
 macOS app starts the bundled helper locally or connects to a Linux helper
 through OpenSSH stdio. The helper relays versioned, length-prefixed requests to
 a Unix socket in a private user directory. The daemon verifies peer ownership
 and reserves the socket with a process lock. Workspaces use the same VT and
 native renderer as ordinary terminals.
 
-One attached connection owns terminal input and resize. The window holds one
-pane: another tab or split is refused. The existing core continues to drain
-the PTY, handle terminal replies, and retain scrollback while detached.
-Scrollback is fixed when the workspace is created, from the client's Sessions
-setting or 5,000 lines, and is not changed on attach. The daemon keeps at
-most 32 workspaces per account. Reattaching starts with a full snapshot and
-then uses the core's revision-based updates. EOF or a transport timeout
-releases the connection. Only ending a workspace closes its PTY. The daemon
-retains shell exit status until the workspace is ended, and the window stays
-open so that output can be reviewed and resized.
+The daemon reserves capacity before starting each shell outside the registry
+lock. The 32-pane limit per account includes pending launches and exited
+panes retained for review. New panes use the original shell, starting
+directory, integration and scrollback settings. Terminal-reported paths
+cannot change those launch settings. Each session drains its PTY and
+handles terminal replies while detached.
+
+One data connection owns the entire workspace. Requests name an explicit
+pane after layout negotiation. The daemon validates that every live or
+retained pane occurs exactly once, each tab has a focused pane, and the
+selected pane is one of those focused panes. The app coalesces changes to
+focus, tab order and divider positions over 150 ms and saves them on a serial
+queue. It sends current geometry before adding or ending panes and flushes
+pending geometry on a normal detach. A sudden disconnection can lose
+unacknowledged changes. An interrupted structural edit is never retried.
+Reattaching reads the authoritative layout and starts each pane with a
+full snapshot before requesting revision-based updates.
+
+Closing a workspace window or its last tab detaches the group. After
+confirmation, closing a subset ends just those shells. **End Workspace**
+removes the entire group. Exited shells retain their status and output for
+review and resizing until the user removes the pane or workspace. An older
+helper can still serve a single pane. An older client cannot attach to a
+multi-pane workspace through the single-pane operations.
 
 The native view admits up to 64 requests on its serial workspace input queue.
 If the queue fills during a resize, the view remembers that a resize is due
@@ -175,7 +191,8 @@ the workspace window and shows the warning if the daemon reported a
 cleanup problem. The child reaper still owns any deferred cleanup.
 
 Current helpers can notify the app of terminal changes over a separate
-read-only connection. An attached data connection issues a single-use offer.
+read-only connection per pane. The data connection issues a single-use offer
+scoped to the pane.
 The subscriber waits on the session's existing change pipe, with a bounded
 heartbeat to keep the SSH relay responsive during silence. The notification
 carries no terminal content or approval information. The app coalesces
@@ -203,14 +220,16 @@ live task by its socket's audit token still works after an in-place update
 removes the original executable. If either check fails, the app closes the
 connection before sending a workspace request.
 
-The daemon permits 112 simultaneous connections, including up to three per
-reviewed attachment and room for listing, startup and reconnection. On macOS it raises its own
+The daemon permits 112 simultaneous connections. Each group has one data
+socket and up to one notification socket and one control socket per pane.
+Even 32 separate reviewed workspaces leave room for listing, startup and
+reconnection. On macOS the daemon raises its own
 file descriptor soft limit to at most 768 when needed, within the existing
 hard limit. The limit on the number of PTYs stays at 32.
 
 The data socket returns to the terminal operation allowlist after the
-handshake. An optional second socket binds a fresh attachment to the same
-app process using a single-use secret. It carries only review, decision,
+handshake. Each reviewed pane binds its own socket to the same app process
+using a fresh attachment and single-use secret. It carries only review, decision,
 reclaim, liveness, receipt and bounded audit requests. The app keeps it
 separate from snapshot and image transfers. A terminal-only reattachment
 does not bind that socket. Neither the local agent IPC service nor a remote
@@ -220,7 +239,7 @@ The app shares one queue, review UI and event store across ordinary panes
 and opted-in local workspaces. The daemon owns the pending command, input
 lease and one-shot authorization. A decision names a fresh random ticket
 and cannot replace the command. Identical request IDs and lease counters in
-different workspaces still produce different tickets. At dispatch, the
+different panes still produce different tickets. At dispatch, the
 daemon checks the deadline, socket liveness, original shell process and
 executable, foreground process group,
 terminal device, kernel directory identity and path, and the integrated
@@ -228,9 +247,10 @@ prompt under the model lock. The prompt and shell-reported path alone
 confer no authority. A hook decision instead goes back to the calling agent
 without PTY input.
 
-Either socket closing revokes the lease before another attachment can take
-over. When the data socket disconnects, the daemon frees the writer slot
-before closing its paired control socket. A new attachment still competes
+Ending one pane revokes its control channel and lease without disconnecting
+the other panes. Unexpected control loss ends the app's data attachment.
+On data disconnect the daemon revokes all leases and notifications, then
+frees the writer slot before closing the paired control sockets. A new attachment still competes
 for the single writer. Reclaim also cancels queued requests in the app.
 A late close or decision cannot revoke or use a newer lease. The daemon retains bounded
 in-memory outcomes to reconcile lost replies. The app records queue
@@ -238,7 +258,7 @@ acceptance separately from untrusted completion reports.
 Agent Request History projects the existing launch-local records into a
 read-only list. Selection uses an internal generation in addition to the
 request ID so eviction and ID reuse cannot redirect a stale action. The
-receipt lookup checks the workspace instance and validates the record and
+receipt lookup checks the original pane instance and validates the record and
 control connection again after the asynchronous read.
 
 Disconnect shuts down the socket and drops the transport's handle. An active
@@ -246,8 +266,21 @@ exchange retains it until the last I/O operation returns. A retained pane
 therefore cannot keep a detached writer blocked on an unread snapshot, and
 no exchange can access a recycled descriptor.
 
+[Layout protocol](ABI.md#workspace-layouts) ·
 [Local protocol](ABI.md#local-workspace-control-protocol) ·
 [Approval rules](AGENT_NATIVE.md#persistent-workspace-approvals)
+
+### Swift App Intents
+
+Ordinary terminals use `TerminalEntity` for the ten default App Shortcuts.
+Three additional App Intents expose attached workspace panes through
+`WorkspacePaneEntity`. The two types have separate queries and identifier
+namespaces. Only an ordinary terminal can be a **Request Command** target.
+The workspace query lists up to 256 connected panes, using the app instance
+and the current view's session ID. An ID expires even when the next
+attachment restores the same daemon pane. Reading the last observed state
+does not fetch a snapshot or start an SSH connection. Focusing brings the
+existing window and tab forward. See [Siri and Shortcuts](SIRI.md).
 
 ## Native rendering
 
@@ -266,8 +299,9 @@ the next poll. The worker keeps parsing and writes nonblocking hints to the boun
 pipe. A poll drains accumulated hints before requesting the latest model state.
 New input and grid changes rearm the source immediately. Closing a paused view
 balances its suspension and dispatch closes its duplicate descriptor after cancellation.
-An attached workspace has no notification descriptor, so its timer polls
-every 0.25 seconds. An ordinary pane's safety timer is one second. The
+Workspace panes use the subscription described above, with a 15-second
+backstop or 250 ms polling when no subscriber is active. An ordinary
+pane's safety timer is one second. The
 display link stays active for animation ticks, and for one second after a
 change when the pane has no wake source. Panes that
 become hidden, occluded, minimized, or detached stop rasterizing, release window-sized bitmap/texture retention,
@@ -410,8 +444,8 @@ divider shares, and focuses the moved tab's remembered pane. An active Find
 target in the moved tab takes precedence. The source window restores focus in
 the tab it reveals or closes when empty. Escape and app deactivation cancel
 the drag. Quick terminals keep vertical slack for reordering and block
-transfers. Workspace windows also block transfers, and they refuse another
-tab or split. Sheets, modal sessions, and app termination also block transfers.
+transfers. Workspace tabs can move within their own window and stay with
+their daemon group. Sheets, modal sessions, and app termination also block transfers.
 Custom tabs disable AppKit's native window tab groups.
 
 Sparkle owns signed update verification and installation. A gentle titlebar reminder

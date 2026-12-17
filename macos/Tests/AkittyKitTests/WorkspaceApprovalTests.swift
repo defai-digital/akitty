@@ -1,5 +1,6 @@
 import AgentIPC
 import AppKit
+import AppIntents
 import XCTest
 @testable import AkittyKit
 
@@ -68,7 +69,8 @@ import XCTest
             try FileManager.default.removeItem(at: prior)
         }
 
-        func open(instance: String? = nil, allowRequests: Bool = true, shell: String = "/bin/bash") async throws -> TerminalView {
+        func open(instance: String? = nil, allowRequests: Bool = true, shell: String = "/bin/bash",
+                  layouts: Bool = false) async throws -> TerminalView {
             let target = target, environment = environment, helper = helper, root = root
             let session = try await Task.detached {
                 var prefs = TerminalPreferences()
@@ -83,7 +85,8 @@ import XCTest
                     try await Task.sleep(nanoseconds: 20_000_000)
                 }
                 return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
-                                                  preferences: prefs, directory: root.path, helper: helper, environment: environment)
+                                                  preferences: prefs, directory: root.path, helper: helper,
+                                                  environment: environment, layouts: layouts)
             }.value
             try app.showWorkspaceTerminal(session)
             let pane = try XCTUnwrap(app.windows.last?.active)
@@ -118,6 +121,87 @@ import XCTest
             XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
             window.endSheet(sheet, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
         }
+    }
+
+    func testSplitApprovalsBindToTheChosenShellAndRenewSeparatelyOnReattach() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let first = try await fixture.open(layouts: true)
+        let original = try XCTUnwrap(first.session.workspaceApproval)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        controller.perform(.split)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        let second = try XCTUnwrap(controller.active)
+        let sibling = try XCTUnwrap(second.session.workspaceApproval)
+        XCTAssertNotEqual(original.instance, sibling.instance)
+        XCTAssertNotEqual(original.attachment, sibling.attachment)
+        XCTAssertNotEqual(original.device, sibling.device)
+        try await fixture.wait { second.poll(); return second.snapshot?.shell?.ready == true }
+        let firstPath = fixture.root.appendingPathComponent("first")
+        let secondPath = fixture.root.appendingPathComponent("second")
+        let proof = fixture.root.appendingPathComponent("proof")
+        first.send("echo $$ > first\r")
+        second.send("echo $$ > second\r")
+        try await fixture.wait {
+            first.poll(); second.poll()
+            return (try? Data(contentsOf: firstPath).isEmpty) == false
+                && (try? Data(contentsOf: secondPath).isEmpty) == false
+                && first.snapshot?.shell?.ready == true && second.snapshot?.shell?.ready == true
+        }
+        XCTAssertNotEqual(try Data(contentsOf: firstPath), try Data(contentsOf: secondPath))
+        let rows = try await fixture.list()
+        XCTAssertEqual(rows.compactMap { $0["workspace_pane"] as? Int }.sorted(), [1, 2])
+        let pane = try XCTUnwrap(rows.first { $0["workspace_pane"] as? Int == 2 }?["pane"] as? String)
+        controller.focus(first)
+        let result = Task { try await fixture.send(["op": "request", "pane": pane, "request_id": "second-only",
+                                                    "command": "echo $$ > proof"]) }
+        try await fixture.wait { first.window?.attachedSheet != nil }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: proof.path))
+        try await fixture.answer(second, allow: true)
+        let dispatched = try await result.value
+        XCTAssertEqual(dispatched["ok"] as? Bool, true, "\(dispatched)")
+        try await fixture.wait { (try? Data(contentsOf: proof).isEmpty) == false }
+        XCTAssertEqual(try Data(contentsOf: secondPath), try Data(contentsOf: proof))
+        controller.window?.close()
+        XCTAssertFalse(original.connected)
+        XCTAssertFalse(sibling.connected)
+
+        let observed = try await fixture.open(instance: original.instance, allowRequests: false, layouts: true)
+        let hidden = try await fixture.list()
+        XCTAssertTrue(hidden.isEmpty)
+        XCTAssertEqual(fixture.app.workspaceEntities().count, 2)
+        observed.window?.close()
+        _ = try await fixture.open(instance: original.instance, layouts: true)
+        let restored = try XCTUnwrap(fixture.app.windows.last)
+        let controls = restored.panes.compactMap { $0.terminal.session.workspaceApproval }
+        XCTAssertEqual(controls.map(\.instance), [original.instance, sibling.instance])
+        XCTAssertNotEqual(controls[0].attachment, original.attachment)
+        XCTAssertNotEqual(controls[1].attachment, sibling.attachment)
+        let one = try await controls[0].receipt(id: "second-only")
+        let two = try await controls[1].receipt(id: "second-only")
+        XCTAssertEqual(one, "unknown")
+        XCTAssertEqual(two, "dispatched")
+
+        restored.focus(restored.panes[0].terminal)
+        restored.perform(.closePane)
+        let host = try XCTUnwrap(restored.window)
+        let sheet = try XCTUnwrap(host.attachedSheet)
+        XCTAssertEqual(sheet.defaultButtonCell?.title, "Cancel")
+        host.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        try await fixture.wait { !restored.workspaceEditing && restored.panes.count == 1 }
+        XCTAssertFalse(controls[0].connected)
+        XCTAssertTrue(controls[1].connected)
+        try await controls[1].check()
+        let remaining = try await fixture.list()
+        XCTAssertEqual(remaining.compactMap { $0["workspace_pane"] as? Int }, [2])
+        host.close()
+        let last = try await fixture.open(instance: sibling.instance, layouts: true)
+        XCTAssertEqual(last.session.workspacePane?.id, 2)
+        let lastControl = try XCTUnwrap(last.session.workspaceApproval)
+        let receipt = try await lastControl.receipt(id: "second-only")
+        XCTAssertEqual(receipt, "dispatched")
+        let session = last.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     func testReplacedHelperPreservesTheShellAndRequiresFreshApproval() async throws {
@@ -177,7 +261,7 @@ import XCTest
         let fixture = try Fixture()
         defer { fixture.shutdown() }
         let terminal = try await fixture.open()
-        XCTAssertNil(terminal.appEntityIdentifier)
+        XCTAssertEqual(terminal.appEntityIdentifier, EntityIdentifier(for: try XCTUnwrap(fixture.app.workspaceEntities().first)))
         XCTAssertTrue(try fixture.app.terminalEntities().isEmpty)
         let list = try await fixture.list()
         XCTAssertEqual(list.count, 1)

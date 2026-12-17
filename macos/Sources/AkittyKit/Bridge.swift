@@ -609,10 +609,15 @@ public final class TerminalSession: @unchecked Sendable {
     public let id: UInt64
     let workspace: WorkspaceTarget?
     let workspaceApproval: WorkspaceApproval?
+    let workspacePane: WorkspacePane?
+    var workspaceLabel: String? {
+        guard let workspace else { return nil }
+        return workspacePane.map { "\(workspace.title) · Pane \($0.id)" } ?? workspace.title
+    }
     private let connection: WorkspaceConnection?
     private static let workspaceIDs = NSLock()
     nonisolated(unsafe) private static var nextWorkspaceID = UInt64.max
-    var workspaceDisconnected: Bool { connection?.isConnected == false || workspaceApproval?.connected == false }
+    var workspaceDisconnected: Bool { connection != nil && (isClosed || connection?.isConnected == false || workspaceApproval?.connected == false) }
     var acceptsLocalAgentRequests: Bool { workspace == nil || (workspaceApproval != nil && !workspaceDisconnected) }
     private var closed = false
     /// Bell and clipboard entries the core already sent in a reply that never reached the caller
@@ -635,9 +640,11 @@ public final class TerminalSession: @unchecked Sendable {
         self.id = id
         workspace = nil
         workspaceApproval = nil
+        workspacePane = nil
         connection = nil
     }
-    init(workspace: WorkspaceTarget, connection: WorkspaceConnection, approval: WorkspaceApproval? = nil) {
+    init(workspace: WorkspaceTarget, connection: WorkspaceConnection, approval: WorkspaceApproval? = nil, pane: WorkspacePane? = nil) {
+        workspacePane = pane
         self.workspace = workspace
         self.connection = connection
         workspaceApproval = workspace.host == nil ? approval : nil
@@ -648,11 +655,11 @@ public final class TerminalSession: @unchecked Sendable {
     }
     func makeWorkspaceUpdates() -> WorkspaceUpdates? {
         guard let connection, let workspace else { return nil }
-        return WorkspaceUpdates(workspaceName: workspace.name, data: connection)
+        return WorkspaceUpdates(workspaceName: workspace.name, data: connection, pane: workspacePane?.id)
     }
     @discardableResult
     func endWorkspace() throws -> String? {
-        guard let connection else { throw AkittyError.core("This terminal is not a workspace.") }
+        guard let connection, !isClosed else { throw AkittyError.core("Attach to a workspace first.") }
         let warning: String?
         do {
             let payload = try connection.payload(["op": "end"])
@@ -663,6 +670,7 @@ public final class TerminalSession: @unchecked Sendable {
             // Older helpers send this error after removing the workspace.
             warning = message
         }
+        connection.disconnect()
         try close()
         return warning
     }
@@ -702,6 +710,10 @@ public final class TerminalSession: @unchecked Sendable {
     /// to a worker. Removing a pane must not leave a usable session until that worker runs.
     func prepareClose() -> (@Sendable () throws -> Void)? {
         guard markClosed() else { return nil }
+        if let workspacePane {
+            workspaceApproval?.retire()
+            return workspacePane.attachment.release(workspacePane.id)
+        }
         if let connection {
             workspaceApproval?.disconnect()
             connection.disconnect()
@@ -716,7 +728,7 @@ public final class TerminalSession: @unchecked Sendable {
             if op == "close" { try close(); return Data("{}".utf8) }
             guard !Thread.isMainThread else { throw AkittyError.core("This workspace action requires an asynchronous request.") }
             var request = values; request["op"] = op; request["id"] = 0
-            return try CoreBridge.payload(connection.coreRequest(request))
+            return try CoreBridge.payload(connection.coreRequest(request, pane: workspacePane?.id))
         }
         if op == "close" {
             guard markClosed() else { throw AkittyError.core("Session is closed") }
@@ -769,7 +781,7 @@ public final class TerminalSession: @unchecked Sendable {
         let data: Data
         if let connection {
             request["id"] = 0
-            data = try connection.coreRequest(request)
+            data = try connection.coreRequest(request, pane: workspacePane?.id)
         } else {
             data = try CoreBridge.raw(request)
         }
@@ -850,7 +862,7 @@ public final class TerminalSession: @unchecked Sendable {
         let count = width * height * 4
         // As with snapshots, the copy (up to 32 MiB) runs without the session lock; a closed ID reads as 0.
         guard !isClosed else { return nil }
-        if let connection { return connection.pixels(image, count: count) }
+        if let connection { return connection.pixels(image, count: count, pane: workspacePane?.id) }
         var data = Data(count: count)
         let copied = data.withUnsafeMutableBytes { raw in
             akitty_image_read_v1(id, image, raw.bindMemory(to: UInt8.self).baseAddress, count)

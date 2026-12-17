@@ -95,14 +95,16 @@ scrollback, and behavior during sustained output. See
 
 ## Persistent workspace integration
 
-1. Use output notifications on local and SSH workspaces. Verify that idle
-   panes wake on output, slow snapshots do not hold the control channel,
-   and detaching revokes the observer. Keep the old helper polling path.
-2. Establish the single-pane soak baseline before introducing persistent
-   tabs and splits. Give each pane its own stable identity, PTY, scrollback
-   and input owner. Reattach the layout with unchanged pane identities and
-   verify independent resize, output and close for each pane.
-3. Qualify remote approvals separately. Define the authenticated SSH host,
+The current source build includes output notifications and persistent tabs
+and splits for local and SSH helpers. Each pane owns its PTY, scrollback and
+input lease. Reattaching restores the layout and original shells. Shortcuts
+can list, inspect and focus attached panes. Older helpers retain the
+single-pane polling path.
+
+1. Qualify more environments with the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).
+   Record multi-day agent runs, sleep/wake and remote network interruptions
+   separately from scripted PTY output and loopback SSH checks.
+2. Qualify remote approvals separately. Define the authenticated SSH host,
    workspace and pane identity for each decision and cover disconnect,
    reclaim, stale decisions and receipt reconciliation before enabling it.
 
@@ -122,9 +124,8 @@ scrollback, and behavior during sustained output. See
 1. Command navigation and output inspection across ordinary panes using the existing bounded shell
    observations. Letting agents read output would need its own explicit
    permission and retention contract.
-2. Recovery from corrupt saved layouts. A persistent workspace is one shell.
-   Still open: several panes in one workspace, and host-aware agent task
-   workflows on that host.
+2. Recovery from corrupt saved layouts and host-aware agent tasks in
+   persistent workspaces.
 3. Reusable project presets for worktree task layouts and user-selected startup commands.
 4. Follow-up agent areas: UTCP, optional policy and evidence adapters, remote
    multiplexing, and result attestation.

@@ -474,7 +474,7 @@ import AgentIPC
         }
         if requestID != nil { seenRequestIDs.insert(id) }
         records[id] = RequestRecord(id: id, pane: paneID(terminal), paneSession: pane, enqueued: enqueued,
-                                    deadline: enqueued + requestTimeout, workspaceName: terminal.session.workspace?.name,
+                                    deadline: enqueued + requestTimeout, workspaceName: terminal.session.workspaceLabel,
                                     state: "queued", client: client)
         if let approval = terminal.session.workspaceApproval {
             records[id]?.workspaceScope = approval.scope(timeout: requestTimeout)
@@ -725,7 +725,7 @@ import AgentIPC
                 throw AkittyError.core("The workspace shell directory cannot be displayed safely.")
             }
             let request = AgentCommandRequest(sessionID: terminal.session.id, actor: origin.actor, command: command,
-                                              cwd: ticket.cwd, workspaceName: target.name, processDirectory: ticket.directory)
+                                              cwd: ticket.cwd, workspaceName: terminal.session.workspaceLabel, processDirectory: ticket.directory)
             let sourceText = Self.describe(from, target: terminal.session.id).map { $0 + "\n" } ?? ""
             let alert = AgentCommandHost.approvalAlert(request, callerDescription: sourceText + origin.explanation)
             let answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
@@ -869,7 +869,7 @@ import AgentIPC
                 } else {
                     let alert = Self.decisionAlert(request, pane: terminal.session.id,
                                                    offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit,
-                                                   workspaceName: terminal.session.workspace?.name)
+                                                   workspaceName: terminal.session.workspaceLabel)
                     answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
                         prompted = true
                         records[id]?.state = "awaiting_approval"
@@ -1318,6 +1318,7 @@ import AgentIPC
                      "input_agent_controlled": shell?.control?.agent ?? (terminal.snapshot?.control?.agent == true),
                      "execution": workspace == nil ? execution : "request_requires_human_approval", "ordinary_agent_operations": "observation_only"]
                     if let workspace { item["local_workspace"] = workspace.name }
+                    if let pane = terminal.session.workspacePane { item["workspace_pane"] = pane.id }
                     return item
                 }, "source_pane": callerPane.map { paneID($0) } ?? NSNull(),
                 "next_offset": offset + 16 < panes.count ? offset + 16 : NSNull(), "total_panes": panes.count]

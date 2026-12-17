@@ -293,9 +293,8 @@ in the alternate screen emits cursor keys only while this flag is enabled; mouse
 reporting retains priority and Option bypasses program input.
 Normal PTY termination reports the child exit code. The native UI closes an
 ordinary pane on any reported exit code and leaves engine or PTY failures
-visible for restart. A persistent workspace stays open after its shell exits
-so the retained output can be reviewed; ending the workspace is what closes
-that session.
+visible for restart. A persistent pane stays open after its shell exits so
+the retained output can be reviewed until the pane or workspace is ended.
 
 ## Shell observations and host command control (added in 1.1.0)
 
@@ -352,6 +351,44 @@ ax-trust service connectivity. Audit is a 64-entry session-local ring, not a dur
 security ledger; sequence cursors reveal eviction. See the host contract for
 retention, sensitive-command handling and uncertain dispatch outcomes.
 
+## Workspace layouts
+
+This optional extension to the private workspace transport leaves the
+native C ABI unchanged. The protocol 1 `hello` reply advertises
+`workspace_layouts: true`. Clients without this capability use `create`,
+`attach`, `call` and `image` for one pane. A legacy attach fails if the
+group has multiple panes. A layout attachment must use pane-specific
+operations even while only one pane exists. A request's nested core `id`
+does not select a workspace pane.
+
+| Operation | Request fields | Result |
+| --- | --- | --- |
+| `list` | None | Entries include `pane_count` and `exited`, true only when all shells in the group have exited. |
+| `create_layout` | `name`, optional `shell`, `cwd`, `scrollback` | Reserve a name and one PTY, then return `layout`. |
+| `attach_layout` | `name` | Reserve the group's sole writer and return `layout`. |
+| `save_layout` | `layout` | Replace validated geometry and focus, returning an empty object. No PTYs change. |
+| `add_pane` | `relative_to` pane number, `placement` of `tab` or `split` | Insert the next tab or append a split and return the new `pane` and `layout`. |
+| `pane_call` | `pane`, `request` | The same bounded terminal operations as `call` on the chosen pane. |
+| `pane_image` | `pane`, `image`, `bytes` | The selected pane's image, using the same raw reply as `image`. |
+| `prepare_pane_updates` | `pane` | A single-use update offer for that pane. |
+| `end_panes` | `panes` | End a nonempty, distinct, proper subset of the group's panes and return the remaining `layout` and any `cleanup_warning`. |
+| `end` | None | End the entire attached workspace and return an empty object or `cleanup_warning`. Extra targeting fields are rejected. |
+
+An example layout with two tabs and three panes follows.
+
+```json
+{"selected":2,"tabs":[{"panes":[1,2],"focused":2,"weights":[2,5]},{"panes":[3],"focused":3,"weights":[1]}]}
+```
+
+The daemon assigns positive, nonreused 32-bit pane numbers within a named
+workspace's lifetime. A tab includes each of its panes once, one focused pane
+from that tab and one relative width per pane (integer 1–1,000,000). The
+selected pane must be its tab's focus. A saved layout must include exactly
+the current set of panes. There are at most eight panes per workspace and
+32 per account. The app bounds listing and layout replies to 32 KiB. On
+an ambiguous structural change, reattach and read the layout before taking
+another action. Never replay the change automatically.
+
 ## Workspace output notifications
 
 Protocol 1 helpers advertise `output_updates: true` in `hello` when
@@ -360,7 +397,7 @@ schema-1 JSON envelope.
 
 | Operation | Connection | Result |
 | --- | --- | --- |
-| `prepare_updates` | Attached data connection | `{"key":"..."}` with a fresh one-use 64-character hexadecimal key. Each attachment can have one outstanding offer or subscriber. |
+| `prepare_updates` or `prepare_pane_updates` | Attached data connection | `{"key":"..."}` with a fresh one-use 64-character hexadecimal key. Each pane can have one outstanding offer or subscriber. |
 | `subscribe_updates` | First request on a new connection | Empty object after matching `name` and `key` to the current attachment. |
 | `wait_update` | Subscribed connection | `{"changed":true}` when the PTY has signalled a change. Returns `{"changed":false}` after about 10 seconds without a change. |
 
@@ -406,6 +443,16 @@ check every 15 seconds.
 | `check` | None | Confirm the live binding and return `exited`. |
 | `receipt` | `request_id` | Look up the last 64 outcomes without dispatching. An absent entry returns `unknown`. |
 | `audit` | `after` | Read the session's bounded control audit from a sequence cursor. |
+
+For layout-capable local approvals, use `create_layout` or `attach_layout`
+in the version 2 handshake with the corresponding fields above. The
+`approval_instance` in the listing is the instance of the lowest-numbered
+surviving pane. List again after ending that pane. The response contains
+`layout` and a `controls` array with a separate `pane`, `instance`, `attachment`
+and `secret` for each shell. A subsequent `add_pane` returns a control record
+only for the newly added pane. Use a separate `bind` socket per reviewed
+pane, or leave every control unbound on a terminal-only reattachment.
+Control records are never returned to a protocol 1 relay.
 
 Only a bound socket accepts the last six operations. Request IDs use 1–64
 ASCII letters, digits or `._:-`. The daemon reserves up to 4,096 reviewed

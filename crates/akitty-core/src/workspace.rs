@@ -1,5 +1,5 @@
 //! The PTY stays in this process. Each framed connection can attach to one
-//! session and owns its writer slot until EOF, timeout, or explicit end.
+//! workspace and owns its writer slot until EOF, timeout, or explicit end.
 use crate::session::{Session, SessionConfig, ShellIntegration};
 use crate::{Reply, Request, dispatch_session, response_bytes};
 use serde::Deserialize;
@@ -28,7 +28,10 @@ const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(target_os = "macos")]
 mod local;
+mod layout;
 mod updates;
+
+use layout::{Layout, Placement};
 
 #[derive(Deserialize)]
 struct Frame {
@@ -53,6 +56,18 @@ enum Action {
     Call {
         request: Request,
     },
+    CreateLayout {
+        name: String,
+        #[serde(flatten)]
+        launch: Launch,
+    },
+    AttachLayout { name: String },
+    SaveLayout { layout: Layout },
+    AddPane { relative_to: u32, placement: Placement },
+    EndPanes { panes: Vec<u32> },
+    PaneCall { pane: u32, request: Request },
+    PaneImage { pane: u32, image: u32, bytes: usize },
+    PreparePaneUpdates { pane: u32 },
     PrepareUpdates,
     SubscribeUpdates {
         name: String,
@@ -63,18 +78,23 @@ enum Action {
         image: u32,
         bytes: usize,
     },
-    End,
+    End(EndWorkspace),
 }
 
-struct Entry {
+// A request that appears to target specific panes must never fall through
+// to the operation that ends the whole group.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndWorkspace {}
+
+struct Pane {
     session: Arc<Session>,
-    attached: bool,
     updates: Option<Arc<updates::Subscription>>,
     #[cfg(target_os = "macos")]
     local: Option<Arc<local::Workspace>>,
 }
 
-impl Entry {
+impl Pane {
     fn revoke_updates(&mut self) {
         if let Some(subscription) = self.updates.take() {
             subscription.revoke();
@@ -90,7 +110,75 @@ impl Entry {
     }
 }
 
-type Sessions = Mutex<BTreeMap<String, Option<Entry>>>;
+/// Every pane starts from the original, trusted launch settings. The shell's
+/// reported directory and other terminal output cannot alter a new launch.
+struct Template {
+    shell: String,
+    cwd: Option<String>,
+    scrollback: usize,
+    integration: Option<ShellIntegration>,
+}
+
+impl Template {
+    fn launch(&self) -> Result<Pane, String> {
+        let session = Arc::new(Session::new_configured(
+            100, 30, false, self.scrollback,
+            SessionConfig {
+                shell: Some(self.shell.clone()),
+                cwd: self.cwd.clone(),
+                integration: self.integration.clone(),
+                restored_text: None,
+                workspace: true,
+            },
+        )?);
+        #[cfg(target_os = "macos")]
+        let local = self.integration.as_ref()
+            .map(|_| local::Workspace::new(&session, Path::new(&self.shell))).transpose()?;
+        Ok(Pane {
+            session,
+            updates: None,
+            #[cfg(target_os = "macos")]
+            local,
+        })
+    }
+}
+
+struct Entry {
+    template: Arc<Template>,
+    attached: bool,
+    starting: bool,
+    panes: BTreeMap<u32, Pane>,
+    next_id: u32,
+    layout: Layout,
+}
+
+impl Entry {
+    fn new(template: Arc<Template>, pane: Pane) -> Self {
+        Self {
+            template, attached: true, starting: false,
+            panes: BTreeMap::from([(1, pane)]), next_id: 2, layout: Layout::new(),
+        }
+    }
+
+    // The oldest surviving pane identifies a review-enabled workspace in
+    // listings. Bind and receipt lookups always use the individual instance.
+    fn instance(&self) -> Option<&str> {
+        self.panes.first_key_value()?.1.instance()
+    }
+}
+
+type Registry = BTreeMap<String, Option<Entry>>;
+type Sessions = Mutex<Registry>;
+
+fn check_capacity(entries: &Registry) -> Result<(), String> {
+    let in_use: usize = entries.values().map(|slot| {
+        slot.as_ref().map_or(1, |entry| entry.panes.len() + usize::from(entry.starting))
+    }).sum();
+    if in_use >= MAX_SESSIONS {
+        return Err("Workspace limit reached. End a pane or workspace before creating another.".into());
+    }
+    Ok(())
+}
 
 /// Hold a name and a session slot while opening a PTY off the registry lock.
 struct StartingWorkspace<'a> {
@@ -114,32 +202,149 @@ struct Launch {
     scrollback: Option<usize>,
 }
 
+/// Only this data worker can change the attached group's membership. Never
+/// hold the registry while waiting on a session model, control state or PTY.
 struct Attachment<'a> {
     sessions: &'a Sessions,
     name: String,
-    session: Arc<Session>,
+    template: Arc<Template>,
+    layouts: bool,
     #[cfg(target_os = "macos")]
-    binding: Option<local::Binding>,
+    reviews: Option<local::Reviews>,
 }
 
 impl Drop for Attachment<'_> {
     fn drop(&mut self) {
-        // Revoke before making the name attachable. Never wait for a PTY
-        // model while holding the registry lock.
         #[cfg(target_os = "macos")]
-        let retired = self.binding.take().and_then(|binding| binding.revoke());
-        if let Some(Some(entry)) = self.sessions.lock().unwrap().get_mut(&self.name)
-            && Arc::ptr_eq(&entry.session, &self.session)
-        {
-            entry.revoke_updates();
+        let retired = self.reviews.take().map(local::Reviews::revoke).unwrap_or_default();
+        if let Ok(entry) = self.entry(&mut self.sessions.lock().unwrap()) {
+            for pane in entry.panes.values_mut() { pane.revoke_updates(); }
+            entry.starting = false;
             entry.attached = false;
         }
-        // The client can reattach as soon as it sees the paired control EOF.
-        // Only close the old socket, even if a new owner is already bound.
+        // Only close old control sockets after publishing the vacant writer.
         #[cfg(target_os = "macos")]
-        if let Some(control) = retired {
+        for control in retired {
             let _ = control.shutdown(std::net::Shutdown::Both);
         }
+    }
+}
+
+impl Attachment<'_> {
+    fn entry<'b>(&self, entries: &'b mut Registry) -> Result<&'b mut Entry, String> {
+        entries.get_mut(&self.name).and_then(Option::as_mut)
+            .filter(|entry| entry.attached && Arc::ptr_eq(&entry.template, &self.template))
+            .ok_or_else(|| "Workspace attachment is unavailable.".into())
+    }
+
+    fn require_layout(&self) -> Result<(), String> {
+        if self.layouts { Ok(()) } else { Err("Open the workspace with layout support first.".into()) }
+    }
+
+    fn pane<'b>(&self, entries: &'b mut Registry, id: Option<u32>) -> Result<&'b mut Pane, String> {
+        let entry = self.entry(entries)?;
+        let pane = match (self.layouts, id) {
+            (true, Some(id)) => entry.panes.get_mut(&id),
+            (false, None) if entry.panes.len() == 1 => entry.panes.values_mut().next(),
+            _ => None,
+        };
+        pane.ok_or_else(|| "Choose a live pane in this workspace.".into())
+    }
+
+    fn session(&self, id: Option<u32>) -> Result<Arc<Session>, String> {
+        Ok(Arc::clone(&self.pane(&mut self.sessions.lock().unwrap(), id)?.session))
+    }
+
+    fn layout(&self) -> Result<Layout, String> {
+        self.require_layout()?;
+        Ok(self.entry(&mut self.sessions.lock().unwrap())?.layout.clone())
+    }
+
+    fn save(&self, layout: Layout) -> Result<(), String> {
+        self.require_layout()?;
+        let mut entries = self.sessions.lock().unwrap();
+        let entry = self.entry(&mut entries)?;
+        layout.validate(entry.panes.keys().copied())?;
+        entry.layout = layout;
+        Ok(())
+    }
+
+    fn add(&mut self, relative_to: u32, placement: Placement) -> Result<serde_json::Value, String> {
+        self.require_layout()?;
+        let (id, layout) = {
+            let mut entries = self.sessions.lock().unwrap();
+            check_capacity(&entries)?;
+            let entry = self.entry(&mut entries)?;
+            if entry.panes.len() >= layout::MAX_PANES {
+                return Err("This workspace already has 8 panes.".into());
+            }
+            let id = entry.next_id;
+            let layout = entry.layout.adding(id, relative_to, placement)?;
+            entry.next_id = id.checked_add(1).ok_or("Workspace pane IDs exhausted.")?;
+            entry.starting = true;
+            (id, layout)
+        };
+        // Keep the reservation until insertion, including during local
+        // identity checks. Failed starts never change the saved layout.
+        let outcome = (|| {
+            let pane = self.template.launch()?;
+            let reply = json!({"pane":id, "layout":layout});
+            #[cfg(target_os = "macos")]
+            let reply = if let Some(local) = &pane.local {
+                let reviews = self.reviews.as_mut().ok_or("Missing local workspace connection.")?;
+                let mut reply = reply;
+                reply["controls"] = json!([reviews.open(id, local)?]);
+                reply
+            } else { reply };
+            Ok::<_, String>((pane, reply))
+        })();
+        let mut entries = self.sessions.lock().unwrap();
+        let entry = self.entry(&mut entries)?;
+        entry.starting = false;
+        let (pane, reply) = outcome?;
+        entry.panes.insert(id, pane);
+        entry.layout = layout;
+        Ok(reply)
+    }
+
+    fn end(&mut self, panes: Option<Vec<u32>>) -> Result<serde_json::Value, String> {
+        let (next, closing) = {
+            let mut entries = self.sessions.lock().unwrap();
+            let entry = self.entry(&mut entries)?;
+            let next = if let Some(ids) = &panes {
+                self.require_layout()?;
+                Some(entry.layout.removing(ids)?)
+            } else { None };
+            let closing = entry.panes.iter_mut()
+                .filter(|(id, _)| panes.as_ref().is_none_or(|ids| ids.contains(id)))
+                .map(|(&id, pane)| {
+                    pane.revoke_updates();
+                    (id, Arc::clone(&pane.session))
+                }).collect::<Vec<_>>();
+            (next, closing)
+        };
+        #[cfg(target_os = "macos")]
+        if let Some(reviews) = &mut self.reviews {
+            for (id, _) in &closing { reviews.remove(*id); }
+        }
+        // Keep the slots reserved until all children have been handed to the
+        // reaper. Closing has committed even if cleanup produces a warning.
+        let mut warnings = Vec::new();
+        for (_, session) in &closing {
+            if let Err(warning) = session.close() { warnings.push(warning); }
+        }
+        let mut reply = json!({});
+        let mut entries = self.sessions.lock().unwrap();
+        let entry = self.entry(&mut entries)?;
+        if let Some(layout) = next {
+            for (id, _) in &closing { entry.panes.remove(id); }
+            reply["layout"] = json!(layout);
+            entry.layout = layout;
+        } else {
+            entries.remove(&self.name);
+        }
+        if !warnings.is_empty() { reply["cleanup_warning"] = json!(warnings.join("\n")); }
+        Ok(reply)
     }
 }
 
@@ -170,6 +375,7 @@ fn create<'a>(
     name: String,
     launch: Launch,
     integration: Option<ShellIntegration>,
+    layouts: bool,
 ) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
     {
@@ -177,52 +383,33 @@ fn create<'a>(
         if entries.contains_key(&name) {
             return Err("A workspace with this name already exists. Attach to it instead.".into());
         }
-        if entries.len() >= MAX_SESSIONS {
-            return Err("Workspace limit reached. End a workspace before creating another.".into());
-        }
+        check_capacity(&entries)?;
         entries.insert(name.clone(), None);
     }
-    let _reservation = StartingWorkspace {
-        sessions,
-        name: name.clone(),
-    };
-    let shell = launch
-        .shell
-        .or_else(|| std::env::var("SHELL").ok().filter(|path| !path.is_empty()))
-        .unwrap_or_else(|| "/bin/sh".to_owned());
-    let session = Arc::new(Session::new_configured(
-        100,
-        30,
-        false,
-        launch.scrollback.unwrap_or(5000),
-        SessionConfig {
-            shell: Some(shell),
-            cwd: launch.cwd,
-            integration,
-            restored_text: None,
-            workspace: true,
-        },
-    )?);
-    sessions.lock().unwrap().insert(
-        name.clone(),
-        Some(Entry {
-            session: Arc::clone(&session),
-            attached: true,
-            updates: None,
-            #[cfg(target_os = "macos")]
-            local: None,
-        }),
-    );
+    let _reservation = StartingWorkspace { sessions, name: name.clone() };
+    let template = Arc::new(Template {
+        shell: launch.shell
+            .or_else(|| std::env::var("SHELL").ok().filter(|path| !path.is_empty()))
+            .unwrap_or_else(|| "/bin/sh".to_owned()),
+        cwd: launch.cwd,
+        scrollback: launch.scrollback.unwrap_or(5000),
+        integration,
+    });
+    let pane = template.launch()?;
+    sessions.lock().unwrap().insert(name.clone(), Some(Entry::new(Arc::clone(&template), pane)));
     Ok(Attachment {
-        sessions,
-        name,
-        session,
+        sessions, name, template, layouts,
         #[cfg(target_os = "macos")]
-        binding: None,
+        reviews: None,
     })
 }
 
-fn attach<'a>(sessions: &'a Sessions, name: String, instance: Option<&str>) -> Result<Attachment<'a>, String> {
+fn attach<'a>(
+    sessions: &'a Sessions,
+    name: String,
+    instance: Option<&str>,
+    layouts: bool,
+) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
     let mut entries = sessions.lock().unwrap();
     let entry = entries
@@ -236,18 +423,18 @@ fn attach<'a>(sessions: &'a Sessions, name: String, instance: Option<&str>) -> R
     if entry.attached {
         return Err("Workspace is already attached. Detach the other client and try again.".into());
     }
+    if !layouts && entry.panes.len() > 1 {
+        return Err("This workspace has multiple panes. Attach with a version of AkiTTY that supports workspace layouts.".into());
+    }
+    let models: Vec<_> = entry.panes.values().map(|pane| Arc::clone(&pane.session)).collect();
     entry.attached = true;
     let attachment = Attachment {
-        sessions,
-        name,
-        session: Arc::clone(&entry.session),
+        sessions, name, layouts, template: Arc::clone(&entry.template),
         #[cfg(target_os = "macos")]
-        binding: None,
+        reviews: None,
     };
     drop(entries);
-    // Reserve the writer before waiting for the model. On failure the
-    // attachment's Drop releases the slot for a later attempt.
-    attachment.session.prepare_workspace_attach()?;
+    for session in models { session.prepare_workspace_attach()?; }
     Ok(attachment)
 }
 
@@ -259,42 +446,42 @@ fn handle_action<'a>(
     let data = match action {
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
                                 "local_approval": cfg!(target_os = "macos"),
-                                "output_updates": true}),
+                                "output_updates": true, "workspace_layouts": true}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
-            let entries = sessions
-                .lock()
-                .unwrap()
-                .iter()
-                .filter_map(|(name, entry)| {
-                    let entry = entry.as_ref()?;
-                    Some((name.clone(), entry.attached, Arc::clone(&entry.session), entry.instance().map(str::to_owned)))
-                })
-                .collect::<Vec<_>>();
-            let items = entries.into_iter().map(|(name, attached, session, instance)| {
-                json!({"name": name, "attached": attached, "exited": session.workspace_exited(), "approval_instance": instance})
+            let entries = sessions.lock().unwrap().iter().filter_map(|(name, entry)| {
+                let entry = entry.as_ref()?;
+                let models = entry.panes.values().map(|pane| Arc::clone(&pane.session)).collect::<Vec<_>>();
+                Some((name.clone(), entry.attached, models, entry.instance().map(str::to_owned)))
+            }).collect::<Vec<_>>();
+            let items = entries.into_iter().map(|(name, attached, models, instance)| {
+                json!({"name":name, "attached":attached, "pane_count":models.len(),
+                       "exited":models.iter().all(|session| session.workspace_exited()), "approval_instance":instance})
             }).collect::<Vec<_>>();
             json!(items)
         }
-        Action::Create { name, launch } => {
+        Action::Create { .. } | Action::Attach { .. } | Action::CreateLayout { .. } | Action::AttachLayout { .. } => {
             if attached.is_some() {
                 return Err("Detach before opening another workspace.".into());
             }
-            *attached = Some(create(sessions, name, launch, None)?);
-            json!({})
+            let layouts = matches!(action, Action::CreateLayout { .. } | Action::AttachLayout { .. });
+            let owner = match action {
+                Action::Create { name, launch } | Action::CreateLayout { name, launch } =>
+                    create(sessions, name, launch, None, layouts)?,
+                Action::Attach { name } | Action::AttachLayout { name } => attach(sessions, name, None, layouts)?,
+                _ => unreachable!(),
+            };
+            let response = if layouts { json!({"layout":owner.layout()?}) } else { json!({}) };
+            *attached = Some(owner);
+            response
         }
-        Action::Attach { name } => {
-            if attached.is_some() {
-                return Err("Detach before opening another workspace.".into());
-            }
-            *attached = Some(attach(sessions, name, None)?);
-            json!({})
-        }
-        Action::Call { request } => {
-            let session = &attached
-                .as_ref()
-                .ok_or("Attach to a workspace first.")?
-                .session;
+        Action::Call { .. } | Action::PaneCall { .. } => {
+            let (pane, request) = match action {
+                Action::Call { request } => (None, request),
+                Action::PaneCall { pane, request } => (Some(pane), request),
+                _ => unreachable!(),
+            };
+            let session = attached.as_ref().ok_or("Attach to a workspace first.")?.session(pane)?;
             // The request's numeric ID belongs to the client's ABI envelope.
             // Authority comes only from this connection's attachment.
             return match request {
@@ -307,49 +494,40 @@ fn handle_action<'a>(
                 | Request::CellSize { .. }
                 | Request::Select { .. }
                 | Request::Scroll { .. }
-                | Request::Find { .. } => dispatch_session(request, session, true),
+                | Request::Find { .. } => dispatch_session(request, &session, true),
                 _ => Err("This operation is unavailable in workspaces.".into()),
             };
         }
-        Action::PrepareUpdates => {
+        Action::PrepareUpdates | Action::PreparePaneUpdates { .. } => {
             let attachment = attached.as_ref().ok_or("Attach to a workspace first.")?;
+            let id = if let Action::PreparePaneUpdates { pane } = action { Some(pane) } else { None };
             let key = random_id()?;
             let mut entries = sessions.lock().unwrap();
-            let entry = entries.get_mut(&attachment.name).and_then(Option::as_mut)
-                .filter(|entry| entry.attached && Arc::ptr_eq(&entry.session, &attachment.session))
-                .ok_or("Workspace attachment is unavailable.")?;
-            if entry.updates.is_some() {
+            let pane = attachment.pane(&mut entries, id)?;
+            if pane.updates.is_some() {
                 return Err("This attachment already requested updates.".into());
             }
-            entry.updates = Some(Arc::new(updates::Subscription::new(key.clone())));
+            pane.updates = Some(Arc::new(updates::Subscription::new(key.clone())));
             json!({"key": key})
         }
         Action::SubscribeUpdates { .. } | Action::WaitUpdate => {
             return Err("Start workspace updates on a new connection.".into());
         }
-        Action::End => {
-            #[cfg(target_os = "macos")]
-            if let Some(active) = attached.as_mut() {
-                drop(active.binding.take());
-            }
-            let attachment = attached.take().ok_or("Attach to a workspace first.")?;
-            if let Some(Some(entry)) = sessions.lock().unwrap().get_mut(&attachment.name)
-                && Arc::ptr_eq(&entry.session, &attachment.session)
-            {
-                entry.revoke_updates();
-            }
-            // Reserve the name until the child is cleaned up. Even on a cleanup
-            // error the old instance is closed and must not become attachable.
-            let result = attachment.session.close();
-            attachment.sessions.lock().unwrap().remove(&attachment.name);
-            // Ending the workspace has committed. Report cleanup separately so
-            // the client can close the pane even if the reaper is still working.
-            match result {
-                Ok(()) => json!({}),
-                Err(warning) => json!({"cleanup_warning": warning}),
-            }
+        Action::SaveLayout { layout } => {
+            attached.as_ref().ok_or("Attach to a workspace first.")?.save(layout)?;
+            json!({})
         }
-        Action::Image { .. } => unreachable!("image requests use a raw response"),
+        Action::AddPane { relative_to, placement } => {
+            attached.as_mut().ok_or("Attach to a workspace first.")?.add(relative_to, placement)?
+        }
+        Action::EndPanes { panes } => {
+            attached.as_mut().ok_or("Attach to a workspace first.")?.end(Some(panes))?
+        }
+        Action::End(_) => {
+            let mut attachment = attached.take().ok_or("Attach to a workspace first.")?;
+            attachment.end(None)?
+        }
+        Action::Image { .. } | Action::PaneImage { .. } => unreachable!("image requests use a raw response"),
     };
     Ok(Reply::Value(data))
 }
@@ -388,11 +566,13 @@ fn respond_to_frame<'a>(
                     .into(),
             );
         }
-        if let Action::Image { image, bytes } = frame.action {
-            let session = &attached
-                .as_ref()
-                .ok_or("Attach to a workspace first.")?
-                .session;
+        let image_request = match frame.action {
+            Action::Image { image, bytes } => Some((None, image, bytes)),
+            Action::PaneImage { pane, image, bytes } => Some((Some(pane), image, bytes)),
+            _ => None,
+        };
+        if let Some((pane, image, bytes)) = image_request {
+            let session = attached.as_ref().ok_or("Attach to a workspace first.")?.session(pane)?;
             if bytes == 0 || bytes > MAX_IMAGE {
                 return Err("Invalid workspace image size.".into());
             }
@@ -823,6 +1003,24 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
 
+    fn fixture<'a>(sessions: &'a Sessions, name: &str, session: &Arc<Session>) -> Attachment<'a> {
+        let template = Arc::new(Template {
+            shell: "/bin/sh".into(), cwd: None, scrollback: 0, integration: None,
+        });
+        let pane = Pane {
+            session: Arc::clone(session),
+            updates: None,
+            #[cfg(target_os = "macos")]
+            local: None,
+        };
+        sessions.lock().unwrap().insert(name.into(), Some(Entry::new(Arc::clone(&template), pane)));
+        Attachment {
+            sessions, name: name.into(), template, layouts: false,
+            #[cfg(target_os = "macos")]
+            reviews: None,
+        }
+    }
+
     #[test]
     fn image_response_pins_the_displayed_frame_and_checks_its_size() {
         let sessions = Sessions::default();
@@ -830,13 +1028,7 @@ mod tests {
         session
             .feed(b"\x1b_Ga=t,f=32,s=2,v=1,i=1,q=2;/wAA/wD/AP8=\x1b\\")
             .unwrap();
-        let mut attached = Some(Attachment {
-            sessions: &sessions,
-            name: "image".into(),
-            session: Arc::clone(&session),
-            #[cfg(target_os = "macos")]
-            binding: None,
-        });
+        let mut attached = Some(fixture(&sessions, "image", &session));
         let request = |bytes| {
             serde_json::to_vec(&json!({
                 "version": VERSION, "op":"image", "image":1, "bytes":bytes
@@ -868,21 +1060,7 @@ mod tests {
         let session = Arc::new(Session::new(20, 3, None, None, true, 0, None).unwrap());
         let warning = "terminal child did not exit within 1 second; cleanup continues in background";
         session.fail_worker_cleanup(warning);
-        let name = "finished".to_owned();
-        sessions.lock().unwrap().insert(name.clone(), Some(Entry {
-            session: Arc::clone(&session),
-            attached: true,
-            updates: None,
-            #[cfg(target_os = "macos")]
-            local: None,
-        }));
-        let mut attached = Some(Attachment {
-            sessions: &sessions,
-            name,
-            session,
-            #[cfg(target_os = "macos")]
-            binding: None,
-        });
+        let mut attached = Some(fixture(&sessions, "finished", &session));
         let request = br#"{"version":1,"op":"end"}"#;
         let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached) else {
             panic!("expected a JSON reply");
@@ -904,16 +1082,7 @@ mod tests {
     fn busy_workspace_does_not_hold_registry_during_list_or_attach() {
         let session = Arc::new(Session::new(20, 3, None, None, true, 0, None).unwrap());
         let sessions = Sessions::default();
-        sessions.lock().unwrap().insert(
-            "busy".into(),
-            Some(Entry {
-                session: Arc::clone(&session),
-                attached: false,
-                updates: None,
-                #[cfg(target_os = "macos")]
-                local: None,
-            }),
-        );
+        drop(fixture(&sessions, "busy", &session));
         for action in [
             Action::List,
             Action::Attach {

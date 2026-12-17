@@ -1,4 +1,5 @@
 import AppKit
+import AppIntents
 import XCTest
 @testable import AkittyKit
 
@@ -24,7 +25,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
-    @MainActor private func newWorkspace(reserveUpdateOffer: Bool = false) async throws -> (AkittyApplication, URL, [String: String]) {
+    @MainActor private func newWorkspace(reserveUpdateOffer: Bool = false, layouts: Bool = false,
+                                        displayHost: String? = nil) async throws -> (AkittyApplication, URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
             ?? URL(fileURLWithPath: #filePath)
@@ -48,13 +50,17 @@ final class WorkspaceTests: XCTestCase {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let app = AkittyApplication()
-        let target = WorkspaceTarget(host: nil, name: "native")
+        let target = WorkspaceTarget(host: displayHost, name: "native")
         let first = try await Task.detached {
             let connection = try WorkspaceConnection(host: nil, helper: helper, environment: testEnv)
             try connection.hello()
+            if layouts {
+                let response = try connection.payload(["op": "create_layout", "name": target.name, "shell": "/bin/sh"])
+                return try WorkspaceAttachment.open(target, data: connection, response: response)
+            }
             _ = try connection.payload(["op": "create", "name": target.name, "shell": "/bin/sh"])
             if reserveUpdateOffer { _ = try connection.payload(["op": "prepare_updates"]) }
-            return TerminalSession(workspace: target, connection: connection)
+            return WorkspaceOpening(single: TerminalSession(workspace: target, connection: connection))
         }.value
         try app.showWorkspaceTerminal(first)
         return (app, helper, testEnv)
@@ -113,7 +119,7 @@ final class WorkspaceTests: XCTestCase {
         let pid = try XCTUnwrap(Self.pid(initial))
         let first = pane.session
         let target = try XCTUnwrap(first.workspace)
-        XCTAssertNil(pane.appEntityIdentifier)
+        XCTAssertEqual(pane.appEntityIdentifier, EntityIdentifier(for: try XCTUnwrap(app.workspaceEntities().first)))
         XCTAssertNil(app.intentWindow(), "a named workspace cannot receive a local Siri or Agent action")
         XCTAssertTrue(try app.terminalEntities().isEmpty)
         XCTAssertTrue(try XCTUnwrap(window.window).delegate?.windowShouldClose?(try XCTUnwrap(window.window)) ?? false)
@@ -248,6 +254,298 @@ final class WorkspaceTests: XCTestCase {
         pane.send("printf '\\ndrag-complete\\n'\r")
         _ = try await waitForScreen(pane) { $0.lines.contains { $0.hasPrefix("drag-complete") } }
         XCTAssertEqual(pane.accessibilitySelectedText(), "")
+    }
+
+    @MainActor private func waitForLayout(_ window: TerminalWindow, count: Int) async throws {
+        for _ in 0..<300 {
+            if !window.workspaceEditing && window.panes.count == count {
+                window.window?.layoutIfNeeded()
+                if window.panes.allSatisfy({ $0.terminal.snapshot != nil }) { return }
+                window.panes.forEach { $0.terminal.poll() }
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        throw AkittyError.core("Expected \(count) live panes, found \(window.panes.count).")
+    }
+
+    private func reopen(helper: URL, env: [String: String], target: WorkspaceTarget) async throws -> WorkspaceOpening {
+        try await Task.detached {
+            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: env)
+            for _ in 0..<200 {
+                let entries = try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"]))
+                if entries.first?.attached == false { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let payload = try connection.payload(["op": "attach_layout", "name": target.name])
+            return try WorkspaceAttachment.open(target, data: connection, response: payload)
+        }.value
+    }
+
+    @MainActor private func reattach(_ app: AkittyApplication, helper: URL, env: [String: String],
+                                     target: WorkspaceTarget) async throws -> TerminalWindow {
+        let opening = try await reopen(helper: helper, env: env, target: target)
+        try app.showWorkspaceTerminal(opening)
+        let window = try XCTUnwrap(app.windows.last)
+        try await waitForLayout(window, count: opening.sessions.count)
+        return window
+    }
+
+    @MainActor func testFailedRestoreReleasesTheWriterIncludingSessionsWithNoView() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let window = try XCTUnwrap(app.windows.last)
+        let target = try XCTUnwrap(window.workspace)
+        try await waitForLayout(window, count: 1)
+        window.perform(.split)
+        try await waitForLayout(window, count: 2)
+        window.window?.close()
+        let opened = try await reopen(helper: helper, env: env, target: target)
+        let layout = try XCTUnwrap(opened.layout)
+        let malformed = WorkspaceOpening(layout: layout, sessions: opened.sessions.reversed())
+        XCTAssertThrowsError(try app.showWorkspaceTerminal(malformed))
+        XCTAssertTrue(app.windows.isEmpty)
+        // Hold every session alive so a deinitializer cannot mask a leaked writer.
+        XCTAssertTrue(opened.sessions.allSatisfy(\.workspaceDisconnected))
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        XCTAssertEqual(restored.workspaceLayout()?.ids, layout.ids)
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testClosingDuringAddDetachesWithoutRetryingOrLosingTheOriginalShell() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let window = try XCTUnwrap(app.windows.last)
+        let target = try XCTUnwrap(window.workspace)
+        let first = try XCTUnwrap(window.active)
+        _ = try await waitForScreen(first) { !$0.exited }
+        first.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        let snapshot = try await waitForScreen(first) { Self.pid($0) != nil }
+        let pid = try XCTUnwrap(Self.pid(snapshot))
+        window.perform(.newTab)
+        XCTAssertTrue(window.workspaceEditing)
+        window.window?.close()
+        XCTAssertTrue(first.session.workspaceDisconnected)
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        // The daemon may already have accepted the edit at the instant of close.
+        XCTAssertTrue([[UInt32(1)], [1, 2]].contains(restored.workspaceLayout()?.ids ?? []))
+        let original = try XCTUnwrap(restored.panes.first?.terminal)
+        _ = try await waitForScreen(original) { Self.pid($0) == pid }
+        let session = original.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+        XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.session.workspaceDisconnected })
+    }
+
+    @MainActor func testTabsSplitsReorderAndDividerPositionsReturnWithOriginalShells() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let window = try XCTUnwrap(app.windows.last)
+        let target = try XCTUnwrap(window.workspace)
+        try await waitForLayout(window, count: 1)
+        window.perform(.split)
+        try await waitForLayout(window, count: 2)
+        let left = window.panes[0].terminal, right = window.panes[1].terminal
+        XCTAssertEqual(left.session.workspacePane?.id, 1)
+        XCTAssertEqual(right.session.workspacePane?.id, 2)
+        XCTAssertEqual(window.active?.session.workspacePane?.id, 2)
+        window.perform(.newTab)
+        try await waitForLayout(window, count: 3)
+        let single = try XCTUnwrap(window.active)
+        XCTAssertEqual(single.session.workspacePane?.id, 3)
+        XCTAssertEqual(window.tabs.numberOfTabViewItems, 2)
+        XCTAssertFalse(window.allowsTabTransfer)
+        var pids: [UInt32: Int] = [:]
+        for terminal in [left, right, single] {
+            terminal.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
+            let sample = try await waitForScreen(terminal) { Self.pid($0) != nil }
+            pids[try XCTUnwrap(terminal.session.workspacePane?.id)] = try XCTUnwrap(Self.pid(sample))
+        }
+        XCTAssertEqual(Set(pids.values).count, 3)
+        for _ in 0..<200 where window.panes.contains(where: { !$0.terminal.hasWorkspaceUpdateSource }) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(window.panes.allSatisfy { $0.terminal.hasWorkspaceUpdateSource })
+        window.moveTab(window.tabs.tabViewItems[1], to: 0)
+        window.focus(right)
+        window.window?.layoutIfNeeded()
+        let split = try XCTUnwrap(window.tabs.selectedTabViewItem?.view as? NSSplitView)
+        split.setPosition(split.bounds.width * 0.32, ofDividerAt: 0)
+        window.window?.layoutIfNeeded()
+        let measured = try XCTUnwrap(window.workspaceLayout())
+        XCTAssertEqual(measured.ids, [3, 1, 2])
+        XCTAssertEqual(measured.selected, 2)
+        XCTAssertEqual(Double(measured.tabs[1].weights[0]), 320_000, accuracy: 12_000)
+        // Close immediately, before the coalesced save timer can fire.
+        window.window?.close()
+        XCTAssertTrue([left, right, single].allSatisfy { $0.session.workspaceDisconnected })
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let layout = try XCTUnwrap(restored.workspaceLayout())
+        XCTAssertEqual(layout.ids, measured.ids)
+        XCTAssertEqual(layout.selected, measured.selected)
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 2)
+        XCTAssertEqual(Double(layout.tabs[1].weights[0]), Double(measured.tabs[1].weights[0]), accuracy: 12_000)
+        for view in restored.panes.map(\.terminal) {
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            let sample = try await waitForScreen(view) { Self.pid($0) == pids[id] }
+            XCTAssertEqual(Self.pid(sample), pids[id])
+            XCTAssertFalse(view.session.acceptsLocalAgentRequests)
+        }
+        let host = try XCTUnwrap(restored.window)
+        restored.perform(.closePane)
+        XCTAssertNotNil(host.attachedSheet)
+        host.endSheet(try XCTUnwrap(host.attachedSheet), returnCode: .alertSecondButtonReturn)
+        for _ in 0..<60 where host.attachedSheet != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(restored.panes.count, 3)
+        restored.perform(.closePane)
+        host.endSheet(try XCTUnwrap(host.attachedSheet), returnCode: .alertFirstButtonReturn)
+        try await waitForLayout(restored, count: 2)
+        XCTAssertEqual(restored.workspaceLayout()?.ids, [3, 1])
+        let other = try XCTUnwrap(restored.panes.last?.terminal)
+        other.send("printf '\\nkept=%d\\n' \"$$\"\r")
+        let pid = try XCTUnwrap(pids[1])
+        _ = try await waitForScreen(other) { $0.lines.contains { $0.hasPrefix("kept=\(pid)") } }
+        restored.closeTab(restored.tabs.tabViewItems[0])
+        host.endSheet(try XCTUnwrap(host.attachedSheet), returnCode: .alertFirstButtonReturn)
+        try await waitForLayout(restored, count: 1)
+        XCTAssertEqual(restored.workspaceLayout()?.ids, [1])
+        restored.perform(.closePane)
+        XCTAssertTrue(app.windows.isEmpty)
+        let last = try await reattach(app, helper: helper, env: env, target: target)
+        XCTAssertEqual(last.workspaceLayout()?.ids, [1])
+        let session = try XCTUnwrap(last.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testWorkspaceIntentsListFocusAndReadOnlyStatusExpireOnReattach() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        let previous = NSApp.delegate
+        NSApp.delegate = app
+        defer {
+            app.windows.forEach { $0.window?.close() }
+            NSApp.delegate = previous
+        }
+        let window = try XCTUnwrap(app.windows.last)
+        let target = try XCTUnwrap(window.workspace)
+        try await waitForLayout(window, count: 1)
+        let first = try XCTUnwrap(window.active)
+        first.send("printf '\\033]2;PRIVATE_TITLE\\007PRIVATE_TEXT\\n'\r")
+        _ = try await waitForScreen(first) { $0.title == "PRIVATE_TITLE" }
+        window.perform(.newTab)
+        try await waitForLayout(window, count: 2)
+        let second = try XCTUnwrap(window.active)
+        let listed = try await ListWorkspacePanesIntent().perform()
+        let entities = try XCTUnwrap(listed.value)
+        XCTAssertEqual(entities.map(\.name), ["native · Pane 1", "native · Pane 2"])
+        XCTAssertTrue(entities.allSatisfy { $0.connection == "This Mac" && $0.state == "Attached" })
+        XCTAssertTrue(window.active === second)
+        XCTAssertEqual(first.appEntityIdentifier, EntityIdentifier(for: entities[0]))
+        XCTAssertTrue(try app.terminalEntities().isEmpty)
+        let query = WorkspacePaneEntityQuery()
+        let hits = try await query.entities(matching: "PANE 1")
+        XCTAssertEqual(hits.map(\.id), [entities[0].id])
+        let ordered = try await query.entities(for: [entities[1].id, "detached", entities[0].id])
+        XCTAssertEqual(ordered.map(\.id), entities.map(\.id).reversed())
+        let oversized = try await query.entities(matching: String(repeating: "x", count: 513))
+        XCTAssertTrue(oversized.isEmpty)
+        do {
+            _ = try await query.entities(for: Array(repeating: entities[0].id, count: 257))
+            XCTFail("An oversized batch must not silently lose references")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("256")) }
+        let focus = FocusWorkspacePaneIntent()
+        focus.pane = entities[0]
+        _ = try await focus.perform()
+        XCTAssertTrue(window.active === first)
+        let status = GetWorkspacePaneStatusIntent()
+        status.pane = WorkspacePaneEntity(id: entities[0].id, name: "STALE", connection: "SSH", state: "Verified success")
+        first.send("exit 7\r")
+        _ = try await waitForScreen(first) { $0.exited }
+        window.focus(second)
+        let result = try await status.perform()
+        XCTAssertEqual(result.value?.state, "Shell exited")
+        XCTAssertEqual(result.value?.name, entities[0].name)
+        XCTAssertTrue(window.active === second)
+        let command = RequestCommandIntent()
+        command.terminal = TerminalEntity(id: entities[1].id, name: "Invalid", reportedStatus: "Idle")
+        command.command = "echo refused"
+        do { _ = try await command.perform(); XCTFail("Workspace entities must not target commands") }
+        catch { XCTAssertNil(window.window?.attachedSheet) }
+        let cancelled = Task { @MainActor in _ = try await focus.perform() }
+        cancelled.cancel()
+        do { try await cancelled.value; XCTFail("Cancelled focus must not run") } catch is CancellationError {}
+        XCTAssertTrue(window.active === second)
+        window.window?.close()
+        let empty = try await query.allEntities()
+        XCTAssertTrue(empty.isEmpty)
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let old = try await query.entities(for: entities.map(\.id))
+        XCTAssertTrue(old.isEmpty)
+        let fresh = try await query.suggestedEntities()
+        XCTAssertEqual(fresh.map(\.name), entities.map(\.name))
+        do { _ = try await focus.perform(); XCTFail("The prior attachment must be unavailable") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("no longer attached")) }
+        do { _ = try await status.perform(); XCTFail("The prior attachment must be unavailable") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("no longer attached")) }
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testShortcutsExposeOnlyTheWorkspaceNamePaneAndConnectionKindForSSH() async throws {
+        // Exercise SSH presentation with a private local fixture transport.
+        let (app, _, _) = try await newWorkspace(displayHost: "user@private.example")
+        let previous = NSApp.delegate
+        NSApp.delegate = app
+        defer {
+            app.windows.forEach { $0.window?.close() }
+            NSApp.delegate = previous
+        }
+        let terminal = try XCTUnwrap(app.windows.last?.active)
+        _ = try await waitForScreen(terminal) { !$0.exited }
+        terminal.send("printf '\\033]2;PRIVATE_TITLE\\007PRIVATE_TEXT\\n'\r")
+        _ = try await waitForScreen(terminal) { $0.title == "PRIVATE_TITLE" }
+        let listed = try await ListWorkspacePanesIntent().perform()
+        let pane = try XCTUnwrap(listed.value?.first)
+        XCTAssertEqual(pane.summary, "native · Pane 1 (SSH). Last observed state: Attached.")
+        XCTAssertFalse(pane.id.contains("private"))
+        XCTAssertFalse(pane.id.contains("native"))
+        XCTAssertFalse(terminal.session.acceptsLocalAgentRequests)
+        XCTAssertTrue(try app.terminalEntities().isEmpty)
+        let (other, helper, env) = try await newWorkspace(layouts: true, displayHost: "user@different.example")
+        let target = try XCTUnwrap(other.windows.last?.workspace)
+        other.windows.last?.window?.close()
+        let second = try await reattach(app, helper: helper, env: env, target: target)
+        let options = try await WorkspacePaneEntityQuery().allEntities()
+        XCTAssertEqual(options.map(\.name), ["native · Pane 1 · Window 1", "native · Pane 1 · Window 2"])
+        XCTAssertEqual(options.first?.id, pane.id)
+        XCTAssertFalse(options.contains { $0.summary.contains("example") })
+        let selected = try app.resolveWorkspaceIntent(try XCTUnwrap(options.last?.id))
+        XCTAssertTrue(selected.0 === second)
+        let sibling = try XCTUnwrap(second.active?.session)
+        _ = try await Task.detached { try sibling.endWorkspace() }.value
+        second.window?.close()
+        let session = terminal.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+        let closed = try await WorkspacePaneEntityQuery().allEntities()
+        XCTAssertTrue(closed.isEmpty)
+    }
+
+    func testWorkspaceIntentModesAuthenticationAndInvalidLayouts() throws {
+        XCTAssertEqual(ListWorkspacePanesIntent.supportedModes, .background)
+        XCTAssertEqual(GetWorkspacePaneStatusIntent.supportedModes, .background)
+        XCTAssertEqual(FocusWorkspacePaneIntent.supportedModes, .foreground(.immediate))
+        for policy in [ListWorkspacePanesIntent.authenticationPolicy, GetWorkspacePaneStatusIntent.authenticationPolicy,
+                       FocusWorkspacePaneIntent.authenticationPolicy] {
+            XCTAssertEqual(policy, .requiresLocalDeviceAuthentication)
+        }
+        typealias Tab = WorkspaceLayout.Tab
+        for (selected, tabs) in [
+            (UInt32(0), [Tab(panes: [0], focused: 0, weights: [1])]),
+            (1, []),
+            (1, [Tab(panes: [1, 1], focused: 1, weights: [1, 1])]),
+            (1, [Tab(panes: [1, 2], focused: 2, weights: [1, 1])]),
+            (1, [Tab(panes: [1, 2], focused: 1, weights: [1])]),
+            (1, [Tab(panes: [1], focused: 1, weights: [1_000_001])]),
+            (1, [Tab(panes: Array(1...9), focused: 1, weights: Array(repeating: 1, count: 9))]),
+        ] { XCTAssertThrowsError(try WorkspaceLayout(selected: selected, tabs: tabs).validate()) }
     }
 
     private static func pid(_ snapshot: Snapshot) -> Int? {

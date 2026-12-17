@@ -122,22 +122,30 @@ directory must be an absolute path on that machine. On this Mac, a
 non-empty shell from Settings is sent. Otherwise, and on an SSH host, the
 helper uses its `SHELL`, or `/bin/sh`.
 
-The window holds one pane. A new tab or split is refused. Open a separate
-window for another terminal. Closing the workspace window, or quitting
-AkiTTY, detaches it while the shell and its jobs keep running. Use **Shell → Attach Workspace…** to pick the machine and reconnect, including after an SSH
-disconnect. An attached workspace accepts one client at a time. If the shell
-has already exited, attach again and resize the window to review the retained
-output. The workspace is not restarted.
+**Tabs and splits in the current source build.** With a matching helper,
+use **⌘T** for a new tab or **⌘D** for a side-by-side pane. Each starts its
+own shell on the same machine, using the original workspace's shell,
+starting folder and scrollback setting. You can have eight panes across
+all tabs in a workspace and 32 panes in total per account on that machine.
+Reorder tabs in the same window and drag the dividers to resize the panes.
 
-Choose **Shell → End Workspace…** to stop the shell and remove the workspace.
-The window closes once the workspace is removed. If the helper needs more
-time to clean up the shell, AkiTTY shows a warning.
-A workspace whose shell exited stays listed until you end it. The daemon
-retains up to 32 workspaces per account. Scrollback is the length from
-**Settings → Sessions** at the moment you create the workspace: 0–20,000
-lines, and 5,000 when you have not changed it. Attaching later does not
-change that length. The host and daemon must stay running. A daemon restart
-or host reboot ends live sessions.
+| What you want to keep | What to do |
+| --- | --- |
+| All shells and jobs | Close the window or quit AkiTTY. Closing the last pane or the only tab also detaches the workspace. |
+| The same layout after a disconnect | Choose **Shell → Attach Workspace…** and select the machine and workspace. The app restores tab order, split widths and focus. Only one client can attach at a time. |
+| Only the other panes | Use **⌘W** on a pane or close a tab. If other panes remain, review the pane numbers and confirm **End Pane** or **End Panes**. This stops the selected shells and removes their output. Cancel keeps them. |
+| Output from a shell that exited | Reattach and resize the pane to review it. The shell stays stopped. |
+| Nothing in that workspace | Choose **Shell → End Workspace…** to stop all its shells and remove the workspace. AkiTTY closes the window and shows a warning if cleanup needs more time. |
+
+The host and daemon must stay running. Restarting either ends live sessions.
+Scrollback comes from **Settings → Sessions** at creation, with a default of
+5,000 lines and a range of 0–20,000 per pane. Exited panes count toward the
+limits until removed.
+
+AkiTTY 2.7.3 and older helpers support a single pane per workspace. The
+current app can still attach to these helpers. For multiple panes, update
+both ends and let the updated helper start after you have finished using
+the old daemon. An older app cannot attach to a multi-pane workspace.
 
 ### Review requests in a local workspace
 
@@ -152,8 +160,8 @@ The option is off by default.
 3. Start a configured agent there, or select the workspace by name and pane ID
    in `akitty-agent list`. **Window → Agent Overview** shows current activity,
    requests waiting for a decision and who has input.
-4. Check the workspace name, directory and exact command. **Run Once** queues
-   the command at that workspace's empty shell prompt. **Allow Once** on a
+4. Check the workspace name, pane number, directory and exact command.
+   **Run Once** queues the command at that pane's empty shell prompt. **Allow Once** on a
    Claude Code or Codex permission prompt returns your answer to that agent,
    which runs the tool itself. **Deny** is the default. Saved approvals and
    trusted client tokens cannot authorize workspace commands.
@@ -162,8 +170,10 @@ The option is off by default.
 
 On **Attach Workspace…**, select a workspace marked **local approvals**.
 Select the checkbox again to receive requests, or leave it off to use only
-the terminal. Reattachment gives the pane a new ID. List panes again before
-requesting another command. If a receipt was lost, inspect the terminal and
+the terminal. That choice applies to all panes in this attachment, including
+new splits and tabs. Each pane has its own input lease and approval. The
+visible pane number is stable, but reattachment changes the opaque request
+target. List panes again before requesting a command. If a receipt was lost, inspect the terminal and
 check request status. Never resend just because the reply was lost.
 
 Starting with AkiTTY 2.7.2, you can reconnect even if an app update removed
@@ -198,9 +208,11 @@ user services on SSH logout need a persistent user service running
 `akitty-workspace serve` under the same account. Each optional starting directory
 belongs to the selected machine. **⌘F** searches the workspace pane. Agent
 Overview shows SSH and terminal-only workspaces for observation. SSH does
-not forward the local agent socket or enable approvals. All workspaces exclude
-**Find in All Terminals**, Siri, clipboard escape requests, the Dock's **New
-Tab**, and saved window layouts.
+not forward the local agent socket or enable approvals. The current source
+build lets [Shortcuts list, inspect or focus attached panes](SIRI.md#use-an-attached-workspace-in-shortcuts)
+without sending input. **Request Command**, **Find in All Terminals**,
+clipboard escape requests, the Dock's **New Tab** and saved window layouts
+remain unavailable for workspaces.
 
 ## Keep a shell within reach
 

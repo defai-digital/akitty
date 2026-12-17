@@ -378,3 +378,76 @@ fn full_daemon_reattachment_does_not_leak_sessions_descriptors_or_threads() {
     assert_eq!(ok(observer.rpc(json!({"op":"list"}))), json!([]));
     assert!(!daemon.path.join("proof").exists());
 }
+
+fn pane_binding(record: &Value) -> Value {
+    let mut values = record.clone();
+    values.as_object_mut().unwrap().remove("pane").unwrap();
+    values
+}
+
+#[test]
+fn reviews_and_receipts_stay_with_the_original_pane_when_a_sibling_closes() {
+    let daemon = local_daemon();
+    let mut data = daemon.connect();
+    let opened = ok(control(&mut data, json!({"op":"create_layout","name":"local","cwd":daemon.path,
+        "shell":"/bin/bash","scrollback":50,"folder_history":false})));
+    let first = pane_binding(&opened["controls"][0]);
+    let added = data.add(1, "split");
+    let second = pane_binding(&added["controls"][0]);
+    assert_ne!(first["instance"], second["instance"]);
+    let mut left = bind(&daemon, &first);
+    let mut right = bind(&daemon, &second);
+    for id in 1..=2 {
+        wait(|| (data.pane_screen(id)["shell"]["ready"] == true).then_some(()));
+    }
+    let a = ok(control(&mut left, review("same")));
+    let mut write_y = review("same");
+    write_y["command"] = json!("printf 'y' >> proof");
+    let b = ok(control(&mut right, write_y));
+    assert_ne!(a["ticket"], b["ticket"]);
+    assert_eq!(control(&mut left, decide(&b, "allow"))["ok"], false);
+    assert_eq!(control(&mut right, decide(&a, "allow"))["ok"], false);
+    ok(control(&mut left, decide(&a, "deny")));
+    assert_eq!(data.pane_screen(1)["control"]["agent"], false);
+    assert_eq!(data.pane_screen(2)["control"]["agent"], true);
+    let abandoned = ok(control(&mut left, review("cancel")));
+    drop(data);
+    let mut probe = daemon.connect();
+    wait(|| (ok(probe.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    for channel in [&mut left, &mut right] { assert_eq!(channel.0.read(&mut [0]).unwrap(), 0); }
+    assert_eq!(probe.rpc(json!({"op":"attach_layout","name":"local"}))["ok"], false);
+    let legacy = control(&mut daemon.connect(), json!({"op":"attach","name":"local","instance":first["instance"]}));
+    assert_eq!(legacy["ok"], false);
+    let mut data = daemon.connect();
+    let fresh = ok(control(&mut data, json!({"op":"attach_layout","name":"local","instance":first["instance"]})));
+    assert_eq!(fresh["controls"][0]["instance"], first["instance"]);
+    assert_eq!(fresh["controls"][1]["instance"], second["instance"]);
+    assert_ne!(fresh["controls"][1]["attachment"], second["attachment"]);
+    let mut left = bind(&daemon, &pane_binding(&fresh["controls"][0]));
+    let mut right = bind(&daemon, &pane_binding(&fresh["controls"][1]));
+    assert_eq!(control(&mut left, decide(&abandoned, "allow"))["ok"], false);
+    assert_eq!(control(&mut right, decide(&b, "allow"))["ok"], false);
+    let receipt = json!({"op":"receipt","request_id":"same"});
+    assert_eq!(ok(control(&mut left, receipt.clone()))["state"], "denied");
+    assert_eq!(ok(control(&mut right, receipt))["state"], "cancelled");
+    let _ = ok(control(&mut left, review("closing")));
+    let ticket = ok(control(&mut right, review("keep")));
+    ok(data.rpc(json!({"op":"end_panes","panes":[1]})));
+    assert_eq!(left.0.read(&mut [0]).unwrap(), 0);
+    assert_eq!(ok(control(&mut right, decide(&ticket, "allow")))["state"], "dispatched");
+    wait(|| (fs::read(daemon.path.join("proof")).ok()?.as_slice() == b"x").then_some(()));
+    ok(control(&mut right, json!({"op":"reclaim"})));
+    assert_eq!(data.pane_screen(2)["control"]["agent"], false);
+    drop(data);
+    let listed = wait(|| {
+        let list = ok(probe.rpc(json!({"op":"list"})));
+        (list[0]["attached"] == false).then_some(list)
+    });
+    assert_eq!(listed[0]["approval_instance"], second["instance"]);
+    let mut replacement = daemon.connect();
+    let ids = ok(control(&mut replacement, json!({"op":"attach","name":"local","instance":second["instance"]})));
+    let mut surviving = bind(&daemon, &ids);
+    assert_eq!(ok(control(&mut surviving, json!({"op":"receipt","request_id":"keep"})))["state"], "dispatched");
+    ok(replacement.rpc(json!({"op":"end"})));
+    assert_eq!(fs::read(daemon.path.join("proof")).unwrap(), b"x");
+}
