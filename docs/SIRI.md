@@ -214,14 +214,17 @@ bash scripts/build-app.sh debug
 ```
 
 The full gate covers native intent behavior, real PTY dispatch, installer OS
-boundaries, release metadata, and the Web/Rust suites. Packaging checks all 14
+boundaries, release metadata, and the Web/Rust suites. It also builds the
+private host and its Xcode UI test runner without launching either. This
+catches missing Swift symbols, broken project settings and metadata extraction
+failures without requiring UI Automation privileges. Packaging checks all 14
 actions, ten default shortcuts, the read-only background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
 
 ### Test App Intents in a private app
 
-The optional [Xcode UI test](../macos/Tests/AppIntentsSystem/IntentTests.swift)
+The [Xcode UI test](../macos/Tests/AppIntentsSystem/IntentTests.swift)
 uses [Apple's App Intents Testing framework](https://developer.apple.com/documentation/appintentstesting/testing-your-app-intents-code).
 It targets a temporary bundle that links the real debug AkittyKit, with a
 separate bundle identifier, one headless terminal and a private workspace
@@ -244,7 +247,7 @@ checks use a separate event directory and leave the agent listener off.
 Run the last command on an unlocked test Mac. Xcode may ask you to
 authorize UI Automation locally. A setup timeout or a successful build
 alone does not verify cross-process invocation. The normal verification
-gate type-checks the runner and fixture without requesting that permission.
+gate builds the runner and fixture without requesting that permission.
 
 ### Check the installed app
 
