@@ -154,6 +154,26 @@ synthetic Bash permission events through the actual Linux hook, checks allow
 and deny responses, waits for expiry and disconnects each channel. This
 covers the real SSH stdio relay on one machine.
 
+For a longer SSH permission run, use the same disposable image. Each
+round starts four real hooks in distinct shells across two tabs. The
+fixture waits for all four requests, responds in reverse order and
+checks each result against the original pane's receipt. Starting in
+round two it interrupts the SSH writer every 50 rounds with all four
+requests pending. It verifies cancellation, reconnects, checks shell
+PIDs and layout, and samples the daemon's memory, descriptors and threads.
+These are synthetic permission events. They require no agent accounts
+and never execute the commands under review.
+
+```sh
+mkdir -p build
+docker run --init --rm --network none akitty-workspace-check --permission-soak 5 1
+docker run --init --rm --network none akitty-workspace-check --permission-soak 9001 8 >build/hooks-20h.json
+```
+
+The arguments are the round count (3–30,000) and target seconds between
+starts (1–10). The requested span cannot exceed 72 hours. Progress goes
+to standard error. The final JSON report goes to standard output.
+
 On an Apple Silicon development Mac with Docker, run
 `scripts/test-workspace-ssh-mac.sh` from the committed revision. The script
 starts an offline Linux container and connects AppKit to its OpenSSH client

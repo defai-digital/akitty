@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Check real OpenSSH relay reconnects inside the disposable, offline Linux test image."""
+import argparse
+from collections import Counter
 import hashlib
 import importlib.util
 import json
@@ -71,6 +73,43 @@ class Relay:
         return response.get("data")
 
 
+def send_hook(data, pane, agent, proof, tag):
+    home = Path(pwd.getpwnam(USER).pw_dir)
+    path = home / f"result-{tag}"
+    event = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": str(home),
+             "tool_input": {"command": f"touch {proof}", "description": tag}}
+    command = f"printf '%s' {shlex.quote(json.dumps(event))} | akitty-workspace permission-hook {agent}"
+    soak.call(data.sock, pane, "input", text=f"{command} > {path}.tmp && mv {path}.tmp {path}\r")
+    return path
+
+
+def verify_hook(path, expected, proof):
+    soak.wait_for(path.exists, timeout=10)
+    output = path.read_text()
+    decision = json.loads(output)["hookSpecificOutput"]["decision"]["behavior"] if output else None
+    if decision != expected or proof.exists():
+        raise RuntimeError("Expected only the requested permission response and no execution")
+    path.unlink()
+
+
+def subscribe_permission(root, data, name, pane):
+    offer = data.rpc("prepare_permission_review", pane=pane)
+    client = Relay(root)
+    identity = client.permission("bind", name=name, pane=pane, key=offer["key"])
+    if identity != {"instance": offer["instance"], "attachment": offer["attachment"]}:
+        raise RuntimeError("The SSH permission channel does not belong to this attachment")
+    return client, identity
+
+
+def next_ticket(channel, tag, agent, proof):
+    value = channel.permission("next").get("request")
+    if (not value or value["review"]["agent"] != agent or value["review"]["reason"] != tag
+            or value["review"]["command"] != f"touch {proof}" or value["review"]["cwd"] != str(proof.parent)
+            or not 0 < value["remaining_ms"] <= 45_000):
+        raise RuntimeError(f"Unexpected permission request for {tag}")
+    return value["ticket"]
+
+
 def check_permissions(root):
     """Run the actual hook in remote PTYs, using synthetic PermissionRequest events."""
     home = Path(pwd.getpwnam(USER).pw_dir)
@@ -82,36 +121,17 @@ def check_permissions(root):
     proof = home / f"{name}-not-executed"
 
     def request(pane, agent, tag):
-        path = home / f"{name}-{tag}"
-        event = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": str(home),
-                 "tool_input": {"command": f"touch {proof}", "description": tag}}
-        command = f"printf '%s' {shlex.quote(json.dumps(event))} | akitty-workspace permission-hook {agent}"
-        soak.call(data.sock, pane, "input", text=f"{command} > {path}.tmp && mv {path}.tmp {path}\r")
-        return path
+        return send_hook(data, pane, agent, proof, tag)
 
     def verify(path, expected):
-        soak.wait_for(path.exists, timeout=10)
-        output = path.read_text()
-        decision = json.loads(output)["hookSpecificOutput"]["decision"]["behavior"] if output else None
-        if decision != expected or proof.exists():
-            raise RuntimeError("Expected only the requested permission response and no execution")
+        verify_hook(path, expected, proof)
 
     def subscribe():
-        offer = data.rpc("prepare_permission_review", pane=panes[0])
-        client = Relay(root)
-        identity = client.permission("bind", name=name, pane=panes[0], key=offer["key"])
-        if identity != {"instance": offer["instance"], "attachment": offer["attachment"]}:
-            raise RuntimeError("The SSH permission channel does not belong to this attachment")
-        return client, identity
+        return subscribe_permission(root, data, name, panes[0])
 
     def current(tag, agent):
         path = request(panes[0], agent, tag)
-        value = channel.permission("next").get("request")
-        if (not value or value["review"]["agent"] != agent or value["review"]["reason"] != tag
-                or value["review"]["command"] != f"touch {proof}" or value["review"]["cwd"] != str(home)
-                or not 0 < value["remaining_ms"] <= 45_000):
-            raise RuntimeError(f"Unexpected permission request for {tag}")
-        return path, value["ticket"]
+        return path, next_ticket(channel, tag, agent, proof)
 
     verify(request(panes[0], "codex", "off"), None)
     channel, original = subscribe()
@@ -177,6 +197,109 @@ def observe(data, pane, marker, pids):
     soak.wait_for(received, timeout=5)
 
 
+def permission_soak(root, rounds, interval):
+    """Keep all four real hooks pending together before responding in reverse order."""
+    home = Path(pwd.getpwnam(USER).pw_dir)
+    name = "hooks-" + uuid.uuid4().hex[:12]
+    proof = home / f"{name}-not-executed"
+    data = Relay(root)
+    panes, layout = soak.open_workspace(data.sock, name, Path("/bin/sh"), 4)
+    pids, identities, channels = {}, {}, {}
+    counts = Counter()
+
+    def subscribe_all():
+        for pane in panes:
+            channels[pane], identity = subscribe_permission(root, data, name, pane)
+            previous = identities.get(pane)
+            if previous and (previous["instance"] != identity["instance"]
+                             or previous["attachment"] == identity["attachment"]):
+                raise RuntimeError("Reattachment changed the pane or retained the old attachment")
+            identities[pane] = identity
+
+    def verify_shells(sequence):
+        for pane in panes:
+            marker = f"round={sequence}-{pane}-pid="
+            soak.call(data.sock, pane, "input", text=f"printf '\\n{marker}%d\\n' \"$$\"\r")
+            observe(data, pane, marker, pids)
+        if len(set(pids.values())) != len(panes):
+            raise RuntimeError("Expected a different process in every pane")
+
+    subscribe_all()
+    verify_shells(0)
+    daemon = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pids[panes[0]])]))
+    before = soak.resources(daemon)
+    peak = before.copy()
+    samples = []
+    reconnects = 0
+    started = time.monotonic()
+    for sequence in range(1, rounds + 1):
+        requests, tickets, expected = {}, {}, {}
+        for index, pane in enumerate(panes):
+            agent = ("claude-code", "codex")[(index + sequence) % 2]
+            tag = f"round-{sequence}-{pane}"
+            path = send_hook(data, pane, agent, proof, tag)
+            requests[pane] = (path, tag, agent)
+            expected[pane] = "allow" if (sequence // 2 + index) % 2 else "deny"
+        for pane, (_, tag, agent) in requests.items():
+            tickets[pane] = next_ticket(channels[pane], tag, agent, proof)
+        if len(set(tickets.values())) != len(panes):
+            raise RuntimeError("Two concurrent hooks have the same ticket")
+        if not all(channels[p].permission("check", ticket=tickets[p])["current"] for p in panes):
+            raise RuntimeError("A concurrent review ended before the decision")
+        if sequence % 50 == 2:
+            # Lose the writer while all requests are pending. New subscriptions
+            # must retrieve cancellation receipts for the original tickets.
+            data.close(abrupt=True)
+            for channel in channels.values():
+                channel.close()
+            data = Relay(root)
+            soak.wait_for(lambda: not data.rpc("list")[0]["attached"], timeout=10)
+            if data.rpc("attach_layout", name=name)["layout"] != layout:
+                raise RuntimeError("Layout changed on permission reconnect")
+            subscribe_all()
+            reconnects += 1
+            expected = dict.fromkeys(panes, None)
+        else:
+            for pane in reversed(panes):
+                response = channels[pane].permission("decide", ticket=tickets[pane], allow=expected[pane] == "allow")
+                if response["receipt"] != expected[pane] + "_sent":
+                    raise RuntimeError("Unexpected receipt on permission decision")
+        for pane in panes:
+            verify_hook(requests[pane][0], expected[pane], proof)
+            receipt = channels[pane].permission("receipt", ticket=tickets[pane])["receipt"]
+            if receipt != (expected[pane] + "_sent" if expected[pane] else "cancelled"):
+                raise RuntimeError("A permission result did not match its pane's receipt")
+            counts[receipt] += 1
+        verify_shells(sequence)
+        latest = soak.resources(daemon)
+        peak = {field: max(value, peak[field]) for field, value in latest.items()}
+        if latest["descriptors"] > before["descriptors"] or latest["threads"] > before["threads"] + 1:
+            def settled():
+                nonlocal latest
+                latest = soak.resources(daemon)
+                return latest["descriptors"] <= before["descriptors"] and latest["threads"] <= before["threads"] + 1
+            soak.wait_for(settled)
+        if sequence == 1 or sequence % 100 == 0 or sequence == rounds:
+            samples.append({"round": sequence, "seconds": round(time.monotonic() - started, 2), **latest})
+            print(f"Verified round {sequence}/{rounds}, {reconnects} reconnects", file=sys.stderr, flush=True)
+        if sequence < rounds:
+            time.sleep(max(0, started + sequence * interval - time.monotonic()))
+    for channel in channels.values():
+        channel.close()
+    data.rpc("end")
+    if data.rpc("list"):
+        raise RuntimeError("A workspace remained after ending the permission soak")
+    data.close()
+    soak.wait_for(lambda: soak.daemon_children(daemon) == 0)
+    return {"result": "pass", "rounds": rounds, "interval_seconds": interval, "tabs": len(layout["tabs"]),
+            "concurrent_hooks": len(panes), "hook_fixtures": ["claude-code", "codex"],
+            "ssh_reconnects": reconnects, "verified_receipts": counts, "unique_shells": len(set(pids.values())),
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "resources": {"attached": before, "peak_samples": peak, "last_attached": latest,
+                          "ended": soak.resources(daemon), "samples": samples},
+            "helper_sha256": hashlib.sha256(HELPER.read_bytes()).hexdigest()}
+
+
 def check(root):
     name = "qa-" + uuid.uuid4().hex[:12]
     started = time.monotonic()
@@ -232,8 +355,15 @@ def main():
     marker = Path("/run/akitty-loopback")
     if sys.argv[1:] == ["--native-relay"]:
         os.execvp("ssh", ssh_command(Path(marker.read_text())))
-    if sys.argv[1:] not in [[], ["--native-server"]]:
-        raise SystemExit("Expected no arguments, --native-server or --native-relay.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--native-server", action="store_true")
+    modes.add_argument("--permission-soak", nargs=2, type=int, metavar=("ROUNDS", "INTERVAL_SECONDS"))
+    args = parser.parse_args()
+    if args.permission_soak:
+        rounds, interval = args.permission_soak
+        if not 3 <= rounds <= 30_000 or not 1 <= interval <= 10 or (rounds - 1) * interval > 72 * 3600:
+            parser.error("Use 3–30000 rounds at 1–10 second intervals for at most 72 hours")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for name in ["host", "client"]:
@@ -261,10 +391,11 @@ PidFile {root}/pid
                 soak.wait_for(lambda: (root / "pid").exists() or server.poll() is not None)
                 if server.poll() is not None:
                     raise RuntimeError("Cannot start the loopback SSH server")
-                if sys.argv[1:] == ["--native-server"]:
+                if args.native_server:
                     marker.write_text(str(root))
                     raise SystemExit(server.wait())
-                print(json.dumps(check(root), indent=2))
+                report = permission_soak(root, *args.permission_soak) if args.permission_soak else check(root)
+                print(json.dumps(report, indent=2))
             finally:
                 server.terminate()
                 try:
