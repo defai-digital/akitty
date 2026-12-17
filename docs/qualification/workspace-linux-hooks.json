@@ -1,0 +1,23 @@
+{
+  "result": "pass",
+  "rounds": 5,
+  "interval_seconds": 1,
+  "tabs": 2,
+  "concurrent_hooks": 4,
+  "hook_fixtures": ["claude-code", "codex"],
+  "ssh_reconnects": 1,
+  "verified_receipts": {"deny_sent": 8, "allow_sent": 8, "cancelled": 4},
+  "unique_shells": 4,
+  "elapsed_seconds": 4.17,
+  "resources": {
+    "attached": {"rss_kib": 4968, "descriptors": 50, "threads": 15},
+    "peak_samples": {"rss_kib": 5572, "descriptors": 50, "threads": 15},
+    "last_attached": {"rss_kib": 5572, "descriptors": 50, "threads": 15},
+    "ended": {"rss_kib": 5060, "descriptors": 5, "threads": 2},
+    "samples": [
+      {"round": 1, "seconds": 0.03, "rss_kib": 5256, "descriptors": 50, "threads": 15},
+      {"round": 5, "seconds": 4.06, "rss_kib": 5572, "descriptors": 50, "threads": 15}
+    ]
+  },
+  "helper_sha256": "8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790"
+}

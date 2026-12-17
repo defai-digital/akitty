@@ -132,7 +132,8 @@ requests](docs/USER_GUIDE.md#review-a-remote-bash-permission-request) from
 Claude Code and Codex in a selected SSH pane. AkiTTY 2.7.3 supports one pane
 per workspace and local approvals only.
 [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
-[Agent approvals](docs/AGENT_NATIVE.md)
+[Agent approvals](docs/AGENT_NATIVE.md) ·
+[Workspace test results](docs/WORKSPACE_QUALIFICATION.md)
 
 ## Siri and Shortcuts
 

@@ -1,0 +1,68 @@
+{
+  "agent": "Muse Code 1.5.0 (1.5.0-R11039.1)",
+  "provider": "echo",
+  "protocol": "ACP 1",
+  "verified_agent_exits": 16,
+  "max_workspace_startup_seconds": 4.156,
+  "agent_groups": [
+    {
+      "cycle": 1,
+      "workspace": 0,
+      "rss_samples": [
+        {"seconds": 0.04, "rss_kib": 789792},
+        {"seconds": 4.17, "rss_kib": 828336}
+      ]
+    },
+    {
+      "cycle": 1,
+      "workspace": 1,
+      "rss_samples": [
+        {"seconds": 0.04, "rss_kib": 791680},
+        {"seconds": 4.16, "rss_kib": 828064}
+      ]
+    },
+    {
+      "cycle": 2,
+      "workspace": 0,
+      "rss_samples": [
+        {"seconds": 0.04, "rss_kib": 794320},
+        {"seconds": 4.14, "rss_kib": 828352}
+      ]
+    },
+    {
+      "cycle": 2,
+      "workspace": 1,
+      "rss_samples": [
+        {"seconds": 0.04, "rss_kib": 794992},
+        {"seconds": 4.13, "rss_kib": 828944}
+      ]
+    }
+  ],
+  "elapsed_seconds": 21.134,
+  "workspaces": 2,
+  "panes_per_workspace": 4,
+  "verified_output_samples": 208,
+  "verified_reattachments": 16,
+  "input_to_snapshot_histogram_upper_ms": {"50": 181, "100": 27},
+  "daemon_baseline": {"rss_kib": 5936, "descriptors": 5, "threads": 1},
+  "daemon_peak": {"rss_kib": 13984, "descriptors": 95, "threads": 28},
+  "daemon_after": {"rss_kib": 13584, "descriptors": 5, "threads": 2},
+  "cycle_samples": [
+    {"cycle": 1, "seconds": 10.84, "rss_kib": 10608, "descriptors": 5, "threads": 2},
+    {"cycle": 2, "seconds": 21.13, "rss_kib": 13584, "descriptors": 5, "threads": 2}
+  ],
+  "daemon_samples": [
+    {"seconds": 0, "rss_kib": 5936, "descriptors": 5, "threads": 1}
+  ],
+  "result": "pass",
+  "schema": 1,
+  "helper_sha256": "b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9",
+  "platform": "Darwin",
+  "os_release": "27.2.0",
+  "architecture": "arm64",
+  "requested_seconds": 8,
+  "interval_seconds": 0.25,
+  "reattach_every": 3,
+  "cycles": 2,
+  "seconds_per_cycle": 4
+}

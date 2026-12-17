@@ -1,0 +1,16 @@
+{
+  "result": "pass",
+  "ssh_reconnects": 100,
+  "verified_output_samples": 404,
+  "remote_permissions": {
+    "hook_fixtures": ["claude-code", "codex"],
+    "decisions": ["deny", "allow"],
+    "cancelled_by": ["writer_disconnect", "control_disconnect", "deadline"],
+    "reattach_receipts": 2
+  },
+  "tabs": 2,
+  "panes": 4,
+  "unique_shells": 4,
+  "elapsed_seconds": 80.756,
+  "helper_sha256": "8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790"
+}

@@ -103,7 +103,8 @@ input lease. Reattaching restores the layout and original shells. Shortcuts
 can open the attachment picker, list, inspect and focus panes. Older helpers retain the
 single-pane polling path.
 
-1. Qualify more environments with the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).
+1. Extend the [workspace results](WORKSPACE_QUALIFICATION.md) to more
+   environments using the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).
    Record multi-day agent runs, sleep/wake and remote network interruptions
    separately from scripted PTY output and loopback SSH checks.
 2. Qualify [SSH permission reviews](USER_GUIDE.md#review-a-remote-bash-permission-request)

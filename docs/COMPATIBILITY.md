@@ -2,6 +2,8 @@
 
 This matrix records current AkiTTY behavior and its qualification limits.
 The canonical [verification gate](../scripts/verify.sh) runs the required automated suites.
+[Workspace qualification](WORKSPACE_QUALIFICATION.md) records separate PTY,
+editor, SSH and concurrent CLI runs with their build identities and measurements.
 [Release notes](releases/)
 
 | Capability | Evidence | Qualification boundary |
