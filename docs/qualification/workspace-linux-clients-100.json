@@ -1,0 +1,32 @@
+{
+  "result": "pass",
+  "rounds": 100,
+  "interval_seconds": 8,
+  "tabs": 2,
+  "observed_start_intervals_seconds": {"min": 7.99, "mean": 8.0, "max": 8.008},
+  "concurrent_hooks": 4,
+  "hook_fixtures": ["claude-code", "codex"],
+  "ssh_reconnects": 2,
+  "verified_receipts": {"deny_sent": 196, "allow_sent": 196, "cancelled": 8},
+  "unique_shells": 4,
+  "elapsed_seconds": 797.324,
+  "resources": {
+    "attached": {"rss_kib": 5036, "descriptors": 50, "threads": 15},
+    "peak_samples": {"rss_kib": 6440, "descriptors": 50, "threads": 15},
+    "last_attached": {"rss_kib": 6440, "descriptors": 50, "threads": 15},
+    "ended": {"rss_kib": 5868, "descriptors": 5, "threads": 2},
+    "samples": [
+      {"round": 1, "seconds": 5.16, "rss_kib": 5320, "descriptors": 50, "threads": 15},
+      {"round": 100, "seconds": 797.21, "rss_kib": 6440, "descriptors": 50, "threads": 15}
+    ]
+  },
+  "helper_sha256": "8b9de096ab1f1228b2904060e51df5ddaea733b4999633c60d1401b26e4186d3",
+  "agent_clients": {
+    "claude-code": {"version": "2.1.346", "executable_sha256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb"},
+    "codex": {"version": "0.177.4", "executable_sha256": "8258eb0e4ebc1e36afd199f9f043b3b7c81fd3bbd164f497838d5a3c0566c8a5"}
+  },
+  "verified_agent_outcomes": {
+    "claude-code": {"allow": 98, "disconnect": 4, "deny": 98},
+    "codex": {"deny": 98, "disconnect": 4, "allow": 98}
+  }
+}

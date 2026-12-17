@@ -327,7 +327,9 @@ sheet is open, the status action reads the selected and background panes.
 The test requires both references and the original pending request to
 survive with focus unchanged. Test code chooses the sheet responses
 separately. Linux checks the effects of the decisions made on the Mac.
-The CLI clients use a fixed offline model response.
+The CLI clients use a fixed offline model response. See the
+[seven verified CLI turns](WORKSPACE_QUALIFICATION.md#ssh-permission-review-and-app-intents)
+for the client versions and observed results.
 
 Run `scripts/test-app-intents.sh --run` on an unlocked test Mac. Xcode may ask you to
 authorize UI Automation locally. A setup timeout or a successful build

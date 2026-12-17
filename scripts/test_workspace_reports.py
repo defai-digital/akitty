@@ -1,5 +1,6 @@
 """Reconcile the published workspace measurements without rerunning the workloads."""
 
+from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,22 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 
 class WorkspaceReports(unittest.TestCase):
+    def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
+        directory = DOCS / "qualification"
+        report = directory / "app-intents-ssh-fcdc8de.json"
+        self.assertIn(f"(qualification/{report.name})", (DOCS / "WORKSPACE_QUALIFICATION.md").read_text())
+        data = json.loads(report.read_text())
+        self.assertRegex(data["source"], r"^fcdc8de[0-9a-f]{33}$")
+        self.assertEqual(data["test"], "testAppIntentsAndSSHReviewWithLinuxPTY")
+        self.assertGreater(data["xctest_seconds"], 0)
+        linux = data["linux_report"]
+        clients = json.loads((directory / "workspace-linux-clients-100.json").read_text())
+        self.assertEqual(linux["result"], "pass")
+        self.assertEqual(linux["agent_clients"], clients["agent_clients"])
+        self.assertEqual(linux["verified_native_turns"], [
+            "claude-code-deny", "claude-code-allow", "codex-deny", "codex-allow", "reclaim", "detach", "after-attach"
+        ])
+
     def test_reports_are_linked_and_account_for_their_samples(self):
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         links = set(re.findall(r"\((qualification/workspace-[a-z0-9-]+\.json)\)", text))
@@ -35,6 +52,8 @@ class WorkspaceReports(unittest.TestCase):
                     self.check_programs(data)
                 else:
                     self.check_ssh(data)
+                    if path.name.startswith("workspace-linux-clients-"):
+                        self.check_clients(data, text)
 
     def check_table(self, row, data):
         # Only look at the result cells. A version or a duration in the link
@@ -119,7 +138,15 @@ class WorkspaceReports(unittest.TestCase):
             self.assertEqual(data["verified_receipts"],
                              {"allow_sent": each, "deny_sent": each, "cancelled": 4 * reconnects})
             resources = data["resources"]
-            self.assertEqual([s["round"] for s in resources["samples"]], sorted({1, rounds, *range(100, rounds + 1, 100)}))
+            interval = data["interval_seconds"]
+            self.assertGreaterEqual(data["elapsed_seconds"], (rounds - 1) * interval)
+            stride = 10 if interval > 10 else 100
+            self.assertEqual([s["round"] for s in resources["samples"]],
+                             sorted({1, rounds, *range(stride, rounds + 1, stride)}))
+            for sample in resources["samples"]:
+                self.check_settled(resources["attached"], sample)
+            for key in ("rss_kib", "threads", "descriptors"):
+                self.assertEqual(resources["last_attached"][key], resources["samples"][-1][key])
             for key in ("threads", "descriptors"):
                 self.assertLess(resources["ended"][key], resources["attached"][key])
         else:
@@ -128,6 +155,30 @@ class WorkspaceReports(unittest.TestCase):
             self.assertCountEqual(data["remote_permissions"]["cancelled_by"],
                                   ["writer_disconnect", "control_disconnect", "deadline"])
             self.assertEqual(data["remote_permissions"]["reattach_receipts"], 2)
+
+    def check_clients(self, data, text):
+        agents = ["claude-code", "codex"]
+        self.assertEqual(data["hook_fixtures"], agents)
+        self.assertEqual(set(data["agent_clients"]), set(agents))
+        for client in data["agent_clients"].values():
+            self.assertRegex(client["executable_sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(client["version"], r"^\d+\.\d+\.\d+$")
+            self.assertIn(client["version"], text)
+        gaps = data["observed_start_intervals_seconds"]
+        self.assertTrue(0 < gaps["min"] <= gaps["mean"] <= gaps["max"])
+        self.assertLessEqual((data["rounds"] - 1) * (gaps["mean"] - 0.0005), data["elapsed_seconds"])
+        if data["interval_seconds"] > 10:
+            self.assertGreater(data["verified_idle_polls"], 0)
+            self.assertEqual(data["verified_idle_polls"] % data["concurrent_hooks"], 0)
+        # The clients swap panes every round. Recover per-client totals
+        # from that schedule, independently of the receipt counters.
+        expected = {agent: Counter() for agent in agents}
+        for turn in range(1, data["rounds"] + 1):
+            for index in range(data["concurrent_hooks"]):
+                agent = agents[(index + turn) % 2]
+                action = "allow" if (turn // 2 + index) % 2 else "deny"
+                expected[agent]["disconnect" if turn % 50 == 2 else action] += 1
+        self.assertEqual(data["verified_agent_outcomes"], expected)
 
 
 if __name__ == "__main__":

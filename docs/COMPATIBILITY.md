@@ -30,7 +30,7 @@ editor, SSH and concurrent CLI runs with their build identities and measurements
 | Persistent workspaces | [Layout and PTY tests](../crates/akitty-core/tests/workspaces/layout.rs), [native lifecycle and geometry tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift) | Up to eight panes per workspace and 32 total per account. Tests check shell PIDs, tab order, focus, split widths, exit status, selected pane removal, interrupted creation and failed restore. Older helpers support one pane. A daemon restart or host reboot ends live sessions. |
 | Workspace output updates | [Daemon tests](../crates/akitty-core/tests/workspaces.rs), [native idle pane test](../macos/Tests/AkittyKitTests/WorkspaceTests.swift), [workspace soak](../CONTRIBUTING.md#optional-qualification-runs) | Real PTY output wakes idle panes. Tests cover one watcher per pane, read-only notification frames, disconnects and reattachment. A synthetic shell soak does not qualify independent agent clients or display latency. |
 | SSH workspace reconnects | [OpenSSH loopback fixture](../scripts/workspace-ssh-loopback.py) | The optional offline Linux container disconnects 100 times and checks four shell PIDs, output, two tabs and update notifications. It omits real networks, SSH host configuration and sleep/wake. |
-| SSH permission reviews | [Linux hook and PTY tests](../crates/akitty-core/tests/workspaces/remote.rs), [Mac review tests](../macos/Tests/AkittyKitTests/SSHWorkspaceReviewTests.swift), [OpenSSH loopback](../scripts/workspace-ssh-loopback.py) | The Linux fixture sends synthetic permission events through real hooks and checks expiry, disconnects and receipts. AppKit tests use a controlled transport for lost replies. An [optional Mac–Linux test](../scripts/test-workspace-ssh-mac.sh) uses the Mac OpenSSH client, Linux sshd over Docker stdio, AppKit sheets, all four workspace intents, delayed output, reclaim and detach. Real remote agent installations and network conditions require separate qualification. |
+| SSH permission reviews | [Linux hooks](../crates/akitty-core/tests/workspaces/remote.rs), [Mac review tests](../macos/Tests/AkittyKitTests/SSHWorkspaceReviewTests.swift), [loopback results](WORKSPACE_QUALIFICATION.md#ssh-permission-review-and-app-intents) | Synthetic events cover expiry, disconnects and receipts. The [Mac–Linux test](../scripts/test-workspace-ssh-mac.sh) exercises OpenSSH over Docker stdio, AppKit sheets, four workspace actions, delayed output, reclaim and detach. The optional CLI trials ran Claude Code 2.1.346 and Codex 0.177.4 against an offline model fixture. Separate hosts, network loss and live providers require further qualification. |
 | Swift App Intents | [Ordinary action tests](../macos/Tests/AkittyKitTests/SiriIntentTests.swift), [workspace action tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift), [metadata checks](../scripts/test_siri_metadata.py) | Tests exercise typed output, focus, expiry, both [native attach dialogs](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift), cancellation, command exclusion and SSH label privacy. A [private test app](SIRI.md#test-app-intents-in-a-private-app) runs all 14 actions in process, including command denial, one real PTY write and human reclaim. Packaging checks 14 actions, two entity queries, ten default shortcuts, type descriptors, authentication, modes and phrase training. [On-device Siri and Shortcuts checks](SIRI.md#build-and-verification) remain separate. |
 | Agent Request History | [Queue and navigation tests](../macos/Tests/AkittyKitTests/AgentAcceptanceTests.swift), [archive tests](../macos/Tests/AkittyKitTests/RequestArchiveTests.swift), [workspace receipt tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) | Covers 64 concurrent requests, ID reuse after eviction or restart, opt-in retention, deletion, storage errors and a real local PTY with an induced post-dispatch journal failure. Reattaching with reviews enabled can confirm queued input in the same launch. Saved summaries are read-only. Execution success, live agent behavior and physical accessibility interaction require separate validation. |
 | Local workspace approvals (2.7.0) | [Daemon and lifecycle tests](../crates/akitty-core/tests/workspaces/local.rs), [native approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) | Isolated debug fixtures run real bash/zsh PTYs, review sheets, reclaim, detach, timeouts, lost replies, per-pane receipts, renewed bindings, directory changes and forged foreground reports. The full gate separately exercises 32 simultaneous workspaces and 1,000 reattachments from a 256-descriptor soft limit, checking original shell PIDs, descriptors and threads. Bundled Claude Code and Codex hook fixtures exercise decision handling. Signed distribution pairing, live third-party clients, sleep/wake and multi-day reliability require separate qualification. SSH reviews have their own opt-in and never appear in local IPC. |
@@ -108,7 +108,7 @@ assertions, timeouts and unexpected successes remain separate. A checksum
 timeout can prevent a screen-content assertion from running. It does not
 establish that the underlying edit or cursor operation failed.
 
-All four arm64 runs on macOS 27.2.1 completed the same 640 cases in 87
+All five arm64 runs on macOS 27.2.1 completed the same 640 cases in 87
 families. Each linked JSON file records the source commit, native library
 digest, per-family results, test revision and run settings. The failure
 total includes unexpected successes under the suite's profile rules.
@@ -119,6 +119,7 @@ total includes unexpected successes under the suite's profile rules.
 | [9abbfd4](qualification/esctest2-9abbfd4.json) | 158 | 38 | 100 | 239 | 99 | 6 | 444 |
 | [3d0b429](qualification/esctest2-3d0b429.json) | 190 | 38 | 75 | 239 | 92 | 6 | 412 |
 | [016360a](qualification/esctest2-016360a.json) | 200 | 38 | 64 | 240 | 92 | 6 | 402 |
+| [fcdc8de](qualification/esctest2-fcdc8de.json) | 201 | 38 | 63 | 240 | 92 | 6 | 401 |
 
 The first six additional passes cover screen alignment and horizontal
 indexing. Later gains include palette queries, device status, private
@@ -126,7 +127,9 @@ mode reports, reverse wrapping and saved modes. The fourth run added ten
 passes in cursor movement, column margins and status reports. One more
 autowrap case reached the screen check after passing its cursor assertion.
 It timed out because the core still omits the DECRQCRA screen checksum
-reply. Use the family breakdown to separate
+reply. The fifth run added one mode report pass for the backarrow key
+(DECBKM). The other 86 families had identical counts.
+Use the family breakdown to separate
 unsupported queries from behavioral differences. The remaining failures
 preclude a claim of full conformance. This test exercises the native PTY
 and parser, without testing pixel rendering, input methods or Web hosts.

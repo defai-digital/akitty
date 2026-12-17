@@ -35,6 +35,7 @@ each field's maximum in `daemon_peak`. It saves time series entries about
 every 30 seconds in `daemon_samples` and records settled values separately.
 The peak can exceed any value in the coarser series. The SSH hook harness
 samples after each round and retains the first, every hundredth and last.
+For intervals above ten seconds it retains every tenth round instead.
 
 The interactive tests detached and immediately reattached, alternating
 86 × 24 and 112 × 36. They compared layout and program identity, checked
@@ -70,22 +71,48 @@ results do not measure model inference, tool execution or a live provider.
 | --- | --- |
 | [OpenSSH reconnects on Linux](qualification/workspace-linux-ssh.json) | 100 reconnects, 404 verified outputs and the same 4 shells in 2 tabs. Unanswered requests were cancelled on writer disconnect, control disconnect and deadline expiry. Recovered 2 previous receipts. |
 | [Concurrent Linux permission hooks](qualification/workspace-linux-hooks.json) | 5 rounds with 4 simultaneous requests. Recorded 8 allowed replies, 8 denials and 4 cancellations after 1 disconnect. |
+| [Linux Claude Code 2.1.346 and Codex 0.177.4](qualification/workspace-linux-clients-100.json) | 100 rounds of 4 concurrent CLI turns. Verified 196 approved writes, 196 denials and 8 cancellations after 2 disconnects. |
 | [AppKit and Linux](../macos/Tests/AkittyKitTests/WorkspaceLinuxTests.swift) | The Mac OpenSSH client connected to Linux through Docker stdio. Both tabs subscribed to output after restoration. The original shell PID survived. Both reclaim and detach withdrew a pending review without sending a decision. |
+| [AppKit, App Intents and both CLI clients](qualification/app-intents-ssh-fcdc8de.json) | The same four workspace actions ran with real Linux clients. Linux verified seven turns, including one after reattachment. |
 
-The Mac test used OpenSSH 10.5p1 and the AkiTTY sources at `3e65c48`.
+The first Mac test used OpenSSH 10.5p1 and the AkiTTY sources at `3e65c48`.
 It called **List AkiTTY Workspace Panes**, **Get AkiTTY Workspace Pane
 Status**, **Focus AkiTTY Workspace Pane** and **Attach AkiTTY Workspace**.
 It drove both native dialogs, checked that the old reference expired and
 verified that the restored panes had review off. The [App Intents checks](SIRI.md#build-and-verification)
 cover the rest of the action set and describe separate device tests.
 
-The hook tests used real helper processes and synthetic Claude Code and
+The first two Linux tests used real helper processes and synthetic Claude Code and
 Codex Bash permission events. They checked the decision returned to the
 hook and that the command under review did not run. The two arguments of
 `--permission-soak` specify the round count and interval in seconds. The
-harness disconnects on round 2 and every 50 rounds thereafter. A real agent makes
-its own execution decision. These fixtures do not establish behavior on
-a separate host, over a lossy network or across sleep and wake.
+harness disconnects on round 2 and every 50 rounds thereafter.
+
+The third test launched the pinned Linux CLI executables in four persistent
+shells on two tabs. Each turn started a fresh client and used an offline
+model fixture on loopback. The fixture asked the client to append one
+byte to a new file. The test checked the review, receipt, CLI result and
+file for each turn. Only an approval could produce a file and it had to
+contain exactly one byte. In 797.324 seconds each client completed 98
+approved writes, 98 denied turns and four cancellations. Neither denial
+nor cancellation produced a file. The two clients exchanged panes each
+round and the four original shell PIDs survived both disconnects.
+
+The second Mac test used the same OpenSSH and CLI versions with AkiTTY
+at `fcdc8de`. The test called Swift actions directly and chose responses
+on native sheets. It checked that reading the background pane's status
+left the current request and focus unchanged. Both clients received one
+approval and one denial. Human reclaim interrupted a Claude Code request
+and detach interrupted a Codex request. After using **Attach AkiTTY
+Workspace** and confirming both dialogs, Codex used its own policy with review
+off. Only the two approved turns wrote a file. Linux checked all seven
+results independently. This test does not exercise system action discovery
+or spoken Siri recognition.
+
+The noninteractive clients made their own execution decisions. These
+results cover the pinned versions and settings on loopback. A live model
+service, interactive fallback, a separate host, a lossy network and
+sleep or wake still require separate trials.
 
 ## Reproduce the short runs
 
@@ -103,7 +130,9 @@ python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 
 python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 2 --panes 4 --cycles 2 --seconds 4 --interval 0.25 --reattach-every 3
 docker run --init --rm --network none akitty-workspace-check
 docker run --init --rm --network none akitty-workspace-check --permission-soak 5 1
+scripts/test-workspace-agent-hooks.sh --rounds 100 --interval 8
 scripts/test-workspace-ssh-mac.sh
+scripts/test-workspace-ssh-mac.sh --agents
 ```
 
 The time buckets run from submitting input to reading the expected
@@ -121,3 +150,4 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac shell cycles | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac Vim and Muse | `3d0b429` | `552bfe3` for Vim and the two-cycle run, `4e945f0` for 32 agents | `b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9` |
 | Linux editors, SSH and permission hooks | `3d0b429` | `552bfe3` for editors with the `fcd7402` soak utilities, `3e65c48` for SSH and hooks | `8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790` |
+| Linux CLI clients | `3e80323` | `1f892d3` | `8b9de096ab1f1228b2904060e51df5ddaea733b4999633c60d1401b26e4186d3` |
