@@ -5,7 +5,40 @@ import AppIntents
 @testable import AkittyKit
 
 @MainActor enum IntentHostChecks {
+    private struct GuideMetadata: Decodable {
+        struct Title: Decodable { let key: String }
+        struct Action: Decodable { let title: Title }
+        struct Shortcut: Decodable {
+            let actionIdentifier: String
+            let phraseTemplates: [Title]
+        }
+        let actions: [String: Action]
+        let autoShortcuts: [Shortcut]
+    }
+
+    private static func checkGuide() throws {
+        let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Metadata.appintents/extract.actionsdata")
+        let metadata = try JSONDecoder().decode(GuideMetadata.self, from: Data(contentsOf: file))
+        let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.workspaces
+        guard Set(entries.map(\.id)) == Set(metadata.actions.keys),
+              Set(ShortcutGuideEntry.terminals.map(\.id)) == Set(metadata.autoShortcuts.map(\.actionIdentifier)) else {
+            throw AkittyError.core("The Shortcuts guide does not match the packaged action groups.")
+        }
+        for entry in entries where entry.title.key != metadata.actions[entry.id]?.title.key {
+            throw AkittyError.core("The Shortcuts guide has an incorrect action title for \(entry.id).")
+        }
+        for entry in ShortcutGuideEntry.terminals {
+            let shortcut = metadata.autoShortcuts.first { $0.actionIdentifier == entry.id }
+            guard shortcut?.phraseTemplates.contains(where: {
+                $0.key.replacingOccurrences(of: "${applicationName}", with: "AkiTTY") == entry.example
+            }) == true else {
+                throw AkittyError.core("The Shortcuts guide shows an untrained phrase for \(entry.id).")
+            }
+        }
+    }
+
     static func configure(_ root: URL) throws {
+        try checkGuide()
         let shell = root.appendingPathComponent("fixture-shell").path
         // Foundation can shorten /private/tmp to /tmp on this volume.
         guard root.path.range(of: #"^/(private/)?tmp/ak-intents\.[a-zA-Z0-9]{8}$"#, options: .regularExpression) != nil,

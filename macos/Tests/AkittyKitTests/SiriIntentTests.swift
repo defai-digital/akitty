@@ -4,6 +4,58 @@ import XCTest
 @testable import AkittyKit
 
 final class SiriIntentTests: XCTestCase {
+    @MainActor func testHelpGuideReusesOneWindowWithoutOpeningAnyTerminals() throws {
+        _ = NSApplication.shared
+        let previous = NSApp.mainMenu, previousHelp = NSApp.helpMenu
+        let app = AkittyApplication()
+        defer {
+            app.shortcutsGuide?.close()
+            NSApp.mainMenu = previous
+            NSApp.helpMenu = previousHelp
+        }
+        app.makeMenu()
+        let help = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Help" })
+        XCTAssertTrue(help === NSApp.helpMenu)
+        let item = try XCTUnwrap(help.item(withTitle: "Siri and Shortcuts…"))
+        XCTAssertTrue(item.target === app)
+        XCTAssertNil(app.shortcutsGuide)
+        let action = try XCTUnwrap(item.action)
+        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+        let guide = try XCTUnwrap(app.shortcutsGuide)
+        let window = try XCTUnwrap(guide.window)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(window.title, "Siri and Shortcuts")
+        XCTAssertGreaterThan(window.contentView?.bounds.height ?? 0, window.contentMinSize.height)
+        guide.close()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+        XCTAssertTrue(app.shortcutsGuide?.window === window)
+        XCTAssertTrue(window.isVisible)
+        XCTAssertTrue(app.windows.isEmpty)
+        let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.workspaces
+        XCTAssertEqual(ShortcutGuideEntry.terminals.count, 10)
+        XCTAssertEqual(ShortcutGuideEntry.workspaces.count, 4)
+        XCTAssertEqual(Set(entries.map(\.id)).count, 14)
+        XCTAssertEqual(Set(entries.map(\.title.key)).count, 14)
+        XCTAssertTrue(entries.allSatisfy { !$0.title.key.isEmpty && !$0.example.isEmpty })
+    }
+
+    @MainActor func testShortcutsButtonRejectsOverlappingLaunchesAndRecoversAfterFailure() async {
+        let launcher = ShortcutsLauncher()
+        await launcher.open {
+            XCTAssertTrue(launcher.opening)
+            await launcher.open { XCTFail("A second launch started before the first one returned.") }
+            throw AkittyError.core("Shortcuts unavailable")
+        }
+        XCTAssertFalse(launcher.opening)
+        XCTAssertTrue(launcher.openFailed)
+        var opened = false
+        await launcher.open { opened = true }
+        XCTAssertTrue(opened)
+        XCTAssertFalse(launcher.opening)
+        XCTAssertFalse(launcher.openFailed)
+    }
+
     @MainActor private func waitUntil(_ condition: () throws -> Bool) async throws {
         for _ in 0..<300 {
             if try condition() { return }

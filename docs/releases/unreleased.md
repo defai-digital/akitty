@@ -18,6 +18,8 @@
   local and SSH windows. Attaching requires a choice in AkiTTY. The ten
   default App Shortcuts remain available. Request Command now rejects
   invalid commands before revealing a hidden terminal or changing tabs.
+- Open **Help → Siri and Shortcuts…** to look up action names, find English
+  voice phrases and build a shortcut that switches to a workspace pane.
 - The SDK bounds shell working directories to 4096 characters and rejects
   control and invisible formatting characters. It also bounds status text
   before sanitizing it and rejects invisible formatting characters in actor names.

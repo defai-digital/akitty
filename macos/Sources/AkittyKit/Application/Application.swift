@@ -215,6 +215,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     let updates = UpdateController()
     private var settingsWindow: PreferencesWindow?
+    private(set) var shortcutsGuide: ShortcutsGuideWindow?
     /// Reads the current handler for a type. Tests replace this; the menu action still changes the real handler.
     var defaultTerminalApplication: (UTType) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
     /// Programs and skipped-item counts delivered before the app finished launching. Shown after the menu exists.
@@ -730,6 +731,12 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         (NSApp.keyWindow?.windowController as? TerminalWindow)?.showPalette()
     }
     @objc private func settings(_ sender: Any?) { showSettings() }
+    @objc func showShortcutsGuide(_ sender: Any?) {
+        let guide = shortcutsGuide ?? ShortcutsGuideWindow()
+        shortcutsGuide = guide
+        guide.window?.deminiaturize(sender)
+        guide.showWindow(sender)
+    }
     /// Sets this app as the handler for Unix executables and Terminal shell scripts.
     /// macOS asks the user to confirm each change.
     /// Only types another app still handles are changed. The item is disabled while a change is in progress.
@@ -953,6 +960,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         add(.nextPane, key: Self.arrowKey(NSRightArrowFunctionKey), modifiers: [.command, .option], to: window)
         window.addItem(.separator())
         for index in 0..<9 { let item = window.addItem(withTitle: index == 8 ? "Show Last Tab" : "Show Tab \(index + 1)", action: #selector(selectTab(_:)), keyEquivalent: "\(index + 1)"); item.tag = index; item.target = self }
+        let help = menu("Help")
+        help.addItem(withTitle: "Siri and Shortcuts…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
+        NSApp.helpMenu = help
     }
 }
 

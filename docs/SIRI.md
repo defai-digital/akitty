@@ -16,6 +16,13 @@ The current source build exposes 14 actions in Shortcuts, including four
 default shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
 
+In the current source build, open **Help → Siri and Shortcuts…**. The
+**Terminals** tab pairs the ten action names with example phrases. The
+**Workspaces** tab shows how to create a shortcut for switching panes.
+Choose **Open Shortcuts** to launch the Mac app, then create a shortcut
+and search for **AkiTTY**. Opening the guide or the Shortcuts app leaves
+terminals and approval settings unchanged.
+
 ## Get started on macOS 27.2
 
 1. Install AkiTTY and open **Akitty.app** once.
@@ -237,7 +244,8 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
 The [in-process checks](../macos/Tests/AppIntentsSystem/IntentHostChecks.swift)
-briefly show test windows. They exercise the two attach dialogs, verify
+compare the guide's action titles and example phrases with the extracted
+metadata. They briefly show test windows, exercise the two attach dialogs, verify
 that old pane references expire, switch tabs, split a selected pane, open a
 temporary folder, reuse the quick terminal and show Agent Overview. The test
 also denies a command and approves a fresh request in a private zsh PTY.
