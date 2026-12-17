@@ -107,6 +107,7 @@ hot paths, sleep/wake handling, or agent integrations.
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
 | Swift App Intents | [Run all 14 actions in a private host or use the system UI runner](docs/SIRI.md#test-app-intents-in-a-private-app). |
+| Lower macOS targets | [Build a temporary copy and verify its binaries and intents](docs/COMPATIBILITY.md#macos-deployment-target-checks). |
 
 For a continuous workspace soak, build the release helper and run the
 following commands. The harness starts a daemon in an isolated socket

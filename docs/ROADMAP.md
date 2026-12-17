@@ -118,8 +118,9 @@ single-pane polling path.
   beyond Vite to other bundlers and packaged desktop hosts. The existing
   program SDK has its own package and release process.
 - Expand the external terminal conformance matrix with reproducible reports.
-  Evaluate older macOS versions against the native APIs and fallback paths
-  before changing the deployment target.
+- Run [lower deployment target builds](COMPATIBILITY.md#macos-deployment-target-checks)
+  on macOS 26 and 27.0 hardware. Check installation, updates, App Intents
+  and rendering before changing the supported minimum.
 
 ## Feature candidates
 

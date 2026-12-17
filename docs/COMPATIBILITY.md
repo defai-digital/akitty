@@ -35,6 +35,36 @@ The canonical [verification gate](../scripts/verify.sh) runs the required automa
 | ProMotion display timing | [Native refresh policy tests](../macos/Tests/AkittyKitTests/AkittyTests.swift), [renderer architecture](ARCHITECTURE.md) | ProMotion is the display target. Use a physical display to measure presentation cadence and key-to-paint latency. The published PTY benchmark measures write-to-reply throughput with the apps hidden. |
 | Native renderer fallback warning | [Pane status tests](../macos/Tests/AkittyKitTests/CalmChromeTests.swift) | Forced software rendering shows a short warning with full diagnostics in the tooltip and accessibility help. The warning and keyboard reclaim action coexist during an agent input lease. |
 
+## macOS deployment target checks
+
+The installed app requires **Apple Silicon and macOS 27.2 or later**.
+[The target check](../scripts/check-macos-target.sh) exports the current
+commit to a private directory, changes only that copy's deployment settings
+and builds the three native executables. It checks each Mach-O minimum,
+validates the App Intents metadata and linked types, runs the Siri, workspace
+and request archive tests, and compares the resolved package pins. No app
+is installed or published.
+
+```sh
+scripts/check-macos-target.sh 26.0
+scripts/check-macos-target.sh 27.0
+scripts/check-macos-target.sh 27.2
+```
+
+On 2026-12-17 UTC at `b63a7a0`, all three targets built on Apple Silicon
+with Xcode 27.3 and macOS 27.2.1. Each produced the requested minimum for
+Akitty, akitty-agent and akitty-workspace. All three emitted the same 14
+actions and identical `extract.actionsdata` bytes (SHA-256
+`a7f158fa417e6463d8c4c10d48115d8fc1a0547320279faabed72d95af57a912`).
+For each target, 65 tests passed and the optional Docker test was skipped.
+The [Mac–Linux integration test](../scripts/test-workspace-ssh-mac.sh)
+passed separately with the normal 27.2 target.
+
+All tests executed on **27.2.1**. A lower minimum still needs actual
+machines for launch, Shortcuts discovery, rendering, input methods,
+installer and update checks. Support before macOS 26 would also require
+handling the unavailability of `IntentModes` and `NSGlassEffectView`.
+
 ## External terminal tests
 
 [esctest2](https://github.com/ThomasDickey/esctest2/tree/82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb)
