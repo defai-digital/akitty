@@ -117,6 +117,7 @@ fn ok(response: Value) -> Value {
     response["data"].clone()
 }
 
+#[track_caller]
 fn wait<T>(mut predicate: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(7);
     loop {

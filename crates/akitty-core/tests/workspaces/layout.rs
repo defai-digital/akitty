@@ -53,17 +53,19 @@ fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually(
     let mut watchers = (1..=3).map(|id| data.watch(&daemon, id)).collect::<Vec<_>>();
     let mut pids = Vec::new();
     for id in 1..=3 {
-        data.pane_call(id, json!({"op":"resize","cols":60 + id,"rows":20 + id}));
-        data.pane_call(id, json!({"op":"input","text":format!(
-            "printf '\\nPID-{id}=%s\\n' \"$$\"; printf 'SIZE='; stty size\r"
-        )}));
-        let snapshot = wait(|| {
-            let snap = data.pane_screen(id);
-            (line_with(&snap, "SIZE=")? == format!("{} {}", 20 + id, 60 + id)).then_some(snap)
-        });
-        let pid = line_with(&snapshot, &format!("PID-{id}=")).unwrap().parse::<u32>().unwrap();
+        // macOS sh can restore the launch geometry during startup. Wait for
+        // a real shell response before testing resize ordering and retention.
+        data.pane_call(id, json!({"op":"input","text":format!("printf '\\nPID-{id}=%s\\n' \"$$\"\r")}));
+        let label = format!("PID-{id}=");
+        let pid = wait(|| line_with(&data.pane_screen(id), &label)?.parse::<u32>().ok());
         assert!(!pids.contains(&pid));
         pids.push(pid);
+
+        data.pane_call(id, json!({"op":"resize","cols":60 + id,"rows":20 + id}));
+        // Emit the label and value together so shell diagnostics cannot split them.
+        data.pane_call(id, json!({"op":"input","text":"printf '\\nSIZE=%s\\n' \"$(stty size)\"\r"}));
+        let expected = format!("{} {}", 20 + id, 60 + id);
+        wait(|| (line_with(&data.pane_screen(id), "SIZE=")? == expected).then_some(()));
     }
     let expected = json!({"selected":2,"tabs":[
         {"panes":[3],"focused":3,"weights":[1]},
