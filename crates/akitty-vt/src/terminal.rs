@@ -760,6 +760,15 @@ impl Terminal {
     fn columns(&self) -> Range<usize> {
         self.lr_margins.clone().unwrap_or_else(|| 0..self.cols())
     }
+    /// Zero-based row and column ranges for origin-relative coordinates.
+    /// Without DECOM, addressing covers the whole screen even with margins set.
+    pub fn addressing_area(&self) -> (Range<usize>, Range<usize>) {
+        if self.modes.origin {
+            (self.screen().region.clone(), self.columns())
+        } else {
+            (0..self.rows(), 0..self.cols())
+        }
+    }
     /// Relative motion stops at the near margin. Starting beyond it still
     /// permits motion to the physical edge of the screen.
     fn left_limit(&self, col: usize) -> usize {
@@ -2449,12 +2458,9 @@ impl Terminal {
             (None, b'u') => self.restore_cursor(),
             (None | Some(b'?'), b'n') if c.value(0, 0) == 6 => {
                 // Both CPR forms report coordinates in the current origin mode.
-                let row = if self.modes.origin {
-                    pos.row.saturating_sub(self.screen().region.start)
-                } else {
-                    pos.row
-                };
-                let col = if self.modes.origin { pos.col.saturating_sub(self.columns().start) } else { pos.col };
+                let (rows, columns) = self.addressing_area();
+                let row = pos.row.saturating_sub(rows.start);
+                let col = pos.col.saturating_sub(columns.start);
                 emit(Event::Reply(
                     format!("\x1b[{}{};{}R", if c.prefix.is_some() { "?" } else { "" }, row + 1, col + 1)
                         .into_bytes(),
@@ -5014,6 +5020,7 @@ mod tests {
     fn column_margins_address_relative_to_origin_and_restore_dec_cursor_semantics() {
         let mut t = Terminal::new(20, 8, 0).unwrap();
         feed(&mut t, b"\x1b[2;6r\x1b[?69h\x1b[4;11s\x1b[?6h");
+        assert_eq!(t.addressing_area(), (1..6, 3..11));
         assert_eq!(t.cursor(), Position { row: 1, col: 3 });
         feed(&mut t, b"\x1b[3;8H\x1b[9d\x1b[3G");
         assert_eq!(t.cursor(), Position { row: 5, col: 5 });
@@ -5021,6 +5028,7 @@ mod tests {
             .into_iter().filter_map(|e| if let Event::Reply(b) = e { Some(b) } else { None }).flatten().collect();
         assert_eq!(replies, b"\x1b[?69;1$y\x1bP1$r4;11s\x1b\\\x1b[5;3R");
         feed(&mut t, b"\x1b[?6l\x1b[4;9H\x1b[4;4s\x1b[19;2s");
+        assert_eq!(t.addressing_area(), (0..8, 0..20));
         assert_eq!(t.cursor(), Position { row: 3, col: 8 });
         for (start, movement, expected) in [
             (4, "\x08", 4), (3, "\x08", 2), (8, "\x1b[55D", 4), (5, "\x1b[55C", 11),

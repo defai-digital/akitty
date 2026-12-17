@@ -1,9 +1,14 @@
 """Check classification and completeness without an external suite dependency."""
 from pathlib import Path
 import runpy
+import shlex
+import sys
+import tempfile
 import unittest
 
-summarize = runpy.run_path(str(Path(__file__).with_name("qualify-esctest.py")))["summarize"]
+runner = runpy.run_path(str(Path(__file__).with_name("qualify-esctest.py")))
+summarize = runner["summarize"]
+check_probe = runner["check_probe"]
 
 
 class EsctestReportTests(unittest.TestCase):
@@ -70,6 +75,63 @@ unexpected condition
                "esctypes.ChecksumException: values differ\n"
                "*** 0 tests passed, 0 known bugs, 1 test failed ***\n")
         self.assertEqual(summarize(log, full=False)["counts"], {"checksum_mismatch": 1})
+
+
+class GridProbeTests(unittest.TestCase):
+    def test_comparison_matches_case_identity_and_preserves_profile_verdicts(self):
+        passed = "Run test: Cells.test_a\nPassed.\n"
+        expected = "Run test: Other.test_a\nFails as expected: difference\n"
+        timeout = ("Run test: Cells.test_a\n*** TEST Cells.test_a FAILED:\nGetChecksumOfRect\n"
+                   "esctypes.InternalError: Timeout waiting to read.\n")
+        native, grid = {}, {}
+        summarize(timeout + expected + "*** 0 tests passed, 1 known bug, 1 test failed ***\n",
+                  full=False, verdicts=native)
+        summarize(expected + passed + "*** 1 test passed, 1 known bug, 0 tests failed ***\n",
+                  full=False, verdicts=grid)
+        self.assertEqual(runner["compare_cases"](native, grid),
+                         {"checksum_timeout": {"passed": 1}, "expected_difference": {"expected_difference": 1}})
+        grid["Cells", "test_b"] = grid.pop(("Cells", "test_a"))
+        with self.assertRaisesRegex(ValueError, "same cases"):
+            runner["compare_cases"](native, grid)
+
+    def test_complete_diagnostic_requires_real_rectangles(self):
+        empty = b'{"answered":0,"unsupported":0}'
+        self.assertEqual(check_probe(empty, full=False), {"answered": 0, "unsupported": 0})
+        for raw in [empty, b'{"answered":1}', b'{"answered":true,"unsupported":0}',
+                    b'{"answered":1,"unsupported":-1}', b'{"answered":1,"unsupported":0,"extra":1}']:
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                check_probe(raw, full=True)
+
+    @unittest.skipUnless(sys.platform == "darwin", "native build host required")
+    def test_private_pty_delivers_mixed_replies_and_reports_exit_status(self):
+        driver = runner["grid_driver"]()
+        with tempfile.TemporaryDirectory(prefix="test-grid-") as directory:
+            work = Path(directory).resolve()
+            shell = work / "suite-shell"
+            shell.write_text("#!/bin/sh\nexec " + shlex.quote(sys.executable) + " -B -s fixture.py\n")
+            shell.chmod(0o700)
+            fixture = work / "fixture.py"
+            fixture.write_text(r"""
+import os, signal, tty
+signal.alarm(5)
+tty.setraw(0)
+if os.get_terminal_size(0) != (80, 25):
+    raise SystemExit(1)
+os.write(1, b"A\x1b[6n\x1b[7;1;1;1;1;2*y")
+expected = b"\x1b[1;2R\x1bP7!~0061\x1b\\"
+actual = b""
+while len(actual) < len(expected):
+    chunk = os.read(0, 128)
+    if not chunk:
+        raise SystemExit(2)
+    actual += chunk
+raise SystemExit(0 if actual == expected else 3)
+""")
+            readout = runner["run_grid"](driver, shell, work)
+            self.assertEqual(check_probe(readout, full=True), {"answered": 1, "unsupported": 0})
+            fixture.write_text("raise SystemExit(99)\n")
+            with self.assertRaisesRegex(ValueError, "suite failed"):
+                runner["run_grid"](driver, shell, work)
 
 
 if __name__ == "__main__":

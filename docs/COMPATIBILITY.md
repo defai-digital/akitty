@@ -93,7 +93,7 @@ mkdir -p build
 python3 scripts/qualify-esctest.py "$suite_dir/esctest2" >build/esctest.json
 ```
 
-The runner links the native debug core through ABI 1, creates an 80 × 25 PTY
+By default the runner links the native debug core through ABI 1, creates an 80 × 25 PTY
 with no scrollback and runs the unmodified suite with a one-second response
 timeout. The core reads every escape sequence and supplies all replies.
 The driver provides no screen contents or simulated responses. The tests
@@ -133,6 +133,35 @@ Use the family breakdown to separate
 unsupported queries from behavioral differences. The remaining failures
 preclude a claim of full conformance. This test exercises the native PTY
 and parser, without testing pixel rendering, input methods or Web hosts.
+
+### Screen checks in an isolated VT
+
+To investigate an operation that reached a checksum timeout, run both
+profiles on the same clean revision. The driver matches each case by
+family and method, even if the order changes. Inspect
+`native_to_grid.checksum_timeout` in the resulting report.
+
+```sh
+python3 scripts/qualify-esctest.py "$suite_dir/esctest2" --compare-grid >build/esctest-pair.json
+```
+
+Use `--grid` to run only the diagnostic profile. It starts a separate
+[Cargo example](../crates/akitty-core/examples/esctest_grid.rs) on the
+master side of a new PTY. It feeds the same unmodified test suite's bytes
+to a fresh 80 × 25 `akitty-vt` instance. This example computes DECRQCRA
+responses from the actual cells at each query. It uses the
+[suite's xterm 334 profile](https://github.com/ThomasDickey/esctest2/blob/82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb/README.txt)
+with character sums, no attributes and spaces for blanks. It skips wide
+continuation cells, normalizes each cell's text to NFC and reports a
+16-bit sum. Only explicit in-bounds rectangles on the active page outside
+a synchronized update are answered. Each report counts answers and
+unsupported requests separately.
+
+The example has no access to app sessions. The native core and Web engine
+still omit the checksum response. Grid results can diagnose editing and
+cursor behavior. They do not count as additional native passes or establish
+Unicode or attribute compatibility. Both profiles must succeed for a
+paired run to exit with code 0.
 
 ## Checking local workspace approvals across an app update
 

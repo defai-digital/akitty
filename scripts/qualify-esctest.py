@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Run an external, unmodified esctest2 checkout inside AkiTTY's real PTY."""
+"""Run unmodified esctest2 in the native PTY or a separate diagnostic grid."""
 from __future__ import annotations
 
 import argparse
 from collections import Counter
+from contextlib import ExitStack
 import ctypes
+import fcntl
 import hashlib
 import json
 import os
@@ -12,9 +14,11 @@ from pathlib import Path
 import platform
 import re
 import shlex
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,7 +30,7 @@ CASES = re.compile(r"^Run test: ([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$", re.M)
 COLOR_READ = re.compile(r"Read: ;[0-9]{1,3};rgb:[\da-fA-F]{4}/[\da-fA-F]{4}/[\da-fA-F]{4}\n", re.ASCII)
 
 
-def summarize(log: str, *, full: bool) -> dict:
+def summarize(log: str, *, full: bool, verdicts: dict | None = None) -> dict:
     """The upstream runner can exit zero even when tests fail. Check its own totals."""
     summaries = list(SUMMARY.finditer(log))
     if len(summaries) != 1:
@@ -66,6 +70,8 @@ def summarize(log: str, *, full: bool) -> dict:
             raise ValueError("Unrecognized test result")
         counts[kind] += 1
         families.setdefault(case[1], Counter())[kind] += 1
+        if verdicts is not None:
+            verdicts[case.groups()] = kind
     failed = len(tests) - counts["passed"] - counts["expected_difference"]
     if totals != (counts["passed"], counts["expected_difference"], failed):
         raise ValueError("Case results disagree with the external test summary")
@@ -116,7 +122,48 @@ def git(root: Path, *args: str) -> str:
     return subprocess.check_output(["git", "-C", root, *args], text=True, timeout=30).strip()
 
 
-def run(suite: Path, group: str | None, work: Path) -> dict:
+def grid_driver() -> Path:
+    """Only this test executable answers rectangle queries for its own fresh VT."""
+    environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET="27.2")
+    subprocess.run(["/bin/bash", "-ec", "source scripts/rust-toolchain.sh; "
+                    "cargo build --locked -p akitty-core --example esctest_grid --target-dir target"],
+                   cwd=ROOT, check=True, env=environment, timeout=600)
+    return ROOT / "target/debug/examples/esctest_grid"
+
+
+def check_probe(raw: bytes, *, full: bool) -> dict:
+    stats = json.loads(raw)
+    if (not isinstance(stats, dict) or set(stats) != {"answered", "unsupported"}
+            or not all(type(value) is int and 0 <= value <= 2**64 - 1 for value in stats.values())
+            or (full and not stats["answered"])):
+        raise ValueError("Invalid grid driver results")
+    return stats
+
+
+def run_grid(driver: Path, shell: Path, work: Path) -> bytes:
+    """Keep the private PTY master entirely separate from the native app and ABI."""
+    stats = work / "probe.json"
+    with ExitStack() as processes, stats.open("wb") as output:
+        with ExitStack() as fds:
+            master, slave = os.openpty()
+            fds.callback(os.close, master)
+            fds.callback(os.close, slave)
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 25, 80, 0, 0))
+            probe = processes.enter_context(subprocess.Popen(
+                [driver, "--private-pty"], cwd=work, stdin=master, stdout=master, stderr=output, start_new_session=True))
+            processes.callback(probe.kill)
+            # The script execs the suite directly, so the timeout covers the actual test process.
+            suite = processes.enter_context(subprocess.Popen(
+                [shell], cwd=work, stdin=slave, stdout=slave, stderr=subprocess.DEVNULL, start_new_session=True))
+            processes.callback(suite.kill)
+        if suite.wait(timeout=1800) or probe.wait(timeout=10):
+            raise ValueError("The grid driver or external suite failed")
+    if not 0 < stats.stat().st_size <= 128:
+        raise ValueError("Missing or oversized grid driver results")
+    return stats.read_bytes()
+
+
+def run(suite: Path, group: str | None, work: Path, *, grid: bool = False, verdicts: dict | None = None) -> dict:
     suite = suite.resolve(strict=True)
     if (git(suite, "rev-parse", "HEAD") != SUITE or
             git(suite, "status", "--porcelain", "--ignored", "--untracked-files=all", "--", "esctest")):
@@ -127,56 +174,99 @@ def run(suite: Path, group: str | None, work: Path) -> dict:
     if group is not None and not re.fullmatch(r"[A-Za-z0-9_]{1,80}", group):
         raise ValueError("Provide a single test family name")
     revision = git(ROOT, "rev-parse", "HEAD")
-    inputs = ["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
-    changed = bool(git(ROOT, "status", "--porcelain", "--", *inputs))
-    request = core(work)
-    native_digest = hashlib.sha256((work / "native.dylib").read_bytes()).hexdigest()
+    inputs = ["crates", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "scripts/qualify-esctest.py"]
+    changed = bool(git(ROOT, "status", "--porcelain", "--untracked-files=all", "--", *inputs))
+    if grid:
+        driver = grid_driver()
+        evidence = {"grid_driver_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
+                    "profile": "xterm-checksum-334", "mode": "test-only-vt-grid"}
+    else:
+        request = core(work)
+        evidence = {"native_library_sha256": hashlib.sha256((work / "native.dylib").read_bytes()).hexdigest(),
+                    "profile": "xterm", "mode": "native-pty"}
     command = ["/usr/bin/env", "-i", "HOME=" + str(work), "TMPDIR=" + str(work), "TERM=xterm-256color",
                "PATH=/usr/bin:/bin", "LANG=en_US.UTF-8", sys.executable, "-B", "-s", str(script),
                "--logfile", str(work / "suite.log"), "--no-print-logs", "--expected-terminal=xterm", "--timeout=1"]
     if group:
         command.append("--include=^" + group + r"\.")
+    if grid:
+        command.append("--xterm-checksum=334")
     shell = work / "suite-shell"
-    shell.write_text("#!/bin/sh\nulimit -f 32768 || exit 1\n" + shlex.join(command)
-                     + " 2>stderr\nprintf '%s\\n' \"$?\" >result\n", encoding="utf8")
+    line = shlex.join(command) + " 2>stderr\n"
+    line = "exec " + line if grid else line + "printf '%s\\n' \"$?\" >result\n"
+    shell.write_text("#!/bin/sh\nulimit -f 32768 || exit 1\n" + line, encoding="utf8")
     shell.chmod(0o700)
     start = time.monotonic()
-    session = request("create", shell=str(shell), cwd=str(work), cols=80, rows=25, scrollback=0)["id"]
-    try:
-        while not request("shell_state", id=session)["exited"]:
-            if time.monotonic() - start > 1800:
-                raise TimeoutError("The suite did not exit within 30 minutes")
-            time.sleep(0.1)
-    finally:
-        request("close", id=session)
+    if grid:
+        evidence["grid_queries"] = check_probe(run_grid(driver, shell, work), full=group is None)
+    else:
+        session = request("create", shell=str(shell), cwd=str(work), cols=80, rows=25, scrollback=0)["id"]
+        try:
+            while not request("shell_state", id=session)["exited"]:
+                if time.monotonic() - start > 1800:
+                    raise TimeoutError("The suite did not exit within 30 minutes")
+                time.sleep(0.1)
+        finally:
+            request("close", id=session)
+        if (work / "result").read_bytes() != b"0\n":
+            raise ValueError("The external suite exited unsuccessfully")
     log = work / "suite.log"
-    if ((work / "result").read_bytes() != b"0\n" or (work / "stderr").stat().st_size
-            or not 0 < log.stat().st_size <= MAX_LOG):
+    if (work / "stderr").stat().st_size or not 0 < log.stat().st_size <= MAX_LOG:
         raise ValueError("The external suite failed to run cleanly")
     if git(ROOT, "rev-parse", "HEAD") != revision or (not changed and git(ROOT, "status", "--porcelain", "--", *inputs)):
         raise ValueError("The source revision changed during the run")
     raw = log.read_bytes()
-    results = summarize(raw.decode("utf8"), full=group is None)
+    results = summarize(raw.decode("utf8"), full=group is None, verdicts=verdicts)
     if group and list(results["families"]) != [group]:
         raise ValueError("Unexpected external test selection")
     return {"source": revision, "modified_core": changed, "esctest2": SUITE, "family": group or "all",
-            "native_library_sha256": native_digest,
-            "profile": "xterm", "tty": "80x25", "timeout_seconds": 1, "scrollback": 0,
+            **evidence, "tty": "80x25", "timeout_seconds": 1, "scrollback": 0,
             "host": platform.machine(), "macos": platform.mac_ver()[0], "python": platform.python_version(),
             "elapsed_seconds": round(time.monotonic() - start, 3), "log_sha256": hashlib.sha256(raw).hexdigest(),
             **results}
+
+
+def compare_cases(native: dict, grid: dict) -> dict:
+    if not native or native.keys() != grid.keys():
+        raise ValueError("Native and grid runs must cover the same cases")
+    pairs = {}
+    for name, result in native.items():
+        pairs.setdefault(result, Counter())[grid[name]] += 1
+    return pairs
+
+
+def compare(suite: Path, group: str | None, work: Path) -> dict:
+    native_cases, grid_cases = {}, {}
+    (work / "native").mkdir()
+    (work / "grid").mkdir()
+    native = run(suite, group, work / "native", verdicts=native_cases)
+    grid = run(suite, group, work / "grid", grid=True, verdicts=grid_cases)
+    if native["source"] != grid["source"] or native["modified_core"] or grid["modified_core"]:
+        raise ValueError("Compare the two runs on one clean source revision")
+    return {"native": native, "grid": grid, "native_to_grid": compare_cases(native_cases, grid_cases)}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("suite", type=Path, help="path to the pinned esctest2 checkout")
     parser.add_argument("--family", help="limit diagnostics to one family, for example DECALNTests")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--grid", action="store_true",
+                          help="diagnose the VT's cells with a test-only checksum responder, outside the native app")
+    profiles.add_argument("--compare-grid", action="store_true",
+                          help="run native and diagnostic profiles on one clean revision and match individual cases")
     args = parser.parse_args()
     try:
         with tempfile.TemporaryDirectory(prefix="akitty-esctest-") as directory:
-            report = run(args.suite, args.family, Path(directory).resolve())
+            work = Path(directory).resolve()
+            if args.compare_grid:
+                report = compare(args.suite, args.family, work)
+                failed = report["native"]["failed"] or report["grid"]["failed"]
+            else:
+                report = run(args.suite, args.family, work, grid=args.grid)
+                failed = report["failed"]
         print(json.dumps(report, sort_keys=True, indent=2))
-        return 1 if report["failed"] else 0
+        return 1 if failed else 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Qualification incomplete. {error}", file=sys.stderr)
         return 2
