@@ -23,11 +23,13 @@ fn descriptors() -> usize {
     // SAFETY: F_GETFD only queries descriptor validity; it does not change ownership.
     (0..4096).filter(|fd| unsafe { libc::fcntl(*fd, libc::F_GETFD) } >= 0).count()
 }
+#[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> libc::kern_return_t;
 }
 
 // The `mach2` crate is not an Akitty dependency; this test uses the existing libc Mach bindings.
+#[cfg(target_os = "macos")]
 #[allow(deprecated)]
 fn task_resources() -> Option<(usize, usize)> {
     // SAFETY: task_info writes at most info_count mach_task_basic_info integers into `info`. task_threads
@@ -52,6 +54,16 @@ fn task_resources() -> Option<(usize, usize)> {
         Some((rss, port_count as usize))
     }
 }
+
+#[cfg(target_os = "linux")]
+fn task_resources() -> Option<(usize, usize)> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name));
+    let rss = field("VmRSS:")?.trim().strip_suffix(" kB")?.trim().parse::<usize>().ok()?;
+    let threads = field("Threads:")?.trim().parse().ok()?;
+    Some((rss.checked_mul(1024)?, threads))
+}
+
 fn wait_for(mut check: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !check() {
@@ -66,7 +78,7 @@ fn concurrent_pty_resize_output_expiry_exit_and_cleanup_settle() {
     assert!((1..=1000).contains(&rounds));
     // Include first-use reaper initialization in the resource bound.
     let baseline = descriptors();
-    let (baseline_rss, baseline_threads) = task_resources().expect("Mach task resource sampling is required");
+    let (baseline_rss, baseline_threads) = task_resources().expect("task resource sampling is required");
     for round in 0..rounds {
         let sessions: Vec<_> = (0..8).map(|_| Session::new()).collect();
         let mut pids = Vec::new();
@@ -116,7 +128,7 @@ fn concurrent_pty_resize_output_expiry_exit_and_cleanup_settle() {
         wait_for(|| {
             task_resources().is_some_and(|(rss, threads)| threads <= baseline_threads + 2 && rss <= rss_bound)
         });
-        let (rss, threads) = task_resources().expect("Mach task resource sampling is required");
+        let (rss, threads) = task_resources().expect("task resource sampling is required");
         eprintln!("round {round}: 8 children reaped; descriptors {} (baseline {baseline}); threads {threads} (baseline {baseline_threads}); rss {rss} (baseline {baseline_rss})", descriptors());
     }
 }

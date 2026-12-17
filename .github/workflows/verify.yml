@@ -69,6 +69,7 @@ jobs:
       - name: Test the Linux workspace helper
         run: |
           cargo test --locked -p akitty-core --test workspaces
+          cargo test --locked -p akitty-core --test lifecycle_stress
           cargo test --locked -p akitty-core --lib workspace::
           cargo test --locked -p akitty-core --lib media::
 
