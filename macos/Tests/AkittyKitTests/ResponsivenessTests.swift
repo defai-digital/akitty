@@ -44,18 +44,33 @@ final class ResponsivenessTests: XCTestCase {
     /// the change, and with no 30 Hz timer the next chance would be the one-second safety tick.
     @MainActor func testPollRequestedDuringAnInFlightPollRunsAfterIt() async throws {
         let terminal = try TerminalView(headless: true, forceSoftware: true)
-        defer { terminal.shutdown() }
-        terminal.poll()
-        // Block main so the first poll's snapshot is built off-main before the feed, while its completion (which
-        // clears `pollInFlight`) is still queued behind this test on the main thread.
-        Thread.sleep(forTimeInterval: 0.1)
-        _ = try terminal.session.call("feed", ["text": "SECOND_POLL_MARKER"])
-        terminal.poll()
-        let start = Date()
-        while terminal.snapshot?.text.contains("SECOND_POLL_MARKER") != true, Date().timeIntervalSince(start) < 0.5 {
-            try await Task.sleep(nanoseconds: 5_000_000)
+        defer { terminal.onNativeFrameEvent = nil; terminal.shutdown() }
+        let followUp = expectation(description: "The queued poll applied a fresh snapshot")
+        var started = 0, finished = 0
+        terminal.onNativeFrameEvent = { event in
+            switch event {
+            case .snapshotStarted: started += 1
+            case .snapshotFinished:
+                finished += 1
+                if finished == 1 {
+                    // The first result is now fixed. Insert output just before pollAgain is consumed.
+                    do { _ = try terminal.session.call("feed", ["text": "SECOND_POLL_MARKER"]) }
+                    catch { XCTFail("Could not update the terminal: \(error)") }
+                    DispatchQueue.main.async {
+                        XCTAssertGreaterThanOrEqual(started, 2, "the queued poll must start before the safety timer")
+                    }
+                } else if finished == 2 {
+                    XCTAssertTrue(terminal.snapshot?.text.contains("SECOND_POLL_MARKER") == true)
+                    followUp.fulfill()
+                }
+            default: break
+            }
         }
-        XCTAssertTrue(terminal.snapshot?.text.contains("SECOND_POLL_MARKER") == true, "the second poll was dropped")
+        // Two requests on the same main-actor turn keep the first completion queued.
+        terminal.poll()
+        terminal.poll()
+        XCTAssertEqual(started, 1)
+        await fulfillment(of: [followUp], timeout: 2)
     }
 
     /// A real PTY pane must show shell output without the test calling poll(): either the core's
