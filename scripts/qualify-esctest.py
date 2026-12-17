@@ -23,6 +23,7 @@ TOTAL = 640
 MAX_LOG = 16 * 1024 * 1024
 SUMMARY = re.compile(r"^\*{3} (\d+) tests? passed, (\d+) known bugs?, (\d+) tests? failed \*{3}$", re.I | re.M)
 CASES = re.compile(r"^Run test: ([A-Za-z0-9_]+)\.([A-Za-z0-9_]+)$", re.M)
+COLOR_READ = re.compile(r"Read: ;[0-9]{1,3};rgb:[\da-fA-F]{4}/[\da-fA-F]{4}/[\da-fA-F]{4}\n", re.ASCII)
 
 
 def summarize(log: str, *, full: bool) -> dict:
@@ -40,15 +41,23 @@ def summarize(log: str, *, full: bool) -> dict:
     families = {}
     for case, end in zip(tests, tests[1:] + [summary]):
         result = log[case.end():end.start()].strip()
+        # The suite can print a palette read before reporting a result.
+        # Require the verdict itself and reject other unrecognized output.
+        if diagnostic := COLOR_READ.match(result):
+            result = result[diagnostic.end():]
         if result == "Passed.":
             kind = "passed"
         elif result.startswith("Fails as expected:"):
             kind = "expected_difference"
-        elif result.startswith("*** TEST ") and " FAILED:" in result:
+        elif result.startswith(f"*** TEST {case[1]}.{case[2]} FAILED:"):
+            if "\n    reset()\n" in result:
+                raise ValueError("External test setup failed before the case ran")
             if "esctypes.InternalError: Timeout waiting to read." in result:
                 kind = "checksum_timeout" if "GetChecksumOfRect" in result else "other_timeout"
             elif "esctypes.InternalError: Should have failed:" in result:
                 kind = "unexpected_success"
+            elif "esctypes.ChecksumException:" in result:
+                kind = "checksum_mismatch"
             elif "esctypes.TestFailure:" in result:
                 kind = "assertion"
             else:

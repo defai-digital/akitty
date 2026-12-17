@@ -48,6 +48,29 @@ unexpected condition
         with self.assertRaises(ValueError):
             summarize(case + end, full=True)
 
+    def test_color_diagnostic_needs_a_complete_result(self):
+        start = "Run test: Palette.test_query\n"
+        end = "*** 1 test passed, 0 known bugs, 0 tests failed ***\n"
+        color = "Read: ;7;rgb:1234/abcd/0000\n"
+        self.assertEqual(summarize(start + color + "Passed.\n" + end, full=False)["failed"], 0)
+        for invalid in [color, "Read: unexpected\nPassed.\n", "Passed.\nPassed.\n", "Interrupted\nPassed.\n"]:
+            with self.subTest(result=invalid), self.assertRaises(ValueError):
+                summarize(start + invalid + end, full=False)
+
+    def test_setup_failures_and_mismatched_failure_names_invalidate_the_run(self):
+        start = "Run test: View.test_size\n"
+        end = "esctypes.InternalError: Timeout waiting to read.\n*** 0 tests passed, 0 known bugs, 1 test failed ***\n"
+        for failure in ["*** TEST Other.test_case FAILED:\n",
+                        "*** TEST View.test_size FAILED:\nTraceback:\n    reset()\n"]:
+            with self.subTest(failure=failure), self.assertRaises(ValueError):
+                summarize(start + failure + end, full=False)
+
+    def test_checksum_mismatch_is_distinct_from_unanswered_query(self):
+        log = ("Run test: Rect.test_pixels\n*** TEST Rect.test_pixels FAILED:\n"
+               "esctypes.ChecksumException: values differ\n"
+               "*** 0 tests passed, 0 known bugs, 1 test failed ***\n")
+        self.assertEqual(summarize(log, full=False)["counts"], {"checksum_mismatch": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
