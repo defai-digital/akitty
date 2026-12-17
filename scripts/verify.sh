@@ -49,9 +49,10 @@ window_groups=(
 settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
 saved_approval_test='AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared$'
 grouped_tests=$(IFS='|'; echo "${window_groups[*]}")
-swift test --package-path macos --skip "$grouped_tests"
+isolated_tests="$settings_ax_test|$saved_approval_test"
+swift test --package-path macos --skip "$grouped_tests|$isolated_tests"
 for group in "${window_groups[@]}"; do
-    swift test --skip-build --package-path macos --filter "$group" --skip "$settings_ax_test|$saved_approval_test"
+    swift test --skip-build --package-path macos --filter "$group" --skip "$isolated_tests"
 done
 swift test --skip-build --package-path macos --filter "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.

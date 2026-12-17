@@ -1,8 +1,37 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig, firefox } from '@playwright/test'
+
+// On macOS Firefox looks up its profile registry through Core Foundation
+// even with an explicit Playwright profile. HOME alone leaves that lookup
+// in the user's account. Give only the probe and Firefox a disposable home.
+function macFirefoxEnvironment() {
+  if (process.platform !== 'darwin') return undefined
+  const home = mkdtempSync(join(tmpdir(), 'akitty-firefox-home-'))
+  const cleanup = () => rmSync(home, { recursive: true, force: true, maxRetries: 2 })
+  process.once('exit', cleanup)
+  // Playwright cleans up on Ctrl-C. A default SIGTERM bypasses Node's exit event.
+  process.once('SIGTERM', () => {
+    try { cleanup() } finally {
+      if (process.listenerCount('SIGTERM') === 0) process.kill(process.pid, 'SIGTERM')
+    }
+  })
+  // Create Downloads before macOS assigns its standard folder deletion restrictions.
+  for (const dir of ['Downloads', 'Library/Application Support', 'Library/Caches']) {
+    mkdirSync(join(home, dir), { recursive: true })
+  }
+  // Keep the locale without putting unrelated host variables in the test config.
+  const env: Record<string, string> = { CFFIXED_USER_HOME: home, HOME: home, PATH: process.env.PATH || '/usr/bin:/bin', TMPDIR: tmpdir() }
+  for (const key of ['LANG', 'LC_ALL', 'LC_CTYPE', 'TZ']) {
+    const value = process.env[key]
+    if (value !== undefined) env[key] = value
+  }
+  return env
+}
+
+const firefoxEnv = macFirefoxEnvironment()
 
 /**
  * Playwright's patched Firefox build cannot start on some macOS releases: it exits with "Could not find profile
@@ -15,6 +44,7 @@ function firefoxCannotStartHere(): boolean {
   const profile = mkdtempSync(join(tmpdir(), 'akitty-firefox-probe-'))
   try {
     const probe = spawnSync(firefox.executablePath(), ['-headless', '-no-remote', '-CreateProfile', `probe ${profile}`], {
+      env: firefoxEnv,
       encoding: 'utf8',
       timeout: 20_000,
     })
@@ -43,7 +73,7 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: 'http://127.0.0.1:4179', viewport: { width: 800, height: 600 }, trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } },
-    ...(skipFirefox ? [] : [{ name: 'firefox', use: { browserName: 'firefox' as const } }]),
+    ...(skipFirefox ? [] : [{ name: 'firefox', use: { browserName: 'firefox' as const, launchOptions: { env: firefoxEnv } } }]),
     { name: 'webkit', use: { browserName: 'webkit' } }],
   webServer: { command: 'npm run browser:serve', url: 'http://127.0.0.1:4179/browser/', reuseExistingServer: false },
 })
