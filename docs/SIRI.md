@@ -159,8 +159,18 @@ New Terminal, Open Folder, New Tab, and Split Pane return entities. Focus
 Terminal, Terminal Status, Request Command, New Tab, and Split Pane accept an
 entity, allowing Shortcuts workflows to pass exact pane references between
 actions. Each pane's AppKit view carries its entity identifier. A transferable
-text representation contains its name, reported status, host input ownership,
-and shell-reported readiness.
+text representation contains its location, name, reported status, host input
+ownership and shell-reported readiness.
+
+In the current source build, **Pane Location** helps distinguish terminals
+with the same title. For example, two panes named `zsh` can appear in
+**Window 1, Tab 1, Pane 2** and **Window 1, Tab 2, Pane 1**. List Terminals
+includes the location when speaking a repeated name. The quick terminal has
+its own label. Ordinary windows are numbered in creation order among those
+still open. Tabs and splits follow the current layout. After moving a tab,
+use Terminal Status to refresh its position. Pass the pane reference to
+later actions. A position may change or be reused when you close a pane.
+
 Terminal Status reads a fresh core snapshot instead of repeating fields from
 a previously returned entity. Full terminal output, environment variables,
 command history, and working-directory fields are not exported or persistently

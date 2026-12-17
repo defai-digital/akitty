@@ -101,6 +101,57 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertThrowsError(try app.resolveIntentTerminal(entity.id))
     }
 
+    @MainActor func testSameTitlePanesHaveDistinctLocationsThatFollowTabMoves() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication(); NSApp.delegate = app
+        defer {
+            app.windows.forEach { $0.panes.forEach { $0.terminal.shutdown() }; $0.window?.close() }
+            NSApp.delegate = previous
+        }
+        let first = try app.createTerminalWindow(headless: true)
+        let original = try XCTUnwrap(first.tabs.selectedTabViewItem)
+        let split = try first.splitPane(containing: first.selectedPane)
+        try first.newTab()
+        _ = try app.createTerminalWindow(headless: true)
+        for pane in app.windows.flatMap(\.panes) {
+            _ = try pane.terminal.session.call("feed", ["text": "\u{1b}]2;zsh\u{7}PRIVATE_SCROLLBACK"])
+        }
+        let panes = try await TerminalEntityQuery().entities(matching: "zsh")
+        XCTAssertEqual(panes.count, 4)
+        XCTAssertTrue(panes.allSatisfy { $0.name == "zsh" && !$0.summary.contains("PRIVATE_SCROLLBACK") })
+        XCTAssertEqual(panes.map(\.paneLocation), ["Window 1, Tab 1, Pane 1", "Window 1, Tab 1, Pane 2",
+                                                  "Window 1, Tab 2, Pane 1", "Window 2, Tab 1, Pane 1"])
+        XCTAssertEqual(Set(panes.map(\.summary)).count, 4)
+        XCTAssertTrue(TerminalSpeech.list(panes).contains("Window 1, Tab 1, Pane 2"))
+        let reference = try XCTUnwrap(panes.first { $0.id == app.intentID(for: split) })
+        let background = try XCTUnwrap(first.tabs.selectedTabViewItem)
+        first.moveTab(original, to: 1)
+        let status = GetTerminalStatusIntent()
+        status.terminal = reference
+        let current = try await status.perform()
+        XCTAssertEqual(current.value?.id, reference.id)
+        XCTAssertTrue(current.value?.summary.contains("Window 1, Tab 2, Pane 2") == true)
+        XCTAssertTrue(first.tabs.selectedTabViewItem === background)
+        let focus = FocusTerminalIntent()
+        focus.terminal = reference
+        _ = try await focus.perform()
+        XCTAssertTrue(first.active === split)
+        let moved = try await TerminalEntityQuery().entities(for: [reference.id])
+        XCTAssertEqual(moved.first?.paneLocation, current.value?.paneLocation)
+
+        // Closing the first window reuses its label, never its identity.
+        let remaining = try XCTUnwrap(panes.last)
+        first.panes.forEach { $0.terminal.shutdown() }
+        first.window?.close()
+        let survivors = try await TerminalEntityQuery().entities(for: panes.map(\.id))
+        XCTAssertEqual(survivors.map(\.id), [remaining.id])
+        XCTAssertEqual(survivors.first?.paneLocation, "Window 1, Tab 1, Pane 1")
+        focus.terminal = try XCTUnwrap(panes.first)
+        do { _ = try await focus.perform(); XCTFail("The old label must not select another shell") }
+        catch AkittyError.core(let message) { XCTAssertTrue(message.contains("no longer open")) }
+    }
+
     @MainActor func testEntityQueryBoundsPreserveSelectionOrderAndRejectCancelledWork() async throws {
         _ = NSApplication.shared
         let previous = NSApp.delegate
@@ -175,12 +226,14 @@ final class SiriIntentTests: XCTestCase {
             terminal.shutdown(); window.window?.close(); NSApp.delegate = previous
         }
         let action = GetTerminalStatusIntent()
-        action.terminal = TerminalEntity(id: app.intentID(for: terminal), name: "Old Name", reportedStatus: "Verified success")
+        action.terminal = TerminalEntity(id: app.intentID(for: terminal), name: "Old Name",
+                                         paneLocation: "Different location", reportedStatus: "Verified success")
         _ = try terminal.session.call("feed", ["text": "\u{1b}]2;Speech Pane\u{7}\u{1b}]7;file:///private/siri-test\u{7}\u{1b}]133;A\u{7}\u{1b}]7501;state=blocked:kind=permission:app=private-agent\u{7}PRIVATE_OUTPUT"])
         _ = try terminal.session.acquireControl(actor: "private-agent")
         let result = try await action.perform()
         let entity = try XCTUnwrap(result.value)
         XCTAssertEqual(entity.name, "Speech Pane")
+        XCTAssertEqual(entity.paneLocation, "Window 1, Tab 1, Pane 1")
         XCTAssertEqual(entity.reportedStatus, "Program reports blocked; result not verified")
         XCTAssertEqual(entity.inputOwnership, "Agent-controlled input")
         XCTAssertEqual(entity.shellReadiness, "Shell reports an idle prompt")
@@ -234,7 +287,8 @@ final class SiriIntentTests: XCTestCase {
     func testSpokenListHandlesEmptySingleAndManyPanesWithoutReadingAllMetadata() {
         XCTAssertEqual(TerminalSpeech.list([]), "No AkiTTY terminal panes are open.")
         let entities = (0..<7).map {
-            TerminalEntity(id: String($0), name: "Pane \($0)", reportedStatus: String(repeating: "private", count: 1000))
+            TerminalEntity(id: String($0), name: "Pane \($0)", paneLocation: "Window 1, Tab 1, Pane \($0 + 1)",
+                           reportedStatus: String(repeating: "private", count: 1000))
         }
         XCTAssertEqual(TerminalSpeech.list([entities[0]]), "One AkiTTY terminal pane is open: Pane 0.")
         XCTAssertTrue(TerminalSpeech.list(Array(entities.prefix(4))).hasSuffix("There is one more pane."))
@@ -242,6 +296,10 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertTrue(spoken.contains("7 open")); XCTAssertTrue(spoken.contains("4 more"))
         XCTAssertFalse(spoken.contains("Pane 3")); XCTAssertFalse(spoken.contains("private"))
         XCTAssertLessThan(spoken.count, 200)
+        let match = TerminalEntity(id: "last", name: "pane 0", paneLocation: "Quick Terminal", reportedStatus: "Other")
+        let duplicate = TerminalSpeech.list(entities + [match])
+        XCTAssertTrue(duplicate.contains("Pane 0 in Window 1, Tab 1, Pane 1"))
+        XCTAssertFalse(duplicate.contains("Quick Terminal"), "Only the first three names should be spoken.")
     }
 
     @MainActor func testQuickTerminalShowIsIdempotentAndReusesHiddenWindow() async throws {
@@ -468,6 +526,12 @@ final class SiriIntentTests: XCTestCase {
         _ = try await NewTerminalTabIntent().perform()
         XCTAssertEqual(app.windows.count, 2)
         XCTAssertEqual(quick.tabs.numberOfTabViewItems, 1)
+        let list = try await ListTerminalsIntent().perform()
+        XCTAssertEqual(list.value?.map(\.paneLocation), ["Quick Terminal, Tab 1, Pane 1", "Window 1, Tab 1, Pane 1"])
+        let status = GetTerminalStatusIntent()
+        status.terminal = try XCTUnwrap(list.value?.first)
+        let hidden = try await status.perform()
+        XCTAssertEqual(hidden.value?.paneLocation, "Quick Terminal, Tab 1, Pane 1")
         XCTAssertFalse(quick.window?.isVisible == true)
     }
 

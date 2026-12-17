@@ -324,6 +324,9 @@ pane's receipt after a new opt-in without repeating the decision.
 ### Swift App Intents
 
 Ordinary terminals use `TerminalEntity` for the ten default App Shortcuts.
+The host derives `paneLocation` from the current AppKit window, tab and
+split order. Quick terminals have a separate label. Lookups and approval
+targets use the app instance and session ID even after a tab moves.
 Four additional App Intents expose workspace panes through
 `WorkspacePaneEntity`. The two types have separate queries and identifier
 namespaces. Only an ordinary terminal can be a **Request Command** target.

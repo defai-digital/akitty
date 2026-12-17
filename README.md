@@ -142,7 +142,8 @@ The Mac app includes ten default App Shortcuts for opening folders, managing
 ordinary terminals and requesting a command for review. The current source
 build adds four Swift App Intents for local and SSH workspaces. Choose
 **Help → Siri and Shortcuts…** in that build to see all 14 actions, try
-English phrases and open the Shortcuts app.
+English phrases and open the Shortcuts app. **Pane Location** distinguishes
+ordinary terminals with identical titles in the Shortcuts picker.
 
 In Shortcuts, start with **Attach AkiTTY Workspace** to choose a workspace,
 or **List AkiTTY Workspace Panes** for open windows. Add **Choose from List**, then

@@ -129,8 +129,8 @@ def validate_metadata(path):
                 or entities[entity].get("defaultQueryIdentifier") != "AkittyKit." + query):
             raise ValueError("Siri metadata is missing terminal entities or their queries")
     properties = entities["TerminalEntity"].get("properties", [])
-    if len(properties) != 4 or {field.get("identifier") for field in properties} != {
-        "name", "reportedStatus", "inputOwnership", "shellReadiness",
+    if len(properties) != 5 or {field.get("identifier") for field in properties} != {
+        "name", "paneLocation", "reportedStatus", "inputOwnership", "shellReadiness",
     }:
         raise ValueError("Unexpected TerminalEntity properties")
     properties = entities["WorkspacePaneEntity"].get("properties", [])

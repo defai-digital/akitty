@@ -12,19 +12,20 @@ public struct TerminalEntity: AppEntity, Transferable {
     public static let defaultQuery = TerminalEntityQuery()
     public let id: String
     @Property(title: "Name") var name: String
+    @Property(title: "Pane Location") var paneLocation: String
     @Property(title: "Reported Status") var reportedStatus: String
     @Property(title: "Input Ownership") var inputOwnership: String
     @Property(title: "Shell Readiness") var shellReadiness: String
     public var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(name)", subtitle: "\(reportedStatus)")
+        DisplayRepresentation(title: "\(name)", subtitle: "\(paneLocation) · \(reportedStatus)")
     }
-    var summary: String { "\(name): \(reportedStatus). \(inputOwnership). \(shellReadiness)." }
+    var summary: String { "\(paneLocation). \(name): \(reportedStatus). \(inputOwnership). \(shellReadiness)." }
     public static var transferRepresentation: some TransferRepresentation {
         ProxyRepresentation(exporting: \.summary)
     }
-    init(id: String, name: String, reportedStatus: String,
+    init(id: String, name: String, paneLocation: String, reportedStatus: String,
          inputOwnership: String = "Input ownership unavailable", shellReadiness: String = "Integrated shell state unavailable") {
-        self.id = id; self.name = name; self.reportedStatus = reportedStatus
+        self.id = id; self.name = name; self.paneLocation = paneLocation; self.reportedStatus = reportedStatus
         self.inputOwnership = inputOwnership; self.shellReadiness = shellReadiness
     }
 }
@@ -33,7 +34,11 @@ enum TerminalSpeech {
     static func list(_ entities: [TerminalEntity]) -> String {
         guard !entities.isEmpty else { return "No AkiTTY terminal panes are open." }
         if entities.count == 1 { return "One AkiTTY terminal pane is open: \(entities[0].name)." }
-        let names = entities.prefix(3).map(\.name).joined(separator: ", ")
+        let names = entities.prefix(3).map { pane in
+            // A duplicate might be outside the three names spoken aloud.
+            let duplicate = entities.contains { $0.id != pane.id && $0.name.localizedCaseInsensitiveCompare(pane.name) == .orderedSame }
+            return duplicate ? "\(pane.name) in \(pane.paneLocation)" : pane.name
+        }.joined(separator: ", ")
         let remainder: String
         switch entities.count {
         case ...3: remainder = ""
@@ -85,52 +90,58 @@ extension AkittyApplication {
         return app
     }
     func intentID(for terminal: TerminalView) -> String { "\(intentInstance)/\(terminal.session.id)" }
+    /// Use the layout even for background tabs whose views have no NSWindow.
+    /// Position is a display hint. Only the session identifier selects a target.
+    private var ordinaryIntentPanes: [(window: TerminalWindow, view: TerminalView, location: String)] {
+        var result: [(TerminalWindow, TerminalView, String)] = []
+        var number = 0
+        for window in windows where window.workspace == nil {
+            if window.quickDismiss == nil { number += 1 }
+            let label = window.quickDismiss == nil ? "Window \(number)" : "Quick Terminal"
+            for (tab, item) in window.tabs.tabViewItems.enumerated() {
+                guard let split = item.view as? NSSplitView else { continue }
+                for (index, view) in split.arrangedSubviews.enumerated() {
+                    guard let terminal = (view as? TerminalPane)?.terminal,
+                          !terminal.isShutdown, terminal.session.workspace == nil else { continue }
+                    result.append((window, terminal, "\(label), Tab \(tab + 1), Pane \(index + 1)"))
+                }
+            }
+        }
+        return result
+    }
     func terminalEntities() throws -> [TerminalEntity] {
-        try windows.flatMap(\.panes).compactMap { pane in
+        try ordinaryIntentPanes.map { pane in
             try Task.checkCancellation()
-            let terminal = pane.terminal
-            guard !terminal.isShutdown, terminal.session.workspace == nil else { return nil }
-            // Titles and program reports are untrusted. Expose bounded metadata,
-            // without indexing scrollback, environment variables or commands.
-            return try terminalEntity(for: terminal, state: terminal.session.shellState())
+            return try terminalEntity(for: pane.view, location: pane.location)
         }
     }
-    func terminalEntity(for terminal: TerminalView, snapshot: Snapshot?) -> TerminalEntity {
-        terminalEntity(for: terminal, title: snapshot?.title, exited: snapshot?.exited, programStatus: snapshot?.program_status,
-                       control: snapshot?.control, shell: snapshot?.shell)
-    }
     /// Status from the core's non-consuming read, so asking Siri never takes the pane's bell or clipboard events.
-    func terminalEntity(for terminal: TerminalView, state: ShellState) -> TerminalEntity {
-        terminalEntity(for: terminal, title: state.title, exited: state.exited, programStatus: state.program_status,
-                       control: state.control, shell: state.shell)
-    }
-    private func terminalEntity(for terminal: TerminalView, title rawTitle: String?, exited: Bool?, programStatus: ProgramStatus?,
-                                control: ControlSummary?, shell: ShellSummary?) -> TerminalEntity {
-        let title = String(TabTitle.stable(ProgramStatusRecord.displayText(rawTitle ?? "Terminal")).prefix(80))
-        let status = exited == true ? "Exited" : programStatus?.active.map {
+    private func terminalEntity(for terminal: TerminalView, location: String) throws -> TerminalEntity {
+        let state = try terminal.session.shellState()
+        let title = String(TabTitle.stable(ProgramStatusRecord.displayText(state.title ?? "Terminal")).prefix(80))
+        let status = state.exited == true ? "Exited" : state.program_status?.active.map {
             "Program reports \($0.state); result not verified"
         } ?? "No program status reported"
-        let ownership = control.map { $0.agent ? "Agent-controlled input" : "Human-controlled input" }
+        let ownership = state.control.map { $0.agent ? "Agent-controlled input" : "Human-controlled input" }
             ?? "Input ownership unavailable"
-        let readiness = shell.map { $0.ready ? "Shell reports an idle prompt" : "Shell does not report an idle prompt" }
+        let readiness = state.shell.map { $0.ready ? "Shell reports an idle prompt" : "Shell does not report an idle prompt" }
             ?? "Integrated shell state unavailable"
-        return TerminalEntity(id: intentID(for: terminal), name: title.isEmpty ? "Terminal" : title,
+        return TerminalEntity(id: intentID(for: terminal), name: title.isEmpty ? "Terminal" : title, paneLocation: location,
                               reportedStatus: status, inputOwnership: ownership, shellReadiness: readiness)
     }
     func resolveIntentTerminal(_ id: String) throws -> (TerminalWindow, TerminalView) {
         try Task.checkCancellation()
         guard id.utf8.count <= PaneQueryLimits.idBytes else { throw AkittyError.core("Invalid terminal reference.") }
-        for window in windows {
-            if let terminal = window.panes.map(\.terminal).first(where: { !$0.isShutdown && $0.session.workspace == nil && intentID(for: $0) == id }) {
-                return (window, terminal)
-            }
+        if let pane = ordinaryIntentPanes.first(where: { intentID(for: $0.view) == id }) {
+            return (pane.window, pane.view)
         }
         throw AkittyError.core("That terminal is no longer open. Choose a current AkiTTY terminal.")
     }
-    func focusIntentTerminal(_ id: String) throws {
+    @discardableResult func focusIntentTerminal(_ id: String) throws -> TerminalView {
         let (window, terminal) = try resolveIntentTerminal(id)
         try showIntentWindow(window)
         window.focus(terminal)
+        return terminal
     }
     func showIntentWindow(_ window: TerminalWindow) throws {
         try revealQuickTerminalIfNeeded(window)
@@ -138,10 +149,12 @@ extension AkittyApplication {
         NSApp.activate(ignoringOtherApps: true)
         window.window?.makeKeyAndOrderFront(nil)
     }
-    /// A just-created pane's entity. Read the core because its UI snapshot may not exist yet.
+    /// Read the current layout and core state even before a new pane's first UI snapshot.
     func intentEntity(for terminal: TerminalView) throws -> TerminalEntity {
-        guard !terminal.isShutdown else { throw AkittyError.core("The terminal is unavailable.") }
-        return try terminalEntity(for: terminal, state: terminal.session.shellState())
+        guard let pane = ordinaryIntentPanes.first(where: { $0.view === terminal }) else {
+            throw AkittyError.core("The terminal is unavailable.")
+        }
+        return try terminalEntity(for: terminal, location: pane.location)
     }
 }
 
@@ -296,7 +309,7 @@ public struct GetTerminalStatusIntent: AppIntent {
         let (_, view) = try app.resolveIntentTerminal(terminal.id)
         // Read the core now rather than repeat a previously returned entity or wait for the UI's
         // asynchronous refresh. shell_state does not consume the bell or clipboard events a snapshot would.
-        let entity = app.terminalEntity(for: view, state: try view.session.shellState())
+        let entity = try app.intentEntity(for: view)
         return .result(value: entity, dialog: "\(entity.summary)")
     }
 }
@@ -330,8 +343,7 @@ public struct RequestCommandIntent: AppIntent {
         let app = try AkittyApplication.intentApplication()
         // A malformed shortcut must not switch tabs or expose a hidden quick terminal.
         try AgentCommandHost.validateCommand(command)
-        let (_, view) = try app.resolveIntentTerminal(terminal.id)
-        try app.focusIntentTerminal(terminal.id)
+        let view = try app.focusIntentTerminal(terminal.id)
         try await app.requestSiriCommand(command, in: view)
         return .result(dialog: "Command dispatched after approval. Review the terminal for results, then reclaim terminal control. Completion has not been verified.")
     }

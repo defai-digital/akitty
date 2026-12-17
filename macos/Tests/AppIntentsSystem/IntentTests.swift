@@ -47,6 +47,8 @@ final class IntentTests: XCTestCase {
         try terminals.isInstance(terminal)
         XCTAssertNotEqual(terminal.identifier, pane.identifier)
         let title: String = try terminal.name
+        let location: String = try terminal.paneLocation
+        XCTAssertEqual(location, "Window 1, Tab 1, Pane 1")
         XCTAssertFalse(title.isEmpty)
         let byTitle = try await terminals.entities(matching: title)
         XCTAssertEqual(byTitle.map(\.identifier), [terminal.identifier])
@@ -54,8 +56,10 @@ final class IntentTests: XCTestCase {
         let result: AnyAppEntity = try statusResult.value
         XCTAssertEqual(result.identifier, terminal.identifier)
         let resultTitle: String = try result.name
+        let resultLocation: String = try result.paneLocation
         let ownership: String = try result.inputOwnership
         XCTAssertEqual(resultTitle, title)
+        XCTAssertEqual(resultLocation, location)
         XCTAssertEqual(ownership, "Human-controlled input")
     }
 }

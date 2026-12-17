@@ -49,7 +49,7 @@ class SiriMetadataTests(unittest.TestCase):
             return {"identifier": key, "isOptional": False, "valueType": {"primitive": {"wrapper": {"typeIdentifier": 0}}}}
 
         entities["TerminalEntity"]["properties"] = [
-            field(key) for key in ["name", "reportedStatus", "inputOwnership", "shellReadiness"]
+            field(key) for key in ["name", "paneLocation", "reportedStatus", "inputOwnership", "shellReadiness"]
         ]
         entities["WorkspacePaneEntity"]["properties"] = [field(key) for key in ["name", "connection", "state"]]
         return {
@@ -188,6 +188,13 @@ class SiriMetadataTests(unittest.TestCase):
                     self.validate(data)
         data = self.fixture()
         data["entities"]["TerminalEntity"]["properties"].append({"identifier": "command"})
+        with self.assertRaisesRegex(ValueError, "TerminalEntity"):
+            self.validate(data)
+
+    def test_shortcuts_require_the_pane_location_in_the_terminal_picker(self):
+        data = self.fixture()
+        fields = data["entities"]["TerminalEntity"]["properties"]
+        fields[:] = [field for field in fields if field["identifier"] != "paneLocation"]
         with self.assertRaisesRegex(ValueError, "TerminalEntity"):
             self.validate(data)
 

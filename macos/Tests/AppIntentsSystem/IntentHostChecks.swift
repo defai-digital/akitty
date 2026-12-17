@@ -71,7 +71,8 @@ import AppIntents
         }
         try await reattach(app, workspace: workspace, original: original)
 
-        guard let terminal = try await NewTerminalIntent().perform().value else {
+        guard let terminal = try await NewTerminalIntent().perform().value,
+              terminal.paneLocation == "Window 2, Tab 1, Pane 1" else {
             throw AkittyError.core("New Terminal returned no entity.")
         }
         let (window, view) = try app.resolveIntentTerminal(terminal.id)
@@ -83,6 +84,7 @@ import AppIntents
         let tab = NewTerminalTabIntent()
         tab.terminal = terminal
         guard let other = try await tab.perform().value, other.id != terminal.id,
+              other.paneLocation == "Window 2, Tab 2, Pane 1",
               window.tabs.numberOfTabViewItems == 2,
               window.selectedPane === (try app.resolveIntentTerminal(other.id)).1 else {
             throw AkittyError.core("New Tab did not return a new pane.")
@@ -94,6 +96,7 @@ import AppIntents
         let split = SplitTerminalPaneIntent()
         split.terminal = other
         guard let third = try await split.perform().value, window.panes.count == 3,
+              third.paneLocation == "Window 2, Tab 2, Pane 2",
               let selected = window.tabs.selectedTabViewItem?.view as? NSSplitView,
               selected.arrangedSubviews.compactMap({ ($0 as? TerminalPane)?.terminal }).map(app.intentID(for:)) == [other.id, third.id],
               Set([terminal.id, other.id, third.id]).count == 3 else {
@@ -119,7 +122,8 @@ import AppIntents
         guard let quick = app.windows.first(where: { candidate in !previous.contains { $0 === candidate } }),
               quick.window?.isVisible == true else { throw AkittyError.core("Quick Terminal was not shown.") }
         _ = try await ShowQuickTerminalIntent().perform()
-        guard app.windows.count == previous.count + 1, quick.window?.isVisible == true else {
+        guard app.windows.count == previous.count + 1, quick.window?.isVisible == true,
+              try app.terminalEntities().last?.paneLocation == "Quick Terminal, Tab 1, Pane 1" else {
             throw AkittyError.core("Quick Terminal was not reused.")
         }
         _ = try await ShowAgentOverviewIntent().perform()

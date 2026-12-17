@@ -477,7 +477,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(result.value?.name, entities[0].name)
         XCTAssertTrue(window.active === second)
         let command = RequestCommandIntent()
-        command.terminal = TerminalEntity(id: entities[1].id, name: "Invalid", reportedStatus: "Idle")
+        command.terminal = TerminalEntity(id: entities[1].id, name: "Invalid",
+                                          paneLocation: "Window 1, Tab 1, Pane 1", reportedStatus: "Idle")
         command.command = "echo refused"
         do { _ = try await command.perform(); XCTFail("Workspace entities must not target commands") }
         catch { XCTAssertNil(window.window?.attachedSheet) }

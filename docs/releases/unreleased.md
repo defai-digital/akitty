@@ -22,6 +22,8 @@
   invalid commands before revealing a hidden terminal or changing tabs.
 - Open **Help → Siri and Shortcuts…** to look up action names, find English
   voice phrases and build a shortcut that switches to a workspace pane.
+- Use **Pane Location** in Shortcuts to distinguish ordinary terminals with
+  the same title. Terminal Status refreshes the position after you move a tab.
 - The SDK bounds shell working directories to 4096 characters and rejects
   control and invisible formatting characters. It also bounds status text
   before sanitizing it and rejects invisible formatting characters in actor names.
