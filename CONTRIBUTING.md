@@ -224,7 +224,31 @@ docker run --init --rm --network none akitty-workspace-check --permission-soak 9
 
 The arguments are the round count (3–30,000) and target seconds between
 starts (1–10). The requested span cannot exceed 72 hours. Progress goes
-to standard error. The final JSON report goes to standard output.
+to standard error. The final JSON report goes to standard output. The
+interval is a scheduling target. The report also gives the measured
+minimum, mean and maximum time between starts.
+
+To check real permission events, use the Linux ARM64 image above and npm.
+The optional wrapper fetches the public Claude Code 2.1.346 and Codex
+0.177.4 packages with lifecycle scripts disabled. It checks pinned
+archive digests in a disposable container before extracting the two CLI
+executables. The local app, agent settings and real provider accounts are
+unused. The CLI packages stay outside AkiTTY and its release artifacts.
+
+```sh
+scripts/test-workspace-agent-hooks.sh --rounds 5 --interval 8
+```
+
+Each round runs both CLIs twice, in four separate panes. An offline HTTP
+fixture on loopback supplies a single fixed tool call. The CLIs run as the
+unprivileged test user. The test requires four concurrent Bash reviews
+with matching directories, then answers in reverse order or drops the
+writer. It compares the receipts, structured CLI results and file contents.
+Allow must append exactly one byte. Deny and disconnect must leave no
+file. Each agent and pane must exercise all three outcomes. Use 5–1,000
+rounds and an interval of 1–10 seconds. This tests the pinned Linux
+clients with these settings and a noninteractive fallback. It cannot
+predict an interactive agent's behavior when no hook answers.
 
 On an Apple Silicon development Mac with Docker, run
 `scripts/test-workspace-ssh-mac.sh` from the committed revision. The script

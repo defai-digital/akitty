@@ -63,6 +63,7 @@ python3 scripts/test_r2_release.py
 python3 scripts/test_prepare_release.py
 python3 scripts/test_siri_metadata.py
 python3 scripts/test_workspace_reports.py
+python3 scripts/test_workspace_agents.py
 bash scripts/test_install.sh
 python3 scripts/check_public.py
 python3 scripts/check_public.py --messages HEAD

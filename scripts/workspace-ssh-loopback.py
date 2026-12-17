@@ -197,8 +197,8 @@ def observe(data, pane, marker, pids):
     soak.wait_for(received, timeout=5)
 
 
-def permission_soak(root, rounds, interval):
-    """Keep all four real hooks pending together before responding in reverse order."""
+def permission_soak(root, rounds, interval, launch=None):
+    """Keep four real hooks pending together before responding in reverse order."""
     home = Path(pwd.getpwnam(USER).pw_dir)
     name = "hooks-" + uuid.uuid4().hex[:12]
     proof = home / f"{name}-not-executed"
@@ -206,6 +206,13 @@ def permission_soak(root, rounds, interval):
     panes, layout = soak.open_workspace(data.sock, name, Path("/bin/sh"), 4)
     pids, identities, channels = {}, {}, {}
     counts = Counter()
+
+    def synthetic(data, pane, agent, tag):
+        path = send_hook(data, pane, agent, proof, tag)
+        return (lambda channel: next_ticket(channel, tag, agent, proof),
+                lambda decision: verify_hook(path, decision, proof))
+
+    start_request = launch or synthetic
 
     def subscribe_all():
         for pane in panes:
@@ -232,16 +239,17 @@ def permission_soak(root, rounds, interval):
     samples = []
     reconnects = 0
     started = time.monotonic()
+    starts = []
     for sequence in range(1, rounds + 1):
+        starts.append(time.monotonic() - started)
         requests, tickets, expected = {}, {}, {}
         for index, pane in enumerate(panes):
             agent = ("claude-code", "codex")[(index + sequence) % 2]
             tag = f"round-{sequence}-{pane}"
-            path = send_hook(data, pane, agent, proof, tag)
-            requests[pane] = (path, tag, agent)
+            requests[pane] = start_request(data, pane, agent, tag)
             expected[pane] = "allow" if (sequence // 2 + index) % 2 else "deny"
-        for pane, (_, tag, agent) in requests.items():
-            tickets[pane] = next_ticket(channels[pane], tag, agent, proof)
+        for pane, (read_ticket, _) in requests.items():
+            tickets[pane] = read_ticket(channels[pane])
         if len(set(tickets.values())) != len(panes):
             raise RuntimeError("Two concurrent hooks have the same ticket")
         if not all(channels[p].permission("check", ticket=tickets[p])["current"] for p in panes):
@@ -265,7 +273,8 @@ def permission_soak(root, rounds, interval):
                 if response["receipt"] != expected[pane] + "_sent":
                     raise RuntimeError("Unexpected receipt on permission decision")
         for pane in panes:
-            verify_hook(requests[pane][0], expected[pane], proof)
+            _, verify_result = requests[pane]
+            verify_result(expected[pane])
             receipt = channels[pane].permission("receipt", ticket=tickets[pane])["receipt"]
             if receipt != (expected[pane] + "_sent" if expected[pane] else "cancelled"):
                 raise RuntimeError("A permission result did not match its pane's receipt")
@@ -291,7 +300,11 @@ def permission_soak(root, rounds, interval):
         raise RuntimeError("A workspace remained after ending the permission soak")
     data.close()
     soak.wait_for(lambda: soak.daemon_children(daemon) == 0)
+    gaps = [b - a for a, b in zip(starts, starts[1:])]
     return {"result": "pass", "rounds": rounds, "interval_seconds": interval, "tabs": len(layout["tabs"]),
+            "observed_start_intervals_seconds": {"min": round(min(gaps), 3),
+                                                 "mean": round(sum(gaps) / len(gaps), 3),
+                                                 "max": round(max(gaps), 3)},
             "concurrent_hooks": len(panes), "hook_fixtures": ["claude-code", "codex"],
             "ssh_reconnects": reconnects, "verified_receipts": counts, "unique_shells": len(set(pids.values())),
             "elapsed_seconds": round(time.monotonic() - started, 3),
@@ -350,8 +363,6 @@ def check(root):
 
 
 def main():
-    if not Path("/.dockerenv").exists() or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}:
-        raise SystemExit("Run in the disposable workspace test image with --network none.")
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--native-server", metavar="ED25519_PUBLIC_KEY")
@@ -363,15 +374,24 @@ def main():
         rounds, interval = args.permission_soak
         if not 3 <= rounds <= 30_000 or not 1 <= interval <= 10 or (rounds - 1) * interval > 72 * 3600:
             parser.error("Use 3–30000 rounds at 1–10 second intervals for at most 72 hours")
+    if args.permission_soak:
+        run_server(lambda root: permission_soak(root, *args.permission_soak))
+    else:
+        run_server(check, native_server=args.native_server)
+
+
+def run_server(checker, native_server=None):
+    if not Path("/.dockerenv").exists() or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}:
+        raise SystemExit("Run in the disposable workspace test image with --network none.")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        for name in (["host"] if args.native_server else ["host", "client"]):
+        for name in (["host"] if native_server else ["host", "client"]):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", root / name], check=True)
         (root / "known").write_text("[127.0.0.1]:2222 " + (root / "host.pub").read_text())
         authorized = Path(pwd.getpwnam(USER).pw_dir) / ".ssh" / "authorized_keys"
         authorized.parent.mkdir(mode=0o755)
         with authorized.open("x") as output:
-            output.write("ssh-ed25519 " + args.native_server + "\n" if args.native_server else (root / "client.pub").read_text())
+            output.write("ssh-ed25519 " + native_server + "\n" if native_server else (root / "client.pub").read_text())
         config = root / "sshd.conf"
         config.write_text(f"""Port 2222
 ListenAddress 127.0.0.1
@@ -385,7 +405,7 @@ DisableForwarding yes
 PermitTTY no
 PidFile {root}/pid
 """)
-        if args.native_server:
+        if native_server:
             # The Mac runs one sshd in inetd mode per connection through
             # Docker stdio. No listener or port mapping is needed.
             subprocess.run(["/usr/sbin/sshd", "-t", "-f", config], check=True)
@@ -398,7 +418,7 @@ PidFile {root}/pid
                 soak.wait_for(lambda: (root / "pid").exists() or server.poll() is not None)
                 if server.poll() is not None:
                     raise RuntimeError("Cannot start the loopback SSH server")
-                report = permission_soak(root, *args.permission_soak) if args.permission_soak else check(root)
+                report = checker(root)
                 print(json.dumps(report, indent=2))
             finally:
                 server.terminate()
