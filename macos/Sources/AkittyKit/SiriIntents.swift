@@ -89,6 +89,17 @@ public struct TerminalEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     }
 }
 
+extension ShellState {
+    var shortcutReadiness: String {
+        if exited == true { return "Shell exited" }
+        guard let shell else { return "Integrated shell state unavailable" }
+        guard shell.ready else { return "Shell does not report an idle prompt" }
+        // The shell's last prompt mark can outlive the user's first keystroke.
+        if control?.prompt_edited == true { return "Input entered since the last prompt" }
+        return "Shell reports an idle prompt"
+    }
+}
+
 extension AkittyApplication {
     static func intentApplication() throws -> AkittyApplication {
         try Task.checkCancellation()
@@ -132,10 +143,8 @@ extension AkittyApplication {
         } ?? "No program status reported"
         let ownership = state.control.map { $0.agent ? "Agent-controlled input" : "Human-controlled input" }
             ?? "Input ownership unavailable"
-        let readiness = state.shell.map { $0.ready ? "Shell reports an idle prompt" : "Shell does not report an idle prompt" }
-            ?? "Integrated shell state unavailable"
         return TerminalEntity(id: intentID(for: terminal), name: title.isEmpty ? "Terminal" : title, paneLocation: location,
-                              reportedStatus: status, inputOwnership: ownership, shellReadiness: readiness)
+                              reportedStatus: status, inputOwnership: ownership, shellReadiness: state.shortcutReadiness)
     }
     func resolveIntentTerminal(_ id: String) throws -> (TerminalWindow, TerminalView) {
         try Task.checkCancellation()

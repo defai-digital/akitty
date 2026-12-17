@@ -179,10 +179,16 @@ still open. Tabs and splits follow the current layout. After moving a tab,
 use Terminal Status to refresh its position. Pass the pane reference to
 later actions. A position may change or be reused when you close a pane.
 
-Terminal Status reads a fresh core snapshot instead of repeating fields from
-a previously returned entity. Full terminal output, environment variables,
-command history, and working-directory fields are not exported or persistently
-indexed by this integration. Program reports remain unverified.
+Terminal Status reads current core state without consuming terminal events.
+In the current source build, entering text after a prompt changes **Shell
+Readiness** to **Input entered since the last prompt**. AkiTTY rejects
+new command requests until the shell reports a fresh prompt, even if you
+erase the line. A retained pane with an exited shell reports **Shell exited**.
+An idle prompt alone grants no permission.
+
+Full terminal output, drafts, environment variables, command history and
+working-directory fields are not exported or persistently indexed by this
+integration. Program reports remain unverified.
 
 Both pane queries accept at most 256 references per request. They preserve
 selection order and omit expired references or identifiers over 128 UTF-8
@@ -338,7 +344,10 @@ shell it requests the same command and denies it at the new approval sheet.
 Clearing saved summaries leaves only that latest denial in memory. The
 script checks the output file for exactly one write after each process
 exits. All test processes use in-memory terminal preferences and leave
-the agent listener off.
+the agent listener off. It also starts a draft in the real shell, checks
+that both list and status actions report the edit, verifies that a new
+command request is refused, then completes the original draft and checks
+its exact output.
 
 The third process creates a split and a second tab in a local workspace.
 Each of its three shells reports its PID and waits for a signal. The host

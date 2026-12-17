@@ -217,6 +217,67 @@ import AppIntents
               try service.store.readRequestSummaries() == nil else {
             throw AkittyError.core("The fixture did not remove its old summaries.")
         }
+        try await checkEditedPrompt(fresh, view: view, root: root, service: service)
+    }
+
+    // A shell can still report an idle prompt after the person has started
+    // typing. The action must report the edit without exposing the draft.
+    private static func checkEditedPrompt(_ fresh: TerminalEntity, view: TerminalView, root: URL,
+                                          service: AgentRequests) async throws {
+        try view.session.input("printf private-draft")
+        let status = GetTerminalStatusIntent()
+        status.terminal = fresh
+        let listed = try await ListTerminalsIntent().perform().value?.first { $0.id == fresh.id }
+        guard let changed = try await status.perform().value,
+              changed.shellReadiness == "Input entered since the last prompt",
+              listed?.shellReadiness == changed.shellReadiness,
+              !changed.summary.contains("private-draft") else {
+            throw AkittyError.core("Shortcuts did not report the edited prompt.")
+        }
+        let intent = RequestCommandIntent()
+        intent.terminal = fresh
+        intent.command = "printf unexpected"
+        guard let window = view.window else { throw AkittyError.core("The draft pane is detached.") }
+        do {
+            let pending = try await beginReview(intent, in: window, label: "edited prompt")
+            pending.cancel()
+            throw AkittyError.core("A command review opened over an edited prompt.")
+        } catch let error as AgentRequests.RequestFailure where error.code == "shell_not_ready" {}
+        let shell = try view.session.shellState()
+        guard shell.control?.owner == "human", shell.control?.prompt_edited == true,
+              view.window?.attachedSheet == nil, !service.hasActiveRequest else {
+            throw AkittyError.core("A refused command interrupted the draft.")
+        }
+        let draft = root.appendingPathComponent("draft-check")
+        try view.session.input(" >> '\(draft.path)'\r")
+        try await wait("the intact draft and a fresh prompt") {
+            try view.session.shellState().readyForAgentCommand && (try? Data(contentsOf: draft)) == Data("private-draft".utf8)
+        }
+        guard try await status.perform().value?.shellReadiness == "Shell reports an idle prompt" else {
+            throw AkittyError.core("Shortcuts did not report the new prompt.")
+        }
+    }
+
+    // A refused request finishes without a sheet. Wait for either outcome
+    // so an early shell or event-store error isn't reported as a UI timeout.
+    private static func beginReview(_ intent: RequestCommandIntent, in window: NSWindow,
+                                    label: String) async throws -> Task<Void, Error> {
+        var completed = false
+        let pending = Task { @MainActor in
+            defer { completed = true }
+            _ = try await intent.perform()
+        }
+        do {
+            try await wait("the \(label) approval sheet") { window.attachedSheet != nil || completed }
+            if completed {
+                try await pending.value
+                throw AkittyError.core("The \(label) request completed without a review.")
+            }
+            return pending
+        } catch {
+            pending.cancel()
+            throw error
+        }
     }
 
     private static func request(_ app: AkittyApplication, terminal: TerminalEntity, view: TerminalView,
@@ -235,7 +296,7 @@ import AppIntents
         }
         guard archive.status == .on else { throw AkittyError.core("Could not enable private fixture summaries.") }
         try view.session.input("source '\(root.path)/akitty.zsh'\r")
-        try await wait("integrated prompt") { try view.session.snapshot()?.shell?.ready == true }
+        try await wait("an unedited integrated prompt") { try view.session.shellState().readyForAgentCommand }
         let proof = root.appendingPathComponent("intent-result")
         func unchanged() throws -> Bool {
             if afterRelaunch { return try Data(contentsOf: proof) == Data("x".utf8) }
@@ -251,9 +312,8 @@ import AppIntents
             let intent = RequestCommandIntent()
             intent.terminal = terminal
             intent.command = "printf x >> '\(proof.path)'"
-            let pending = Task { @MainActor in _ = try await intent.perform() }
+            let pending = try await beginReview(intent, in: window, label: String(describing: decision))
             defer { pending.cancel() }
-            try await wait("the approval sheet") { window.attachedSheet != nil }
             guard let sheet = window.attachedSheet, sheet.defaultButtonCell?.title == "Deny",
                   try app.resolveIntentTerminal(terminal.id).0.selectedPane === view,
                   try unchanged() else {

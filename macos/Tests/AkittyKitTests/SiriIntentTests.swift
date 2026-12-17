@@ -261,6 +261,28 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertTrue(app.agentRequests.historyRows().isEmpty)
     }
 
+    func testShellReadinessDistinguishesDraftsAndExitFromAnIdlePrompt() {
+        func state(_ ready: Bool?, edited: Bool?, exited: Bool = false) -> ShellState {
+            let shell = ready.map { ShellSummary(cwd: nil, ready: $0, last_command_id: 0, rejected: 0, untrusted: true) }
+            let control = ControlSummary(owner: "human", agent: false, audit_seq: 0, prompt_edited: edited)
+            return ShellState(shell: shell, control: control, title: nil, exited: exited, program_status: nil, tty_device: nil)
+        }
+        let edited = state(true, edited: true)
+        XCTAssertFalse(edited.readyForAgentCommand)
+        XCTAssertEqual(edited.shortcutReadiness, "Input entered since the last prompt")
+        for flag in [nil, false] {
+            let ready = state(true, edited: flag)
+            XCTAssertTrue(ready.readyForAgentCommand)
+            XCTAssertEqual(ready.shortcutReadiness, "Shell reports an idle prompt")
+        }
+        XCTAssertEqual(state(false, edited: true).shortcutReadiness, "Shell does not report an idle prompt")
+        XCTAssertEqual(state(nil, edited: false).shortcutReadiness, "Integrated shell state unavailable")
+        XCTAssertEqual(state(nil, edited: nil, exited: true).shortcutReadiness, "Shell exited")
+        for edited in [true, false] {
+            XCTAssertEqual(state(true, edited: edited, exited: true).shortcutReadiness, "Shell exited")
+        }
+    }
+
     @MainActor func testStatusRefreshesCoreDataAndDoesNotTrustAnOldEntity() async throws {
         _ = NSApplication.shared
         let previous = NSApp.delegate
