@@ -136,6 +136,26 @@ original baseline, and at most one extra thread remains. Total requested
 output time across cycles is limited to 72 hours. The report records observed
 resident memory without imposing a platform-independent memory threshold.
 
+To check real interactive programs, build the same release helper and run
+the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
+temporary home, an ordinary shell pane and one extra pane per named tool.
+The default needs only Vim. Specify installed programs explicitly for the
+larger layout. A missing program fails the run.
+
+```sh
+python3 scripts/qualify-workspace-tools.py
+python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux \
+  --rounds 1000 --detached-seconds 0 >build/workspace-tools.json
+```
+
+Each round closes all connections, checks the detached state, then restores
+the saved layout and changes the terminal size. The test checks the original
+PIDs, each application's new dimensions, notifications and exact UTF-8 file
+contents after every edit. It exits the programs, checks their exit status
+and waits for the original shells to return. The test allows 1–1,000 rounds
+and 0–240 seconds detached per round. It exercises the daemon PTYs directly
+without a GUI or SSH connection.
+
 To exercise OpenSSH with a Linux helper, use Docker and a committed tree.
 The build downloads pinned Rust dependencies and Debian OpenSSH packages.
 The test runs with loopback only, using a disposable user, new keys and a
