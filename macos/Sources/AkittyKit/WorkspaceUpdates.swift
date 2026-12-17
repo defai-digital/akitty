@@ -70,13 +70,21 @@ final class WorkspaceUpdates: @unchecked Sendable {
             // draw and the handshake.
             pending.or(data: 1)
             while !lock.withLock({ stopped }) {
-                let update = try JSONDecoder().decode(Update.self, from: connection.payload(["op": "wait_update"]))
-                if update.changed { pending.or(data: 1) }
+                let changed = try Self.waitForChange { try connection.payload(["op": "wait_update"]) }
+                if changed { pending.or(data: 1) }
             }
         } catch {
             // A failed watcher leaves the data and approval channels in use.
         }
         return subscribed
+    }
+
+    static func waitForChange(_ receive: () throws -> Data) throws -> Bool {
+        // A single dispatch block can watch a pane for days. Drain Foundation
+        // temporaries from both the transport and decoder on every reply.
+        try autoreleasepool {
+            try JSONDecoder().decode(Update.self, from: receive()).changed
+        }
     }
 
     func cancel() {

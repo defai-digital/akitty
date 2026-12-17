@@ -35,6 +35,8 @@
   before sanitizing it and rejects invisible formatting characters in actor names.
 - Workspace output wakes the app through a read-only connection on current
   local and SSH helpers. Older helpers continue to use the polling timer.
+  The app releases temporary objects after each notification or heartbeat
+  to keep memory from growing with the number of updates.
 - A workspace detects a closed relay stream even if the helper or SSH
   process has not finished exiting.
 - On macOS, opening many terminals or workspaces at once serializes PTY

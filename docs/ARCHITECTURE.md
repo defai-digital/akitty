@@ -230,9 +230,11 @@ read-only connection per pane. The data connection issues a single-use offer
 scoped to the pane.
 The subscriber waits on the session's existing change pipe, with a bounded
 heartbeat to keep the SSH relay responsive during silence. The notification
-carries no terminal content or approval information. The app coalesces
-hints into revision-based snapshots on the data connection. Detach or end
-revokes the offer and shuts down the notification connection. A 15-second
+carries no terminal content or approval information. The Swift worker
+drains its autorelease pool after each exchange, including idle heartbeats,
+so temporary transport and JSON objects do not accumulate until detach.
+The app coalesces hints into revision-based snapshots on the data connection.
+Detach or end revokes the offer and shuts down the notification connection. A 15-second
 data poll is a backstop on an active subscription. Older helpers, or a
 failed notification connection, use the existing 250 ms timer. The app
 tries once to restore a subscription that had been active.

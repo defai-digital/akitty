@@ -19,6 +19,43 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(WorkspaceTarget.validName("../task"))
     }
 
+    func testUpdateWorkerReleasesTransportObjectsBeforeTheNextWait() throws {
+        weak var pending: NSObject?
+        func reply(_ text: String) -> Data {
+            // Model an autoreleased Foundation temporary inside the transport.
+            let token = NSObject()
+            pending = token
+            _ = Unmanaged.passRetained(token).autorelease()
+            return Data(text.utf8)
+        }
+        try autoreleasepool {
+            for changed in [false, true, false] {
+                let observed = try WorkspaceUpdates.waitForChange { reply(#"{"changed":\#(changed)}"#) }
+                XCTAssertEqual(observed, changed)
+                XCTAssertNil(pending)
+            }
+            for invalid in ["{}", "{", #"{"changed":1}"#] {
+                XCTAssertThrowsError(try WorkspaceUpdates.waitForChange { reply(invalid) }) {
+                    XCTAssertTrue($0 is DecodingError)
+                }
+                XCTAssertNil(pending)
+            }
+            XCTAssertThrowsError(try WorkspaceUpdates.waitForChange {
+                _ = reply("")
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EPIPE))
+            }) {
+                XCTAssertEqual(($0 as NSError).domain, NSPOSIXErrorDomain)
+                XCTAssertEqual(($0 as NSError).code, Int(EPIPE))
+            }
+            XCTAssertNil(pending)
+            XCTAssertThrowsError(try WorkspaceUpdates.waitForChange {
+                _ = reply("")
+                throw CancellationError()
+            }) { XCTAssertTrue($0 is CancellationError) }
+            XCTAssertNil(pending)
+        }
+    }
+
     func testTransportRecognizesRelayExitBeforeARequest() async throws {
         let connection = try WorkspaceConnection(host: nil, helper: URL(fileURLWithPath: "/usr/bin/false"))
         for _ in 0..<100 where connection.isConnected {
