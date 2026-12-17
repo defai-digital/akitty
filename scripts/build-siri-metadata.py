@@ -3,14 +3,28 @@
 import argparse
 import json
 from pathlib import Path
+import plistlib
+import re
 import subprocess
 import tempfile
 
-SHORTCUTS = {
-    "NewTerminalIntent", "OpenFolderInTerminalIntent", "NewTerminalTabIntent", "SplitTerminalPaneIntent",
-    "ShowQuickTerminalIntent", "ShowAgentOverviewIntent", "ListTerminalsIntent", "GetTerminalStatusIntent",
-    "FocusTerminalIntent", "RequestCommandIntent",
+BUNDLE_ID = "com.defai.akitty"
+MAX_METADATA_BYTES = 1024 * 1024
+# Keep the shipped phrases independent of both compiler outputs. Changing
+# an existing voice trigger is a user-visible compatibility decision.
+DEFAULT_PHRASES = {
+    "NewTerminalIntent": ["Open a new terminal in ${applicationName}", "New ${applicationName} terminal"],
+    "OpenFolderInTerminalIntent": ["Open a folder in ${applicationName}"],
+    "NewTerminalTabIntent": ["New tab in ${applicationName}"],
+    "SplitTerminalPaneIntent": ["Split the terminal in ${applicationName}"],
+    "ShowQuickTerminalIntent": ["Show the quick terminal in ${applicationName}"],
+    "ShowAgentOverviewIntent": ["Show agent overview in ${applicationName}", "Show agents in ${applicationName}"],
+    "ListTerminalsIntent": ["List terminals in ${applicationName}"],
+    "GetTerminalStatusIntent": ["Get terminal status in ${applicationName}"],
+    "FocusTerminalIntent": ["Focus a terminal in ${applicationName}"],
+    "RequestCommandIntent": ["Request a command in ${applicationName}"],
 }
+SHORTCUTS = set(DEFAULT_PHRASES)
 WORKSPACE_ACTIONS = {
     "AttachWorkspaceIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "FocusWorkspacePaneIntent",
 }
@@ -75,12 +89,24 @@ def validate_parameters(actions):
                 raise ValueError(name + " must restrict selection to public.folder")
 
 
+def metadata_bytes(path):
+    path = Path(path)
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing or non-regular App Intents input: " + path.name)
+    with path.open("rb") as stream:
+        data = stream.read(MAX_METADATA_BYTES + 1)
+    if len(data) > MAX_METADATA_BYTES:
+        raise ValueError("App Intents input exceeds 1 MiB: " + path.name)
+    return data
+
+
 def validate_metadata(path):
-    data = json.loads(Path(path).read_text())
+    data = json.loads(metadata_bytes(path))
     actions = data.get("actions", {})
     # Exact match: an unlisted action would otherwise skip the foreground check below.
     if set(actions) != INTENTS:
-        raise ValueError("Siri metadata actions must match the AkiTTY allowlist")
+        raise ValueError("Siri metadata actions must match the AkiTTY allowlist "
+                         f"(expected {len(INTENTS)}, found {len(actions)})")
     shortcuts = data.get("autoShortcuts", [])
     if len(shortcuts) != len(SHORTCUTS) or {item.get("actionIdentifier") for item in shortcuts} != SHORTCUTS:
         raise ValueError("Siri metadata is missing default App Shortcuts")
@@ -88,13 +114,19 @@ def validate_metadata(path):
         phrases = item.get("phraseTemplates", [])
         if not phrases or any("${applicationName}" not in phrase.get("key", "") for phrase in phrases):
             raise ValueError("Each Siri phrase must include the application name")
+        name = item["actionIdentifier"]
+        if sorted(phrase["key"] for phrase in phrases) != sorted(DEFAULT_PHRASES[name]):
+            raise ValueError(name + " has unexpected default phrases")
     entities = data.get("entities", {})
     if set(entities) != ENTITIES or set(data.get("queries", {})) != {name + "Query" for name in ENTITIES}:
         raise ValueError("Siri entities and queries must match the AkiTTY allowlist")
     for entity in ENTITIES:
         query = entity + "Query"
-        if (data.get("queries", {}).get(query, {}).get("entityType") != entity
-                or entities.get(entity, {}).get("defaultQueryIdentifier", "").split(".")[-1] != query):
+        details = data["queries"][query]
+        if (details.get("entityType") != entity or details.get("defaultQueryForEntity") is not True
+                or details.get("resultValueType", {}).get("entity", {}).get("wrapper", {}).get("typeName") != entity
+                or details.get("fullyQualifiedIdentifier") != "AkittyKit." + query
+                or entities[entity].get("defaultQueryIdentifier") != "AkittyKit." + query):
             raise ValueError("Siri metadata is missing terminal entities or their queries")
     properties = entities["TerminalEntity"].get("properties", [])
     if len(properties) != 4 or {field.get("identifier") for field in properties} != {
@@ -104,6 +136,11 @@ def validate_metadata(path):
     properties = entities["WorkspacePaneEntity"].get("properties", [])
     if len(properties) != 3 or {field.get("identifier") for field in properties} != {"name", "connection", "state"}:
         raise ValueError("Workspace shortcuts must expose only the name, connection kind and observed state")
+    for entity in entities.values():
+        for field in entity["properties"]:
+            if (field.get("isOptional") is not False
+                    or field.get("valueType", {}).get("primitive", {}).get("wrapper", {}).get("typeIdentifier") != STRING_TYPE):
+                raise ValueError("App Intents entity properties must be required text")
     # Every action that opens a window or needs approval must foreground before it runs; only the
     # read-only allowlist runs in the background.
     for name in sorted(BACKGROUND_INTENTS):
@@ -178,14 +215,79 @@ def tool_output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def validate_vocabulary(text):
+    expected = {
+        "+applicationName": ("expansion", "- AkiTTY"),
+        "TerminalEntity": ("parameter", "- AkiTTY Terminal"),
+        "+prefix": ("expansion", "$ref: ssu://Resources/prefix/en.yaml"),
+        "+standardAppShortcutNegatives": ("expansion", "$ref: ssu://Resources/standardAppShortcutNegatives/en.yaml"),
+    }
+    for entry in re.split(r"(?m)^- name: ", text):
+        if not entry.strip():
+            continue
+        name, *fields = [line.strip() for line in entry.splitlines() if line.strip()]
+        if name not in expected:
+            raise ValueError("Unexpected or duplicate Siri vocabulary entry")
+        kind, value = expected.pop(name)
+        # Xcode spells the synonyms key "synomyms" in the current SSU output.
+        if (len(fields) != 5 or fields[:3] != ["type: ssu/" + kind, "definitions:", "- locale: en"]
+                or fields[3] not in ("synomyms:", "synonyms:") or fields[4] != value):
+            raise ValueError("Incorrect Siri vocabulary for " + name)
+    if expected:
+        raise ValueError("Missing Siri vocabulary entries")
+
+
 def validate_training(data, path):
-    training = Path(path).read_text()
-    for shortcut in data["autoShortcuts"]:
-        if "name: " + shortcut["actionIdentifier"] + "_" not in training:
-            raise ValueError("Siri training is missing an action")
-        for phrase in shortcut["phraseTemplates"]:
-            if phrase["key"].replace("${applicationName}", "${+applicationName}") not in training:
-                raise ValueError("Siri training is missing spoken phrases; check CFBundleDevelopmentRegion")
+    # Check the SSU v1 format emitted by the supported Xcode. A file-wide
+    # substring check would accept two actions with their phrases swapped.
+    body, separator, variables = metadata_bytes(path).decode("utf-8").partition("\nvariables:\n")
+    header, *entries = re.split(r"(?m)^ +- metadata:$", body)
+    if not separator or [line.strip() for line in header.splitlines()] != [
+            "apiVersion: ssu/v1", "nlu:", "shortcuts:", "bundleIdentifier: " + BUNDLE_ID, "intents:"]:
+        raise ValueError("Unexpected Siri training format or bundle identifier")
+    expected = {item["actionIdentifier"]: item["phraseTemplates"] for item in data["autoShortcuts"]}
+    negative = False
+    corpus = ["corpuses:", "training:", "- locale: en", "utterances:"]
+    for entry in entries:
+        lines = [line.strip() for line in entry.splitlines() if line.strip()]
+        if lines and lines[0] == "name: +negative":
+            if negative or lines[1:] != corpus + ["- '{${+prefix} }${+standardAppShortcutNegatives}'"]:
+                raise ValueError("Unexpected Siri negative training")
+            negative = True
+            continue
+        name = re.fullmatch(r"name: (\w+)_\d+", lines[0]) if lines else None
+        if not name or name[1] not in expected:
+            raise ValueError("Unexpected or duplicate Siri training action")
+        action = name[1]
+        title = data["actions"][action]["title"]["key"]
+        phrases = ["- '{${+prefix} }" + item["key"].replace("${applicationName}", "${+applicationName}") + "'"
+                   for item in expected.pop(action)]
+        if (lines[1:6] != ["title: " + title, *corpus]
+                or sorted(lines[6:]) != sorted(phrases)):
+            raise ValueError(action + " has incorrect English spoken phrases or title")
+    if expected:
+        raise ValueError("Siri training is missing actions: " + ", ".join(sorted(expected)))
+    if not negative:
+        raise ValueError("Missing Siri negative training")
+    validate_vocabulary(variables)
+
+
+def validate_bundle(app):
+    """Recheck a finished bundle without rebuilding, launching or registering it."""
+    contents = app / "Contents"
+    info = plistlib.loads(metadata_bytes(contents / "Info.plist"))
+    for key, value in [("CFBundleIdentifier", BUNDLE_ID), ("CFBundleExecutable", "Akitty"),
+                       ("CFBundleDisplayName", "AkiTTY"), ("CFBundleDevelopmentRegion", "en")]:
+        if info.get(key) != value:
+            raise ValueError("Unexpected App Intents bundle field: " + key)
+    folder = contents / "Resources/Metadata.appintents"
+    version = json.loads(metadata_bytes(folder / "version.json"))
+    if version.get("platformFamily") != "macOS" or not version.get("version"):
+        raise ValueError("Expected versioned macOS App Intents metadata")
+    data = validate_metadata(folder / "extract.actionsdata")
+    validate_training(data, folder / "root.ssu.yaml")
+    validate_executable(data, contents / "MacOS/Akitty")
+    return data
 
 
 def module_constants(intermediates, module, anchor, architecture, source_stems=None):
@@ -262,7 +364,7 @@ def extract(build_dir, configuration, resources, binary):
         # Xcode does for an app target. Failure must stop packaging before signing.
         subprocess.run([
             "xcrun", "appintentsnltrainingprocessor", "--extracted-metadata-path", str(resources / "Metadata.appintents"),
-            "--infoplist-path", str(resources.parent / "Info.plist"), "--bundle-id", "com.defai.akitty",
+            "--infoplist-path", str(resources.parent / "Info.plist"), "--bundle-id", BUNDLE_ID,
             "--product-path", str(resources), "--temp-dir-path", str(work / "training"),
         ], check=True)
         validate_training(data, resources / "Metadata.appintents/root.ssu.yaml")
@@ -270,9 +372,26 @@ def extract(build_dir, configuration, resources, binary):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-dir", type=Path, required=True)
-    parser.add_argument("--configuration", choices=["debug", "release"], required=True)
-    parser.add_argument("--resources", type=Path, required=True)
-    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--check-bundle", type=Path, help="Check an existing Akitty.app against this checkout")
+    parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--configuration", choices=["debug", "release"])
+    parser.add_argument("--resources", type=Path)
+    parser.add_argument("--binary", type=Path)
     args = parser.parse_args()
-    extract(args.build_dir, args.configuration, args.resources, args.binary)
+    inputs = (args.build_dir, args.configuration, args.resources, args.binary)
+    if args.check_bundle:
+        if any(inputs):
+            parser.error("--check-bundle cannot be combined with build options")
+        try:
+            result = validate_bundle(args.check_bundle)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError,
+                plistlib.InvalidFileException, subprocess.CalledProcessError) as error:
+            parser.error(f"App Intents check failed for this checkout: {error}")
+        defaults = result["autoShortcuts"]
+        count = sum(len(item["phraseTemplates"]) for item in defaults)
+        print(f'Validated {len(result["actions"])} App Intents, {len(result["queries"])} entity queries, '
+              f'{len(defaults)} default shortcuts and {count} English phrases.')
+    elif not all(inputs):
+        parser.error("Supply --check-bundle or all four build options")
+    else:
+        extract(*inputs)

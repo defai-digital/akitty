@@ -24,7 +24,9 @@ Credentials, receipts and private deployment notes never belong in Git.
 3. Run `scripts/notarize.sh` with `AKITTY_SIGNING_IDENTITY` and
    `AKITTY_NOTARY_PROFILE` set. Verify the actual app and its extracted ZIP.
 4. Run `python3 scripts/prepare-release.py`. It snapshots the notarized ZIP,
-   validates its identity, source build stamp and signature, generates a signed appcast, and records
+   validates its identity, source build stamp, signature and
+   [packaged App Intents](SIRI.md#verify-an-app-bundle-without-launching-it),
+   generates a signed appcast, and records
    the source SHA, archive size and SHA-256. Output is `build/release/vX.Y.Z/`.
 5. Tag that exact commit. Verification runs on branches and pull requests.
    Publish the four prepared assets (ZIP, SHA256SUMS,
@@ -47,7 +49,7 @@ Credentials, receipts and private deployment notes never belong in Git.
    comes from the immutable release manifest, so tampering with the mutable tier can
    at worst roll an install back to an older signed release.
 9. Independently download the public ZIP, compare SHA-256, extract it, and verify
-   Gatekeeper, the app version, and the updater feed. Test both current-version
+   Gatekeeper, the app version, App Intents and the updater feed. Test both current-version
    checks and an older test copy upgrading to the release.
 
 Run one publisher at a time. The REST upload endpoint does not enforce conditional

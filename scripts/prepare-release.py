@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import tomllib
 import xml.etree.ElementTree as ElementTree
@@ -85,6 +86,10 @@ def verify_package(archive, expected, version, private, run=run):
         for helper in ("akitty-agent", "akitty-workspace"):
             if run("lipo", "-archs", str(app / "Contents/MacOS" / helper)) != "arm64":
                 raise ReleaseError(f"{helper} must match the Apple Silicon release lane")
+        try:
+            run(sys.executable, str(ROOT / "scripts/build-siri-metadata.py"), "--check-bundle", str(app))
+        except subprocess.CalledProcessError:
+            raise ReleaseError("The extracted archive failed App Intents verification") from None
         return actual, stamp
 
 

@@ -7,6 +7,7 @@ import plistlib
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import release_signatures
 
 spec = importlib.util.spec_from_file_location(
@@ -316,6 +317,35 @@ class PrepareReleaseTests(unittest.TestCase):
                      run=AppcastRunner(minimum="28.0"))
         manifest = json.loads((self.output / ("v" + VERSION) / "release.json").read_text())
         self.assertEqual(manifest["minimum_macos"], "28.0")
+
+    def test_extracted_app_must_pass_app_intents_before_the_archive_is_accepted(self):
+        expected = plistlib.loads((self.root / "macos/Info.plist").read_bytes())
+        archive = self.root / "build/Akitty-macOS.zip"
+        private = self.root / "private"
+        apps = []
+
+        def verify(*args):
+            if args[0] == "ditto":
+                app = Path(args[-1]) / "Akitty.app"
+                apps.append(app)
+                (app / "Contents/Resources").mkdir(parents=True)
+                (app / "Contents/Info.plist").write_bytes(plistlib.dumps(expected))
+                (app / prepare.STAMP_PATH).write_text(json.dumps(stamp()))
+            elif args[0] == "lipo":
+                return "arm64"
+            elif args[0] == prepare.sys.executable:
+                self.assertEqual(Path(args[1]).name, "build-siri-metadata.py")
+                self.assertEqual(args[2:], ("--check-bundle", str(apps[-1])))
+                self.assertTrue(apps[-1].is_dir())
+                raise subprocess.CalledProcessError(2, args)
+            else:
+                self.assertIn(args[0], ("codesign", "xcrun", "spctl"))
+
+        with mock.patch.object(prepare, "verify_signatures") as signatures:
+            with self.assertRaisesRegex(prepare.ReleaseError, "App Intents"):
+                prepare.verify_package(archive, expected, VERSION, private, run=verify)
+            signatures.assert_called_once_with(apps[0])
+        self.assertFalse(apps[0].exists())
 
     def test_appcast_requires_the_manifest_minimum_macos(self):
         feed = self.root / "feed.xml"

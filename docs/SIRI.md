@@ -207,8 +207,11 @@ Xcode merges the statically linked library's metadata once through the
 static metadata file list.
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
-also verifies that phrase training contains actual utterances: without a
-development language, Apple's processor can succeed with empty training data.
+also verifies the training bundle identifier, vocabulary, English title and
+complete set of phrases for each default action. The expected phrases live
+in `DEFAULT_PHRASES` in the packaging script so that dropping a phrase from
+both compiler outputs fails verification. Without a development language,
+Apple's processor can succeed with empty training data.
 
 Automated checks:
 
@@ -228,6 +231,24 @@ failures without requiring UI Automation privileges. Packaging checks all 14
 actions, ten default shortcuts, the read-only background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
+
+### Verify an app bundle without launching it
+
+On a Mac with Xcode, use the checkout that produced the app. Run these
+checks on the built app or on a copy extracted from its ZIP.
+
+```sh
+codesign --verify --deep --strict build/Akitty.app
+python3 scripts/build-siri-metadata.py --check-bundle build/Akitty.app
+```
+
+The second command reads the packaged plist, action definitions, English
+training file and Swift type and conformance symbols. It does not start
+the app or change the Shortcuts library. The current source expects 14
+actions, two entity queries, ten defaults and twelve English phrases.
+An older release such as 2.7.3 has ten actions and will fail this source
+comparison even when its own shortcuts work. Use the device checks below
+to verify system discovery and spoken recognition.
 
 ### Test App Intents in a private app
 

@@ -4,7 +4,9 @@ from pathlib import Path
 import tempfile
 import json
 import os
+import plistlib
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location("siri_metadata", Path(__file__).with_name("build-siri-metadata.py"))
 metadata = importlib.util.module_from_spec(spec)
@@ -14,6 +16,7 @@ spec.loader.exec_module(metadata)
 class SiriMetadataTests(unittest.TestCase):
     def fixture(self):
         actions = {name: {
+            "title": {"key": "Title for " + name},
             "supportedModes": metadata.BACKGROUND if name in metadata.BACKGROUND_INTENTS else metadata.FOREGROUND_IMMEDIATE,
             "authenticationPolicy": 2, "isAuthPolExplicit": True, "isDiscoverable": True, "mangledTypeName": name,
         } for name in metadata.INTENTS}
@@ -42,16 +45,24 @@ class SiriMetadataTests(unittest.TestCase):
             "typeSpecificMetadata": ["LNValueTypeMetadataKeyFileSupportedTypes",
                                      {"array": {"elements": [{"string": {"wrapper": "public.folder"}}]}}],
         }]
+        def field(key):
+            return {"identifier": key, "isOptional": False, "valueType": {"primitive": {"wrapper": {"typeIdentifier": 0}}}}
+
         entities["TerminalEntity"]["properties"] = [
-            {"identifier": key} for key in ["name", "reportedStatus", "inputOwnership", "shellReadiness"]
+            field(key) for key in ["name", "reportedStatus", "inputOwnership", "shellReadiness"]
         ]
-        entities["WorkspacePaneEntity"]["properties"] = [{"identifier": key} for key in ["name", "connection", "state"]]
+        entities["WorkspacePaneEntity"]["properties"] = [field(key) for key in ["name", "connection", "state"]]
         return {
             "actions": actions,
             "autoShortcutProviderMangledName": "Provider",
-            "autoShortcuts": [{"actionIdentifier": name, "phraseTemplates": [{"key": "Action in ${applicationName}"}]} for name in sorted(metadata.SHORTCUTS)],
+            "autoShortcuts": [{"actionIdentifier": name, "phraseTemplates": [{"key": item} for item in phrases]}
+                              for name, phrases in metadata.DEFAULT_PHRASES.items()],
             "entities": entities,
-            "queries": {name + "Query": {"entityType": name, "mangledTypeName": name + "Query"} for name in metadata.ENTITIES},
+            "queries": {name + "Query": {
+                "entityType": name, "mangledTypeName": name + "Query", "defaultQueryForEntity": True,
+                "fullyQualifiedIdentifier": "AkittyKit." + name + "Query",
+                "resultValueType": {"entity": {"wrapper": {"typeName": name}}},
+            } for name in metadata.ENTITIES},
         }
 
     def validate(self, value):
@@ -218,15 +229,116 @@ class SiriMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "application name"):
             self.validate(data)
 
-    def test_empty_phrase_training_fails_even_when_actions_exist(self):
+    def test_default_phrases_remain_bound_even_when_both_compiler_outputs_agree(self):
         data = self.fixture()
+        shortcut = next(item for item in data["autoShortcuts"] if item["actionIdentifier"] == "NewTerminalIntent")
+        self.assertEqual(len(shortcut["phraseTemplates"]), 2)
+        shortcut["phraseTemplates"].pop()
+        with self.assertRaisesRegex(ValueError, "unexpected default phrases"):
+            self.validate(data)
+        data = self.fixture()
+        first, second = data["autoShortcuts"][:2]
+        first["phraseTemplates"], second["phraseTemplates"] = second["phraseTemplates"], first["phraseTemplates"]
+        with self.assertRaisesRegex(ValueError, "unexpected default phrases"):
+            self.validate(data)
+
+    def test_queries_resolve_to_the_expected_module_and_expose_required_text(self):
+        for entity in metadata.ENTITIES:
+            data = self.fixture()
+            data["entities"][entity]["defaultQueryIdentifier"] = "Other." + entity + "Query"
+            with self.assertRaisesRegex(ValueError, "queries"):
+                self.validate(data)
+            for field, value in [("fullyQualifiedIdentifier", "Other." + entity + "Query"),
+                                 ("defaultQueryForEntity", False), ("resultValueType", {})]:
+                data = self.fixture()
+                data["queries"][entity + "Query"][field] = value
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "queries"):
+                    self.validate(data)
+            for field, value in [("isOptional", True), ("valueType", {})]:
+                data = self.fixture()
+                data["entities"][entity]["properties"][0][field] = value
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "required text"):
+                    self.validate(data)
+
+    def training(self, data):
+        lines = ["apiVersion: ssu/v1", "nlu:", "  shortcuts:", "    bundleIdentifier: com.defai.akitty", "    intents:"]
+        for index, shortcut in enumerate(data["autoShortcuts"]):
+            name = shortcut["actionIdentifier"]
+            lines += ["    - metadata:", f"        name: {name}_{index}", "        title: Title for " + name,
+                      "      corpuses:", "        training:", "        - locale: en", "          utterances:"]
+            for phrase in shortcut["phraseTemplates"]:
+                lines.append("          - '{${+prefix} }" + phrase["key"].replace("${applicationName}", "${+applicationName}") + "'")
+        lines += ["    - metadata:", "        name: +negative", "      corpuses:", "        training:",
+                  "        - locale: en", "          utterances:", "          - '{${+prefix} }${+standardAppShortcutNegatives}'",
+                  "variables:"]
+        for name, value in [("+applicationName", "- AkiTTY"), ("TerminalEntity", "- AkiTTY Terminal"),
+                            ("+prefix", "$ref: ssu://Resources/prefix/en.yaml"),
+                            ("+standardAppShortcutNegatives", "$ref: ssu://Resources/standardAppShortcutNegatives/en.yaml")]:
+            lines += ["- name: " + name, "  type: ssu/" + ("expansion" if name.startswith("+") else "parameter"),
+                      "  definitions:", "  - locale: en", "    synomyms:", "    " + value]
+        return "\n".join(lines) + "\n"
+
+    def test_training_binds_whole_english_phrases_to_one_action_in_this_app(self):
+        data = self.fixture()
+        good = self.training(data)
+        first = "Focus a terminal in"
+        second = "Request a command in"
+        swapped = good.replace(first, "placeholder").replace(second, first).replace("placeholder", second)
+        missing = self.training({"autoShortcuts": data["autoShortcuts"][:-1]})
+        duplicate = self.training({"autoShortcuts": data["autoShortcuts"] + data["autoShortcuts"][:1]})
+        bad = {"missing": missing, "duplicate": duplicate, "swapped": swapped,
+               "bundle": good.replace("com.defai.akitty", "com.example.other"),
+               "locale": good.replace("locale: en", "locale: fr", 1),
+               "title": good.replace("Title for", "Different title for", 1),
+               "partial match": good.replace(first, "Ignore " + first),
+               "missing training": good.replace("training:", "training: []"),
+               "empty phrase": good.replace(first + " ${+applicationName}", ""),
+               "truncated vocabulary": good.partition("variables:")[0] + "variables:\n",
+               "wrong name": good.replace("- AkiTTY\n", "- Other\n"),
+               "missing negative": good.replace("name: +negative", "name: junk"),
+               "missing application variable": good.replace("- name: +applicationName", "- name: +other")}
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "root.ssu.yaml"
-            path.write_text("\n".join("name: " + name + "_0\ntraining: []" for name in sorted(metadata.INTENTS)))
-            with self.assertRaisesRegex(ValueError, "spoken phrases"):
-                metadata.validate_training(data, path)
-            path.write_text(path.read_text() + "\nAction in ${+applicationName}")
+            path.write_text(good)
             metadata.validate_training(data, path)
+            for case, contents in bad.items():
+                self.assertNotEqual(contents, good)
+                with self.subTest(case=case), self.assertRaises(ValueError):
+                    path.write_text(contents)
+                    metadata.validate_training(data, path)
+
+    def test_finished_app_checks_the_packaged_files_and_linked_executable(self):
+        data = self.fixture()
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(metadata, "validate_executable") as check:
+            app = Path(root) / "Akitty.app"
+            contents = app / "Contents"
+            folder = contents / "Resources/Metadata.appintents"
+            folder.mkdir(parents=True)
+            info = {"CFBundleIdentifier": "com.defai.akitty", "CFBundleDisplayName": "AkiTTY",
+                    "CFBundleExecutable": "Akitty", "CFBundleDevelopmentRegion": "en"}
+            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+            (folder / "version.json").write_text(json.dumps({"platformFamily": "macOS", "version": "3.0"}))
+            (folder / "extract.actionsdata").write_text(json.dumps(data))
+            (folder / "root.ssu.yaml").write_text(self.training(data))
+            self.assertEqual(metadata.validate_bundle(app), data)
+            check.assert_called_once_with(data, contents / "MacOS/Akitty")
+            for file in list(folder.iterdir()):
+                with self.subTest(file=file.name):
+                    saved = file.read_bytes()
+                    file.unlink()
+                    with self.assertRaisesRegex(ValueError, "Missing or non-regular"):
+                        metadata.validate_bundle(app)
+                    file.write_bytes(b" " * (metadata.MAX_METADATA_BYTES + 1))
+                    with self.assertRaisesRegex(ValueError, "exceeds 1 MiB"):
+                        metadata.validate_bundle(app)
+                    file.write_bytes(saved)
+            (folder / "version.json").write_text(json.dumps({"platformFamily": "iOS", "version": "3.0"}))
+            with self.assertRaisesRegex(ValueError, "macOS"):
+                metadata.validate_bundle(app)
+            for key in info:
+                (contents / "Info.plist").write_bytes(plistlib.dumps({**info, key: "changed"}))
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                    metadata.validate_bundle(app)
 
     def test_debug_and_whole_module_release_constants(self):
         with tempfile.TemporaryDirectory() as root:
