@@ -98,8 +98,12 @@ exec /usr/bin/env -i HOME="$HOME" ZDOTDIR="$HOME" SHELL=/bin/zsh PATH=/usr/bin:/
     AKITTY_FOLDER_HISTORY=0 /bin/zsh -d -f -i
 SHELL
     chmod 700 "$root/fixture-shell"
-    env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
-        "$app/Contents/MacOS/IntentFixture" --check-host
+    # Use a fresh process to reopen only the fixture's event directory.
+    for phase in --check-host --check-relaunch; do
+        env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
+            "$app/Contents/MacOS/IntentFixture" "$phase"
+        printf x | cmp - "$root/intent-result"
+    done
 else
     echo 'The system test requires UI Automation authorization on this Mac.'
     "${runner[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60 test-without-building

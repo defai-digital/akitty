@@ -59,8 +59,19 @@ import AppIntents
         }
     }
 
+    private struct PreviousPanes: Codable {
+        let initial, target, workspace: String
+    }
+
+    static func checkPreferences() throws {
+        guard let id = Bundle.main.bundleIdentifier, id.hasPrefix("com.defai.akitty.tests.host-"),
+              UserDefaults.standard.persistentDomain(forName: id)?["terminalPreferences"] == nil else {
+            throw AkittyError.core("The test host must use in-memory terminal preferences.")
+        }
+    }
+
     static func run(_ app: AkittyApplication, root: URL, workspace: TerminalWindow,
-                    original: WorkspacePaneEntity) async throws {
+                    original: WorkspacePaneEntity, initial: TerminalEntity) async throws {
         defer {
             app.agentRequests.stop()
             app.agentOverview?.close()
@@ -96,6 +107,8 @@ import AppIntents
         // The approval must show the first pane even though the second tab is active.
         try await request(app, terminal: terminal, view: view, root: root)
         guard window.selectedPane === view else { throw AkittyError.core("The request left the wrong tab selected.") }
+        let references = PreviousPanes(initial: initial.id, target: terminal.id, workspace: original.id)
+        try JSONEncoder().encode(references).write(to: root.appendingPathComponent("prior-panes"), options: .withoutOverwriting)
 
         let split = SplitTerminalPaneIntent()
         split.terminal = other
@@ -144,17 +157,97 @@ import AppIntents
         throw AkittyError.core("Timed out waiting for \(label).")
     }
 
-    private static func request(_ app: AkittyApplication, terminal: TerminalEntity, view: TerminalView, root: URL) async throws {
+    /// A second executable invocation starts with no windows and the same private
+    /// history. Restoring a summary must not restore an approval or a pane.
+    static func checkRelaunch(_ app: AkittyApplication, root: URL) async throws {
+        let service = app.agentRequests
+        guard service.store.directory == root.appendingPathComponent("events") else {
+            throw AkittyError.core("Expected a private request history.")
+        }
+        service.startRecording()
+        defer { service.stop() }
+        service.archive.flush()
+        let allowedKeys: Set<String> = ["id", "generation", "receivedMS", "target", "permission", "outcome", "method", "answer"]
+        let saved = service.archive.saved
+        let rows = service.historyRows()
+        guard service.archive.status == .on, !service.enabled, !service.hasActiveRequest,
+              saved.allSatisfy({ $0.target == .terminal && !$0.permission }),
+              saved.map(\.outcome) == [.denied, .cancelled, .dispatched],
+              saved.map(\.answer) == [.denied, nil, .allowed],
+              rows.map(\.key.generation) == saved.reversed().map(\.generation),
+              let contents = try service.store.readRequestSummaries(),
+              let file = try JSONSerialization.jsonObject(with: contents) as? [String: Any],
+              Set(file.keys) == ["version", "entries"], let entries = file["entries"] as? [[String: Any]],
+              entries.allSatisfy({ Set($0.keys).isSubset(of: allowedKeys) }),
+              !String(decoding: contents, as: UTF8.self).contains("intent-result") else {
+            throw AkittyError.core("The fixture did not recover the expected command summaries.")
+        }
+        for row in rows {
+            guard row.archived, !row.pending, !row.canCheck, !row.canShow,
+                  !service.showApproval(for: row.key), !(await service.checkWorkspaceReceipt(for: row.key)) else {
+                throw AkittyError.core("An older summary was actionable after relaunch.")
+            }
+        }
+        guard try await ListTerminalsIntent().perform().value?.isEmpty == true,
+              try await ListWorkspacePanesIntent().perform().value?.isEmpty == true,
+              app.windows.isEmpty else { throw AkittyError.core("Listing restored a pane.") }
+        let old = try JSONDecoder().decode(PreviousPanes.self, from: Data(contentsOf: root.appendingPathComponent("prior-panes")))
+        defer {
+            for window in app.windows {
+                window.panes.forEach { $0.terminal.shutdown() }
+                window.window?.close()
+            }
+        }
+        _ = try app.createTerminalWindow(headless: true)
+        guard let fresh = try await NewTerminalIntent().perform().value,
+              try await TerminalEntityQuery().entities(for: [old.initial, old.target]).isEmpty,
+              try await WorkspacePaneEntityQuery().entities(for: [old.workspace]).isEmpty,
+              (try? app.resolveIntentTerminal(old.target)) == nil else {
+            throw AkittyError.core("An old pane reference survived relaunch.")
+        }
+        let view = try app.resolveIntentTerminal(fresh.id).1
+        // The same command on a new integrated shell must ask again. Denying
+        // it leaves the single write from the earlier process intact.
+        try await request(app, terminal: fresh, view: view, root: root, afterRelaunch: true)
+        service.archive.setSaving(false)
+        service.archive.flush()
+        let remaining = service.historyRows()
+        guard service.archive.status == .off, remaining.map(\.phase) == [.denied],
+              remaining.first?.archived == false, !service.enabled,
+              try service.store.readRequestSummaries() == nil else {
+            throw AkittyError.core("The fixture did not remove its old summaries.")
+        }
+    }
+
+    private static func request(_ app: AkittyApplication, terminal: TerminalEntity, view: TerminalView,
+                                root: URL, afterRelaunch: Bool = false) async throws {
         // NSTabView removes the inactive tab's view from its window.
         guard let window = try app.resolveIntentTerminal(terminal.id).0.window,
               app.agentRequests.store.directory == root.appendingPathComponent("events"),
               !app.agentRequests.enabled else { throw AkittyError.core("Expected a private approval service.") }
+        let archive = app.agentRequests.archive
+        if !afterRelaunch {
+            archive.start()
+            archive.flush()
+            guard archive.status == .off else { throw AkittyError.core("Expected saving to start off.") }
+            archive.setSaving(true)
+            archive.flush()
+        }
+        guard archive.status == .on else { throw AkittyError.core("Could not enable private fixture summaries.") }
         try view.session.input("source '\(root.path)/akitty.zsh'\r")
         try await wait("integrated prompt") { try view.session.snapshot()?.shell?.ready == true }
         let proof = root.appendingPathComponent("intent-result")
+        func unchanged() throws -> Bool {
+            if afterRelaunch { return try Data(contentsOf: proof) == Data("x".utf8) }
+            return !FileManager.default.fileExists(atPath: proof.path)
+        }
+        guard try unchanged(), try view.session.snapshot()?.control?.owner == "human" else {
+            throw AkittyError.core("Expected a new shell under human control.")
+        }
         app.agentRequests.cooldownInterval = 0
         enum Decision { case deny, cancel, allow }
-        for decision in [Decision.deny, .cancel, .allow] {
+        let decisions: [Decision] = afterRelaunch ? [.deny] : [.deny, .cancel, .allow]
+        for decision in decisions {
             let intent = RequestCommandIntent()
             intent.terminal = terminal
             intent.command = "printf x >> '\(proof.path)'"
@@ -163,7 +256,7 @@ import AppIntents
             try await wait("the approval sheet") { window.attachedSheet != nil }
             guard let sheet = window.attachedSheet, sheet.defaultButtonCell?.title == "Deny",
                   try app.resolveIntentTerminal(terminal.id).0.selectedPane === view,
-                  !FileManager.default.fileExists(atPath: proof.path) else {
+                  try unchanged() else {
                 throw AkittyError.core("Command approval did not default to denial.")
             }
             switch decision {
@@ -174,7 +267,7 @@ import AppIntents
                 catch is CancellationError where decision == .cancel {}
                 catch let error as AgentRequests.RequestFailure where decision == .deny && error.code == "denied" {}
                 try await wait("the request to close") { window.attachedSheet == nil && !app.agentRequests.hasActiveRequest }
-                guard !FileManager.default.fileExists(atPath: proof.path),
+                guard try unchanged(),
                       try view.session.snapshot()?.control?.owner == "human" else {
                     throw AkittyError.core("An unapproved command ran or changed input ownership.")
                 }

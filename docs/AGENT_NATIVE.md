@@ -346,6 +346,11 @@ A crash can lose the most recent updates. A saving error pauses the archive
 and appears in the history window. The required approval journal continues
 to follow its own rules.
 
+The [isolated App Intents test](SIRI.md#test-app-intents-in-a-private-app)
+reopens saved summaries in a second process. A new request for the same
+command still requires a fresh decision. Deleting the old summaries leaves
+that new request in the current launch's history.
+
 **Initially Unknown** keeps the original dispatches visible even when a
 later check confirms queued input. **Check Receipt** reads the daemon's
 last 64 outcomes through the current review connection to the original

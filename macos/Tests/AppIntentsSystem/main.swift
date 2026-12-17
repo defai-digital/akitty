@@ -25,6 +25,13 @@ import AppIntents
         Task {
             do {
                 let checking = CommandLine.arguments.contains("--check-host")
+                if CommandLine.arguments.contains("--check-relaunch") {
+                    try IntentHostChecks.configure(root)
+                    try await IntentHostChecks.checkRelaunch(app, root: root)
+                    try IntentHostChecks.checkPreferences()
+                    print("Relaunch verified read-only summaries, expired references and fresh approval.")
+                    exit(0)
+                }
                 if checking { try IntentHostChecks.configure(root) }
                 let ordinary = try app.createTerminalWindow(headless: true)
                 ordinary.window?.orderOut(nil)
@@ -55,7 +62,8 @@ import AppIntents
                     throw AkittyError.core("Workspace status returned a different pane.")
                 }
                 if checking {
-                    try await IntentHostChecks.run(app, root: root, workspace: workspace, original: pane)
+                    try await IntentHostChecks.run(app, root: root, workspace: workspace, original: pane, initial: terminal)
+                    try IntentHostChecks.checkPreferences()
                     print("App Intents fixture passed all 14 actions in process.")
                     exit(0)
                 }

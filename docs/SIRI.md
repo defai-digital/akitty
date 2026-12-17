@@ -285,7 +285,7 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | Command | What it checks |
 | --- | --- |
 | `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
-| `scripts/test-app-intents.sh --check-host` | Calls all 14 actions in the isolated app, without the Xcode UI runner. |
+| `scripts/test-app-intents.sh --check-host` | Calls all 14 actions in the isolated app, then launches a second process to check history and fresh approval. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
 The [macOS CI job](../.github/workflows/verify.yml) runs `--check-host`
@@ -297,8 +297,17 @@ that old pane references expire, switch tabs, split a selected pane, open a
 temporary folder, reuse the quick terminal and show Agent Overview. The test
 denies a command and cancels a second request during review in a private zsh
 PTY. Both must leave input with the human and the output file absent. The
-test approves a fresh request, verifies one write and reclaims input. These
-checks use a separate event directory and leave the agent listener off.
+test approves a fresh request, verifies one write and reclaims input.
+
+The first process enables **Save Summaries** in its own temporary event
+directory. The second opens the same directory, checks the three read-only
+outcomes and verifies that old pane references have expired. On a fresh
+shell it requests the same command and denies it at the new approval sheet.
+Clearing saved summaries leaves only that latest denial in memory. The
+script checks the output file for exactly one write after each process
+exits. Both use in-memory terminal preferences and leave the agent listener
+off. These checks use a single build and do not establish compatibility
+across upgrades.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
 using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,
