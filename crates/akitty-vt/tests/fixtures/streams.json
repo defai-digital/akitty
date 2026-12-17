@@ -1070,5 +1070,49 @@
     "cursor": [1, 1],
     "history": 0,
     "replies": ""
+  },
+  {
+    "name": "copy an overlapping rectangle down and right without smearing cells",
+    "cols": 8,
+    "rows": 4,
+    "history_limit": 0,
+    "input": "ABCDEFGH\r\nijklmnop\r\nqrstuvwx\r\n12345678\u001b[4;3H\u001b[1;1;3;4;1;2;2;1$v\u001b[6n",
+    "lines": ["ABCDEFGH", "iABCDnop", "qijklvwx", "1qrst678"],
+    "cursor": [2, 3],
+    "history": 0,
+    "replies": "\u001b[4;3R"
+  },
+  {
+    "name": "origin-relative rectangle copy and fill clip to the margins",
+    "cols": 8,
+    "rows": 4,
+    "history_limit": 0,
+    "input": "ABCDEFGH\r\nijklmnop\r\nqrstuvwx\r\n12345678\u001b[2;3r\u001b[?69h\u001b[2;7s\u001b[?6h\u001b[1;2;1;3;1;2;2;1$v\u001b[35;1;4;9;90$x\u001b[6n",
+    "lines": ["ABCDEFGH", "ijkl###p", "qrkl###x", "12345678"],
+    "cursor": [1, 1],
+    "history": 0,
+    "replies": "\u001b[1;1R"
+  },
+  {
+    "name": "fill and erase only part of a wide character in each row",
+    "cols": 8,
+    "rows": 2,
+    "history_limit": 2,
+    "input": "界AB示zx\r\nx界AB77\u001b[1;2;2;2$z\u001b[97;1;6;2;6$x",
+    "lines": ["  AB azx", "x  ABa7 "],
+    "cursor": [7, 1],
+    "history": 0,
+    "replies": ""
+  },
+  {
+    "name": "copy in a single row preserves delayed wrap and clips a wide source",
+    "cols": 6,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "ab中xy\u001b[1;1;1;3;1;2;1;1$vX",
+    "lines": ["ab中xy", "Xb    "],
+    "cursor": [1, 1],
+    "history": 0,
+    "replies": ""
   }
 ]

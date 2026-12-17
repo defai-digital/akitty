@@ -77,6 +77,16 @@ move cells from the cursor through the right margin on every row in the
 scroll region. The cursor must be inside the region. Tests check unchanged
 side panels, default and clipped counts, delayed wrap and removal of split
 wide glyphs. A VT level below four disables these two operations.
+
+[Rectangular operations](https://vt100.net/dec/ek-vt520-rm.pdf#page=189)
+support copying, erasing and filling the active screen at VT level four
+or higher. Both ends of each span clamp to the addressing area before
+the order is checked, as in xterm 414. With origin mode enabled, both
+sets of margins define that area. Overlapping copies preserve source
+attributes and use at most one row of temporary cells. Page numbers
+refer to the active screen only. A partial wide glyph becomes a blank.
+Fill accepts decimal 32–126 and 160–255 and treats a missing or zero
+character as a space. The grid holds no extra DEC pages.
 Carriage return behavior varies among xterm versions. In a 20 × 8 VT420
 profile with origin mode off and margins at columns 4 and 11, a return
 from column 5 inside the scrolling region reached column 4 in xterm 398
@@ -167,6 +177,20 @@ still omit the checksum response. Grid results can diagnose editing and
 cursor behavior. They do not count as additional native passes or establish
 Unicode or attribute compatibility. Both profiles must succeed for a
 paired run to exit with code 0.
+
+On Apple Silicon with macOS 27.2.1, each profile ran 640 cases. The last
+four columns below count only the cases that timed out waiting for a
+checksum in the native profile.
+
+| Source and paired report | Native passes | Grid passes | Native checksum timeouts | Grid passes in subset | Grid checksum mismatches in subset | Other assertions in subset |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [f9d3813](qualification/esctest2-pair-f9d3813.json) | 201 | 371 | 240 | 170 | 69 | 1 |
+
+The first paired run preceded DEC column and rectangle editing. All 201
+native passes also passed in the grid profile. The grid answered 4,516
+queries without rejecting a rectangle. Three expected differences became
+unexpected successes under the other profile. Both still count separately
+from passes.
 
 ## Checking local workspace approvals across an app update
 

@@ -2207,6 +2207,77 @@ impl Terminal {
             _ => {}
         }
     }
+    /// DEC rectangles use one-based inclusive bounds, relative to the
+    /// origin when enabled. Missing or zero end coordinates mean the edge.
+    fn rectangle(&self, c: &Csi, first: usize) -> Option<(Range<usize>, Range<usize>)> {
+        let (rows, columns) = self.addressing_area();
+        let span = |i: usize, area: Range<usize>| {
+            let start = area.start + c.count(i).min(area.len()) - 1;
+            let end = match c.value(i + 2, 0) {
+                0 => area.end,
+                n => area.start + usize::from(n).min(area.len()),
+            };
+            (start < end).then_some(start..end)
+        };
+        Some((span(first, rows)?, span(first + 1, columns)?))
+    }
+
+    fn edit_rectangle(&mut self, c: &Csi) {
+        let limit = match c.final_byte { b'x' => 5, b'z' => 4, b'v' => 8, _ => return };
+        if c.params.len() > limit || c.params.iter().any(|p| p.len() != 1) { return; }
+        let Some((rows, columns)) = self.rectangle(c, usize::from(c.final_byte == b'x')) else { return };
+        if c.final_byte == b'v' {
+            // AkiTTY has one page per active screen. Page parameters clamp
+            // to that page and never address the inactive screen or history.
+            let (area_rows, area_cols) = self.addressing_area();
+            let top = area_rows.start + c.count(5).min(area_rows.len()) - 1;
+            let left = area_cols.start + c.count(6).min(area_cols.len()) - 1;
+            let height = rows.len().min(area_rows.end - top);
+            let width = columns.len().min(area_cols.end - left);
+            if top == rows.start && left == columns.start { return; }
+            // Walk away from an overlap and snapshot just one source row.
+            // Cut a partial glyph in the snapshot without modifying its source.
+            let mut saved = Vec::with_capacity(width);
+            for n in 0..height {
+                let dy = if top > rows.start { height - n - 1 } else { n };
+                saved.clear();
+                saved.extend_from_slice(&self.screen().rows[rows.start + dy].cells[columns.start..columns.start + width]);
+                if saved[0].width() == 0 { saved[0] = Cell::blank(self.style.bg); }
+                if saved[width - 1].width() == 2 { saved[width - 1] = Cell::blank(self.style.bg); }
+                self.write_rectangle_row(top + dy, left..left + width, &saved);
+            }
+            return;
+        }
+        let cell = if c.final_byte == b'z' {
+            Cell::blank(self.style.bg)
+        } else {
+            let mut ch = match c.value(0, 0) {
+                0 => ' ',
+                n @ (32..=126 | 160..=255) => char::from(n as u8),
+                _ => return,
+            };
+            if self.charsets[self.charset] { ch = dec_graphic(ch); }
+            CellStyle::new(&self.style, None).cell(ch, 1, true)
+        };
+        let fill = vec![cell; columns.len()];
+        for row in rows { self.write_rectangle_row(row, columns.clone(), &fill); }
+    }
+
+    fn write_rectangle_row(&mut self, y: usize, columns: Range<usize>, cells: &[Cell]) {
+        let bg = self.style.bg;
+        let row = &mut self.screen_mut().rows[y];
+        row.record_full_write(1);
+        row.cut_wide(columns.start, bg);
+        row.cut_wide(columns.end, bg);
+        if columns.end == row.cells.len() {
+            row.wrapped = false;
+            row.wrap_padding = false;
+        }
+        row.cells[columns].clone_from_slice(cells);
+        if Cell::any_own_records(cells) { row.mark_heap(); }
+        row.charge_unknown();
+    }
+
     fn edit_chars(&mut self, pos: Position, count: usize, insert: bool, erase_only: bool) {
         let mut cols = self.cols();
         if !erase_only && let Some(margins) = &self.lr_margins {
@@ -2281,6 +2352,12 @@ impl Terminal {
                     .into_bytes(),
                 ));
             }
+            return;
+        }
+        if c.prefix.is_none() && c.intermediates == b"$" && matches!(c.final_byte, b'x' | b'z' | b'v')
+            && self.dec_level.is_none_or(|level| level >= 64)
+        {
+            self.edit_rectangle(c);
             return;
         }
         if c.prefix.is_none() && c.intermediates == b" " && c.final_byte == b'q' {
@@ -5236,6 +5313,91 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rectangle_copy_overlaps_in_all_directions_without_overwriting_its_source() {
+        for top in 1..=3 {
+            for left in 1..=4 {
+                for dest_y in 1..=4 {
+                    for dest_x in 1..=6 {
+                        let mut t = Terminal::new(6, 4, 3).unwrap();
+                        feed(&mut t, b"ABCDEF\r\nGHIJKL\r\nMNOPQR\r\nSTUVWX");
+                        let cells = |term: &Terminal| term.screen().rows.iter()
+                            .map(|r| r.cells.iter().map(|c| c.ch).collect::<Vec<_>>()).collect::<Vec<_>>();
+                        let original = cells(&t);
+                        let mut expected = original.clone();
+                        for y in 0..2.min(5 - dest_y) {
+                            for x in 0..3.min(7 - dest_x) {
+                                expected[dest_y - 1 + y][dest_x - 1 + x] = original[top - 1 + y][left - 1 + x];
+                            }
+                        }
+                        let copy = format!("\x1b[{top};{left};{};{};1;{dest_y};{dest_x};1$v", top + 1, left + 2);
+                        feed(&mut t, copy.as_bytes());
+                        assert_eq!(cells(&t), expected, "{copy:?}");
+                        assert!(t.screen().cursor.pending_wrap);
+                        assert!(t.screen().history.is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rectangular_cells_preserve_marks_links_style_and_row_charges() {
+        let mut t = Terminal::new(8, 3, 4).unwrap();
+        feed(&mut t, "\x1b[48;2;5;6;7m\x1b]8;;https://example.org/\x1b\\界e\u{301}Z\x1b]8;;\x1b\\".as_bytes());
+        feed(&mut t, b"\x1b[m\x1b[1;1;1;4;;2;4$v");
+        let row = &t.screen().rows[1];
+        assert_eq!(row.text(), "   界e\u{301}Z ");
+        for cell in &row.cells[3..7] {
+            assert_eq!(cell.style().bg, Color::rgb(5, 6, 7));
+            assert_eq!(cell.link_uri(), Some("https://example.org/"));
+        }
+        assert_charges_exact(&t, "copied extras");
+        feed(&mut t, b"\x1b[?1049h\x1b[1;1;1;4;2;2;4;2$v");
+        assert_eq!(t.screen().rows[1].text(), "        ");
+        feed(&mut t, b"\x1b[?1049l\x1b[38;2;7;8;9m\x1b(0\x1b[113;1;3;3;4$x");
+        assert_eq!(t.screen().rows[1].text(), "  ── e\u{301}Z ");
+        assert_eq!(t.screen().rows[2].cells[3].style().fg, Color::rgb(7, 8, 9));
+        assert_charges_exact(&t, "filled extras");
+        feed(&mut t, b"\x1b[48;2;3;4;5m\x1b[1;2;2;7$z");
+        assert_eq!(t.screen().rows[0].text(), "        ");
+        assert_eq!(t.screen().rows[1].cells[6].link_id(), 0);
+        assert_eq!(t.screen().rows[1].cells[6].style().bg, Color::rgb(3, 4, 5));
+        assert_charges_exact(&t, "erased extras");
+        feed(&mut t, b"\x1b[3;1H\n\n\n");
+        assert_eq!(t.screen().history.len(), 3);
+        assert_charges_exact(&t, "rectangles in history");
+    }
+
+    #[test]
+    fn rectangles_clip_both_coordinates_before_comparing_them() {
+        let mut t = Terminal::new(5, 2, 1).unwrap();
+        feed(&mut t, b"12345\r\nabcde\x1b[65;10;1;8;3$x\x1b[1;9;1;7$z");
+        assert_eq!(t.screen().rows[0].text(), "1234 ");
+        assert_eq!(t.screen().rows[1].text(), "AAAde");
+        feed(&mut t, b"\x1b[5;1;3;2;1;1;1;1$v");
+        assert_eq!(t.screen().rows[0].text(), "AA34 ");
+        assert_eq!(feed(&mut t, b"\x1b[4$p"), [Event::Reply(b"\x1b[4;2$y".to_vec())]);
+    }
+
+    #[test]
+    fn rectangle_commands_validate_shape_level_and_fill_character() {
+        let mut t = Terminal::new(5, 2, 1).unwrap();
+        feed(&mut t, b"abcde\r\nfghij");
+        let generation = t.screen().rows[0].generation;
+        for sequence in ["65;2;1;1;2$x", "65;1;4;1;3$x", "1:2$z", "1;1;1;3;1;2;1;1;3$v",
+                         "?1;1;1;3$z", "1;1;1;3;4$z", "10$x", "127$x", "159$x", "256$x"] {
+            feed(&mut t, format!("\x1b[{sequence}").as_bytes());
+        }
+        feed(&mut t, b"\x1b[63;1\"p\x1b[1;1;1;4;1;1;2;1$v\x1b[45$x\x1b[$z");
+        assert_eq!(t.screen().rows[0].generation, generation);
+        assert_eq!(t.screen().rows[0].text(), "abcde");
+        assert_eq!(t.screen().rows[1].text(), "fghij");
+        feed(&mut t, b"\x1b[64;1\"p\x1b[65;1;2;0;0$x\x1b[66;65535;65535;65535;65535$x");
+        assert_eq!(t.screen().rows[0].text(), "aAAAA");
+        assert_eq!(t.screen().rows[1].text(), "fAAAB");
     }
 
     #[test]
