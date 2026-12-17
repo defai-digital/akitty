@@ -25,6 +25,8 @@ const KP_BEGIN: u32 = 57427;
 pub struct Options {
     pub app_cursor: bool,
     pub app_keypad: bool,
+    /// Unset for standalone encoders that do not supply terminal mode 67.
+    pub backarrow_key: Option<bool>,
     pub alt_escape: bool,
     pub modify_other_keys: u8,
     pub kitty_flags: u8,
@@ -175,6 +177,9 @@ pub fn encode(key: &Key<'_>, options: Options) -> Vec<u8> {
     };
     let mut output = if let Some(code) = keypad {
         format!("\x1bO{code}").into_bytes()
+    } else if key.code == 127 && let Some(backarrow) = options.backarrow_key {
+        // Control reverses the current choice only for the physical Backspace key.
+        vec![if backarrow != (mods & CTRL != 0) { 8 } else { 127 }]
     } else if mods & CTRL != 0 {
         let scalar = key.text.chars().next().map(u32::from).unwrap_or(key.code);
         let control = match scalar {
@@ -470,6 +475,21 @@ mod tests {
             ),
             "\x1bOq"
         );
+    }
+    #[test]
+    fn backarrow_mode_selects_legacy_backspace_without_rewriting_other_keys_or_protocols() {
+        for (enabled, plain, control) in [(true, 8, 127), (false, 127, 8)] {
+            let opt = Options { backarrow_key: Some(enabled), alt_escape: true, ..Options::default() };
+            assert_eq!(encode(&Key::press(127, 0, ""), opt), [plain]);
+            assert_eq!(encode(&Key::press(127, SHIFT, ""), opt), [plain]);
+            assert_eq!(encode(&Key::press(127, CTRL | ALT, ""), opt), [27, control]);
+            assert_eq!(encode(&Key::press(127, CTRL, ""), opt), [control]);
+            assert_eq!(encode(&Key::press(104, CTRL, "h"), opt), [8]);
+            assert_eq!(encode(&Key::press(DELETE, 0, ""), opt), b"\x1b[3~");
+            let key = Key::press(127, CTRL, "");
+            assert_eq!(encode(&key, Options { kitty_flags: 1, ..opt }), b"\x1b[127;5u");
+            assert_eq!(encode(&key, Options { modify_other_keys: 2, ..opt }), b"\x1b[27;5;127~");
+        }
     }
     #[test]
     fn legacy_control_modifiers_do_not_swallow_editing_or_keypad_keys() {

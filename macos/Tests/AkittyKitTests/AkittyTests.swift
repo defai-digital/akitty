@@ -187,6 +187,69 @@ final class AkittyTests: XCTestCase {
         ] { XCTAssertThrowsError(try CommandProvider.decode(JSONSerialization.data(withJSONObject:envelope))) }
         XCTAssertThrowsError(try CommandProvider.decode(Data(repeating:0,count:65537)))
     }
+    @MainActor func testBackspaceFollowsBackarrowModeOnARealPTY() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let reader = root.appendingPathComponent("reader")
+        try """
+        #!/usr/bin/python3
+        import os, tty
+        tty.setraw(0)
+        with open('received', 'wb') as output:
+            for mode, title in [(b'', b'default'), (b'\\x1b[?67h', b'set'), (b'\\x1b[?67l', b'reset'),
+                                (b'\\x1b[?67h\\x1b[>1u', b'disambiguate'), (b'\\x1b[>8u', b'kitty')]:
+                os.write(1, mode + b'\\x1b]2;' + title + b'\\x07')
+                data = b''
+                while not data.endswith(b'!'):
+                    data += os.read(0, 4096)
+                output.write(data)
+        """.write(to: reader, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: reader.path)
+        var preferences = TerminalPreferences()
+        preferences.shell = reader.path; preferences.directory = root.path; preferences.shellIntegration = false
+        preferences.optionAsAlt = true
+        let view = try TerminalView(headless: false, forceSoftware: true, forceShaderFailure: false, initial: preferences)
+        defer { view.shutdown() }
+        func press(_ flags: NSEvent.ModifierFlags, _ key: UInt16 = 51, _ text: String = "\u{7f}") throws {
+            view.keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, characters: text, charactersIgnoringModifiers: text,
+                isARepeat: false, keyCode: key)))
+        }
+        for title in ["default", "set", "reset", "disambiguate", "kitty"] {
+            try await waitUntil(view, timeout: 5) { view.snapshot?.title == title }
+            XCTAssertEqual(view.snapshot?.title, title)
+            try press([]); try press(.control)
+            if title == "default" || title == "set" || title == "reset" {
+                try press(.shift); try press([.shift, .control])
+                try press(.option); try press([.option, .control])
+                try press(.control, 4, "h"); try press([], 117, "\u{f728}")
+                view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+            }
+            if title == "set" {
+                view.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0),
+                                   replacementRange: NSRange(location: NSNotFound, length: 0))
+                let before = view.inputCount
+                try press([])
+                view.doCommand(by: #selector(NSResponder.deleteBackward(_:)))
+                XCTAssertEqual(view.inputCount, before)
+                view.unmarkText()
+                preferences.optionAsAlt = false; view.applyPreferences(preferences)
+                try press(.option); try press([.option, .control])
+                preferences.optionAsAlt = true; view.applyPreferences(preferences)
+            }
+            view.send("!")
+        }
+        try await waitUntil(view, timeout: 5) { view.snapshot?.exited == true }
+        XCTAssertEqual(view.snapshot?.exit_code, 0)
+        let normal: [UInt8] = [127, 8, 127, 8, 27, 127, 27, 8, 8, 27, 91, 51, 126, 127]
+        let backarrow: [UInt8] = [8, 127, 8, 127, 27, 8, 27, 127, 8, 27, 91, 51, 126, 8, 8, 127]
+        let received = try Data(contentsOf: root.appendingPathComponent("received"))
+        XCTAssertEqual(received.split(separator: 33).map { Array($0) }, [
+            normal, backarrow, normal, Array("\u{8}\u{1b}[127;5u".utf8), Array("\u{1b}[127u\u{1b}[127;5u".utf8)
+        ])
+    }
     @MainActor func testKittyKeyboardPairsPressesAndReleasesAcrossComposition() async throws {
         _ = NSApplication.shared
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -638,6 +701,20 @@ final class AkittyTests: XCTestCase {
         XCTAssertEqual(snapshot.textOffset(row: 0, col: 99), 10, "clamped to the line width")
         XCTAssertEqual(snapshot.textOffset(row: 1, col: 3), 11 + 2)
         XCTAssertEqual(snapshot.textOffset(row: 2, col: 4), 11 + 10 + 4, "row 1 is 中, c and 7 blanks: 9 units plus a newline")
+    }
+    func testBackarrowChangesReachCompactSnapshotsWithoutChangingTheGrid() throws {
+        let session = try TerminalSession(cols: 30, rows: 6, headless: true)
+        defer { try? session.close() }
+        var previous = try XCTUnwrap(session.snapshot())
+        XCTAssertEqual(previous.backarrow_key, false)
+        for (mode, enabled) in [("h", true), ("l", false)] {
+            _ = try session.call("feed", ["text": "\u{1b}[?67\(mode)"])
+            let next = try XCTUnwrap(session.snapshot(since: previous.revision, base: previous))
+            XCTAssertEqual(next.backarrow_key, enabled)
+            XCTAssertEqual(next.lines, previous.lines)
+            XCTAssertEqual(try session.snapshot()?.backarrow_key, enabled)
+            previous = next
+        }
     }
     func testPartialSnapshotsMergeIntoTheSameStateAsAFullOne() throws {
         let session = try TerminalSession(cols: 30, rows: 6, headless: true)

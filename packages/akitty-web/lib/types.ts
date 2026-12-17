@@ -147,7 +147,7 @@ export enum Key {
 export enum Mods { NONE = 0, SHIFT = 1, ALT = 2, CTRL = 4, SUPER = 8, CAPSLOCK = 64, NUMLOCK = 128 }
 export enum KeyAction { RELEASE = 0, PRESS = 1, REPEAT = 2 }
 export enum KittyKeyFlags { DISABLED = 0, DISAMBIGUATE = 1, REPORT_EVENTS = 2, REPORT_ALTERNATES = 4, REPORT_ALL = 8, REPORT_ASSOCIATED = 16, ALL = 31 }
-export enum KeyEncoderOption { CURSOR_KEY_APPLICATION, KEYPAD_KEY_APPLICATION, IGNORE_KEYPAD_WITH_NUMLOCK, ALT_ESC_PREFIX, MODIFY_OTHER_KEYS_STATE_2, KITTY_KEYBOARD_FLAGS }
+export enum KeyEncoderOption { CURSOR_KEY_APPLICATION, KEYPAD_KEY_APPLICATION, IGNORE_KEYPAD_WITH_NUMLOCK, ALT_ESC_PREFIX, MODIFY_OTHER_KEYS_STATE_2, KITTY_KEYBOARD_FLAGS, BACKARROW_KEY }
 export interface KeyEvent { action: KeyAction; key: Key; mods: Mods; consumedMods?: Mods; composing?: boolean; utf8?: string; unshiftedCodepoint?: number; shiftedCodepoint?: number; baseLayoutCodepoint?: number }
 export enum DirtyState { NONE, PARTIAL, FULL }
 export enum CellFlags { BOLD = 1, ITALIC = 2, UNDERLINE = 4, STRIKETHROUGH = 8, INVERSE = 16, INVISIBLE = 32, BLINK = 64, FAINT = 128 }

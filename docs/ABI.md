@@ -100,6 +100,12 @@ Snapshots include authoritative Rust cell coordinates, colors, flags, cursor,
 mode state, visible text, title, clipboard requests and lifecycle/error status.
 Swift converts cells to UTF-16 offsets only for macOS text/accessibility APIs.
 
+Full and partial snapshots include the Boolean `backarrow_key` for DEC private
+mode 67. Older helpers omit it. Treat an absent value as false. The host
+uses it only for legacy Backspace. The default is DEL (127), set mode
+selects BS (8), and Control reverses that choice. Kitty key reports retain
+the Backspace identity 127.
+
 **Kitty keyboard protocol.** The core answers the protocol's flag stack (`CSI > u`
 push, `CSI < u` pop, `CSI = u` set, `CSI ? u` query), separately for the main and
 alternate screens, and reports the active flags as the snapshot integer `kitty_flags`

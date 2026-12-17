@@ -150,6 +150,20 @@ test('keyboard input and resize survive repeated reset and disposal', async ({ p
   expect(errors).toEqual([])
 })
 
+test('Backspace follows DEC mode 67 through the active terminal and WASM encoder', async ({ page }) => {
+  await page.evaluate(() => {
+    const f = (window as any).fixture
+    f.input.length = 0
+    f.terminal.focus()
+  })
+  for (const change of ['', '\x1b[?67h', '\x1b[?67l']) {
+    if (change) await page.evaluate(text => (window as any).fixture.write(text), change)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.press('Control+Backspace')
+  }
+  expect(await page.evaluate(() => (window as any).fixture.input)).toEqual(['\x7f', '\x08', '\x08', '\x7f', '\x7f', '\x08'])
+})
+
 test('Home, End and Alt input follow the terminal modes and preserve shifted text', async ({ page }) => {
   await page.evaluate(async () => {
     const f = (window as any).fixture

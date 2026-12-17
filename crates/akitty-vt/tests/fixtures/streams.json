@@ -1015,5 +1015,27 @@
     "cursor": [3, 1],
     "history": 0,
     "replies": "\u001b[>0;5e\u001bP1$r1;8s\u001b\\"
+  },
+  {
+    "name": "DECBKM is private, survives soft reset and leaves received BS unchanged",
+    "cols": 5,
+    "rows": 1,
+    "history_limit": 0,
+    "input": "\u001b[?67$p\u001b[?67h\u001b[67$p\u001b[?67$p\u001b[!p\u001b[?67$pAB\bC\u001b[?67l\u001b[?67$p",
+    "lines": ["AC   "],
+    "cursor": [2, 0],
+    "history": 0,
+    "replies": "\u001b[?67;2$y\u001b[67;0$y\u001b[?67;1$y\u001b[?67;1$y\u001b[?67;2$y"
+  },
+  {
+    "name": "DECBKM can be restored until a full reset clears both the active and saved states",
+    "cols": 5,
+    "rows": 1,
+    "history_limit": 0,
+    "input": "\u001b[?67h\u001b[?67s\u001b[?67l\u001b[?67r\u001b[?67$p\u001bc\u001b[?67r\u001b[?67$p",
+    "lines": ["     "],
+    "cursor": [0, 0],
+    "history": 0,
+    "replies": "\u001b[?67;1$y\u001b[?67;2$y"
   }
 ]

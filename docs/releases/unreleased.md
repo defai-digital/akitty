@@ -39,6 +39,9 @@
 - The screen alignment pattern resets the scrolling region and moves the
   cursor home. DEC Back Index and Forward Index now move the cursor or
   shift text at the screen edge in both the native and Web terminals.
+- Backspace now follows DEC mode 67 in the native and Web terminals.
+  Programs can switch between DEL and BS, and Ctrl+Backspace sends the
+  other character. Forward Delete and Ctrl+H keep their usual behavior.
 - Terminal programs can set left and right scrolling margins. Log output
   inside a rectangular region can now scroll without moving text on either
   side, including in the Web terminal.

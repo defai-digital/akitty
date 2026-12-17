@@ -29,7 +29,7 @@ const SYNC_SPARE_PARAMS: usize = 256;
 // XTSAVE stores independent switches. A screen transition, cursor save or
 // synchronized frame has its own lifetime and cannot be replayed as a flag.
 const SAVABLE_MODES: &[u16] = &[
-    1, 5, 6, 7, 12, 25, 45, 66, 69, 1004, 1005, 1006, 1007, 1036, 1045, 2004, 2027,
+    1, 5, 6, 7, 12, 25, 45, 66, 67, 69, 1004, 1005, 1006, 1007, 1036, 1045, 2004, 2027,
 ];
 
 #[derive(Debug, Default)]
@@ -109,6 +109,8 @@ pub struct Modes {
     pub cursor_blink: bool,
     pub app_cursor: bool,
     pub app_keypad: bool,
+    /// DECBKM controls the keyboard, not received BS or DEL bytes.
+    pub backarrow_key: bool,
     pub bracketed_paste: bool,
     pub focus_reporting: bool,
     pub mouse_click: bool,
@@ -152,6 +154,7 @@ impl Default for Modes {
             cursor_blink: true,
             app_cursor: false,
             app_keypad: false,
+            backarrow_key: false,
             bracketed_paste: false,
             focus_reporting: false,
             mouse_click: false,
@@ -2528,6 +2531,7 @@ impl Terminal {
             45 => self.modes.reverse_wrap,
             47 | 1047 | 1049 => self.modes.alternate,
             66 => self.modes.app_keypad,
+            67 => self.modes.backarrow_key,
             69 if self.dec_level.is_none_or(|level| level >= 64) => self.lr_margins.is_some(),
             1000 => self.modes.mouse_click,
             1002 => self.modes.mouse_drag,
@@ -2588,6 +2592,7 @@ impl Terminal {
                 emit(Event::Alternate(enabled));
             }
             66 => self.modes.app_keypad = enabled,
+            67 => self.modes.backarrow_key = enabled,
             69 if self.mode(69, false) == Some(!enabled) => {
                 self.lr_margins = enabled.then_some(0..self.cols());
                 self.screen_mut().cursor.pending_wrap = false;

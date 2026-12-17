@@ -93,6 +93,11 @@ export class KeyEncoder {
   constructor(private readonly api: AkittyWasmExports) { this.input = new ByteBuffer(api); this.output = new ByteBuffer(api); }
   setOption(option: KeyEncoderOption, value: boolean | number): void {
     if (option === KeyEncoderOption.KITTY_KEYBOARD_FLAGS) { this.options = (this.options & ~31) | (Number(value) & 31); return; }
+    if (option === KeyEncoderOption.BACKARROW_KEY) {
+      // Explicit mode 67 (even when false) opts in to Control inversion.
+      this.options = (this.options & ~(1 << 13)) | (1 << 12) | (value ? 1 << 13 : 0);
+      return;
+    }
     const bit = option === KeyEncoderOption.CURSOR_KEY_APPLICATION ? 8 : option === KeyEncoderOption.KEYPAD_KEY_APPLICATION ? 9
       : option === KeyEncoderOption.ALT_ESC_PREFIX ? 10 : option === KeyEncoderOption.MODIFY_OTHER_KEYS_STATE_2 ? 11 : -1;
     if (bit >= 0) this.options = value ? this.options | (1 << bit) : this.options & ~(1 << bit);

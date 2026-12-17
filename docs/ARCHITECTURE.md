@@ -108,7 +108,14 @@ The eight-entry cache matches every byte of an ordinary body up to 24 bytes
 long. A replacement with the same parameter count updates the values in place
 and leaves the parser's scratch storage available for split sequences.
 
-Backspace and cursor-backward movement normally stop at the first column.
+DEC private mode 67 (DECBKM) changes the bytes that the keyboard sends.
+A soft reset preserves the mode. A full reset returns to DEL. Web passes
+mode 67 to the stateless WASM key encoder in the options word. Bit 12
+marks the mode as supplied and bit 13 carries its value. If the caller
+omits bit 12, the standalone encoder retains its previous Ctrl+Backspace
+mapping. macOS reads the mode from the latest snapshot.
+
+Incoming Backspace and cursor-backward movement normally stop at the first column.
 With autowrap enabled, private mode 45 can cross soft line breaks. Mode
 1045 can also cross hard breaks and cycle inside the scrolling region.
 Neither moves history into the visible screen. XTSAVE and XTRESTORE store

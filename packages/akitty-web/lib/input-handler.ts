@@ -120,6 +120,7 @@ export class InputHandler {
       | (event.getModifierState?.('CapsLock') ? Mods.CAPSLOCK : 0) | (event.getModifierState?.('NumLock') ? Mods.NUMLOCK : 0);
     this.encoder.setOption(KeyEncoderOption.CURSOR_KEY_APPLICATION, this.getMode?.(1) ?? false);
     this.encoder.setOption(KeyEncoderOption.KEYPAD_KEY_APPLICATION, applicationKeypad);
+    if (code === Key.BACKSPACE) this.encoder.setOption(KeyEncoderOption.BACKARROW_KEY, this.getMode?.(67) ?? false);
     this.encoder.setOption(KeyEncoderOption.ALT_ESC_PREFIX, this.getMode?.(1036) ?? true);
     this.encoder.setKittyFlags(flags);
     const bytes = this.encoder.encode({ action: release ? KeyAction.RELEASE : event.repeat ? KeyAction.REPEAT : KeyAction.PRESS,

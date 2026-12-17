@@ -697,6 +697,8 @@ pub extern "C" fn akitty_vt_key(
         app_keypad: options & (1 << 9) != 0,
         alt_escape: options & (1 << 10) != 0,
         modify_other_keys: if options & (1 << 11) != 0 { 2 } else { 0 },
+        // Older callers omit mode 67 and expect DEL for both legacy chords.
+        backarrow_key: (options & (1 << 12) != 0).then_some(options & (1 << 13) != 0),
     };
     output(
         out_pointer,

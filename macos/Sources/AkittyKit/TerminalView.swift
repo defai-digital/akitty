@@ -1068,6 +1068,9 @@ struct RenderReuse: Equatable {
         // A ⌘ chord no menu item took has nothing left to do: AppKit's only response is the system beep,
         // which is an error sound and stays quiet unless the user turned error sounds on.
         if event.modifierFlags.contains(.command) { playErrorSound(); return }
+        if event.keyCode == 51, !hasMarkedText() {
+            send(legacyBackspace(event.modifierFlags)); return
+        }
         if event.modifierFlags.contains(.control), !hasMarkedText(), let scalar = event.charactersIgnoringModifiers?.unicodeScalars.first,
            let text = Self.legacyControlKey(scalar, optionAsAlt: preferences.optionAsAlt, optionPressed: event.modifierFlags.contains(.option)) {
             send(text); return
@@ -1082,7 +1085,7 @@ struct RenderReuse: Equatable {
         if !hasMarkedText(), let text = Self.legacyEditingKey(keyCode: event.keyCode, modifiers: event.modifierFlags, appCursor: app) {
             send(text); return
         }
-        let special: [UInt16: String] = [36: "\r", 76: "\r", 48: "\t", 51: "\u{7f}", 53: "\u{1b}"]
+        let special: [UInt16: String] = [36: "\r", 76: "\r", 48: "\t", 53: "\u{1b}"]
         if !hasMarkedText(), let text = special[event.keyCode] {
             let sequence = event.keyCode == 48 && event.modifierFlags.contains(.shift) ? "\u{1b}[Z" : text
             send(preferences.optionAsAlt && event.modifierFlags.contains(.option) ? "\u{1b}" + sequence : sequence); return
@@ -1091,6 +1094,11 @@ struct RenderReuse: Equatable {
             send("\u{1b}" + text); return
         }
         interpretKeyEvents([event])
+    }
+    private func legacyBackspace(_ modifiers: NSEvent.ModifierFlags = []) -> String {
+        let backspace = (snapshot?.backarrow_key == true) != modifiers.contains(.control)
+        let prefix = preferences.optionAsAlt && modifiers.contains(.option) ? "\u{1b}" : ""
+        return prefix + (backspace ? "\u{8}" : "\u{7f}")
     }
     nonisolated static func legacyControlKey(_ scalar: Unicode.Scalar, optionAsAlt: Bool, optionPressed: Bool) -> String? {
         let value = scalar.value, sequence: String
@@ -1121,7 +1129,7 @@ struct RenderReuse: Equatable {
         }
         switch selector {
         case #selector(insertNewline(_:)): send("\r")
-        case #selector(deleteBackward(_:)): send("\u{7f}")
+        case #selector(deleteBackward(_:)): send(legacyBackspace())
         case #selector(insertTab(_:)): send("\t")
         case #selector(cancelOperation(_:)): composition.cancel(); send("\u{1b}")
         default: break

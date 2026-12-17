@@ -109,6 +109,10 @@ for (const [code, expected] of controlKeys) {
   assert.equal(new TextDecoder().decode(new Uint8Array(api.memory.buffer, keyPointer, count)), expected, `Ctrl key ${code}`);
 }
 const enhanced: readonly (readonly [number, number, number, number, string])[] = [
+  [127, 4, 1, 1 << 12, '\x08'],
+  [127, 0, 1, (1 << 12) | (1 << 13), '\x08'],
+  [127, 4, 2, (1 << 12) | (1 << 13), '\x7f'],
+  [127, 4, 1, (1 << 12) | (1 << 13) | 1, '\x1b[127;5u'],
   [57350, 0, 3, 2, '\x1b[1;1:3D'],
   [57350, 0, 2, 2, '\x1b[1;1:2D'],
   [57366, 4, 1, 1, '\x1b[13;5~'],

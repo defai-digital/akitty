@@ -1,7 +1,29 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from 'vitest';
 import { AkittyEngine } from './engine';
+import { Key, KeyAction, KeyEncoderOption, KittyKeyFlags, Mods } from './types';
 import type { TerminalConfig } from './types';
+
+test('standalone encoders preserve Ctrl+Backspace until the host supplies mode 67', async () => {
+  const encoder = (await AkittyEngine.load()).createKeyEncoder();
+  const key = (mods: Mods, action = KeyAction.PRESS) =>
+    new TextDecoder().decode(encoder.encode({ action, key: Key.BACKSPACE, mods }));
+  try {
+    expect(key(Mods.CTRL)).toBe('\x7f');
+    encoder.setOption(KeyEncoderOption.BACKARROW_KEY, false);
+    expect(key(Mods.CTRL)).toBe('\x08');
+    encoder.setOption(KeyEncoderOption.BACKARROW_KEY, true);
+    expect(key(Mods.CTRL)).toBe('\x7f');
+    expect(key(Mods.SHIFT)).toBe('\x08');
+    expect(key(Mods.CTRL | Mods.SHIFT)).toBe('\x7f');
+    encoder.setOption(KeyEncoderOption.MODIFY_OTHER_KEYS_STATE_2, true);
+    expect(key(Mods.SHIFT)).toBe('\x1b[27;2;127~');
+    encoder.setKittyFlags(KittyKeyFlags.DISAMBIGUATE | KittyKeyFlags.REPORT_EVENTS);
+    expect(key(Mods.NONE, KeyAction.RELEASE)).toBe('');
+    encoder.setKittyFlags(KittyKeyFlags.REPORT_ALL | KittyKeyFlags.REPORT_EVENTS);
+    expect(key(Mods.NONE, KeyAction.RELEASE)).toBe('\x1b[127;1:3u');
+  } finally { encoder.dispose(); }
+});
 
 test('a constructor throw after create frees the core handle instead of leaking it', async () => {
   const engine = await AkittyEngine.load();

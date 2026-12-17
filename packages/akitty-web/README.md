@@ -17,6 +17,9 @@ What that covers:
 
 - Rendering, VT parsing, selection, and keyboard input in the page. Ctrl, Alt, and Meta come from the browser.
   Ctrl+C is the interrupt on every platform. Command-click and Ctrl-click both open links.
+  Backspace sends DEL by default and BS when a program sets DEC mode 67. Control reverses the choice.
+  The browser terminal tracks the mode. Standalone `KeyEncoder` users can opt into this mapping with
+  `encoder.setOption(KeyEncoderOption.BACKARROW_KEY, terminal.getMode(67))` before encoding Backspace.
   A link lookup that finishes after scrolling or new output moves that row away from the pointer is discarded.
   Committing input-method text from the terminal field leaves text owned by the embedding page in place.
 - Loading `akitty-vt.wasm` from a Windows `file://` URL (`/C:/…` is normalized to `C:/…`) as well as from

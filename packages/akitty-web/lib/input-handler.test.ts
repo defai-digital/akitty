@@ -783,22 +783,27 @@ describe('InputHandler', () => {
       expect(dataReceived[0].charCodeAt(0)).toBe(0x1b);
     });
 
-    test('encodes Backspace', () => {
-      const handler = new InputHandler(
-        engine,
-        container as any,
-        (data) => dataReceived.push(data),
-        () => {
-          bellCalled = true;
-        }
-      );
-
-      simulateKey(container, createKeyEvent('Backspace', 'Backspace'));
-
-      expect(dataReceived.length).toBe(1);
-      // Backspace should produce 0x7F (DEL) or 0x08 (BS)
-      const code = dataReceived[0].charCodeAt(0);
-      expect(code === 0x7f || code === 0x08).toBe(true);
+    test('Backspace follows DECBKM, Control inverts it and Kitty keeps its key identity', () => {
+      let backarrow = false, flags = 0;
+      const handler = new InputHandler(engine, container as any, data => dataReceived.push(data),
+        () => {}, undefined, undefined, mode => mode === 1036 || (mode === 67 && backarrow), undefined, () => flags);
+      const press = (ctrl = false, alt = false) =>
+        simulateKey(container, createKeyEvent('Backspace', 'Backspace', { ctrl, alt }));
+      press(); press(true);
+      backarrow = true;
+      simulateKey(container, Object.assign(createKeyEvent('Backspace', 'Backspace'), { isComposing: true }));
+      press(); press(true); press(false, true); press(true, true);
+      simulateKey(container, createKeyEvent('Delete', 'Delete'));
+      simulateKey(container, createKeyEvent('KeyH', 'h', { ctrl: true }));
+      flags = 1;
+      press(); press(true);
+      flags = 8;
+      press(); press(true);
+      flags = 0; backarrow = false;
+      press();
+      expect(dataReceived).toEqual(['\x7f', '\x08', '\x08', '\x7f', '\x1b\x08', '\x1b\x7f',
+        '\x1b[3~', '\x08', '\x08', '\x1b[127;5u', '\x1b[127;1u', '\x1b[127;5u', '\x7f']);
+      handler.dispose();
     });
   });
 

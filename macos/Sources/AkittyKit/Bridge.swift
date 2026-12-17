@@ -413,6 +413,8 @@ public struct Snapshot: Codable, Sendable {
     public let cursor: Cursor
     public let bracketed_paste: Bool
     public let app_cursor: Bool
+    /// DEC backarrow key mode. Missing on older cores, where Backspace sends DEL.
+    public let backarrow_key: Bool?
     public let mouse_mode: Bool
     public let mouse_sgr: Bool
     public let mouse_drag: Bool
