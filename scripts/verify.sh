@@ -37,12 +37,18 @@ npm --prefix packages/akitty-web run type-check
 npm --prefix packages/akitty-web test
 npm --prefix packages/akitty-web exec -- playwright install chromium firefox webkit
 npm --prefix packages/akitty-web run test:browser
-# Run UI fixtures with distinct AppKit lifecycles in fresh processes.
-# The Settings audit changes activation policy, and saved approvals cycle through successive sheets.
+# AppKit can keep animation workers alive across tests when the display is
+# locked. Give each window-heavy group its own process so delayed animations
+# cannot starve session cleanup in the next group. Run ungrouped tests first.
+agent_tests='AkittyKitTests[.]Agent'
+window_tests='AkittyKitTests[.](Akitty|CalmChrome|SiriIntent)Tests/'
+tab_tests='AkittyKitTests[.](Tab|Window|Workspace)'
 settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
 saved_approval_test='AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared$'
-swift test --package-path macos --skip "$settings_ax_test|$saved_approval_test"
-swift test --skip-build --package-path macos --filter "$settings_ax_test"
+swift test --package-path macos --skip "$agent_tests|$window_tests|$tab_tests"
+swift test --skip-build --package-path macos --filter "$agent_tests" --skip "$settings_ax_test|$saved_approval_test"
+swift test --skip-build --package-path macos --filter "$window_tests"
+swift test --skip-build --package-path macos --filter "$tab_tests"
 swift test --skip-build --package-path macos --filter "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
@@ -68,3 +74,5 @@ python3 scripts/test_workspace_agents.py
 bash scripts/test_install.sh
 python3 scripts/check_public.py
 python3 scripts/check_public.py --messages HEAD
+# This test changes application activation policy and reads the system AX tree.
+swift test --skip-build --package-path macos --filter "$settings_ax_test"

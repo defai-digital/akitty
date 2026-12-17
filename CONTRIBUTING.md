@@ -70,8 +70,11 @@ The gate builds and tests Rust, checks Clippy, validates the native ABI and WASM
 runs a benchmark smoke check, tests the native palette and SDK, runs Web unit and
 real-browser tests, runs Swift and shell/IPC tests, and audits release tooling and
 public files. It installs npm dependencies with `npm ci --ignore-scripts`.
-The Settings accessibility audit runs in a separate XCTest process to isolate
-its SwiftUI hosting and application activation state.
+Window-heavy Swift test groups run in separate XCTest processes so a
+stalled AppKit animation cannot delay cleanup in another group. The final
+Settings accessibility audit runs in its own process. On a Mac with
+Accessibility permission, leave the desktop unlocked for that test so
+macOS can expose the test window to the system accessibility API.
 The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
 This uses the private test app's own windows and a temporary shell to call
 all 14 Swift App Intents. It also checks history after relaunch and
