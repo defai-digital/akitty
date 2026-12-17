@@ -161,18 +161,19 @@ final class AgentEventStoreTests: XCTestCase {
         let path = root.appendingPathComponent("socket").path
         // One slot, so the second connection exercises the busy rejection.
         let server = LocalRequestServer(path: path, maxConcurrentRequests: 1)
-        let gate = AsyncStream<Void>.makeStream(), entered = DispatchSemaphore(value: 0)
+        let gate = AsyncStream<Void>.makeStream(), entered = expectation(description: "original handler entered")
         defer { gate.continuation.finish(); server.stop() }
         try server.start { data, _ in
-            entered.signal()
+            entered.fulfill()
             for await _ in gate.stream { break }
             return data
         }
         let fd = try LocalSocket.descriptor(); defer { Darwin.close(fd) }
         XCTAssertEqual(try LocalSocket.withAddress(path) { Darwin.connect(fd, $0, $1) }, 0)
         try LocalSocket.writeFrame(Data("old".utf8), to: fd)
-        XCTAssertEqual(entered.wait(timeout: .now() + 2), .success)
-        let busy = try await Task.detached {
+        // Leave the cooperative executor available for the async handler and the new listener.
+        await fulfillment(of: [entered], timeout: 2)
+        let busy = try await LocalSocket.blocking {
             let client = try LocalSocket.descriptor(); defer { Darwin.close(client) }
             XCTAssertEqual(try LocalSocket.withAddress(path) { Darwin.connect(client, $0, $1) }, 0)
             // Let the listener accept before the client writes. Closing a busy connection with
@@ -181,17 +182,19 @@ final class AgentEventStoreTests: XCTestCase {
             _ = Darwin.poll(&readiness, 1, 25)
             try LocalSocket.writeFrame(Data("busy".utf8), to: client)
             return try LocalSocket.readFrame(from: client, timeout: 3)
-        }.value
+        }
         XCTAssertTrue(String(decoding: busy, as: UTF8.self).contains("request not dispatched"))
         let stalled = try LocalSocket.descriptor(); defer { Darwin.close(stalled) }
         XCTAssertEqual(try LocalSocket.withAddress(path) { Darwin.connect(stalled, $0, $1) }, 0)
         let started = ProcessInfo.processInfo.systemUptime
-        XCTAssertThrowsError(try LocalSocket.readFrame(from: stalled, timeout: 3), "a busy client that never sends a frame is closed")
+        try await LocalSocket.blocking {
+            XCTAssertThrowsError(try LocalSocket.readFrame(from: stalled, timeout: 3), "a busy client that never sends a frame is closed")
+        }
         XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - started, 2.5, "the busy frame deadline must bound listener delay")
         server.stop()
         try server.start { data, _ in data }
         do {
-            let reply = try await Task.detached { try LocalSocket.request(Data("new".utf8), path: path) }.value
+            let reply = try await LocalSocket.blocking { try LocalSocket.request(Data("new".utf8), path: path) }
             XCTAssertEqual(reply, Data("new".utf8))
         } catch { XCTFail("restarted listener must not inherit the old handler's busy slot: \(error)") }
     }
