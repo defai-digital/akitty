@@ -48,6 +48,8 @@
   whole columns within the scrolling region using DECIC and DECDC.
 - Terminal programs can copy, fill or erase rectangular blocks of text
   in place. Copying preserves styles and handles overlapping blocks.
+  They can also highlight existing text across lines or within a
+  rectangle. Both columns of a wide character change together.
 - Terminal forms can preserve protected fields during selective erase.
   Mode 95 lets programs keep existing text during a column-mode request.
   Editing columns inside the screen now keeps automatic line breaks

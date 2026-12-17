@@ -221,6 +221,10 @@ struct StyleCache {
 }
 
 impl StyleCache {
+    fn new(style: Style, protection: Protection, link: Option<&Arc<Link>>) -> Self {
+        let template = CellStyle::new(&style, link).with_protection(protection);
+        Self { style, protection, link: link.cloned(), template }
+    }
     fn matches(&self, style: Style, protection: Protection, link: Option<&Arc<Link>>) -> bool {
         self.style == style && self.protection == protection
             && match (self.link.as_ref(), link) {
@@ -237,6 +241,57 @@ impl StyleCache {
 /// side record — on every style change. The footprint is fixed: at most this many
 /// templates and their side records exist per terminal, all shared with live cells.
 const STYLE_SLOTS: usize = 4;
+
+/// Resolve the ordered DECCARA / DECRARA operations once per request.
+/// Their reset changes only the four DEC attributes, unlike SGR 0.
+#[derive(Default)]
+struct AttributeChange {
+    mask: u16,
+    value: u16,
+    underline: Option<bool>,
+    reverse: bool,
+}
+
+impl AttributeChange {
+    fn from_csi(c: &Csi) -> Self {
+        let mut change = Self { reverse: c.final_byte == b't', ..Self::default() };
+        for index in 4..c.params.len().max(5) {
+            let param = c.value(index, 0);
+            let bits = match param {
+                0 => cell::BOLD | cell::BLINK | cell::INVERSE,
+                1 | 22 => cell::BOLD,
+                4 | 24 => 0,
+                5 | 25 => cell::BLINK,
+                7 | 27 => cell::INVERSE,
+                8 | 28 => cell::INVISIBLE,
+                _ => continue,
+            };
+            if change.reverse {
+                if param >= 22 { continue; }
+                change.mask ^= bits;
+                if matches!(param, 0 | 4) {
+                    change.underline = if change.underline.is_none() { Some(true) } else { None };
+                }
+            } else {
+                change.mask |= bits;
+                if (1..=8).contains(&param) { change.value |= bits; } else { change.value &= !bits; }
+                if matches!(param, 0 | 4 | 24) { change.underline = Some(param == 4); }
+            }
+        }
+        change
+    }
+
+    fn apply(&self, mut style: Style) -> Style {
+        if self.reverse {
+            style.attrs ^= self.mask;
+            if self.underline.is_some() { style.underline = u8::from(style.underline == 0); }
+        } else {
+            style.attrs = (style.attrs & !self.mask) | self.value;
+            if let Some(on) = self.underline { style.underline = u8::from(on); }
+        }
+        style
+    }
+}
 
 /// Cluster analyses retained per terminal.
 ///
@@ -299,9 +354,9 @@ pub struct Terminal {
     /// Private so every change passes a site that clears `current_template`.
     style: Style,
     protection: Protection,
-    // Protected cells may remain after EPA, scroll into history or reflow
-    // back onto the screen. Only a full reset clears this hint.
-    iso_protection_used: bool,
+    // EPA and DECSCA 0 end a field without unprotecting existing cells.
+    // A soft reset stops consulting the fields until protection is selected again.
+    erase_protection: Protection,
     pub cell_pixels: (u32, u32),
     pub revision: u64,
     pub title: String,
@@ -320,6 +375,7 @@ pub struct Terminal {
     /// column range instead of saving the cursor, even at full width.
     lr_margins: Option<Range<usize>>,
     margin_options: u8,
+    attribute_extent: u8,
     keep_on_column_change: bool,
     /// An explicit 7-bit DECSCL selection restricts level-specific requests.
     dec_level: Option<u16>,
@@ -424,7 +480,7 @@ impl Terminal {
             palette: Palette::default(),
             style: Style::default(),
             protection: Protection::default(),
-            iso_protection_used: false,
+            erase_protection: Protection::default(),
             cell_pixels: (8, 16),
             revision: 0,
             title: String::new(),
@@ -441,6 +497,7 @@ impl Terminal {
             sync: Box::default(),
             lr_margins: None,
             margin_options: 0,
+            attribute_extent: 0,
             keep_on_column_change: false,
             dec_level: None,
             grapheme_supported: false,
@@ -1012,14 +1069,10 @@ impl Terminal {
                 return cache.template.clone();
             }
         }
-        let template = CellStyle::new(&style, link).with_protection(self.protection);
+        let slot = StyleCache::new(style, self.protection, link);
+        let template = slot.template.clone();
         self.current_slot = Some(self.style_slot % STYLE_SLOTS);
-        self.style_cache[self.style_slot % STYLE_SLOTS] = Some(StyleCache {
-            style,
-            protection: self.protection,
-            link: link.cloned(),
-            template: template.clone(),
-        });
+        self.style_cache[self.style_slot % STYLE_SLOTS] = Some(slot);
         self.style_slot = (self.style_slot + 1) % STYLE_SLOTS;
         #[cfg(test)]
         {
@@ -1980,6 +2033,8 @@ impl Terminal {
         let saved = self.saved_state[usize::from(self.modes.alternate)];
         self.style = saved.style;
         self.protection = saved.protection;
+        self.erase_protection.iso |= saved.protection.iso;
+        self.erase_protection.dec |= saved.protection.dec;
         self.style_changed();
         self.modes.origin = saved.origin;
         self.modes.wrap = saved.wrap;
@@ -2032,7 +2087,7 @@ impl Terminal {
             b'>' => self.modes.app_keypad = false,
             b'V' | b'W' => {
                 self.protection.iso = byte == b'V';
-                self.iso_protection_used |= self.protection.iso;
+                self.erase_protection.iso |= self.protection.iso;
                 self.style_changed();
             }
             b'N' => self.single_shift = Some(2),
@@ -2197,14 +2252,16 @@ impl Terminal {
     /// ED, EL and ECH respect ISO protected fields. DECSED and DECSEL
     /// also skip cells written with DECSCA, regardless of the margins.
     fn erase_line(&mut self, row: usize, columns: Range<usize>, selective: bool) {
-        if (!selective && !self.iso_protection_used) || self.screen().rows[row].heap_free() {
+        let iso = self.erase_protection.iso;
+        let dec = selective && self.erase_protection.dec;
+        if (!iso && !dec) || self.screen().rows[row].heap_free() {
             self.erase(row, columns);
             return;
         }
         let mut start = columns.start;
         for col in columns.clone() {
             let protection = self.screen().rows[row].cells[col].protection();
-            if protection.iso || (selective && protection.dec) {
+            if (iso && protection.iso) || (dec && protection.dec) {
                 if start < col { self.erase(row, start..col); }
                 start = col + 1;
             }
@@ -2230,21 +2287,26 @@ impl Terminal {
         }
     }
 
+    fn whole_glyphs(cells: &[Cell], mut range: Range<usize>) -> Range<usize> {
+        if cells[range.start].width() == 0 { range.start = range.start.saturating_sub(1); }
+        if range.end < cells.len() && cells[range.end].width() == 0 { range.end += 1; }
+        range
+    }
+
     /// DECSERA consults the DEC attribute only. Replace the glyph with
     /// spaces retaining its visual rendition, clearing marks and links.
     fn selective_rectangle(&mut self, rows: Range<usize>, columns: Range<usize>) {
         let mut blank = Cell::blank(Color::Background);
+        let protect = self.erase_protection.dec;
         for row in self.screen_mut().rows.range_mut(rows) {
-            let mut range = columns.clone();
-            if row.cells[range.start].width() == 0 { range.start = range.start.saturating_sub(1); }
-            if range.end < row.cells.len() && row.cells[range.end].width() == 0 { range.end += 1; }
+            let range = Self::whole_glyphs(&row.cells, columns.clone());
             let mut erased_end = 0;
             let mut col = range.start;
             while col < range.end {
                 // Both columns of a wide glyph are erased or preserved together.
                 let end = (col + usize::from(row.cells[col].width().max(1))).min(range.end);
                 let cells = &mut row.cells[col..end];
-                if !cells.iter().any(|c| c.protection().dec) {
+                if !protect || !cells.iter().any(|c| c.protection().dec) {
                     let style = cells[0].style();
                     if style != blank.style() {
                         blank = CellStyle::new(&style, None).cell(' ', 1, false);
@@ -2316,9 +2378,51 @@ impl Terminal {
         Some((span(first, rows)?, span(first + 1, columns)?))
     }
 
+    fn change_attributes(&mut self, c: &Csi, rows: Range<usize>, columns: Range<usize>) {
+        let change = AttributeChange::from_csi(c);
+        if change.mask == 0 && change.underline.is_none() { return; }
+        let rectangle = self.attribute_extent == 2;
+        let mut previous: Option<StyleCache> = None;
+        let height = rows.len();
+        for (i, row) in self.screen_mut().rows.range_mut(rows).enumerate() {
+            // In stream mode only the endpoints are relative to the origin.
+            // Intervening rows span their full width, excluding unwritten cells.
+            let start = if rectangle || i == 0 { columns.start } else { 0 };
+            let end = if rectangle || i + 1 == height { columns.end } else { row.cells.len() };
+            let range = Self::whole_glyphs(&row.cells, start..end);
+            let mut changed = false;
+            for cell in &mut row.cells[range.clone()] {
+                if !rectangle && !cell.written() && cell.width() != 0 { continue; }
+                let original = cell.style();
+                let style = change.apply(original);
+                if style == original { continue; }
+                let protection = cell.protection();
+                let link = cell.link();
+                let slot = match &previous {
+                    Some(slot) if slot.matches(style, protection, link) => slot,
+                    _ => previous.insert(StyleCache::new(style, protection, link)),
+                };
+                slot.template.restyle(cell);
+                changed = true;
+            }
+            if changed {
+                row.record_full_write(1);
+                row.charge_unknown();
+                if Cell::any_own_records(&row.cells[range]) { row.mark_heap(); }
+            }
+        }
+    }
+
     fn edit_rectangle(&mut self, c: &Csi) {
+        if c.params.iter().any(|p| p.len() != 1) { return; }
+        if matches!(c.final_byte, b'r' | b't') {
+            if let Some((rows, columns)) = self.rectangle(c, 0) {
+                self.change_attributes(c, rows, columns);
+            }
+            return;
+        }
         let limit = match c.final_byte { b'x' => 5, b'z' | b'{' => 4, b'v' => 8, _ => return };
-        if c.params.len() > limit || c.params.iter().any(|p| p.len() != 1) { return; }
+        if c.params.len() > limit { return; }
         let Some((rows, columns)) = self.rectangle(c, usize::from(c.final_byte == b'x')) else { return };
         if c.final_byte == b'{' {
             self.selective_rectangle(rows, columns);
@@ -2452,11 +2556,17 @@ impl Terminal {
             }
             return;
         }
-        if c.prefix.is_none() && c.intermediates == b"$" && matches!(c.final_byte, b'x' | b'z' | b'v' | b'{')
-            && self.dec_level.is_none_or(|level| level >= 64)
-        {
-            self.edit_rectangle(c);
-            return;
+        if c.prefix.is_none() && self.dec_level.is_none_or(|level| level >= 64) {
+            if c.intermediates == b"$" && matches!(c.final_byte, b'x' | b'z' | b'v' | b'{' | b'r' | b't') {
+                self.edit_rectangle(c);
+                return;
+            }
+            if c.intermediates == b"*" && c.final_byte == b'x' && c.params.len() <= 1
+                && c.params.iter().all(|p| p.len() == 1) && c.value(0, 0) <= 2
+            {
+                self.attribute_extent = c.value(0, 0) as u8;
+                return;
+            }
         }
         if c.prefix.is_none() && c.intermediates == b" " && c.final_byte == b'q' {
             self.modes.cursor_shape = c.value(0, 0).min(6) as u8;
@@ -2478,6 +2588,7 @@ impl Terminal {
             && c.value(0, 0) <= 2
         {
             self.protection.dec = c.value(0, 0) == 1;
+            self.erase_protection.dec = true;
             self.style_changed();
             return;
         }
@@ -2494,6 +2605,7 @@ impl Terminal {
             }
             self.style = Style::default();
             self.protection = Protection::default();
+            self.erase_protection = Protection::default();
             self.style_changed();
             self.modes.cursor_visible = true;
             self.charsets = [false; 4];
@@ -2579,7 +2691,7 @@ impl Terminal {
                         _ => return,
                     };
                     self.erase_line(pos.row, columns, selective);
-                } else if selective || (mode <= 2 && self.iso_protection_used && self.screen().rows.iter()
+                } else if selective || (mode <= 2 && self.erase_protection.iso && self.screen().rows.iter()
                     .any(|row| !row.heap_free() && row.cells.iter().any(|cell| cell.protection().iso)))
                 {
                     // Full-screen clears may scroll into history or discard
@@ -3154,6 +3266,9 @@ impl Terminal {
             let query = &payload[2..];
             let answer = match query {
                 b"m" => Some(self.sgr_report()),
+                b"*x" if self.dec_level.is_none_or(|level| level >= 64) => {
+                    Some(format!("{}*x", self.attribute_extent))
+                }
                 b"\"p" => self.dec_level.map(|level| format!("{level};1\"p")),
                 b"\"q" => Some(format!("{}\"q", u8::from(self.protection.dec))),
                 b"s" if self.mode(69, false).is_some() => {
@@ -3224,6 +3339,7 @@ impl Terminal {
         self.main.region = 0..rows;
         self.lr_margins = None;
         self.margin_options = 0;
+        self.attribute_extent = 0;
         self.keep_on_column_change = false;
         self.dec_level = None;
         self.main.keyboard_stack.clear();
@@ -3235,7 +3351,7 @@ impl Terminal {
         self.style = Style::default();
         self.palette.reset();
         self.protection = Protection::default();
-        self.iso_protection_used = false;
+        self.erase_protection = Protection::default();
         self.link = None;
         self.style_changed();
         self.modes.grapheme_clusters = self.grapheme_supported;
@@ -3527,7 +3643,7 @@ mod tests {
              scalar_queue(term), term.sync.bytes, term.grapheme_supported, term.grapheme_target,
              &term.lr_margins, term.margin_options, term.dec_level),
             (&term.cluster_scratch, term.preserve_erased_screen, term.title_max_bytes, term.title_max_chars,
-             term.protection, term.iso_protection_used, term.keep_on_column_change))
+             term.protection, term.erase_protection, term.keep_on_column_change, term.attribute_extent))
     }
     /// The synchronized queue as the per-character action list it stands for, so a
     /// run-holding queue compares equal to the scalar path's queue.
@@ -5516,6 +5632,24 @@ mod tests {
     }
 
     #[test]
+    fn soft_reset_leaves_the_page_intact_but_releases_old_fields_for_erasure() {
+        for reset in ["!p", "65;1\"p"] {
+            for erase in ["2J", "?2J", "2K", "?2K", "4X", "1;1;1;4${"] {
+                let mut t = Terminal::new(4, 2, 3).unwrap();
+                feed(&mut t, "old\r\n\x1bV界\x1bW\x1b[1\"qDX\r\n\x1b[H".as_bytes());
+                assert_eq!(t.screen().history.len(), 1);
+                feed(&mut t, format!("\x1b[{reset}").as_bytes());
+                assert_eq!(t.screen().rows[0].text(), "界DX");
+                assert_eq!(t.screen().history.len(), 1);
+                feed(&mut t, format!("\x1b[{erase}").as_bytes());
+                assert_eq!(t.screen().rows[0].text(), "    ", "{reset} {erase}");
+                assert_eq!(t.screen().history[0].text(), "old ");
+                assert_charges_exact(&t, "fields after reset");
+            }
+        }
+    }
+
+    #[test]
     fn selective_erase_treats_a_split_wide_character_as_a_single_field() {
         for op in ["?K", "?1K", "?J", "?1J", "1;2;1;2${", "1;1;1;1${"] {
             for dec in [false, true] {
@@ -5591,7 +5725,7 @@ mod tests {
         assert!(t.screen().history.len() > history);
         feed(&mut t, b"\x1bV\x1b[1\"q\x1bcA\x1b[?2J");
         assert_eq!(t.screen().rows[0].used(), 0);
-        assert!(!t.iso_protection_used);
+        assert_eq!(t.erase_protection, Protection::default());
     }
 
     #[test]
@@ -5620,6 +5754,94 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn restyling_keeps_links_combining_marks_and_protection_on_both_columns() {
+        let mut t = Terminal::new(6, 3, 3).unwrap();
+        t.enable_grapheme_support(true);
+        feed(&mut t, "\x1b[48;2;3;5;7m\x1b]8;;https://example.org/\x1b\\\x1b[1\"q界\u{301}e\u{301}R\x1b[0\"q\x1b]8;;\x1b\\\x1bV好\x1bW".as_bytes());
+        let before = t.screen().rows[0].cells.clone();
+        let generation = t.screen().rows[0].generation;
+        feed(&mut t, b"\x1b[2*x\x1b[1;2;1;5;1;4$r");
+        let row = &t.screen().rows[0];
+        assert_eq!(row.text(), "界\u{301}e\u{301}R好");
+        assert_ne!(row.generation, generation);
+        for (old, cell) in before.iter().zip(&row.cells) {
+            assert_eq!(cell.protection(), old.protection());
+            assert_eq!(cell.link_id(), old.link_id());
+            assert_eq!((cell.width(), cell.written()), (old.width(), old.written()));
+            assert_eq!(cell.combining(), old.combining());
+            assert_eq!(cell.style(), Style { attrs: cell::BOLD, underline: 1, ..old.style() });
+        }
+        assert!(t.screen().cursor.pending_wrap);
+        feed(&mut t, b"Y");
+        assert!(t.screen().rows[0].wrapped);
+        assert_eq!(t.screen().rows[1].cells[0].style(), before[0].style());
+        assert_eq!(t.screen().rows[1].cells[0].link_id(), 0);
+        t.resize(8, 3, |_| {}).unwrap();
+        assert_eq!(t.screen().rows[0].text(), "界\u{301}e\u{301}R好Y ");
+        feed(&mut t, b"\x1b[?2J");
+        assert_eq!(t.screen().rows[0].text(), "界\u{301}e\u{301}R好  ");
+        feed(&mut t, b"\x1b[2J");
+        assert_eq!(t.screen().rows[0].text(), "    好  ");
+        assert_charges_exact(&t, "protected attributes after reflow");
+    }
+
+    #[test]
+    fn restyling_inline_rgb_promotes_the_row_before_it_reaches_history() {
+        let mut t = Terminal::new(5, 2, 3).unwrap();
+        feed(&mut t, b"\x1b[38;2;3;5;7mABCDE");
+        assert!(t.screen().rows[0].heap_free());
+        feed(&mut t, b"\x1b[;;;;1;22;7;1;4$r\x1b[;;;;1;7;7;24$t");
+        let row = &t.screen().rows[0];
+        assert!(!row.heap_free());
+        assert!(row.cells.iter().all(|c| c.style() == Style {
+            fg: Color::rgb(3, 5, 7), attrs: cell::INVERSE, underline: 1, ..Style::default()
+        }));
+        feed(&mut t, b"\r\n\r\n");
+        let history = t.screen().history[0].cells.clone();
+        feed(&mut t, b"\x1b[2*x\x1b[$t");
+        assert_eq!(t.screen().history[0].cells, history);
+        assert_charges_exact(&t, "restyled rgb in history");
+    }
+
+    #[test]
+    fn attribute_ranges_use_the_origin_and_limit_only_the_endpoints_of_a_stream() {
+        for extent in 0..=2 {
+            let mut t = Terminal::new(6, 5, 0).unwrap();
+            feed(&mut t, b"\x1b[65$x\x1b[2;4r\x1b[?69h\x1b[2;5s\x1b[?6h");
+            feed(&mut t, format!("\x1b[{extent}*x\x1b[1;2;3;3;1$r").as_bytes());
+            for (y, row) in t.screen().rows.iter().enumerate() {
+                for (x, c) in row.cells.iter().enumerate() {
+                    let expected = match (extent, y) {
+                        (_, 0 | 4) => false,
+                        (2, _) => (2..4).contains(&x),
+                        (_, 1) => x >= 2,
+                        (_, 3) => x < 4,
+                        _ => true,
+                    };
+                    assert_eq!(c.style().attrs == cell::BOLD, expected, "{extent} ({x},{y})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_or_unsupported_attribute_changes_do_not_dirty_cells() {
+        let mut t = Terminal::new(4, 2, 0).unwrap();
+        feed(&mut t, b"test\x1b[2*x\x1b[!p\x1b[3*x\x1b[1;2*x\x1b[1:2*x");
+        assert_eq!(t.attribute_extent, 2);
+        let generation = t.screen().rows[0].generation;
+        feed(&mut t, b"\x1b[?;;;;1$r\x1b[;;;;1:2$r\x1b[1;3;2;2;1$r\x1b[;;;;31$r\x1b[;;;;4;4$t");
+        // Even a stream requires ordered left and right endpoints.
+        feed(&mut t, b"\x1b[1*x\x1b[1;4;2;2;1$r\x1b[;;;;8;8;1;1$t");
+        assert_eq!(feed(&mut t, b"\x1b[4$p"), [Event::Reply(b"\x1b[4;2$y".to_vec())]);
+        feed(&mut t, b"\x1b[63;1\"p\x1b[;;;;1$r\x1b[$t");
+        assert_eq!(t.screen().rows[0].generation, generation);
+        assert_eq!(feed(&mut t, b"\x1bP$q*x\x1b\\"), [Event::Reply(b"\x1bP0$r\x1b\\".to_vec())]);
+        feed(&mut t, b"\x1bc");
+        assert_eq!(t.attribute_extent, 0);
     }
 
     #[test]

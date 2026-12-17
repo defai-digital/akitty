@@ -76,6 +76,12 @@ unexpected condition
                "*** 0 tests passed, 0 known bugs, 1 test failed ***\n")
         self.assertEqual(summarize(log, full=False)["counts"], {"checksum_mismatch": 1})
 
+    def test_attribute_mismatches_are_distinct_from_timeouts(self):
+        for name in ["GraphicRenditionException", "SGRInRectException"]:
+            log = (f"Run test: Attr.test_one\n*** TEST Attr.test_one FAILED:\nesctypes.{name}: mismatch\n"
+                   "*** 0 tests passed, 0 known bugs, 1 test failed ***\n")
+            self.assertEqual(summarize(log, full=False)["counts"], {"style_mismatch": 1})
+
 
 class GridProbeTests(unittest.TestCase):
     def test_comparison_matches_case_identity_and_preserves_profile_verdicts(self):
@@ -95,10 +101,13 @@ class GridProbeTests(unittest.TestCase):
             runner["compare_cases"](native, grid)
 
     def test_complete_diagnostic_requires_real_rectangles(self):
-        empty = b'{"answered":0,"unsupported":0}'
-        self.assertEqual(check_probe(empty, full=False), {"answered": 0, "unsupported": 0})
-        for raw in [empty, b'{"answered":1}', b'{"answered":true,"unsupported":0}',
-                    b'{"answered":1,"unsupported":-1}', b'{"answered":1,"unsupported":0,"extra":1}']:
+        empty = b'{"answered":0,"unsupported":0,"style_answered":0,"style_unsupported":0}'
+        self.assertEqual(check_probe(empty, full=False), {"answered": 0, "unsupported": 0,
+                                                        "style_answered": 0, "style_unsupported": 0})
+        valid = empty.replace(b'answered":0', b'answered":1')
+        self.assertEqual(check_probe(valid, full=True)["style_answered"], 1)
+        for raw in [empty, b'{"answered":1}', valid.replace(b':1', b':true'), valid.replace(b':0', b':-1'),
+                    valid.replace(b'style_answered":1', b'style_answered":0'), valid[:-1] + b',"extra":1}']:
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 check_probe(raw, full=True)
 
@@ -117,8 +126,8 @@ signal.alarm(5)
 tty.setraw(0)
 if os.get_terminal_size(0) != (80, 25):
     raise SystemExit(1)
-os.write(1, b"A\x1b[6n\x1b[7;1;1;1;1;2*y")
-expected = b"\x1b[1;2R\x1bP7!~0061\x1b\\"
+os.write(1, b"\x1b[1mA\x1b[6n\x1b[7;1;1;1;1;2*y\x1b[1;1;1;1#|")
+expected = b"\x1b[1;2R\x1bP7!~0061\x1b\\\x1b[0;1m"
 actual = b""
 while len(actual) < len(expected):
     chunk = os.read(0, 128)
@@ -128,7 +137,8 @@ while len(actual) < len(expected):
 raise SystemExit(0 if actual == expected else 3)
 """)
             readout = runner["run_grid"](driver, shell, work)
-            self.assertEqual(check_probe(readout, full=True), {"answered": 1, "unsupported": 0})
+            self.assertEqual(check_probe(readout, full=True), {"answered": 1, "unsupported": 0,
+                                                               "style_answered": 1, "style_unsupported": 0})
             fixture.write_text("raise SystemExit(99)\n")
             with self.assertRaisesRegex(ValueError, "suite failed"):
                 runner["run_grid"](driver, shell, work)

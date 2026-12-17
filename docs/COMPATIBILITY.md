@@ -97,7 +97,21 @@ ED 2 and does not move the partially erased page into history. Selective
 rectangle erasure (DECSERA) checks only DEC protection and replaces each
 erased glyph with spaces in its original rendition. Tests cover wide
 glyphs, marks, links, color resets, copy, resize and the alternate screen.
-These attributes affect display editing only.
+A soft reset or an explicit conformance selection leaves the text in
+place and suspends field protection. A new SPA or DECSCA selects the
+respective protection again for fields that are still on screen. These
+attributes affect display editing only.
+
+[Changing](https://vt100.net/dec/ek-vt520-rm.pdf#page=182) and
+[reversing](https://vt100.net/dec/ek-vt520-rm.pdf#page=244) visual
+attributes (DECCARA and DECRARA) preserves the original text, color,
+links, marks and protection. A range touching either column of a wide
+glyph restyles both. DECSACE 0 and 1 address written text from the
+first endpoint to the last, including full intervening rows. Mode 2
+also affects unwritten cells within the specified rectangle. Parameter
+0 operates on bold, underline, blink and inverse. Concealment has
+separate controls. The native and WASM tests inspect both text and
+attribute words at every input split.
 
 [Mode 95](https://vt100.net/dec/ek-vt520-rm.pdf#page=228) suppresses the
 screen clear normally triggered by a DECCOLM request. AkiTTY resets the
@@ -189,11 +203,18 @@ continuation cells, normalizes each cell's text to NFC and reports a
 a synchronized update are answered. Each report counts answers and
 unsupported requests separately.
 
+The diagnostic can also answer
+[XTREPORTSGR](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)
+from the styles common to the selected cells. The `style_answered` and
+`style_unsupported` counts are independent of the character sums. The
+probe reads stored color indices or RGB values before theme mapping.
+It does not measure how a font or a renderer draws them.
+
 The example has no access to app sessions. The native core and Web engine
-still omit the checksum response. Grid results can diagnose editing and
+omit both screen readbacks. Grid results can diagnose editing, style and
 cursor behavior. They do not count as additional native passes or establish
-Unicode or attribute compatibility. Both profiles must succeed for a
-paired run to exit with code 0.
+full Unicode or attribute compatibility. Both profiles must succeed for
+a paired run to exit with code 0.
 
 On Apple Silicon with macOS 27.2.1, each profile ran 640 cases. The last
 four columns below count only the cases that timed out waiting for a
@@ -202,12 +223,19 @@ checksum in the native profile.
 | Source and paired report | Native passes | Grid passes | Native checksum timeouts | Grid passes in subset | Grid checksum mismatches in subset | Other assertions in subset |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [f9d3813](qualification/esctest2-pair-f9d3813.json) | 201 | 371 | 240 | 170 | 69 | 1 |
+| [0d6dd81](qualification/esctest2-pair-0d6dd81.json) | 202 | 440 | 240 | 238 | 1 | 1 |
 
 The first paired run preceded DEC column and rectangle editing. All 201
 native passes also passed in the grid profile. The grid answered 4,516
 queries without rejecting a rectangle. Three expected differences became
 unexpected successes under the other profile. Both still count separately
 from passes.
+
+Both of these runs predate the style probe. The second run followed the
+column, rectangle and field-protection changes. All 202 native passes
+also passed in the grid profile. The remaining checksum difference in
+that run reproduced only when ED followed an ISO-protected ECH case.
+The intervening soft reset kept the old field active during erasure.
 
 ## Checking local workspace approvals across an app update
 

@@ -37,6 +37,7 @@ type Fixture = {
   readonly rows: number;
   readonly history_limit: number;
   readonly lines: readonly string[];
+  readonly attributes?: readonly (readonly number[])[];
   readonly cursor: readonly number[];
   readonly history: number;
   readonly replies: string;
@@ -147,6 +148,10 @@ for (const fixture of fixtures) {
       const count = api.akitty_vt_line(terminal, row, scratch, length);
       const view = new DataView(api.memory.buffer, scratch, count);
       const widths = Array.from({ length: fixture.cols }, (_, col) => view.getUint32(col * 32 + 20, true));
+      if (fixture.attributes) {
+        const attributes = Array.from({ length: fixture.cols }, (_, col) => view.getUint32(col * 32 + 12, true));
+        assert.deepEqual(attributes, fixture.attributes[row], `${fixture.name}, row ${row}, split ${split}`);
+      }
       let text = '';
       for (let col = 0; col < fixture.cols; col++) {
         if (widths[col] === 0) continue;

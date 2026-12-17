@@ -28,6 +28,16 @@ fn shared_protocol_contracts() {
                     }
                 });
             }
+            if let Some(expected) = fixture.get("attributes") {
+                let reverse = if term.modes.reverse_video { akitty_vt::cell::INVERSE } else { 0 };
+                let attributes: Vec<Vec<_>> = term.screen().rows.iter().map(|row| {
+                    row.cells.iter().map(|cell| {
+                        let style = cell.style();
+                        u32::from(style.attrs ^ reverse) | (u32::from(style.underline) << 8)
+                    }).collect()
+                }).collect();
+                assert_eq!(serde_json::json!(attributes), *expected, "{} split {split}", fixture["name"]);
+            }
             let lines: Vec<_> = term.screen().rows.iter().map(|row| row.text()).collect();
             assert_eq!(
                 serde_json::json!(lines),
@@ -91,6 +101,17 @@ fn field_protection_with_mixed_erase_and_reflow_preserves_grid_invariants() {
         "\x1b[1;2;3;5${", "\x1b[85;1;1;2;2$x", "\x1b[1;1;4;4;1;1;2;1$v", "\x1b[1;2;4;7$z",
         "\x1b[38;2;9;8;7m好", "\x1b[48;2;9;8;7m界", "\x1b]8;;https://example.org/\x1b\\語",
         "\x1b[m\x1b]8;;\x1b\\", "\x1b['~", "\x1b[2'}", "\x1b[!p",
+    ]);
+}
+
+#[test]
+fn attribute_changes_keep_wide_glyphs_in_sync_through_edits_and_resizes() {
+    exercise_grid(&[
+        "\x1b[?69h\x1b[2;6s", "\x1b[?69l", "\x1b[1;3H", "\x1b[3;4H",
+        "\x1b[2*x", "\x1b[1*x", "\x1b[*x", "\x1b[1;3;4;7;1;4;5;7;8$r",
+        "\x1b[2;1;4;5$t", "\x1b[;;;;25;22;24;27;28$r", "\x1b[2;4;2;4;1;7$t",
+        "\x1b[38;2;9;8;7m好", "\x1b[48;2;9;8;7m界", "\x1b]8;;https://example.org/\x1b\\語",
+        "\x1b[m\x1b]8;;\x1b\\", "\x1b[1\"q", "\x1b[2\"q", "\x1b[?K", "\x1b[!p",
     ]);
 }
 

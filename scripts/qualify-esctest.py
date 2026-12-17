@@ -62,6 +62,8 @@ def summarize(log: str, *, full: bool, verdicts: dict | None = None) -> dict:
                 kind = "unexpected_success"
             elif "esctypes.ChecksumException:" in result:
                 kind = "checksum_mismatch"
+            elif "esctypes.GraphicRenditionException:" in result or "esctypes.SGRInRectException:" in result:
+                kind = "style_mismatch"
             elif "esctypes.TestFailure:" in result:
                 kind = "assertion"
             else:
@@ -133,9 +135,10 @@ def grid_driver() -> Path:
 
 def check_probe(raw: bytes, *, full: bool) -> dict:
     stats = json.loads(raw)
-    if (not isinstance(stats, dict) or set(stats) != {"answered", "unsupported"}
+    keys = {"answered", "unsupported", "style_answered", "style_unsupported"}
+    if (not isinstance(stats, dict) or set(stats) != keys
             or not all(type(value) is int and 0 <= value <= 2**64 - 1 for value in stats.values())
-            or (full and not stats["answered"])):
+            or (full and not (stats["answered"] and stats["style_answered"]))):
         raise ValueError("Invalid grid driver results")
     return stats
 
@@ -158,7 +161,7 @@ def run_grid(driver: Path, shell: Path, work: Path) -> bytes:
             processes.callback(suite.kill)
         if suite.wait(timeout=1800) or probe.wait(timeout=10):
             raise ValueError("The grid driver or external suite failed")
-    if not 0 < stats.stat().st_size <= 128:
+    if not 0 < stats.stat().st_size <= 192:
         raise ValueError("Missing or oversized grid driver results")
     return stats.read_bytes()
 
@@ -252,7 +255,7 @@ def main() -> int:
     parser.add_argument("--family", help="limit diagnostics to one family, for example DECALNTests")
     profiles = parser.add_mutually_exclusive_group()
     profiles.add_argument("--grid", action="store_true",
-                          help="diagnose the VT's cells with a test-only checksum responder, outside the native app")
+                          help="diagnose text and style with a private VT outside the native app")
     profiles.add_argument("--compare-grid", action="store_true",
                           help="run native and diagnostic profiles on one clean revision and match individual cases")
     args = parser.parse_args()

@@ -754,6 +754,15 @@ impl CellStyle {
         }
         Cell { ch, packed, extras: self.extras.clone() }
     }
+    /// Change the presentation of existing text without adding its combining
+    /// marks to the template shared by the rest of the run.
+    pub(crate) fn restyle(&self, target: &mut Cell) {
+        let mut result = self.cell(target.ch, target.width(), target.written());
+        if let Some(old) = &target.extras && !old.combining.is_empty() {
+            Arc::make_mut(result.extras.get_or_insert_with(Arc::default)).combining.clone_from(&old.combining);
+        }
+        *target = result;
+    }
     /// Overwrite a cell, avoiding a reference-count increment/decrement pair when it
     /// already shares this exact template record. A marked cell has detached its record,
     /// so pointer identity also certifies that no combining marks are being retained.
