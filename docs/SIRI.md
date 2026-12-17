@@ -292,7 +292,7 @@ The analyzer can exit successfully even when it reports findings.
 ### Compare the v2.7.3 actions with a source build
 
 On 17 December 2026 UTC, we compared the [official v2.7.3 archive](https://github.com/defai-digital/akitty/releases/tag/v2.7.3)
-at `62e5da1` with a local optimized build at `beece34` on macOS 27.2.1
+at `62e5da1` with a local optimized build at `21649ef` on macOS 27.2.1
 using Xcode 27.3. Both app signatures verified locally. The ten existing
 actions, their default shortcuts and the terminal query matched as JSON.
 The four existing terminal properties were unchanged. The source build
@@ -301,7 +301,12 @@ added **Pane Location**, four workspace actions and a second entity and query.
 | Bundle | Actions | Entities | Default shortcuts | English phrases | SHA-256 of `extract.actionsdata` |
 | --- | ---: | ---: | ---: | ---: | --- |
 | v2.7.3 | 10 | 1 | 10 | 12 | `93240e57c4d3908aa201321fc9b7f1c700b48a32edd9ee5eddfbfc913ab6785e` |
-| `beece34` | 14 | 2 | 10 | 12 | `931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0` |
+| `21649ef` | 14 | 2 | 10 | 12 | `931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0` |
+
+Both the debug and optimized test hosts ran all 14 actions at `21649ef`.
+The optimized host also reattached a shell started by the v2.7.3 helper.
+We verified the app signature and all linked action types again after ZIP
+extraction. This build was signed locally for testing.
 
 The training files (`root.ssu.yaml`) were byte-identical. Xcode's
 `sirimetadataanalyzer` returned the corresponding digest and zero

@@ -54,12 +54,12 @@ scripts/check-macos-target.sh 27.0
 scripts/check-macos-target.sh 27.2
 ```
 
-On 2026-12-17 UTC at `a7e2b2f`, all three targets built on Apple Silicon
+On 2026-12-17 UTC at `21649ef`, all three targets built on Apple Silicon
 with Xcode 27.3 and macOS 27.2.1. Each produced the requested minimum for
 Akitty, akitty-agent and akitty-workspace. All three emitted the same 14
 actions and identical `extract.actionsdata` bytes (SHA-256
 `931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0`).
-For each target, 71 tests passed and the optional Docker test was skipped.
+For each target, 72 tests passed and the optional Docker test was skipped.
 The [Mac–Linux integration test](../scripts/test-workspace-ssh-mac.sh)
 passed separately with the normal 27.2 target, all four workspace
 actions and seven permission turns using Claude Code and Codex.
