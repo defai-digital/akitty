@@ -10,9 +10,11 @@ import json
 import os
 from pathlib import Path
 import platform
+import shlex
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -103,22 +105,65 @@ def collect_sample(data, watcher, pane, sent, marker, pids, samples):
     else:
         raise TimeoutError("no snapshot with the expected PID and output after its notification")
     if pids.setdefault(pane, observed) != observed or len(set(pids.values())) != len(pids):
-        raise RuntimeError("workspace shell PID changed or duplicated")
+        raise RuntimeError("workspace process PID changed or duplicated")
     elapsed = (time.monotonic() - sent) * 1000
     bucket = next((bound for bound in BUCKETS_MS if elapsed <= bound), "over")
     samples[str(bucket)] += 1
 
 
-def one_workspace(path, fixture, name, args, stop):
+def agent_pids(data, panes, stop, state):
+    # Loading several CLIs can exceed the notification connection's 20-second
+    # idle limit. Finish initialization before subscribing or timing prompts.
+    pids = {}
+    prefix = state + "="
+    deadline = time.monotonic() + (90 if state == "ready" else 150)
+    while time.monotonic() < deadline and not stop.is_set():
+        for pane in panes:
+            if pane in pids:
+                continue
+            screen = call(data, pane, "snapshot", compact=True)
+            for line in screen["lines"]:
+                value = line.strip()
+                if value.startswith(prefix) and value[len(prefix):].isdigit():
+                    pids[pane] = int(value[len(prefix):])
+                    break
+                if value == "agent-failed":
+                    raise RuntimeError(f"Muse Code agent failed before reaching {state}")
+        if len(pids) == len(panes):
+            return pids
+        stop.wait(0.2)
+    raise TimeoutError(f"not all Muse Code agents reached {state}")
+
+
+def agent_rss(pids):
+    group = ",".join(str(pid) for pid in sorted(pids))
+    try:
+        lines = subprocess.check_output(["ps", "-p", group, "-o", "pid=,rss="], text=True, timeout=3)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError("could not sample the running agent processes") from error
+    memory = {int(pid): int(kib) for pid, kib in (line.split() for line in lines.splitlines())}
+    if set(memory) != pids or any(kib <= 0 for kib in memory.values()):
+        raise RuntimeError("agent process disappeared before shutdown")
+    return sum(memory.values())
+
+
+def one_workspace(path, fixture, name, args, stop, ready):
     samples = Counter()
     rounds = attachments = 0
     pids = {}
     started = time.monotonic()
+    startup = 0
+    memory = []
     with ExitStack() as stack:
         data = stack.enter_context(connect(path))
         panes, layout = open_workspace(data, name, fixture, args.panes)
         failure = None
         try:
+            if ready is not None:
+                pids = agent_pids(data, panes, stop, "ready")
+                startup = round(time.monotonic() - started, 3)
+                ready.wait()
+                started = time.monotonic()
             watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
             while not stop.is_set() and time.monotonic() - started < args.seconds:
                 # Send to all shells before waiting for any one response.
@@ -130,6 +175,10 @@ def one_workspace(path, fixture, name, args, stop):
                 for pane, (sent, marker) in pending.items():
                     collect_sample(data, watchers[pane], pane, sent, marker, pids, samples)
                 rounds += 1
+                if ready is not None:
+                    elapsed = round(time.monotonic() - started, 2)
+                    if not memory or elapsed >= memory[-1]["seconds"] + 300:
+                        memory.append({"seconds": elapsed, "rss_kib": agent_rss(set(pids.values()))})
                 if rounds % args.reattach_every == 0:
                     data.close()
                     for watcher in watchers.values():
@@ -149,9 +198,22 @@ def one_workspace(path, fixture, name, args, stop):
                     watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
                     attachments += 1
                 stop.wait(args.interval)
+            if args.muse_echo and not stop.is_set():
+                # Require the agent to close its ACP stream and exit successfully.
+                # Shutdown messages are not prompt samples.
+                memory.append({"seconds": round(time.monotonic() - started, 2),
+                               "rss_kib": agent_rss(set(pids.values()))})
+                for watcher in watchers.values():
+                    watcher.close()
+                for pane in panes:
+                    call(data, pane, "input", text="end\r")
+                if agent_pids(data, panes, stop, "stopped") != pids:
+                    raise RuntimeError("a different agent exited")
         except BaseException as error:
             failure = error
             stop.set()
+            if ready is not None:
+                ready.abort()
             raise
         finally:
             if data.fileno() >= 0:
@@ -163,7 +225,7 @@ def one_workspace(path, fixture, name, args, stop):
                     failure.add_note(f"Workspace cleanup also failed: {error}")
     if rounds == 0:
         raise RuntimeError("No output samples were collected for this workspace")
-    return sum(samples.values()), attachments, samples
+    return sum(samples.values()), attachments, samples, set(pids.values()), startup, memory
 
 
 def resources(pid):
@@ -192,8 +254,9 @@ def daemon_children(pid):
 
 def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
     stop = threading.Event()
+    ready = threading.Barrier(args.workspaces, timeout=45) if args.muse_echo else None
     with ThreadPoolExecutor(max_workers=args.workspaces) as pool:
-        jobs = [pool.submit(one_workspace, path, fixture, f"soak-{n}", args, stop)
+        jobs = [pool.submit(one_workspace, path, fixture, f"soak-{n}", args, stop, ready)
                 for n in range(args.workspaces)]
         try:
             while not all(job.done() for job in jobs):
@@ -238,7 +301,20 @@ def settled_resources(daemon, path, baseline):
 
 def run(args, work):
     fixture = work / "shell"
-    fixture.write_text(r'''#!/bin/sh
+    evidence = {}
+    if args.muse_echo:
+        agent = args.muse_echo.resolve(strict=True)
+        version = subprocess.check_output([agent, "--version"], env={"HOME": str(work), "PATH": "/usr/bin:/bin"},
+                                          cwd=work, timeout=10, text=True).strip()
+        if not version.startswith("Muse Code ") or len(version) > 128:
+            raise RuntimeError("expected the Muse Code CLI")
+        script = Path(__file__).resolve().with_name("workspace-muse-echo.py")
+        command = shlex.join([sys.executable, "-I", str(script), str(agent)])
+        fixture.write_text(f"#!/bin/sh\nstty -echo\nexec {command}\n")
+        evidence = {"agent": version, "provider": "echo", "protocol": "ACP 1",
+                    "verified_agent_exits": 0, "max_workspace_startup_seconds": 0, "agent_groups": []}
+    else:
+        fixture.write_text(r'''#!/bin/sh
 stty -echo
 trap 'exit 0' HUP TERM
 while IFS= read -r marker; do
@@ -267,15 +343,27 @@ done
             cycles = []
             for cycle in range(1, args.cycles + 1):
                 jobs, next_sample = run_cycle(args, daemon, path, fixture, peak, series, started, next_sample)
-                for job in jobs:
-                    count, moved, timings = job.result()
+                distinct = set()
+                for index, job in enumerate(jobs):
+                    count, moved, timings, pids, startup, memory = job.result()
+                    distinct.update(pids)
+                    if args.muse_echo:
+                        evidence["max_workspace_startup_seconds"] = max(
+                            evidence["max_workspace_startup_seconds"], startup)
+                        evidence["agent_groups"].append({"cycle": cycle, "workspace": index,
+                                                         "rss_samples": memory})
                     samples += count
                     reattachments += moved
                     totals.update(timings)
+                if len(distinct) != args.workspaces * args.panes:
+                    raise RuntimeError("expected one distinct process per pane")
+                if args.muse_echo:
+                    evidence["verified_agent_exits"] += len(distinct)
                 after = settled_resources(daemon, path, baseline)
                 if args.cycles > 1:
                     cycles.append({"cycle": cycle, "seconds": round(time.monotonic() - started, 2), **after})
             return {
+                **evidence,
                 "elapsed_seconds": round(time.monotonic() - started, 3),
                 "workspaces": args.workspaces,
                 "panes_per_workspace": args.panes,
@@ -307,12 +395,14 @@ def main():
     parser.add_argument("--cycles", type=int, default=1, help="open and close all PTYs on the same daemon")
     parser.add_argument("--interval", type=float, default=1)
     parser.add_argument("--reattach-every", type=int, default=10)
+    parser.add_argument("--muse-echo", type=Path, metavar="CLI",
+                        help="run an installed Muse Code CLI with the local echo provider per pane")
     args = parser.parse_args()
     if not (1 <= args.workspaces <= 32 and 1 <= args.panes <= 8 and args.workspaces * args.panes <= 32
             and 1 <= args.cycles <= 100 and 1 <= args.seconds and args.seconds * args.cycles <= 72 * 3600
-            and 0.25 <= args.interval <= 30 and 1 <= args.reattach_every <= 1000):
+            and 0.25 <= args.interval <= 15 and 1 <= args.reattach_every <= 1000):
         parser.error("workspaces 1–32, panes 1–8 (maximum 32 PTYs), cycles 1–100, seconds per cycle ≥1 "
-                     "(maximum 72 hours total), interval 0.25–30, reattach-every 1–1000")
+                     "(maximum 72 hours total), interval 0.25–15, reattach-every 1–1000")
     args.helper = args.helper.resolve(strict=True)
     binary = hashlib.sha256(args.helper.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="ak-soak-", dir="/tmp") as work:

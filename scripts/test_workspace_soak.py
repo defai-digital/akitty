@@ -1,13 +1,19 @@
 """Exercise measurement and cleanup on a private daemon with real PTYs."""
+import importlib.util
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMAND = [sys.executable, str(ROOT / "scripts/workspace-soak.py"),
            "--helper", str(ROOT / "target/debug/akitty-workspace")]
+SPEC = importlib.util.spec_from_file_location("echo", ROOT / "scripts/workspace-muse-echo.py")
+echo = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(echo)
 
 
 class WorkspaceSoakTests(unittest.TestCase):
@@ -36,11 +42,45 @@ class WorkspaceSoakTests(unittest.TestCase):
         for options in [
             ["--cycles", "0"], ["--cycles", "101"], ["--cycles", "2", "--seconds", "129601"],
             ["--workspaces", "5", "--panes", "8"], ["--workspaces", "1", "--panes", "9"],
+            ["--interval", "20"],
         ]:
             with self.subTest(options=options):
                 result = subprocess.run([*COMMAND, *options], capture_output=True, text=True, timeout=5)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("maximum 72 hours", result.stderr)
+
+
+class AgentEchoTests(unittest.TestCase):
+    @staticmethod
+    def stream(*frames):
+        return SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(
+            b"".join(json.dumps(frame).encode() + b"\n" for frame in frames)))
+
+    @staticmethod
+    def chunk(text, session="target"):
+        return {"jsonrpc": "2.0", "method": "session/update",
+                "params": {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
+                                                            "content": {"text": text, "type": "text"}}}}
+
+    def test_only_matching_agent_text_and_completed_turn_count(self):
+        done = {"jsonrpc": "2.0", "id": 8, "result": {"stopReason": "end_turn"}}
+        params = {"sessionId": "target"}
+        expected = "echo: abc中文"
+        agent = self.stream(self.chunk("echo: "), self.chunk("abc中文"), done)
+        self.assertEqual(echo.request(agent, 8, "session/prompt", params, expected), done["result"])
+        self.assertEqual(json.loads(agent.stdin.getvalue())["id"], 8)
+        wrong_content = self.chunk(expected)
+        wrong_content["params"]["update"]["content"]["type"] = "image"
+        for frames in [
+            [wrong_content, done],
+            [done], [self.chunk(expected, "stale"), done], [self.chunk("wrong"), done],
+            [self.chunk(expected), {**done, "id": 7}], [self.chunk(expected), {**done, "error": {}}],
+            [self.chunk(expected), {**done, "result": {"stopReason": "cancelled"}}],
+            [self.chunk(expected), {**done, "method": "session/request_permission"}],
+            [self.chunk(expected)], [self.chunk("x" * 65536), done], [self.chunk("")] * 64,
+        ]:
+            with self.assertRaises(RuntimeError):
+                echo.request(self.stream(*frames), 8, "session/prompt", params, expected)
 
 
 if __name__ == "__main__":

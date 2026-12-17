@@ -126,7 +126,9 @@ the legacy attachment. With two to eight panes, the harness creates tabs
 and splits and checks every shell and the layout on reattach. The product
 of the workspace and pane counts cannot exceed 32. The timing starts when input is sent
 and ends when the expected output reaches a snapshot. It excludes drawing.
-Use the live-agent and sleep/wake runs separately to qualify those workflows.
+Keep the interval between 0.25 and 15 seconds so that each notification
+channel remains inside its 20-second idle timeout. Use the live-agent and
+sleep/wake runs separately to qualify those workflows.
 
 To distinguish allocator warm-up from repeated growth, pass `--cycles 50`
 and `--seconds 10` to create and end every workspace 50 times on the same
@@ -135,6 +137,32 @@ processes and workspace entries are gone, descriptor counts return to the
 original baseline, and at most one extra thread remains. Total requested
 output time across cycles is limited to 72 hours. The report records observed
 resident memory without imposing a platform-independent memory threshold.
+
+To exercise concurrent agent processes without a remote model, install a
+Muse Code CLI with an ACP 1 echo provider. The optional
+[Muse adapter](scripts/workspace-muse-echo.py) starts one process and one
+session per PTY. Every process has a temporary home, no session log, shell
+or file-writing tools, and receives synthetic text only. Start small before
+running many memory-intensive processes.
+
+```sh
+python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" \
+  --workspaces 2 --panes 2 --seconds 20 --reattach-every 3
+```
+
+The harness waits for every ACP session to open before timing prompts.
+Each prompt includes a distinct pane and sequence number and Chinese text.
+The adapter checks the session, exact echo and end of turn before displaying
+a marker. AkiTTY must deliver an update and a snapshot with that marker
+and the original agent PID. At shutdown every agent must exit successfully.
+The report separates startup, prompt timing and total elapsed time. It also
+records the sum of agent RSS within each workspace at the start, roughly
+every five minutes and before shutdown. Shared pages may be counted more
+than once. Only the CLI processes are included in these sums. Daemon RSS
+is measured separately. Snapshot collection uses one data connection per
+workspace and includes time spent waiting for other panes in that workspace.
+The echo provider exercises the local CLI and its protocol without testing
+inference or tool execution.
 
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
