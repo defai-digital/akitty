@@ -738,5 +738,6 @@ Fixed issues and their regressions are recorded in the release notes.
 public files for secrets, machine paths, and agent files. A successful gate and
 app build do not cover signing, notarization, publication, or independent
 artifact verification; those are separate gates in [RELEASING.md](RELEASING.md).
-Full external esctest qualification and a VoiceOver user session are still
-outstanding; automated accessibility tests do not establish user validation.
+The [external xterm profile](COMPATIBILITY.md#external-terminal-tests) runs
+separately and still reports failures. A VoiceOver user session remains
+outstanding. Automated accessibility tests do not establish user validation.

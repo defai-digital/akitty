@@ -91,8 +91,9 @@ scrollback, and behavior during sustained output. See
   and sleep/wake on each supported macOS version.
 - **Applications:** a recorded qualification matrix for Vim, Neovim, tmux, and
   SSH workflows. See [recording an external qualification](COMPATIBILITY.md#recording-an-external-qualification).
-- **Conformance:** full external esctest qualification. The curated suite is a
-  required gate but does not establish complete xterm conformance.
+- **Conformance:** investigate the remaining assertions and unanswered
+  queries in the [640-case xterm profile](COMPATIBILITY.md#external-terminal-tests).
+  Review the host policy for screen readback before considering checksum replies.
 
 ## Persistent workspace integration
 

@@ -7,7 +7,7 @@ The canonical [verification gate](../scripts/verify.sh) runs the required automa
 | Capability | Evidence | Qualification boundary |
 | --- | --- | --- |
 | Private Web package | [Offline consumer in real browsers](../packages/akitty-web/browser/package.spec.ts) | A separate ES2020 + DOM project loads a packed source dependency under a Vite subpath. Both the default and explicit asset URLs must return the pinned WASM and support rendering, screen reads and input. Other bundlers and the embedding application's PTY require separate tests. |
-| ANSI/VT screen state, margins, cursor save/restore, alternate screen and query replies | [Shared Native/WASM streams](../crates/akitty-vt/tests/fixtures/streams.json), [native contracts](../crates/akitty-vt/tests/contracts.rs), [WASM checks](../scripts/test-vt-wasm.ts) | Curated fixtures at every byte split; deterministic edit/resize stress. Full external esctest qualification remains outstanding. |
+| ANSI/VT screen state, margins, cursor save/restore, alternate screen and query replies | [Shared Native/WASM streams](../crates/akitty-vt/tests/fixtures/streams.json), [native contracts](../crates/akitty-vt/tests/contracts.rs), [WASM checks](../scripts/test-vt-wasm.ts) | Curated fixtures at every byte split and deterministic edit/resize stress. The [external xterm profile](#external-terminal-tests) still reports failures. |
 | Selection, soft wraps, wide cells and retained-row identity | Native screen/terminal tests, [Web selection tests](../packages/akitty-web/lib/selection-manager.test.ts), [real-browser canvas tests](../packages/akitty-web/browser/terminal.spec.ts), [native pointer tests](../macos/Tests/AkittyKitTests/PointerInteractionTests.swift), [accessible selection tests](../macos/Tests/AkittyKitTests/AccessibilityTests.swift) | Native tests cover wide glyphs, repeated drags, selection after scrolling and clearing Copy on resize or screen changes. Double-click selects a word and triple-click a line. With mouse reporting enabled, start a local selection by holding Option in the macOS app or Shift in AkiTTY Web at press. Real PTY and browser tests cover button pairing and modifier changes during a drag. Browser tests also cover held buttons when the alternate screen opens or mouse tracking stops. Font and clipboard coverage is limited to the exercised combinations. |
 | Clipboard shortcuts and multiline paste | [Actual-PTY native paste tests](../macos/Tests/AkittyKitTests/PasteTests.swift), Web terminal/input tests | Native Command-V has priority over enhanced key encoding. Paste confirmation defaults on; Don't ask again persists only after Paste and can be restored in Settings. OSC 52 writes ask until Always allow, which Settings can turn back on. Programs cannot read the clipboard. Existing dialogs block additional terminal pastes. |
 | CJK, combining marks and emoji | Native cell/grid and shared stream fixtures; browser glyph pixels | Native rendering and Web have distinct grapheme support profiles. Native mode 2027 is not advertised; the direct VT benchmark explicitly enables the same grapheme profile in both engines. |
@@ -94,6 +94,25 @@ when no family is specified. Counts of profile-specific expected differences,
 assertions, timeouts and unexpected successes remain separate. A checksum
 timeout can prevent a screen-content assertion from running. It does not
 establish that the underlying edit or cursor operation failed.
+
+All three arm64 runs on macOS 27.2.1 completed the same 640 cases in 87
+families. Each linked JSON file records the source commit, native library
+digest, per-family results, test revision and run settings. The failure
+total includes unexpected successes under the suite's profile rules.
+
+| Source and report | Passed | Expected differences | Assertions | Checksum timeouts | Other timeouts | Unexpected successes | Total failed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [01617f2](qualification/esctest2-01617f2.json) | 152 | 38 | 106 | 239 | 99 | 6 | 450 |
+| [9abbfd4](qualification/esctest2-9abbfd4.json) | 158 | 38 | 100 | 239 | 99 | 6 | 444 |
+| [3d0b429](qualification/esctest2-3d0b429.json) | 190 | 38 | 75 | 239 | 92 | 6 | 412 |
+
+The first six additional passes cover screen alignment and horizontal
+indexing. Later gains include palette queries, device status, private
+mode reports, reverse wrapping and saved modes. The core still omits the
+DECRQCRA screen checksum reply. Use the family breakdown to separate
+unsupported queries from behavioral differences. The remaining failures
+preclude a claim of full conformance. This test exercises the native PTY
+and parser, without testing pixel rendering, input methods or Web hosts.
 
 ## Checking local workspace approvals across an app update
 
