@@ -40,15 +40,19 @@ npm --prefix packages/akitty-web run test:browser
 # AppKit can keep animation workers alive across tests when the display is
 # locked. Give each window-heavy group its own process so delayed animations
 # cannot starve session cleanup in the next group. Run ungrouped tests first.
-agent_tests='AkittyKitTests[.]Agent'
-window_tests='AkittyKitTests[.](Akitty|CalmChrome|SiriIntent)Tests/'
-tab_tests='AkittyKitTests[.](Tab|Window|Workspace)'
+window_groups=(
+    'AkittyKitTests[.]Agent'
+    'AkittyKitTests[.](Akitty|CalmChrome|SiriIntent)Tests/'
+    'AkittyKitTests[.](Tab|Window)'
+    'AkittyKitTests[.]Workspace'
+)
 settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
 saved_approval_test='AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared$'
-swift test --package-path macos --skip "$agent_tests|$window_tests|$tab_tests"
-swift test --skip-build --package-path macos --filter "$agent_tests" --skip "$settings_ax_test|$saved_approval_test"
-swift test --skip-build --package-path macos --filter "$window_tests"
-swift test --skip-build --package-path macos --filter "$tab_tests"
+grouped_tests=$(IFS='|'; echo "${window_groups[*]}")
+swift test --package-path macos --skip "$grouped_tests"
+for group in "${window_groups[@]}"; do
+    swift test --skip-build --package-path macos --filter "$group" --skip "$settings_ax_test|$saved_approval_test"
+done
 swift test --skip-build --package-path macos --filter "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
