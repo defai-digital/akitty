@@ -44,7 +44,7 @@ swift test --skip-build --package-path macos --filter "$settings_ax_test"
 swift test --skip-build --package-path macos --filter "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
-    --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$|WorkspaceApprovalTests/test(ReclaimAndServiceStopCancelPendingAndQueuedCommands|AttachIntentInterruptsAStalledListAndAttach)$'
+    --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$|AgentRequestTests/testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget$|WorkspaceApprovalTests/test(ReclaimAndServiceStopCancelPendingAndQueuedCommands|AttachIntentInterruptsAStalledListAndAttach)$'
 bash scripts/test-native-trace.sh
 native_bin=$(swift build --package-path macos --show-bin-path)
 # The optional UI runner needs a logged-in Mac and local authorization.

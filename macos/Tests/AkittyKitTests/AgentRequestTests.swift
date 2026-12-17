@@ -4,6 +4,12 @@ import Darwin
 @testable import AgentIPC
 @testable import AkittyKit
 
+// Use the same blocking-I/O path as the socket server. Two overlapping
+// clients must not compete with their server for Swift's cooperative pool.
+private func blockingAgentClient<T: Sendable>(_ work: @escaping @Sendable () throws -> T) -> Task<T, Error> {
+    Task { try await LocalSocket.blocking(work) }
+}
+
 final class AgentRequestTests: XCTestCase {
     private func directory() throws -> URL {
         let url = URL(fileURLWithPath: "/tmp/akitty-agent-\(UUID().uuidString)")
@@ -31,14 +37,14 @@ final class AgentRequestTests: XCTestCase {
         let path = root.appendingPathComponent("requests.sock").path
         func send(_ request: [String: Any]) async throws -> [String: Any] {
             let data = try JSONSerialization.data(withJSONObject: request)
-            let response = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+            let response = try await LocalSocket.blocking { try LocalSocket.request(data, path: path) }
             return try JSONSerialization.jsonObject(with: response) as! [String: Any]
         }
         let listing = try await send(["version": 1, "op": "list"])
         let panes = (listing["data"] as! [String: Any])["panes"] as! [[String: Any]]
         let pane = try XCTUnwrap(panes.first?["pane"] as? String)
         let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
-        let cli = try await Task.detached { () throws -> (Data, Int32) in
+        let cli = try await blockingAgentClient { () throws -> (Data, Int32) in
             let process = Process(), output = Pipe()
             process.executableURL = executable; process.arguments = ["--socket", path, "list"]
             process.standardOutput = output; process.standardError = Pipe()
@@ -98,7 +104,7 @@ final class AgentRequestTests: XCTestCase {
         try service.setEnabled(true)
         defer { service.stop(); panes.forEach { $0.shutdown() }; window.close() }
         func send(_ data: Data) async throws -> [String: Any] {
-            let reply = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+            let reply = try await LocalSocket.blocking { try LocalSocket.request(data, path: path) }
             return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
         }
         let request = Data(#"{"version":1,"op":"new_pane"}"#.utf8)
@@ -135,7 +141,7 @@ final class AgentRequestTests: XCTestCase {
         service.requestTimeout = 120
 
         let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
-        let cli = Task.detached { () throws -> (Data, Int32) in
+        let cli = blockingAgentClient { () throws -> (Data, Int32) in
             let process = Process(), output = Pipe()
             process.executableURL = executable; process.arguments = ["--socket", path, "new-pane"]
             process.standardOutput = output; process.standardError = Pipe()
@@ -177,7 +183,7 @@ final class AgentRequestTests: XCTestCase {
         try terminal.session.input("AKITTY_FOLDER_HISTORY=0; source '\(integration)'\r", paste: false)
         try await waitUntil { try terminal.session.snapshot()?.shell?.ready == true }
         let listData = Data("{\"version\":1,\"op\":\"list\"}".utf8)
-        let response = try await Task.detached { try LocalSocket.request(listData, path: path) }.value
+        let response = try await LocalSocket.blocking { try LocalSocket.request(listData, path: path) }
         let object = try JSONSerialization.jsonObject(with: response) as! [String: Any]
         let listEnvelope = try XCTUnwrap(object["data"] as? [String: Any])
         let listed = try XCTUnwrap(listEnvelope["panes"] as? [[String: Any]])
@@ -191,7 +197,7 @@ final class AgentRequestTests: XCTestCase {
         // Keep the marker empty briefly to exercise redirection creating it before printf writes.
         let command = ": >> '\(marker.path)'; sleep 0.1; printf 'MANAGED_ONCE' >> '\(marker.path)'; sleep 5"
         let data = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "request", "pane": pane, "command": command])
-        let pending = Task.detached { try LocalSocket.request(data, path: path) }
+        let pending = blockingAgentClient { try LocalSocket.request(data, path: path) }
         try await waitUntil { window.attachedSheet != nil }
         window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
         let receipt = try JSONSerialization.jsonObject(with: try await pending.value) as! [String: Any]
@@ -242,13 +248,13 @@ final class AgentRequestTests: XCTestCase {
         let integration = repository.appendingPathComponent("macos/Sources/AkittyKit/Resources/shell-integration/akitty.zsh")
         try terminal.session.input("AKITTY_FOLDER_HISTORY=0; source '\(integration.path)'\r")
         try await waitUntil { try terminal.session.snapshot()?.shell?.ready == true }
-        let listing = try await Task.detached { try LocalSocket.request(Data("{\"version\":1,\"op\":\"list\"}".utf8), path: path) }.value
+        let listing = try await LocalSocket.blocking { try LocalSocket.request(Data("{\"version\":1,\"op\":\"list\"}".utf8), path: path) }
         let envelope = try JSONSerialization.jsonObject(with: listing) as! [String: Any]
         let pane = (((envelope["data"] as! [String: Any])["panes"] as! [[String: Any]])[0]["pane"] as! String)
         let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
         for approved in [false, true] {
             let expected = approved ? "approved" : "denied"
-            let pending = Task.detached { () throws -> (Int32, Data) in
+            let pending = blockingAgentClient { () throws -> (Int32, Data) in
                 let process = Process(), output = Pipe()
                 process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
                 process.arguments = [repository.appendingPathComponent("scripts/agent-demo.py").path, "--cli", cli.path,
@@ -357,7 +363,7 @@ final class AgentRequestTests: XCTestCase {
         service.cooldownInterval = 0; try service.setEnabled(true)
         defer { service.stop(); terminal.shutdown(); window.close() }
         let listData = Data("{\"version\":1,\"op\":\"list\"}".utf8)
-        let listing = try await Task.detached { try LocalSocket.request(listData, path: path) }.value
+        let listing = try await LocalSocket.blocking { try LocalSocket.request(listData, path: path) }
         let object = try JSONSerialization.jsonObject(with: listing) as! [String: Any]
         let pane = (((object["data"] as! [String: Any])["panes"] as! [[String: Any]])[0]["pane"] as! String)
         _ = try terminal.session.call("feed", ["text": "\u{1b}]7;file:///tmp\u{7}\u{1b}]133;A\u{7}"])
@@ -370,7 +376,7 @@ final class AgentRequestTests: XCTestCase {
         // The sheet and lease go away before the request finishes unwinding; wait for it before the next request.
         try await waitUntil { try window.attachedSheet == nil && terminal.session.snapshot()?.control?.agent == false && !service.hasActiveRequest }
         service.cooldownInterval = 60
-        let pending = Task.detached { try LocalSocket.request(request, path: path) }
+        let pending = blockingAgentClient { try LocalSocket.request(request, path: path) }
         try await waitUntil { window.attachedSheet != nil }
         try service.setEnabled(false)
         do {
@@ -383,7 +389,7 @@ final class AgentRequestTests: XCTestCase {
         try service.setEnabled(true)
         // The cooldown now delays the next sheet in this window instead of rejecting the request.
         let delayedData = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "request", "pane": pane, "command": "echo no", "request_id": "cooldown-1"])
-        let delayed = Task.detached { try LocalSocket.request(delayedData, path: path) }
+        let delayed = blockingAgentClient { try LocalSocket.request(delayedData, path: path) }
         try await waitUntil { service.status(of: "cooldown-1")?["state"] as? String == "queued" }
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertNil(window.attachedSheet, "a queued request must not show a sheet during the window cooldown")
@@ -478,7 +484,7 @@ final class AgentRequestTests: XCTestCase {
         defer { service.stop(); terminals.forEach { $0.shutdown() } }
         for (offset, count) in [(0, 16), (16, 1)] {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "list", "offset": offset])
-            let reply = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+            let reply = try await LocalSocket.blocking { try LocalSocket.request(data, path: path) }
             XCTAssertLessThanOrEqual(reply.count, LocalSocket.frameLimit)
             let result = (try JSONSerialization.jsonObject(with: reply) as! [String: Any])["data"] as! [String: Any]
             let panes = result["panes"] as! [[String: Any]]
@@ -504,7 +510,7 @@ final class AgentRequestTests: XCTestCase {
         try service.setEnabled(true)
         defer { service.stop(); terminals.forEach { $0.shutdown() } }
         let data = try JSONSerialization.data(withJSONObject: ["version": 1, "op": "list"])
-        let reply = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+        let reply = try await LocalSocket.blocking { try LocalSocket.request(data, path: path) }
         XCTAssertLessThanOrEqual(reply.count, LocalSocket.frameLimit)
         let result = (try JSONSerialization.jsonObject(with: reply) as! [String: Any])["data"] as! [String: Any]
         XCTAssertEqual((result["panes"] as! [[String: Any]]).count, 16)
@@ -659,11 +665,7 @@ final class AgentRequestTests: XCTestCase {
 
         func send(_ payload: [String: Any]) async throws -> [String: Any] {
             let bytes = try JSONSerialization.data(withJSONObject: payload)
-            // Several of these block until their request resolves. Dedicated GCD threads keep a runner with
-            // few cores from filling the cooperative pool and starving the sockets this test is waiting on.
-            let reply = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-                DispatchQueue.global().async { continuation.resume(with: Result { try LocalSocket.request(bytes, path: path) }) }
-            }
+            let reply = try await LocalSocket.blocking { try LocalSocket.request(bytes, path: path) }
             return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
         }
         let list = try await send(["version": 1, "op": "list"])
@@ -689,7 +691,7 @@ final class AgentRequestTests: XCTestCase {
         let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent")
         let command = "printf '%s' 'one effect' >> '\(marker.path)'; sleep 0.2"
         let token = enrollment.token
-        let (exit, reply) = try await Task.detached { () throws -> (Int32, Data) in
+        let (exit, reply) = try await blockingAgentClient { () throws -> (Int32, Data) in
             let process = Process(), output = Pipe()
             process.executableURL = cli; process.arguments = ["--socket", path, "request", "--id", "first", pane, command]
             process.environment = ProcessInfo.processInfo.environment.merging(["AKITTY_AGENT_TOKEN": token]) { _, new in new }
@@ -895,7 +897,7 @@ final class AgentRequestTests: XCTestCase {
         defer { service.stop(); first.shutdown(); second.shutdown(); one.close(); two.close() }
         func send(_ request: [String: Any]) async throws -> [String: Any] {
             let data = try JSONSerialization.data(withJSONObject: request)
-            let response = try await Task.detached { try LocalSocket.request(data, path: path) }.value
+            let response = try await LocalSocket.blocking { try LocalSocket.request(data, path: path) }
             return try JSONSerialization.jsonObject(with: response) as! [String: Any]
         }
         let panes = ((try await send(["version": 1, "op": "list"])["data"] as! [String: Any])["panes"] as! [[String: Any]]).map { $0["pane"] as! String }
