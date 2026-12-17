@@ -3,6 +3,16 @@
 set -euo pipefail
 mode=${1:---build-only}
 previous=
+config=debug
+if [[ $mode == --check-release ]]; then
+    config=release
+    if [[ $# == 1 ]]; then
+        mode=--check-host
+    elif [[ $# == 3 && $2 == --check-upgrade ]]; then
+        shift
+        mode=--check-upgrade
+    fi
+fi
 if [[ $mode == --check-upgrade && $# == 2 ]]; then
     previous="$2/Contents/MacOS/akitty-workspace"
     if [[ $previous != /* ]]; then previous="$PWD/$previous"; fi
@@ -12,17 +22,13 @@ if [[ $mode == --check-upgrade && $# == 2 ]]; then
     fi
     mode=--check-host
 elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode != --run ) ]]; then
-    echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-upgrade path/to/v2.7.3/Akitty.app | --run]' >&2
+    echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-release | [--check-release] --check-upgrade path/to/v2.7.3/Akitty.app | --run]' >&2
     exit 2
 fi
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=27.2
 source scripts/rust-toolchain.sh
-cargo build --workspace --locked
-export AKITTY_RUST_LIB_DIR="$PWD/target/debug"
-swift build --package-path macos --configuration debug
-bin=$(swift build --package-path macos --configuration debug --show-bin-path)
 
 # Use a short, private path for the daemon socket. Keep Xcode output under
 # build so failures can be inspected without keeping the app or test state.
@@ -43,6 +49,57 @@ cleanup() {
 derived=
 trap cleanup EXIT
 mkdir -p build
+scratch="$PWD/macos/.build"
+optimization=-Onone
+swift_build=(swift build --package-path macos --configuration "$config" --disable-automatic-resolution)
+if [[ $config == release ]]; then
+    # A release fixture uses the packaged helper and shell hook. Keep the
+    # testable Swift module out of the production SwiftPM build directory.
+    candidate="$PWD/build/Akitty.app"
+    revision=$(git rev-parse --verify HEAD)
+    [[ -z $(git status --porcelain) ]] || { echo 'Check the release from its clean commit.' >&2; exit 1; }
+    codesign --verify --deep --strict "$candidate"
+    native="$PWD/target"
+    if [[ $AKITTY_RUST_DISTRIBUTION == true ]]; then
+        native="$native/$("$RUSTC" -vV | sed -n 's/^host: //p')"
+    fi
+    export AKITTY_RUST_LIB_DIR="$root/core"
+    mkdir "$AKITTY_RUST_LIB_DIR"
+    cp "$native/release/libakitty_core.a" "$AKITTY_RUST_LIB_DIR/"
+    python3 -B - "$candidate" "$revision" "$AKITTY_RUST_LIB_DIR/libakitty_core.a" <<'PY'
+from pathlib import Path
+import plistlib, runpy, sys
+sys.path.insert(0, "scripts")
+release = runpy.run_path("scripts/prepare-release.py")
+app = Path(sys.argv[1])
+source = plistlib.loads(Path("macos/Info.plist").read_bytes())
+actual = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+if any(actual.get(key) != source[key] for key in release["IDENTITY_KEYS"]):
+    sys.exit("Release Info.plist differs from the source")
+try:
+    release["validate_build_stamp"](release["read_build_stamp"](app), commit=sys.argv[2],
+                                    version=source["CFBundleShortVersionString"], build=source["CFBundleVersion"],
+                                    core_library=Path(sys.argv[3]))
+except release["ReleaseError"] as error:
+    sys.exit(str(error))
+PY
+    python3 scripts/build-siri-metadata.py --check-bundle "$candidate"
+    helper="$candidate/Contents/MacOS/akitty-workspace"
+    resources="$candidate/Contents/Resources"
+    for hook in .zshenv akitty.bash akitty.zsh bashrc; do
+        cmp "$resources/shell-integration/$hook" "macos/Sources/AkittyKit/Resources/shell-integration/$hook"
+    done
+    optimization=-O
+    scratch="$root/swift"
+    swift_build+=(--scratch-path "$scratch" -Xswiftc -enable-testing)
+else
+    cargo build --workspace --locked
+    export AKITTY_RUST_LIB_DIR="$PWD/target/debug"
+    helper="$AKITTY_RUST_LIB_DIR/akitty-workspace"
+    resources="$PWD/macos/Sources/AkittyKit/Resources"
+fi
+"${swift_build[@]}"
+bin=$("${swift_build[@]}" --show-bin-path)
 app="$root/IntentFixture.app"
 id="com.defai.akitty.tests.host-$(uuidgen | tr '[:upper:]' '[:lower:]')"
 src=macos/Tests/AppIntentsSystem
@@ -62,7 +119,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-swiftc -module-name Akitty -target arm64-apple-macos27.2 -swift-version 5 \
+swiftc "$optimization" -module-name Akitty -target arm64-apple-macos27.2 -swift-version 5 \
     -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
     -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
     -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
@@ -73,12 +130,17 @@ ditto "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 # to the test bundle, never register the app's voice phrases under another ID.
 mkdir -p "$root/metadata/Resources"
 cp macos/Info.plist "$root/metadata/Info.plist"
-python3 scripts/build-siri-metadata.py --build-dir "$PWD/macos/.build" --configuration debug \
+python3 scripts/build-siri-metadata.py --build-dir "$scratch" --configuration "$config" \
     --resources "$root/metadata/Resources" --binary "$app/Contents/MacOS/IntentFixture"
-cp "$root/metadata/Resources/Metadata.appintents/extract.actionsdata" "$app/Contents/Resources/Metadata.appintents/"
+actions=Metadata.appintents/extract.actionsdata
+if [[ $config == release ]]; then
+    cmp "$root/metadata/Resources/$actions" "$resources/$actions"
+    echo "Optimized fixture matches packaged Swift App Intents at $revision."
+fi
+cp "$root/metadata/Resources/$actions" "$app/Contents/Resources/Metadata.appintents/"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
-cp "$AKITTY_RUST_LIB_DIR/akitty-workspace" "$root/akitty-workspace"
+cp "$helper" "$root/akitty-workspace"
 server="$root/akitty-workspace"
 if [[ -n $previous ]]; then
     # The test starts only a private copy of the published v2.7.3 helper.
@@ -116,7 +178,7 @@ for ((n=0; n<250; n++)); do
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
 if [[ $mode == --check-host ]]; then
-    cp macos/Sources/AkittyKit/Resources/shell-integration/akitty.zsh "$root/akitty.zsh"
+    cp "$resources/shell-integration/akitty.zsh" "$root/akitty.zsh"
     cat >"$root/fixture-shell" <<'SHELL'
 #!/bin/sh
 exec /usr/bin/env -i HOME="$HOME" ZDOTDIR="$HOME" SHELL=/bin/zsh PATH=/usr/bin:/bin TERM=xterm-256color \
@@ -149,6 +211,16 @@ SHELL
         fi
         if [[ -z $previous ]]; then printf x | cmp - "$root/intent-result"; fi
     done
+    if [[ $config == release ]]; then
+        [[ $(git rev-parse HEAD) == "$revision" && -z $(git status --porcelain) ]] || {
+            echo 'The source changed during the release check.' >&2; exit 1;
+        }
+        codesign --verify --deep --strict "$candidate"
+        cmp "$root/akitty-workspace" "$helper"
+        cmp "$AKITTY_RUST_LIB_DIR/libakitty_core.a" "$native/release/libakitty_core.a"
+        cmp "$root/akitty.zsh" "$resources/shell-integration/akitty.zsh"
+        cmp "$root/metadata/Resources/$actions" "$resources/$actions"
+    fi
 else
     echo 'The system test requires UI Automation authorization on this Mac.'
     "${runner[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60 test-without-building

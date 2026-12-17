@@ -1,4 +1,4 @@
-// A separate bundle links the actual debug AkittyKit. No saved windows,
+// A separate bundle links the testable AkittyKit. No saved windows,
 // default user shell, updates, or local agent listener should start in this host.
 import AppKit
 import AppIntents

@@ -284,7 +284,7 @@ The analyzer can exit successfully even when it reports findings.
 
 The [Xcode UI test](../macos/Tests/AppIntentsSystem/IntentTests.swift)
 uses [Apple's App Intents Testing framework](https://developer.apple.com/documentation/appintentstesting/testing-your-app-intents-code).
-It targets a temporary bundle that links the real debug AkittyKit, with a
+It targets a temporary bundle that links AkittyKit, with a
 separate bundle identifier, one headless terminal and a private workspace
 running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 
@@ -292,11 +292,12 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | --- | --- |
 | `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
 | `scripts/test-app-intents.sh --check-host` | Calls all 14 actions, checks saved summaries and fresh approval across launches, then recovers three live shells after an abrupt exit. |
+| `scripts/test-app-intents.sh --check-release` | Runs the same checks with optimized Swift code and the helper and shell integration from the local release build. |
 | `scripts/test-app-intents.sh --check-upgrade /path/to/Akitty.app` | Checks a single shell with the [v2.7.3 helper](https://github.com/defai-digital/akitty/releases/tag/v2.7.3) and the current client. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
 The [macOS CI job](../.github/workflows/verify.yml) runs `--check-host`
-after the normal gate. The
+after the normal gate and `--check-release` after packaging. The
 [in-process checks](../macos/Tests/AppIntentsSystem/IntentHostChecks.swift)
 compare the guide's action titles and example phrases with the extracted
 metadata. They briefly show test windows, exercise the two attach dialogs, verify
@@ -325,6 +326,18 @@ The test sends a new command to each shell and checks that the original
 PIDs arrive without a second key or a manual refresh. The four workspace
 actions never send the test input.
 
+To check an optimized build locally, run `scripts/build-app.sh release` on
+a clean commit, then run `scripts/test-app-intents.sh --check-release`
+in that same checkout. It verifies the signature, source stamp, identity,
+Swift conformances, action definitions and English phrases of
+`build/Akitty.app`. The private test app links a copy of the release Rust
+library with a separately compiled, optimized AkittyKit that allows test
+access. The library must have the SHA-256 digest recorded in the app's
+build stamp. The shell integration files must match their sources. The
+fixture's action metadata must match the packaged definitions byte for byte.
+The test uses copies of the packaged workspace helper and zsh integration.
+It never launches the production app or registers its voice phrases.
+
 For the optional upgrade check, pass the extracted, unmodified official
 v2.7.3 bundle. The script copies only `Contents/MacOS/akitty-workspace`
 and checks the signature and [pinned digest](COMPATIBILITY.md#checking-local-workspace-approvals-across-an-app-update)
@@ -332,6 +345,9 @@ before starting a private daemon. Both processes use the current Swift
 actions. The first uses the v2.7.3 relay to create one shell. The second
 uses the new relay to recover that shell and checks the older polling
 path. The test leaves the source bundle and the installed app untouched.
+To repeat this two-process recovery check with the optimized client, use
+`scripts/test-app-intents.sh --check-release --check-upgrade /path/to/Akitty.app`.
+The path names the old bundle. The current build comes from `build/Akitty.app`.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
 using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,

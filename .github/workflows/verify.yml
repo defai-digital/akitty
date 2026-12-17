@@ -44,6 +44,8 @@ jobs:
           AKITTY_TEST_BASH="$bash_path" python3 scripts/test_shell_integration.py -k test_bash_
       - name: Build app bundle
         run: scripts/build-app.sh release
+      - name: Check optimized App Intents against the packaged app
+        run: scripts/test-app-intents.sh --check-release
       - name: Retain Native and WASM benchmark smoke evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

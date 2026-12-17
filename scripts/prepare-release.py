@@ -51,7 +51,7 @@ def read_build_stamp(app):
     return stamp
 
 
-def validate_build_stamp(stamp, *, commit, version, build):
+def validate_build_stamp(stamp, *, commit, version, build, core_library=None):
     if stamp.get("schema") != 1:
         raise ReleaseError("Packaged app build stamp is unsupported")
     if stamp.get("commit") != commit:
@@ -62,6 +62,9 @@ def validate_build_stamp(stamp, *, commit, version, build):
         raise ReleaseError("Packaged app is not a release build")
     if stamp.get("version") != version or str(stamp.get("build")) != str(build):
         raise ReleaseError("Packaged app version differs from its build stamp")
+    if core_library is not None:
+        if not core_library.is_file() or stamp.get("core_sha256") != hashlib.sha256(core_library.read_bytes()).hexdigest():
+            raise ReleaseError("Rust static library differs from the release build. Run scripts/build-app.sh release again.")
 
 
 def verify_package(archive, expected, version, private, run=run):

@@ -374,6 +374,22 @@ class PrepareReleaseTests(unittest.TestCase):
                     self.prepare(verify=verifier(build_stamp=value))
                 self.assertEqual([path.name for path in self.output.iterdir()], [])
 
+    def test_local_intent_fixture_must_use_the_release_static_library(self):
+        library = self.root / "libakitty_core.a"
+        library.write_bytes(b"one release archive")
+        inputs = dict(commit=HEAD, version=VERSION, build=BUILD, core_library=library)
+        digest = hashlib.sha256(library.read_bytes()).hexdigest()
+        current = stamp(core_sha256=digest)
+        prepare.validate_build_stamp(current, **inputs)
+        with self.assertRaisesRegex(prepare.ReleaseError, "static library"):
+            prepare.validate_build_stamp(stamp(), **inputs)
+        library.write_bytes(b"a previous release")
+        with self.assertRaisesRegex(prepare.ReleaseError, "static library"):
+            prepare.validate_build_stamp(current, **inputs)
+        library.unlink()
+        with self.assertRaisesRegex(prepare.ReleaseError, "static library"):
+            prepare.validate_build_stamp(current, **inputs)
+
     def test_packaged_identity_must_match_the_stamp_build(self):
         with self.assertRaises(prepare.ReleaseError):
             self.prepare(verify=verifier(plist={"CFBundleVersion": "1"}))

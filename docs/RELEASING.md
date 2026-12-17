@@ -21,6 +21,8 @@ Credentials, receipts and private deployment notes never belong in Git.
    release notes. Build numbers must increase. Commit on a release branch; wait for
    its required macOS verification before advancing protected `main` to that commit.
 2. Run `scripts/verify.sh`, then `scripts/build-app.sh release` from that clean commit.
+   Check the packaged App Intents with `scripts/test-app-intents.sh --check-release`
+   in the same checkout.
 3. Run `scripts/notarize.sh` with `AKITTY_SIGNING_IDENTITY` and
    `AKITTY_NOTARY_PROFILE` set. Verify the actual app and its extracted ZIP.
 4. Run `python3 scripts/prepare-release.py`. It snapshots the notarized ZIP,

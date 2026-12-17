@@ -75,10 +75,13 @@ its SwiftUI hosting and application activation state.
 The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
 This uses the private test app's own windows and a temporary shell to call
 all 14 Swift App Intents. It also checks history after relaunch and
-recovers three live shells after abrupt exit. For an optional check
-against an extracted v2.7.3 bundle, follow the
+recovers three live shells after abrupt exit. After packaging, CI runs
+`scripts/test-app-intents.sh --check-release` in the same checkout to
+compare the packaged metadata with an optimized test host and exercise
+the packaged workspace helper. For an optional check against an extracted
+v2.7.3 bundle, follow the
 [App Intents instructions](docs/SIRI.md#test-app-intents-in-a-private-app).
-Neither test changes the installed AkiTTY app.
+These tests leave the installed AkiTTY app alone.
 
 For a shorter development loop, run the commands for the component being changed;
 the complete gate still applies before merging.

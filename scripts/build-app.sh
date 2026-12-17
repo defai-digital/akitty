@@ -45,6 +45,11 @@ else
     build_native build --locked
 fi
 export AKITTY_RUST_LIB_DIR="$native_library_root/$config"
+# The private optimized App Intents host must link the same Rust archive.
+core_digest=
+if [[ $config == release ]]; then
+    core_digest=$(shasum -a 256 "$AKITTY_RUST_LIB_DIR/libakitty_core.a" | awk '{print $1}')
+fi
 swift build --package-path macos --configuration "$config" -Xswiftc -debug-prefix-map -Xswiftc "$PWD=/akitty"
 bin=$(swift build --package-path macos --configuration "$config" --show-bin-path)
 mkdir -p build
@@ -114,13 +119,18 @@ if [[ $config == release ]]; then
         echo 'Source changed during the release build; commit and rebuild.' >&2; exit 1;
     }
 fi
-python3 - "$app" "$config" "$commit" "$dirty" "$(uname -m)" <<'PYSTAMP'
-import json, pathlib, plistlib, sys
+python3 - "$app" "$config" "$commit" "$dirty" "$(uname -m)" "$core_digest" <<'PYSTAMP'
+import hashlib, json, os, pathlib, plistlib, sys
 app, config, commit, dirty, machine = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4] == 'true', sys.argv[5]
 info = plistlib.loads((app / 'Contents/Info.plist').read_bytes())
 stamp = {'schema': 1, 'commit': commit or None, 'dirty': dirty, 'configuration': config,
          'version': info['CFBundleShortVersionString'], 'build': info['CFBundleVersion'],
          'platform': 'macos', 'architecture': machine}
+if config == 'release':
+    library = pathlib.Path(os.environ['AKITTY_RUST_LIB_DIR']) / 'libakitty_core.a'
+    if hashlib.sha256(library.read_bytes()).hexdigest() != sys.argv[6]:
+        raise SystemExit('Rust static library changed during the release build')
+    stamp['core_sha256'] = sys.argv[6]
 (app / 'Contents/Resources/akitty-build.json').write_text(json.dumps(stamp, indent=2) + '\n')
 PYSTAMP
 # Local ad-hoc signature. Distribution signing is a separate explicit command.
