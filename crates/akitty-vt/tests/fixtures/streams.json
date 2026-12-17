@@ -892,5 +892,82 @@
     ],
     "history": 0,
     "replies": ""
+  },
+  {
+    "name": "OSC colors align X11 hex channels and scale explicit rgb channels",
+    "cols": 4,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "q\u001b]4;4;#8f3;4;?;5;#123456789;5;?\u0007\u001b]10;#a2b3c4d5e6f7;rgb:8/e/0\u001b\\\u001b]10;?;?\u001b\\",
+    "lines": ["q   ", "    "],
+    "cursor": [1, 0],
+    "history": 0,
+    "replies": "\u001b]4;4;rgb:8080/f0f0/3030\u0007\u001b]4;5;rgb:1212/4545/7878\u0007\u001b]10;rgb:a2a2/c4c4/e6e6\u001b\\\u001b]11;rgb:8888/eeee/0000\u001b\\"
+  },
+  {
+    "name": "device status queries report emulated peripherals without changing text",
+    "cols": 4,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "A\u001b[?15n\u001b[?25n\u001b[?55n\u001b[?56n\u001b[?62n\u001b[?75n\u001b[?85n\u001b[?63;5nB",
+    "lines": ["AB  ", "    "],
+    "cursor": [2, 0],
+    "history": 0,
+    "replies": "\u001b[?13n\u001b[?21n\u001b[?53n\u001b[?57;0n\u001b[0*{\u001b[?70n\u001b[?83n"
+  },
+  {
+    "name": "fixed ANSI modes report permanent reset independently of DEC modes",
+    "cols": 4,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "A\u001b[7;10h\u001b[7;10$p\u001b[?7$p\u001b[?7l\u001b[?7$p\u001b[999$pB",
+    "lines": ["AB  ", "    "],
+    "cursor": [2, 0],
+    "history": 0,
+    "replies": "\u001b[7;4$y\u001b[10;4$y\u001b[?7;1$y\u001b[?7;2$y\u001b[999;0$y"
+  },
+  {
+    "name": "soft reverse wrap stops at a hard line break and leaves history alone",
+    "cols": 5,
+    "rows": 4,
+    "history_limit": 4,
+    "input": "top\r\nabcdef\u001b[?45h\b\b\u001b[6n\u001b[80D\u001b[6n",
+    "lines": ["top  ", "abcde", "f    ", "     "],
+    "cursor": [0, 1],
+    "history": 0,
+    "replies": "\u001b[2;5R\u001b[2;1R"
+  },
+  {
+    "name": "extended reverse wrap stays within the active scrolling region",
+    "cols": 5,
+    "rows": 4,
+    "history_limit": 4,
+    "input": "north\u001b[4;1Hsouth\u001b[2;3r\u001b[2;1H\u001b[?1045h\b!\u001b[?1045$p",
+    "lines": ["north", "     ", "    !", "south"],
+    "cursor": [4, 2],
+    "history": 0,
+    "replies": "\u001b[?1045;1$y"
+  },
+  {
+    "name": "restore selected DEC switches without implicitly restoring other flags",
+    "cols": 4,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "\u001b[?7;25;2004s\u001b[?7;25l\u001b[?2004h\u001b[?7;2004rabcde\u001b[?25;2004$p",
+    "lines": ["abcd", "e   "],
+    "cursor": [1, 1],
+    "history": 0,
+    "replies": "\u001b[?25;2$y\u001b[?2004;2$y"
+  },
+  {
+    "name": "private mode saves select exactly one mouse event protocol",
+    "cols": 4,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "\u001b[?1000h\u001b[?1000s\u001b[?1002h\u001b[?1002s\u001b[?1003;1006h\u001b[?1002;1000r\u001b[?1000;1002;1003;1006$p",
+    "lines": ["    ", "    "],
+    "cursor": [0, 0],
+    "history": 0,
+    "replies": "\u001b[?1000;2$y\u001b[?1002;1$y\u001b[?1003;2$y\u001b[?1006;1$y"
   }
 ]

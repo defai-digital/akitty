@@ -108,6 +108,21 @@ The eight-entry cache matches every byte of an ordinary body up to 24 bytes
 long. A replacement with the same parameter count updates the values in place
 and leaves the parser's scratch storage available for split sequences.
 
+Backspace and cursor-backward movement normally stop at the first column.
+With autowrap enabled, private mode 45 can cross soft line breaks. Mode
+1045 can also cross hard breaks and cycle inside the scrolling region.
+Neither moves history into the visible screen. XTSAVE and XTRESTORE store
+one value per supported private switch. Mouse tracking modes 1000, 1002 and
+1003 share the selected event protocol. The saved values exclude screen transitions,
+cursor saves and synchronized output, which have separate lifetimes.
+
+DEC status queries describe a virtual terminal with no printer, writable
+user-defined keys, locator, macro storage or DEC multi-session support.
+These replies do not inspect the host. The engine distinguishes fixed
+ANSI modes from unknown modes in DECRQM replies. OSC palette and dynamic
+colors use [X11 channel notation](https://xorg.freedesktop.org/archive/current/doc/libX11/libX11/libX11.html).
+For example, `#f00` sets red to 240 and `rgb:f/0/0` sets it to 255.
+
 ## PTY pipeline
 
 Rust owns PTY lifecycle, input backpressure, grid, and terminal protocol events.

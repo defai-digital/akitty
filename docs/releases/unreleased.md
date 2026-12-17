@@ -28,3 +28,8 @@
 - The screen alignment pattern resets the scrolling region and moves the
   cursor home. DEC Back Index and Forward Index now move the cursor or
   shift text at the screen edge in both the native and Web terminals.
+- Terminal programs can enable reverse wrapping, save and restore individual
+  private switches and query more device states. OSC colors now accept
+  three, six, nine and twelve hexadecimal digits using X11 conventions.
+  Use `#ff0000` or `rgb:f/0/0` for full red. The short form `#f00` sets
+  red to 240.

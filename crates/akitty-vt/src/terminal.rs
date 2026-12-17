@@ -26,6 +26,19 @@ const SYNC_SPARE_CSI: usize = 64;
 const ASCII_HANDOFF: usize = 16;
 /// Parameter vectors kept for reuse between recycled CSI records.
 const SYNC_SPARE_PARAMS: usize = 256;
+// XTSAVE stores independent switches. A screen transition, cursor save or
+// synchronized frame has its own lifetime and cannot be replayed as a flag.
+const SAVABLE_MODES: &[u16] = &[
+    1, 5, 6, 7, 12, 25, 45, 66, 1004, 1005, 1006, 1007, 1036, 1045, 2004, 2027,
+];
+
+#[derive(Debug, Default)]
+struct SavedModes {
+    switches: [Option<bool>; SAVABLE_MODES.len()],
+    // Any of the three event modes names the same selector. Zero means
+    // tracking was off. None means no selector was ever saved.
+    mouse_tracking: Option<u16>,
+}
 
 /// One synchronized-output queue entry. Printable text stays a run (a range of the
 /// queue's text plus its ASCII certificate) so it replays through row writes when the update ends.
@@ -105,6 +118,8 @@ pub struct Modes {
     pub mouse_utf8: bool,
     pub origin: bool,
     pub wrap: bool,
+    pub reverse_wrap: bool,
+    pub extended_reverse_wrap: bool,
     pub insert: bool,
     pub newline: bool,
     pub reverse_video: bool,
@@ -113,6 +128,20 @@ pub struct Modes {
     pub alt_escape: bool,
     pub alternate_scroll: bool,
     pub grapheme_clusters: bool,
+}
+
+impl Modes {
+    fn mouse_tracking(&self) -> u16 {
+        if self.mouse_click { 1000 }
+        else if self.mouse_drag { 1002 }
+        else if self.mouse_motion { 1003 }
+        else { 0 }
+    }
+    fn set_mouse_tracking(&mut self, mode: u16) {
+        self.mouse_click = mode == 1000;
+        self.mouse_drag = mode == 1002;
+        self.mouse_motion = mode == 1003;
+    }
 }
 
 impl Default for Modes {
@@ -132,6 +161,8 @@ impl Default for Modes {
             mouse_utf8: false,
             origin: false,
             wrap: true,
+            reverse_wrap: false,
+            extended_reverse_wrap: false,
             insert: false,
             newline: false,
             reverse_video: false,
@@ -268,6 +299,7 @@ pub struct Terminal {
     link_id: u32,
     title_stack: Vec<String>,
     saved_state: [SavedState; 2],
+    saved_modes: SavedModes,
     charsets: [bool; 4],
     charset: usize,
     single_shift: Option<usize>,
@@ -381,6 +413,7 @@ impl Terminal {
             link_id: 0,
             title_stack: Vec::new(),
             saved_state: [SavedState::default(); 2],
+            saved_modes: SavedModes::default(),
             charsets: [false; 4],
             charset: 0,
             single_shift: None,
@@ -721,11 +754,7 @@ impl Terminal {
         // completes a pending refill itself, so none needs `materialize` here.
         match byte {
             7 => emit(Event::Bell),
-            8 => {
-                let cursor = &mut self.screen_mut().cursor;
-                cursor.position.col = cursor.position.col.saturating_sub(1);
-                cursor.pending_wrap = false;
-            }
+            8 => self.backward(1),
             9 => self.tab(1, false),
             10..=12 => {
                 self.linefeed_deferring(emit);
@@ -1959,6 +1988,33 @@ impl Terminal {
             pending_wrap: false,
         };
     }
+    fn backward(&mut self, mut count: usize) {
+        let Position { mut row, mut col } = self.cursor();
+        if !self.modes.wrap || !(self.modes.reverse_wrap || self.modes.extended_reverse_wrap) {
+            self.goto(row, col.saturating_sub(count), false);
+            return;
+        }
+        // With reverse wrap, the first step at a pending wrap returns to
+        // the last cell. This movement never scrolls or enters history.
+        if self.screen().cursor.pending_wrap { count = count.saturating_sub(1); }
+        let region = &self.screen().region;
+        let (top, bottom) = if region.contains(&row) { (region.start, region.end) } else { (0, self.rows()) };
+        let cols = self.cols();
+        if self.modes.extended_reverse_wrap {
+            // 1045 treats the region as a ring, even at a hard line break.
+            let area = (bottom - top) * cols;
+            let offset = ((row - top) * cols + col + area - count % area) % area;
+            self.goto(top + offset / cols, offset % cols, false);
+            return;
+        }
+        // 45 crosses only actual soft wraps and stops at the first hard break.
+        while count > col && row > top && self.screen().rows[row - 1].wrapped {
+            count -= col + 1;
+            row -= 1;
+            col = cols - 1;
+        }
+        self.goto(row, col.saturating_sub(count), false);
+    }
     fn vertical(&mut self, count: usize, up: bool, cr: bool) {
         let pos = self.cursor();
         let region = self.screen().region.clone();
@@ -2103,9 +2159,15 @@ impl Terminal {
         if c.intermediates == b"$" && c.final_byte == b'p' && matches!(c.prefix, None | Some(b'?')) {
             for param in &c.params {
                 let mode = param.first().copied().flatten().unwrap_or(0);
-                let status = self
-                    .mode(mode, c.prefix != Some(b'?'))
-                    .map_or(0, |set| if set { 1 } else { 2 });
+                let ansi = c.prefix.is_none();
+                let status = match self.mode(mode, ansi) {
+                    Some(true) => 1,
+                    Some(false) => 2,
+                    // The ECMA-48 transfer, lock, control representation, editing
+                    // direction, unit and tabulation options are permanently off.
+                    None if ansi && matches!(mode, 1..=3 | 5 | 7 | 10 | 11 | 13..=18) => 4,
+                    None => 0,
+                };
                 emit(Event::Reply(
                     format!(
                         "\x1b[{}{mode};{status}$y",
@@ -2135,6 +2197,9 @@ impl Terminal {
             self.modes.app_cursor = false;
             self.modes.app_keypad = false;
             self.modes.wrap = true;
+            self.modes.reverse_wrap = false;
+            self.modes.extended_reverse_wrap = false;
+            self.saved_modes = SavedModes::default();
             self.screen_mut().region = 0..self.rows();
             return;
         }
@@ -2160,7 +2225,7 @@ impl Terminal {
             (None, b'A') => self.vertical(n, true, false),
             (None, b'B' | b'e') => self.vertical(n, false, false),
             (None, b'C' | b'a') => self.goto(pos.row, pos.col.saturating_add(n), false),
-            (None, b'D') => self.goto(pos.row, pos.col.saturating_sub(n), false),
+            (None, b'D') => self.backward(n),
             (None, b'E') => self.vertical(n, false, true),
             (None, b'F') => self.vertical(n, true, true),
             (None, b'G' | b'`') => self.goto(pos.row, n - 1, false),
@@ -2228,6 +2293,27 @@ impl Terminal {
                     self.goto(0, 0, true);
                 }
             }
+            (Some(b'?'), b's' | b'r') => {
+                for param in &c.params {
+                    let [Some(mode)] = param.as_slice() else { continue };
+                    if matches!(mode, 1000 | 1002 | 1003) {
+                        if c.final_byte == b's' {
+                            self.saved_modes.mouse_tracking = Some(self.modes.mouse_tracking());
+                        } else if let Some(saved) = self.saved_modes.mouse_tracking {
+                            self.modes.set_mouse_tracking(saved);
+                        }
+                        continue;
+                    }
+                    let Some(slot) = SAVABLE_MODES.iter().position(|value| value == mode) else { continue };
+                    if c.final_byte == b's' {
+                        self.saved_modes.switches[slot] = self.mode(*mode, false);
+                    } else if let Some(saved) = self.saved_modes.switches[slot]
+                        && self.mode(*mode, false) == Some(!saved)
+                    {
+                        self.set_mode(*mode, false, saved, emit);
+                    }
+                }
+            }
             (None, b's') => self.save_cursor(),
             (None, b'u') => self.restore_cursor(),
             (None | Some(b'?'), b'n') if c.value(0, 0) == 6 => {
@@ -2243,6 +2329,21 @@ impl Terminal {
                 ));
             }
             (None, b'n') if c.value(0, 0) == 5 => emit(Event::Reply(b"\x1b[0n".to_vec())),
+            (Some(b'?'), b'n') if c.params.len() == 1 && c.params[0].len() == 1 => {
+                // Report only this emulated terminal's capabilities. No host
+                // printer, keyboard layout, pointing device or memory is read.
+                let reply: &[u8] = match c.value(0, 0) {
+                    15 => b"\x1b[?13n",   // No printer port
+                    25 => b"\x1b[?21n",   // User-defined keys are locked
+                    55 => b"\x1b[?53n",   // No DEC locator
+                    56 => b"\x1b[?57;0n", // Unknown locator type
+                    62 => b"\x1b[0*{",    // No macro storage
+                    75 => b"\x1b[?70n",   // No serial communication errors
+                    85 => b"\x1b[?83n",   // One session on this PTY
+                    _ => return,
+                };
+                emit(Event::Reply(reply.to_vec()));
+            }
             (None, b'c') if c.value(0, 0) == 0 => emit(Event::Reply(b"\x1b[?62;22c".to_vec())),
             (Some(b'>'), b'c') => emit(Event::Reply(b"\x1b[>1;139;0c".to_vec())),
             (Some(b'='), b'c') => emit(Event::Reply(b"\x1bP!|414b4954\x1b\\".to_vec())),
@@ -2295,6 +2396,7 @@ impl Terminal {
             7 => self.modes.wrap,
             12 => self.modes.cursor_blink,
             25 => self.modes.cursor_visible,
+            45 => self.modes.reverse_wrap,
             47 | 1047 | 1049 => self.modes.alternate,
             66 => self.modes.app_keypad,
             1000 => self.modes.mouse_click,
@@ -2305,6 +2407,7 @@ impl Terminal {
             1006 => self.modes.mouse_sgr,
             1007 => self.modes.alternate_scroll,
             1036 => self.modes.alt_escape,
+            1045 => self.modes.extended_reverse_wrap,
             2027 if self.grapheme_supported => self.modes.grapheme_clusters,
             2004 => self.modes.bracketed_paste,
             2026 => self.sync_deadline.is_some(),
@@ -2335,6 +2438,7 @@ impl Terminal {
             7 => self.modes.wrap = enabled,
             12 => self.modes.cursor_blink = enabled,
             25 => self.modes.cursor_visible = enabled,
+            45 => self.modes.reverse_wrap = enabled,
             47 | 1047 | 1049 => {
                 if self.modes.alternate == enabled {
                     return;
@@ -2353,17 +2457,13 @@ impl Terminal {
                 emit(Event::Alternate(enabled));
             }
             66 => self.modes.app_keypad = enabled,
-            1000 | 1002 | 1003 => {
-                // Mouse tracking selects one event protocol, independently of its encoding.
-                self.modes.mouse_click = enabled && mode == 1000;
-                self.modes.mouse_drag = enabled && mode == 1002;
-                self.modes.mouse_motion = enabled && mode == 1003;
-            }
+            1000 | 1002 | 1003 => self.modes.set_mouse_tracking(if enabled { mode } else { 0 }),
             1004 => self.modes.focus_reporting = enabled,
             1005 => self.modes.mouse_utf8 = enabled,
             1006 => self.modes.mouse_sgr = enabled,
             1007 => self.modes.alternate_scroll = enabled,
             1036 => self.modes.alt_escape = enabled,
+            1045 => self.modes.extended_reverse_wrap = enabled,
             1048 => {
                 if enabled {
                     self.save_cursor();
@@ -2768,6 +2868,7 @@ impl Terminal {
         self.title_stack.clear();
         self.last_printed = None;
         self.saved_state = [SavedState::default(); 2];
+        self.saved_modes = SavedModes::default();
         emit(Event::Reset);
         emit(Event::Title(String::new()));
     }
@@ -2820,23 +2921,26 @@ fn parse_channels(parts: &[Option<u16>]) -> Option<Color> {
 }
 fn parse_color(text: &str) -> Option<u32> {
     if let Some(hex) = text.strip_prefix('#') {
-        if hex.len() == 6 {
-            return u32::from_str_radix(hex, 16).ok();
+        // X11 #RGB specifies the high bits of each channel. Keep the
+        // high byte for longer specifications, padding shorter ones with zero.
+        if !matches!(hex.len(), 3 | 6 | 9 | 12) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
         }
-        if hex.len() == 3 {
-            let n = u16::from_str_radix(hex, 16).ok()?;
-            return Some(
-                ((u32::from((n >> 8) & 15) * 17) << 16)
-                    | ((u32::from((n >> 4) & 15) * 17) << 8)
-                    | (u32::from(n & 15) * 17),
-            );
+        let width = hex.len() / 3;
+        let mut rgb = 0;
+        for i in 0..3 {
+            let offset = i * width;
+            let digits = &hex[offset..offset + width.min(2)];
+            let value = u32::from_str_radix(digits, 16).ok()?;
+            rgb = (rgb << 8) | if width == 1 { value << 4 } else { value };
         }
+        return Some(rgb);
     }
     let mut channels = text.strip_prefix("rgb:")?.split('/');
     let mut rgb = 0;
     for _ in 0..3 {
         let part = channels.next()?;
-        if part.is_empty() || part.len() > 4 {
+        if part.is_empty() || part.len() > 4 || !part.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let n = u32::from_str_radix(part, 16).ok()?;
@@ -3039,7 +3143,7 @@ mod tests {
         format!("{:?}{:?}{:?}{:?}{:?}{:?}", term.parser,
             term.main.state_for_test(), term.alternate.state_for_test(),
             (&term.modes, &term.palette, term.style, term.cell_pixels, term.revision,
-             &term.title, &term.link, term.link_id, &term.title_stack, &term.saved_state),
+             &term.title, &term.link, term.link_id, &term.title_stack, &term.saved_state, &term.saved_modes),
             (term.charsets, term.charset, term.single_shift, term.last_printed, term.sync_deadline,
              scalar_queue(term), term.sync.bytes, term.grapheme_supported, term.grapheme_target),
             (&term.cluster_scratch, term.preserve_erased_screen, term.title_max_bytes, term.title_max_chars))
@@ -4770,6 +4874,130 @@ mod tests {
         feed(&mut term, b"\x1b[2;4r\x1b[3;5H\x1b[2;2r");
         assert_eq!(term.screen().region, 1..4);
         assert_eq!(term.cursor(), Position { row: 2, col: 4 });
+    }
+
+    #[test]
+    fn reverse_wrap_follows_soft_continuations_without_entering_history() {
+        let mut term = Terminal::new(5, 4, 12).unwrap();
+        feed(&mut term, b"stub\r\n1234567890abc\x1b[?45h\x1b[9D");
+        assert_eq!(term.cursor(), Position { row: 1, col: 4 });
+        feed(&mut term, b"\x1b[65535D");
+        assert_eq!(term.cursor(), Position { row: 1, col: 0 });
+        feed(&mut term, b"\x1b[3;1H\x08");
+        assert_eq!(term.cursor(), Position { row: 1, col: 4 });
+        feed(&mut term, b"\x1b[?7l\x1b[3;1H\x08");
+        assert_eq!(term.cursor(), Position { row: 2, col: 0 });
+        feed(&mut term, b"\x1b[?7h\x1b[3;4r\x1b[3;1H\x08");
+        assert_eq!(term.cursor(), Position { row: 2, col: 0 });
+        assert!(term.screen().history.is_empty());
+        assert_eq!(term.screen().rows[1].text(), "12345");
+    }
+
+    #[test]
+    fn extended_reverse_wrap_cycles_in_the_region_and_consumes_pending_wrap() {
+        let mut term = Terminal::new(4, 5, 12).unwrap();
+        feed(&mut term, b"abcd\x1b[?1045h\x08");
+        assert!(!term.screen().cursor.pending_wrap);
+        assert_eq!(term.cursor(), Position { row: 0, col: 3 });
+        feed(&mut term, b"\x1b[2;4r\x1b[2;1H\x08");
+        assert_eq!(term.cursor(), Position { row: 3, col: 3 });
+        feed(&mut term, b"\x1b[65535D");
+        assert_eq!(term.cursor(), Position { row: 3, col: 0 });
+        assert!(term.screen().history.is_empty());
+        let mut one = Terminal::new(1, 1, 0).unwrap();
+        feed(&mut one, b"\x1b[?1045hZ\x1b[65535D\x08");
+        assert_eq!(one.cursor(), Position { row: 0, col: 0 });
+        assert_eq!(one.screen().rows[0].text(), "Z");
+    }
+
+    #[test]
+    fn private_mode_saves_are_individual_and_do_not_leak_across_resets() {
+        let mut term = Terminal::new(5, 2, 0).unwrap();
+        feed(&mut term, b"\x1b[?7;45;2004s\x1b[?7l\x1b[?45;2004h\x1b[?7;45r");
+        assert_eq!(term.mode(45, false), Some(false));
+        assert!(term.modes.wrap && term.modes.bracketed_paste);
+        feed(&mut term, b"\x1b[?2004r\x1b[?1045;45h\x1b[?1045;45s\x1b[!p\x1b[?1045;45r");
+        assert!(!term.modes.bracketed_paste);
+        for mode in [45, 1045] { assert_eq!(term.mode(mode, false), Some(false)); }
+        feed(&mut term, b"\x1b[?1045h\x1b[?1045s\x1bc\x1b[?1045r");
+        assert_eq!(term.mode(1045, false), Some(false));
+        feed(&mut term, b"\x1b[?1002h\x1b[?1000;1002;1003s\x1b[?1000h\x1b[?1000;1002;1003r");
+        assert!(term.modes.mouse_drag && !term.modes.mouse_click && !term.modes.mouse_motion);
+        feed(&mut term, b"\x1b[?1049;2026;9999s\x1b[?1049h\x1b[?1049;2026;9999r");
+        assert!(term.modes.alternate);
+        assert!(term.sync_deadline.is_none());
+    }
+
+    #[test]
+    fn mouse_tracking_saves_one_protocol_whichever_selector_is_named() {
+        for order in ["1000", "1002", "1003;1002;1000", "1000;1002;1003"] {
+            let mut term = Terminal::new(5, 2, 0).unwrap();
+            feed(&mut term, b"\x1b[?1000h\x1b[?1000s\x1b[?1002h\x1b[?1002s\x1b[?1003h");
+            feed(&mut term, format!("\x1b[?{order}r").as_bytes());
+            assert!(term.modes.mouse_drag && !term.modes.mouse_click && !term.modes.mouse_motion, "{order}");
+            feed(&mut term, b"\x1b[?1002l\x1b[?1003s\x1b[?1000;1006h\x1b[?1000r");
+            assert!(!term.modes.mouse_drag && !term.modes.mouse_click && !term.modes.mouse_motion);
+            assert!(term.modes.mouse_sgr);
+        }
+    }
+
+    #[test]
+    fn private_switches_survive_screen_transitions_and_ignore_malformed_selectors() {
+        let mut term = Terminal::new(5, 3, 0).unwrap();
+        feed(&mut term, b"\x1b[?45h\x1b[?45s\x1b[?1049h\x1b[?45l\x1b[?45:1s\x1b[?1049l");
+        feed(&mut term, b"\x1b[?r\x1b[?45:1r");
+        assert_eq!(term.mode(45, false), Some(false));
+        feed(&mut term, b"\x1b[?45r\x1b[?6;2027s\x1b[2;3H\x1b[?6;2027r");
+        assert_eq!(term.mode(45, false), Some(true));
+        assert_eq!(term.cursor(), Position { row: 1, col: 2 });
+        assert_eq!(term.mode(2027, false), None);
+    }
+
+    #[test]
+    fn x11_palette_colors_distinguish_left_aligned_hex_from_scaled_rgb() {
+        for (text, expected) in [
+            ("#fA3", 0xf0a030), ("#F0A030", 0xf0a030), ("#f01a0e30c", 0xf0a030),
+            ("#F001a03e30ff", 0xf0a030), ("rgb:f/A/3", 0xffaa33), ("rgb:f/00/ffff", 0xff00ff),
+            ("#000", 0), ("#fff", 0xf0f0f0), ("#ffffffffffff", 0xffffff), ("rgb:ffff/ffff/ffff", 0xffffff),
+        ] {
+            assert_eq!(parse_color(text), Some(expected), "{text}");
+        }
+        for invalid in ["#", "#+12", "#1234", "#1234567", "#00a+bb", "#abécdeff", "#ff00ffff00000",
+                        "rgb:+f/0/1", "rgb:e/e/", "rgb:1/1/a/1", "rgb:1/2/3/", "rgb:1//1", "rgb:00000/1/1"] {
+            assert_eq!(parse_color(invalid), None, "{invalid}");
+        }
+    }
+
+    #[test]
+    fn device_reports_are_private_single_queries_without_host_state() {
+        let mut term = Terminal::new(8, 4, 0).unwrap();
+        for (code, expected) in [
+            (15, "?13n"), (25, "?21n"), (55, "?53n"), (56, "?57;0n"),
+            (62, "0*{"), (75, "?70n"), (85, "?83n"),
+        ] {
+            let reply = Event::Reply(format!("\x1b[{expected}").into_bytes());
+            assert_eq!(feed(&mut term, format!("\x1b[?{code}n").as_bytes()), [reply]);
+            for invalid in [format!("{code}"), format!(">{code}"), format!("?{code};1"), format!("?{code}:2")] {
+                assert!(feed(&mut term, format!("\x1b[{invalid}n").as_bytes()).is_empty());
+            }
+        }
+        assert!(feed(&mut term, b"\x1b[?63n\x1b[?63;1n\x1b[?9999n").is_empty());
+    }
+
+    #[test]
+    fn fixed_ansi_modes_stay_reset_and_unknown_modes_stay_unknown() {
+        let mut term = Terminal::new(8, 4, 0).unwrap();
+        for mode in [1, 2, 3, 5, 7, 10, 11, 13, 14, 15, 16, 17, 18] {
+            for op in ["h", "l"] {
+                let command = format!("\x1b[{mode}{op}\x1b[{mode}$p");
+                assert_eq!(feed(&mut term, command.as_bytes()),
+                           [Event::Reply(format!("\x1b[{mode};4$y").into_bytes())]);
+            }
+        }
+        assert_eq!(feed(&mut term, b"\x1b[?1h\x1b[?1$p\x1b[4h\x1b[4$p\x1b[9999$p"), [
+            Event::Reply(b"\x1b[?1;1$y".to_vec()), Event::Reply(b"\x1b[4;1$y".to_vec()),
+            Event::Reply(b"\x1b[9999;0$y".to_vec()),
+        ]);
     }
 
     #[test]
