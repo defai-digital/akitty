@@ -42,7 +42,8 @@ swift test --package-path macos --skip "$settings_ax_test|$saved_approval_test"
 swift test --skip-build --package-path macos --filter "$settings_ax_test"
 swift test --skip-build --package-path macos --filter "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
-LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$'
+LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
+    --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$|WorkspaceApprovalTests/test(ReclaimAndServiceStopCancelPendingAndQueuedCommands|AttachIntentInterruptsAStalledListAndAttach)$'
 bash scripts/test-native-trace.sh
 native_bin=$(swift build --package-path macos --show-bin-path)
 # Catch API drift in the opt-in native probe without opening a benchmark window.

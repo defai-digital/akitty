@@ -273,14 +273,17 @@ no exchange can access a recycled descriptor.
 ### Swift App Intents
 
 Ordinary terminals use `TerminalEntity` for the ten default App Shortcuts.
-Three additional App Intents expose attached workspace panes through
+Four additional App Intents expose workspace panes through
 `WorkspacePaneEntity`. The two types have separate queries and identifier
 namespaces. Only an ordinary terminal can be a **Request Command** target.
 The workspace query lists up to 256 connected panes, using the app instance
 and the current view's session ID. An ID expires even when the next
 attachment restores the same daemon pane. Reading the last observed state
 does not fetch a snapshot or start an SSH connection. Focusing brings the
-existing window and tab forward. See [Siri and Shortcuts](SIRI.md).
+existing window and tab forward. The foreground attach action accepts no
+parameters. It opens the same host and workspace dialogs as the menu and
+returns fresh pane references only for that window. It cannot enable agent
+requests. See [Siri and Shortcuts](SIRI.md).
 
 ## Native rendering
 

@@ -98,7 +98,7 @@ scrollback, and behavior during sustained output. See
 The current source build includes output notifications and persistent tabs
 and splits for local and SSH helpers. Each pane owns its PTY, scrollback and
 input lease. Reattaching restores the layout and original shells. Shortcuts
-can list, inspect and focus attached panes. Older helpers retain the
+can open the attachment picker, list, inspect and focus panes. Older helpers retain the
 single-pane polling path.
 
 1. Qualify more environments with the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).

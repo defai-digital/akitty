@@ -29,6 +29,16 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
 @MainActor public final class AkittyApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var windows: [TerminalWindow] = []
     let intentInstance = UUID().uuidString
+    let workspaceClient: WorkspaceClient
+    var choosingWorkspace = false
+    public override init() {
+        workspaceClient = WorkspaceClient()
+        super.init()
+    }
+    init(workspaceClient: WorkspaceClient) {
+        self.workspaceClient = workspaceClient
+        super.init()
+    }
     private var eventMenuItem: NSMenuItem?
     private var requestsMenuItem: NSMenuItem?
     private var windowLayoutsMenu: NSMenu?
@@ -545,7 +555,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     func showWorkspaceTerminal(_ session: TerminalSession) throws {
         try showWorkspaceTerminal(WorkspaceOpening(single: session))
     }
-    func showWorkspaceTerminal(_ opening: WorkspaceOpening) throws {
+    @discardableResult func showWorkspaceTerminal(_ opening: WorkspaceOpening) throws -> TerminalWindow {
         guard let session = opening.sessions.first else { throw AkittyError.core("No panes in this workspace.") }
         var mounted = false
         defer { if !mounted { opening.discard() } }
@@ -554,9 +564,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         catch { controller.window?.close(); throw error }
         mounted = true
         windows.append(controller)
+        if !launched { openedFolderAtLaunch = true }
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         controller.active?.poll()
+        return controller
     }
     func launchAgentCLI(_ path: String, in terminal: TerminalView) throws {
         guard terminal.shellIntegrated, let shell = DefaultTerminal.launchShell(terminal.shellPath),

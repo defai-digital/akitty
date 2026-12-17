@@ -29,49 +29,76 @@ extension AkittyApplication {
             presentWorkspaceError(AkittyError.core("Workspace approvals are available only on this Mac. Clear the approval checkbox for SSH."))
             return
         }
-        openWorkspace(WorkspaceTarget(host: host, name: name), create: true, directory: folder.isEmpty ? nil : folder,
-                      allowRequests: approval.state == .on)
+        let target = WorkspaceTarget(host: host, name: name)
+        let allowRequests = approval.state == .on
+        Task {
+            do {
+                _ = try await openWorkspace(target, create: true, directory: folder.isEmpty ? nil : folder,
+                                            allowRequests: allowRequests)
+            } catch is CancellationError { return }
+            catch { presentWorkspaceError(error) }
+        }
     }
 
     @objc func attachPersistentWorkspace(_ sender: Any?) {
+        Task {
+            do { _ = try await chooseWorkspace(fromShortcuts: false) }
+            catch is CancellationError { return }
+            catch { presentWorkspaceError(error) }
+        }
+    }
+
+    /// Always ask the person in AkiTTY. A shortcut cannot supply a destination,
+    /// choose a workspace by name, or enable a new approval attachment.
+    func chooseWorkspace(fromShortcuts: Bool) async throws -> TerminalWindow {
+        try Task.checkCancellation()
+        guard allowsTabTransfer, !choosingWorkspace, NSApp.modalWindow == nil else {
+            throw AkittyError.core("Finish the current dialog in AkiTTY before attaching a workspace.")
+        }
+        choosingWorkspace = true
+        defer { choosingWorkspace = false }
         let hostField = Self.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
-        hostField.stringValue = UserDefaults.standard.string(forKey: "lastWorkspaceHost") ?? ""
+        if !fromShortcuts {
+            hostField.stringValue = UserDefaults.standard.string(forKey: "lastWorkspaceHost") ?? ""
+        }
         let prompt = NSAlert()
         prompt.messageText = "Attach Workspace"
+        prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-host-dialog")
         prompt.informativeText = "Select the machine that is running your workspace."
         Self.workspaceFields([hostField], in: prompt)
         prompt.window.initialFirstResponder = hostField
         prompt.addButton(withTitle: "List Workspaces")
         prompt.addButton(withTitle: "Cancel")
-        guard prompt.runModal() == .alertFirstButtonReturn else { return }
+        try await confirmWorkspaceDialog(prompt)
         let host = hostField.stringValue.isEmpty ? nil : hostField.stringValue
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result {
-                let connection = try WorkspaceConnection(host: host)
-                try connection.hello()
-                let entries = try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"], limit: 32_768))
-                guard entries.count <= 32, Set(entries.map(\.name)).count == entries.count,
-                      entries.allSatisfy({ WorkspaceTarget.validName($0.name) && (1...WorkspaceLayout.limit).contains($0.pane_count ?? 1) }) else {
-                    throw AkittyError.core("Invalid workspace list. Check the workspace helper.")
+        let entries = try await workspaceClient.list(host: host)
+        try Task.checkCancellation()
+        guard allowsTabTransfer, NSApp.modalWindow == nil else { throw CancellationError() }
+        guard !entries.isEmpty else { throw AkittyError.core("There are no workspaces on this machine.") }
+        return try await pickWorkspace(entries, host: host, fromShortcuts: fromShortcuts)
+    }
+
+    private func confirmWorkspaceDialog(_ prompt: NSAlert) async throws {
+        let window = prompt.window
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            guard prompt.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
+            try Task.checkCancellation()
+        } onCancel: {
+            // AppKit runs a nested event loop while a prompt is open. A
+            // cancelled shortcut must never dismiss a later, unrelated alert.
+            RunLoop.main.perform(inModes: [.modalPanel, .default]) {
+                MainActor.assumeIsolated {
+                    if NSApp.modalWindow === window { NSApp.abortModal() }
                 }
-                return entries
-            }
-            DispatchQueue.main.async {
-                guard let self, self.allowsTabTransfer else { return }
-                do { self.chooseWorkspace(try result.get(), host: host) }
-                catch { self.presentWorkspaceError(error) }
             }
         }
     }
 
-    private func chooseWorkspace(_ entries: [WorkspaceListing], host: String?) {
+    private func pickWorkspace(_ entries: [WorkspaceListing], host: String?, fromShortcuts: Bool) async throws -> TerminalWindow {
         let prompt = NSAlert()
+        prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-picker-dialog")
         prompt.messageText = host.map { "Workspaces on \($0)" } ?? "Workspaces on This Mac"
-        guard !entries.isEmpty else {
-            prompt.informativeText = "There are no workspaces on this machine."
-            prompt.runModal()
-            return
-        }
         let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 28))
         picker.setAccessibilityLabel("Workspace")
         picker.setAccessibilityIdentifier("workspace-picker")
@@ -83,68 +110,50 @@ extension AkittyApplication {
             picker.addItem(withTitle: entry.name + panes + state + local)
         }
         let approval = Self.workspaceApprovalCheckbox()
-        if host == nil, entries.contains(where: { $0.approval_instance != nil }) {
+        if fromShortcuts {
+            prompt.informativeText = "New attachments have agent requests turned off. Showing an already attached window keeps its current setting."
+            prompt.accessoryView = picker
+        } else if host == nil, entries.contains(where: { $0.approval_instance != nil }) {
             prompt.informativeText = "Only workspaces marked “local approvals” can receive requests. Select the checkbox for each new attachment. Showing an already attached window keeps its current setting."
             Self.workspaceFields([picker, approval], in: prompt)
         } else { prompt.accessoryView = picker }
         prompt.addButton(withTitle: "Attach")
         prompt.addButton(withTitle: "Cancel")
-        guard prompt.runModal() == .alertFirstButtonReturn, entries.indices.contains(picker.indexOfSelectedItem) else { return }
+        try await confirmWorkspaceDialog(prompt)
+        guard entries.indices.contains(picker.indexOfSelectedItem) else { throw CancellationError() }
         let entry = entries[picker.indexOfSelectedItem]
         let instance = host == nil ? entry.approval_instance : nil
         guard approval.state == .off || instance != nil else {
-            presentWorkspaceError(AkittyError.core("Create a new workspace with local approvals enabled to receive requests."))
-            return
+            throw AkittyError.core("Create a new workspace with local approvals enabled to receive requests.")
         }
-        openWorkspace(WorkspaceTarget(host: host, name: entry.name), instance: instance, allowRequests: approval.state == .on)
+        return try await openWorkspace(WorkspaceTarget(host: host, name: entry.name), instance: instance,
+                                       allowRequests: !fromShortcuts && approval.state == .on, rememberHost: !fromShortcuts)
     }
 
     private func openWorkspace(_ target: WorkspaceTarget, create: Bool = false, directory: String? = nil,
-                               instance: String? = nil, allowRequests: Bool = false) {
+                               instance: String? = nil, allowRequests: Bool = false,
+                               rememberHost: Bool = true) async throws -> TerminalWindow {
+        try Task.checkCancellation()
+        guard allowsTabTransfer else { throw CancellationError() }
         if !create, let current = windows.first(where: {
             $0.workspace == target && $0.active?.session.workspaceDisconnected == false
         }) {
+            guard !current.workspaceEditing else { throw AkittyError.core("Wait for the current workspace change to finish.") }
             current.showWindow(nil)
             current.window?.makeKeyAndOrderFront(nil)
-            return
+            return current
         }
-        let preferences = TerminalPreferences.load()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let result = Result {
-                let connection = try WorkspaceConnection(host: target.host)
-                let features = try connection.features()
-                let layouts = features.workspace_layouts == true
-                if allowRequests || instance != nil {
-                    guard target.host == nil, features.local_approval == true else {
-                        throw AkittyError.core("The running helper predates local approvals. You can still attach to existing workspaces. Finish and end those workspaces before restarting your Mac to load the new helper.")
-                    }
-                    return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
-                                                      preferences: preferences, directory: directory, layouts: layouts)
-                }
-                let operation = create ? "create" : "attach"
-                var command: [String: Any] = ["op": layouts ? operation + "_layout" : operation, "name": target.name]
-                if create {
-                    if let directory { command["cwd"] = directory }
-                    if target.host == nil, !preferences.shell.isEmpty { command["shell"] = preferences.shell }
-                    command["scrollback"] = preferences.scrollback
-                }
-                let response = try connection.payload(command, limit: 32_768)
-                if layouts { return try WorkspaceAttachment.open(target, data: connection, response: response) }
-                // A new client always starts without a snapshot revision. It cannot
-                // issue input until it has read the terminal's keyboard/mouse modes.
-                return WorkspaceOpening(single: TerminalSession(workspace: target, connection: connection))
-            }
-            DispatchQueue.main.async {
-                guard let self, self.allowsTabTransfer else { return }
-                do {
-                    let session = try result.get()
-                    let stale = self.windows.filter { $0.workspace == target && $0.active?.session.workspaceDisconnected == true }
-                    try self.showWorkspaceTerminal(session)
-                    stale.forEach { $0.window?.close() }
-                    UserDefaults.standard.set(target.host, forKey: "lastWorkspaceHost")
-                } catch { self.presentWorkspaceError(error) }
-            }
+        let opening = try await workspaceClient.open(target, create: create, directory: directory, instance: instance,
+                                                     allowRequests: allowRequests, preferences: .load())
+        guard allowsTabTransfer, !Task.isCancelled else {
+            opening.discard()
+            throw CancellationError()
         }
+        let stale = windows.filter { $0.workspace == target && $0.active?.session.workspaceDisconnected == true }
+        let controller = try showWorkspaceTerminal(opening)
+        stale.forEach { $0.window?.close() }
+        if rememberHost { UserDefaults.standard.set(target.host, forKey: "lastWorkspaceHost") }
+        return controller
     }
 
     @objc func endPersistentWorkspace(_ sender: Any?) {

@@ -70,13 +70,14 @@ final class WorkspaceApproval: @unchecked Sendable {
     static func open(_ target: WorkspaceTarget, instance: String?, allowRequests: Bool,
                      preferences: TerminalPreferences, directory: String?, helper: URL? = nil,
                      environment: [String: String] = ProcessInfo.processInfo.environment,
-                     layouts: Bool = false) throws -> WorkspaceOpening {
+                     layouts: Bool = false, onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
         guard target.host == nil, WorkspaceTarget.validName(target.name),
               let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace"),
               let root = environment["AKITTY_WORKSPACE_DIR"] ?? environment["HOME"].map({ $0 + "/.akitty-workspaces-v1" }),
               root.hasPrefix("/") else { throw AkittyError.core("Local workspace approval requires the bundled helper on this Mac.") }
         let path = root + "/session.sock"
         let data = try WorkspaceConnection(localSocket: path, helper: binary)
+        try onConnect?(data)
         var request: [String: Any] = ["name": target.name]
         if let instance {
             request["op"] = layouts ? "attach_layout" : "attach"

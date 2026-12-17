@@ -64,7 +64,8 @@ The signed Mac app accepts workspace requests only while both Local Agent
 Requests and the current attachment's review option are on. Agent Overview
 also shows terminal-only and SSH windows for observation. Neither appears in
 the agent socket's pane list. [Workspace App Intents](SIRI.md#use-an-attached-workspace-in-shortcuts)
-can list, inspect or focus an attached pane independently of this socket.
+can open the attachment picker, list, inspect or focus a pane independently
+of this socket. An attachment opened through Shortcuts starts with reviews off.
 The **Request Command** shortcut, saved window layouts and worktree task
 creation still exclude workspaces.
 

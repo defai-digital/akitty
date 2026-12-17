@@ -209,8 +209,9 @@ user services on SSH logout need a persistent user service running
 belongs to the selected machine. **⌘F** searches the workspace pane. Agent
 Overview shows SSH and terminal-only workspaces for observation. SSH does
 not forward the local agent socket or enable approvals. The current source
-build lets [Shortcuts list, inspect or focus attached panes](SIRI.md#use-an-attached-workspace-in-shortcuts)
-without sending input. **Request Command**, **Find in All Terminals**,
+build lets [Shortcuts attach, list, inspect or focus panes](SIRI.md#use-an-attached-workspace-in-shortcuts).
+The interactive attach action asks you to confirm the machine and workspace.
+It starts new attachments with agent requests off. **Request Command**, **Find in All Terminals**,
 clipboard escape requests, the Dock's **New Tab** and saved window layouts
 remain unavailable for workspaces.
 

@@ -11,7 +11,9 @@ SHORTCUTS = {
     "ShowQuickTerminalIntent", "ShowAgentOverviewIntent", "ListTerminalsIntent", "GetTerminalStatusIntent",
     "FocusTerminalIntent", "RequestCommandIntent",
 }
-WORKSPACE_ACTIONS = {"ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "FocusWorkspacePaneIntent"}
+WORKSPACE_ACTIONS = {
+    "AttachWorkspaceIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "FocusWorkspacePaneIntent",
+}
 INTENTS = SHORTCUTS | WORKSPACE_ACTIONS
 ENTITIES = {"TerminalEntity", "WorkspacePaneEntity"}
 LOCAL_DEVICE_AUTHENTICATION = 2
@@ -56,6 +58,8 @@ def validate_metadata(path):
         if (action.get("authenticationPolicy") != LOCAL_DEVICE_AUTHENTICATION
                 or action.get("isAuthPolExplicit") is not True or action.get("isDiscoverable") is not True):
             raise ValueError(name + " must be discoverable and require local device authentication")
+    if actions["AttachWorkspaceIntent"].get("parameters"):
+        raise ValueError("AttachWorkspaceIntent must require the interactive workspace picker")
     for name, parameter, entity, optional in [
         ("RequestCommandIntent", "terminal", "TerminalEntity", False),
         ("FocusTerminalIntent", "terminal", "TerminalEntity", False),
@@ -71,11 +75,11 @@ def validate_metadata(path):
             raise ValueError(name + " has the wrong " + entity + " target")
     # Check the composition users build in Shortcuts. A string output would
     # still train phrases, but could not be passed to the typed next action.
-    for name in ["ListTerminalsIntent", "ListWorkspacePanesIntent", "GetTerminalStatusIntent",
+    for name in ["AttachWorkspaceIntent", "ListTerminalsIntent", "ListWorkspacePanesIntent", "GetTerminalStatusIntent",
                  "GetWorkspacePaneStatusIntent", "NewTerminalIntent", "NewTerminalTabIntent",
                  "OpenFolderInTerminalIntent", "SplitTerminalPaneIntent"]:
         output = actions[name].get("outputType", {})
-        if name.startswith("List"):
+        if name.startswith("List") or name == "AttachWorkspaceIntent":
             output = output.get("array", {}).get("wrapper", {}).get("memberValueType", {})
         entity = "WorkspacePaneEntity" if name in WORKSPACE_ACTIONS else "TerminalEntity"
         if output.get("entity", {}).get("wrapper", {}).get("typeName") != entity:

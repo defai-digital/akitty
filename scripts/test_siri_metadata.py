@@ -28,7 +28,7 @@ class SiriMetadataTests(unittest.TestCase):
                     "isOptional": name in {"NewTerminalTabIntent", "SplitTerminalPaneIntent"},
                     "valueType": copy.deepcopy(entity),
                 }]
-            if name.startswith("List"):
+            if name.startswith("List") or name == "AttachWorkspaceIntent":
                 action["outputType"] = {"array": {"wrapper": {"memberValueType": entity}}}
             elif name.startswith(("Get", "New", "Open", "Split")):
                 action["outputType"] = entity
@@ -71,7 +71,7 @@ class SiriMetadataTests(unittest.TestCase):
 
     def test_only_read_only_actions_may_run_in_the_background(self):
         self.assertEqual(len(metadata.SHORTCUTS), 10)
-        self.assertEqual(len(metadata.INTENTS), 13)
+        self.assertEqual(len(metadata.INTENTS), 14)
         self.assertEqual(metadata.BACKGROUND_INTENTS, {
             "ListTerminalsIntent", "GetTerminalStatusIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent",
         })
@@ -79,7 +79,7 @@ class SiriMetadataTests(unittest.TestCase):
         data = self.fixture(); data["actions"]["ListTerminalsIntent"]["supportedModes"] = metadata.FOREGROUND_IMMEDIATE
         with self.assertRaisesRegex(ValueError, "background"):
             self.validate(data)
-        for name in ["RequestCommandIntent", "OpenFolderInTerminalIntent", "SplitTerminalPaneIntent"]:
+        for name in ["RequestCommandIntent", "OpenFolderInTerminalIntent", "SplitTerminalPaneIntent", "AttachWorkspaceIntent"]:
             with self.subTest(action=name):
                 data = self.fixture(); data["actions"][name]["supportedModes"] = metadata.BACKGROUND
                 with self.assertRaisesRegex(ValueError, "foreground"):
@@ -105,8 +105,15 @@ class SiriMetadataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wrong WorkspacePaneEntity"):
             self.validate(data)
 
+    def test_attach_shortcut_cannot_accept_a_supplied_host_or_decision(self):
+        for name in ["host", "workspace", "allowRequests"]:
+            data = self.fixture()
+            data["actions"]["AttachWorkspaceIntent"]["parameters"] = [{"name": name, "isOptional": True}]
+            with self.assertRaisesRegex(ValueError, "interactive workspace picker"):
+                self.validate(data)
+
     def test_shortcut_chains_require_typed_references_and_limited_properties(self):
-        for name in ["ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "ListTerminalsIntent", "NewTerminalIntent"]:
+        for name in ["AttachWorkspaceIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "ListTerminalsIntent", "NewTerminalIntent"]:
             with self.subTest(action=name):
                 data = self.fixture()
                 del data["actions"][name]["outputType"]

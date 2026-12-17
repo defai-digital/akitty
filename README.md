@@ -135,10 +135,11 @@ and focus. AkiTTY 2.7.3 supports one pane per workspace.
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**
 The Mac app includes ten default App Shortcuts for opening folders, managing
 ordinary terminals and requesting a command for review. The current source
-build adds three Swift App Intents for attached local and SSH workspaces.
-In Shortcuts, use **List AkiTTY Workspace Panes**, **Choose from List**, then
+build adds four Swift App Intents for local and SSH workspaces.
+In Shortcuts, start with **Attach AkiTTY Workspace** to choose a workspace,
+or **List AkiTTY Workspace Panes** for open windows. Add **Choose from List**, then
 **Focus AkiTTY Workspace Pane** or **Get AkiTTY Workspace Pane Status**.
-All 13 actions require local device authentication.
+All 14 actions require local device authentication.
 [Siri and Shortcuts guide](docs/SIRI.md)
 
 <a id="macos-pty-throughput"></a>

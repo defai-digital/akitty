@@ -529,10 +529,12 @@ final class WorkspaceTests: XCTestCase {
     }
 
     func testWorkspaceIntentModesAuthenticationAndInvalidLayouts() throws {
+        XCTAssertEqual(AttachWorkspaceIntent.supportedModes, .foreground(.immediate))
         XCTAssertEqual(ListWorkspacePanesIntent.supportedModes, .background)
         XCTAssertEqual(GetWorkspacePaneStatusIntent.supportedModes, .background)
         XCTAssertEqual(FocusWorkspacePaneIntent.supportedModes, .foreground(.immediate))
-        for policy in [ListWorkspacePanesIntent.authenticationPolicy, GetWorkspacePaneStatusIntent.authenticationPolicy,
+        for policy in [AttachWorkspaceIntent.authenticationPolicy, ListWorkspacePanesIntent.authenticationPolicy,
+                       GetWorkspacePaneStatusIntent.authenticationPolicy,
                        FocusWorkspacePaneIntent.authenticationPolicy] {
             XCTAssertEqual(policy, .requiresLocalDeviceAuthentication)
         }

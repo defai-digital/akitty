@@ -32,10 +32,10 @@ public struct WorkspacePaneEntityQuery: EntityStringQuery, EnumerableEntityQuery
         guard identifiers.count <= AkittyApplication.workspaceIntentLimit else {
             throw AkittyError.core("Choose at most 256 workspace panes at a time.")
         }
-        let current = try AkittyApplication.intentApplication().workspaceEntities()
+        let app = try AkittyApplication.intentApplication()
         return identifiers.compactMap { id in
             guard id.utf8.count <= 128 else { return nil }
-            return current.first { $0.id == id }
+            return try? app.resolveWorkspaceIntent(id).2
         }
     }
     @MainActor public func entities(matching string: String) async throws -> [WorkspacePaneEntity] {
@@ -80,9 +80,9 @@ extension AkittyApplication {
                                    connection: target.host == nil ? "This Mac" : "SSH", state: state)
     }
 
-    func workspaceEntities() -> [WorkspacePaneEntity] {
+    func workspaceEntities(in selected: TerminalWindow? = nil) -> [WorkspacePaneEntity] {
         var result: [WorkspacePaneEntity] = []
-        for window in windows where window.workspace != nil {
+        for window in windows where window.workspace != nil && (selected == nil || selected === window) {
             for pane in window.panes {
                 if let entity = workspaceEntity(for: pane.terminal, in: window) { result.append(entity) }
                 if result.count == Self.workspaceIntentLimit { return result }
@@ -97,7 +97,25 @@ extension AkittyApplication {
                 if let entity = workspaceEntity(for: pane.terminal, in: window) { return (window, pane.terminal, entity) }
             }
         }
-        throw AkittyError.core("That workspace pane is no longer attached. Choose a current workspace pane.")
+        throw AkittyError.core("That workspace pane is no longer attached. Run Attach AkiTTY Workspace or list the current panes again.")
+    }
+}
+
+public struct AttachWorkspaceIntent: AppIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Attach AkiTTY Workspace"
+    public static let description = IntentDescription("Choose a machine and an existing workspace in AkiTTY. Returns its current panes. New attachments have agent requests turned off.")
+    public static var supportedModes: IntentModes { .foreground(.immediate) }
+    public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @MainActor public func perform() async throws -> some IntentResult & ReturnsValue<[WorkspacePaneEntity]> {
+        try Task.checkCancellation()
+        let app = try AkittyApplication.intentApplication()
+        NSApp.activate(ignoringOtherApps: true)
+        let window = try await app.chooseWorkspace(fromShortcuts: true)
+        try Task.checkCancellation()
+        let panes = app.workspaceEntities(in: window)
+        guard !panes.isEmpty else { throw AkittyError.core("The selected workspace is no longer connected.") }
+        return .result(value: panes)
     }
 }
 

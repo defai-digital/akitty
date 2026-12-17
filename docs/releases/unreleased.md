@@ -4,10 +4,11 @@
   workspace with a matching helper. Reattaching restores the same shells,
   tab order, divider positions and focus. Close the window to detach, or
   confirm which panes to end. Local approvals stay separate for each shell.
-- In Shortcuts, list attached workspace panes, check their last observed
-  state or bring one forward. These three actions work with local and SSH
-  windows. The ten default App Shortcuts and the command approval workflow
-  for ordinary terminals are unchanged.
+- In Shortcuts, choose a workspace to attach, list its panes, check their
+  last observed state or bring one forward. These four actions work with
+  local and SSH windows. Attaching requires a choice in AkiTTY. The ten
+  default App Shortcuts and the command approval workflow for ordinary
+  terminals are unchanged.
 - The SDK bounds shell working directories to 4096 characters and rejects
   control and invisible formatting characters. It also bounds status text
   before sanitizing it and rejects invisible formatting characters in actor names.

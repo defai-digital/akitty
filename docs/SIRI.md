@@ -11,7 +11,7 @@ behavior are outside the current qualification scope. Installing a beta SDK or
 upgrading the OS is not part of the macOS 27.2 setup.
 
 AkiTTY 2.7.3 includes ten Swift App Intents with matching default App Shortcuts.
-The current source build exposes 13 actions in Shortcuts, including three
+The current source build exposes 14 actions in Shortcuts, including four
 [workspace actions](#use-an-attached-workspace-in-shortcuts). The same ten
 default shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
@@ -58,11 +58,13 @@ in the same app instance; saved shortcuts must query or select current panes.
 
 ## Use an attached workspace in Shortcuts
 
-These actions are available in the current source build. First open or attach
-a workspace in AkiTTY. They also work with an older single-pane helper.
+These actions are available in the current source build. Create a workspace
+in AkiTTY first. You can attach through Shortcuts even when the window is
+closed. Older single-pane helpers also work.
 
 | Action in the Shortcuts editor | What it does |
 | --- | --- |
+| **Attach AkiTTY Workspace** | Opens AkiTTY's host and workspace dialogs. After you confirm both, returns the panes of that one workspace. |
 | **List AkiTTY Workspace Panes** | Returns up to 256 currently attached panes on this Mac and over SSH, without activating a window. |
 | **Get AkiTTY Workspace Pane Status** | Looks up a current reference and returns the last state observed in the app. It leaves keyboard focus alone. |
 | **Focus AkiTTY Workspace Pane** | Brings the chosen window and tab forward and focuses the selected pane. |
@@ -83,10 +85,21 @@ them in the picker. That label may change when a window closes. An attached
 pane can show an exited shell's retained screen.
 The state does not verify job completion or remote connectivity.
 
-The actions never initiate an SSH connection, reattach a workspace, start a
-shell, send input or approve a request. **Request Command** accepts only
-ordinary terminals. Detaching, ending a pane or restarting AkiTTY expires
-the reference. Query again after reattaching, even if the same shell is alive.
+To recover after a disconnect, start with **Attach AkiTTY Workspace** and
+pass its result to **Choose from List**. Leave the host blank for this Mac
+or enter an SSH alias. **List Workspaces** contacts that machine to fetch
+the list. Only **Attach** connects to the selected workspace. Cancelling
+either dialog leaves all workspaces as they were. A shortcut cannot supply
+a host, a workspace name or approval settings. A new attachment starts with
+reviews off. Showing an already attached window preserves its current setting.
+Cancelling a shortcut during a lookup or attachment interrupts the pending
+connection. Existing windows and running shells stay open.
+
+The list, status and focus actions only use existing windows. None of the
+four actions creates a shell, sends input or approves a request. **Request
+Command** accepts only ordinary terminals. Detaching, ending a pane or
+restarting AkiTTY expires the reference. Use the new references after
+reattaching, even if the same shell is alive.
 
 ## Troubleshooting
 
@@ -143,10 +156,10 @@ a previously returned entity. Full terminal output, environment variables,
 command history, and working-directory fields are not exported or persistently
 indexed by this integration. Program reports remain unverified.
 
-All 13 actions require local device authentication. Both list actions and
+All 14 actions require local device authentication. Both list actions and
 both status actions declare `supportedModes = .background`. Each reads only
 bounded metadata and can answer without bringing AkiTTY forward.
-The other nine actions use
+The other ten actions use
 `.foreground(.immediate)`, bringing AkiTTY forward before they run. A cold
 launch for a background request does not activate the app when no window
 exists; a default launch, a folder opened before launch, or a foreground action
@@ -190,7 +203,7 @@ bash scripts/build-app.sh debug
 ```
 
 The full gate covers native intent behavior, real PTY dispatch, installer OS
-boundaries, release metadata, and the Web/Rust suites. Packaging checks all 13
+boundaries, release metadata, and the Web/Rust suites. Packaging checks all 14
 actions, ten default shortcuts, the read-only background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
@@ -199,11 +212,13 @@ Device qualification still needs the following checks on the installed macOS
 27.2 bundle; calling `perform()` in a unit test does not establish spoken Siri
 recognition or system discovery:
 
-- Confirm all ten defaults in Shortcuts and Spotlight. Check all 13 actions
+- Confirm all ten defaults in Shortcuts and Spotlight. Check all 14 actions
   in the Shortcuts editor and verify that the four background actions answer
   without activating AkiTTY.
-- Run the workspace workflow with local and SSH panes. Detach and reattach,
-  confirm the old reference fails and choose the new one.
+- Run the workspace workflow with local and SSH panes. Cancel at each dialog.
+  Detach and use Attach AkiTTY Workspace, confirm the old reference fails
+  and choose the new one. Verify that local agent requests remain off for
+  a new attachment.
 - Quit AkiTTY uncleanly (Force Quit, or turn off "Close windows when quitting an app"
   in Desktop & Dock), then ask List Terminals with AkiTTY closed. It must still
   answer without opening a window; a normal launch afterwards must open one.

@@ -7,7 +7,7 @@ import XCTest
 @MainActor final class WorkspaceApprovalTests: XCTestCase {
     @MainActor private final class Fixture {
         let root = URL(fileURLWithPath: "/tmp/ak-ap-" + UUID().uuidString)
-        let app = AkittyApplication()
+        let app: AkittyApplication
         let daemon = Process()
         let suite = "AkittyWorkspaceTests.\(UUID())"
         let helper: URL
@@ -42,7 +42,8 @@ import XCTest
             daemon.arguments = ["serve"]
             daemon.environment = variables
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            let app = self.app
+            let app = AkittyApplication(workspaceClient: WorkspaceClient(helper: helper, environment: variables))
+            self.app = app
             service = AgentRequests(source: { app.windows.flatMap(\.panes).map(\.terminal) },
                                     store: AgentEventStore(directory: root.appendingPathComponent("events")),
                                     path: root.appendingPathComponent("requests.sock").path, approvalDefaults: defaults)
@@ -94,18 +95,24 @@ import XCTest
             return pane
         }
 
-        func wait(_ condition: () throws -> Bool) async throws {
+        func wait(line: Int = #line, _ condition: () throws -> Bool) async throws {
             for _ in 0..<300 {
                 if try condition() { return }
                 try await Task.sleep(nanoseconds: 20_000_000)
             }
-            throw AkittyError.core("Timed out waiting for workspace state. \(service.failure ?? "")")
+            throw AkittyError.core("Timed out waiting for workspace state at line \(line). \(service.failure ?? "")")
         }
 
         func send(_ fields: [String: Any]) async throws -> [String: Any] {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1].merging(fields) { _, value in value })
             let path = socket
-            let reply = try await Task.detached { try LocalSocket.request(data, path: path, timeout: 12) }.value
+            // Multiple synchronous test clients can wait for the same human
+            // decision. Never occupy the cooperative executor while waiting.
+            let reply: Data = try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result { try LocalSocket.request(data, path: path, timeout: 12) })
+                }
+            }
             return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
         }
 
@@ -121,6 +128,206 @@ import XCTest
             XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
             window.endSheet(sheet, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
         }
+    }
+
+    /// Drive the real host and workspace dialogs in the test application only.
+    @MainActor private final class Picker {
+        let decisions: [Bool?]
+        var cancelTask: (() -> Void)?
+        private(set) var dialogs: [String] = []
+        private var timer: Timer?
+
+        init(_ decisions: [Bool?]) {
+            self.decisions = decisions
+            let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.answer() }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .modalPanel)
+        }
+        func stop() { timer?.invalidate() }
+
+        private func answer() {
+            guard let window = NSApp.modalWindow, let name = window.identifier?.rawValue,
+                  ["workspace-host-dialog", "workspace-picker-dialog"].contains(name) else { return }
+            func find(_ id: String, in view: NSView) -> NSView? {
+                if view.accessibilityIdentifier() == id { return view }
+                for child in view.subviews {
+                    if let result = find(id, in: child) { return result }
+                }
+                return nil
+            }
+            let index = dialogs.count
+            dialogs.append(name)
+            guard decisions.indices.contains(index), let content = window.contentView else {
+                XCTFail("Unexpected workspace dialog")
+                NSApp.abortModal()
+                return
+            }
+            if name == "workspace-host-dialog" {
+                guard let host = find("workspace-host", in: content) as? NSTextField, host.stringValue.isEmpty else {
+                    XCTFail("A shortcut must start with an empty host")
+                    NSApp.abortModal()
+                    return
+                }
+            } else {
+                let picker = find("workspace-picker", in: content) as? NSPopUpButton
+                XCTAssertEqual(picker?.numberOfItems, 1)
+                XCTAssertTrue(picker?.titleOfSelectedItem?.contains("build-local") == true)
+                XCTAssertNil(find("workspace-local-approval", in: content))
+            }
+            if let confirm = decisions[index] {
+                NSApp.stopModal(withCode: confirm ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+            } else {
+                cancelTask?()
+            }
+        }
+    }
+
+    func testAttachIntentCancelsItsOwnDialogAndRejectsOverlappingPickers() async throws {
+        let fixture = try Fixture()
+        let previous = NSApp.delegate
+        NSApp.delegate = fixture.app
+        defer { fixture.shutdown(); NSApp.delegate = previous }
+        let first = try await fixture.open(layouts: true)
+        let initial = fixture.app.workspaceEntities().map(\.id)
+        let early = Picker([])
+        defer { early.stop() }
+        let cancelled = Task { @MainActor in _ = try await AttachWorkspaceIntent().perform() }
+        cancelled.cancel()
+        do { try await cancelled.value; XCTFail("An already cancelled action must not prompt") }
+        catch is CancellationError {}
+        fixture.app.choosingWorkspace = true
+        do { _ = try await AttachWorkspaceIntent().perform(); XCTFail("A second picker must not open") }
+        catch AkittyError.core(let message) { XCTAssertTrue(message.contains("current dialog")) }
+        XCTAssertTrue(fixture.app.choosingWorkspace)
+        fixture.app.choosingWorkspace = false
+        early.stop()
+        XCTAssertEqual(early.dialogs, [])
+
+        for decisions: [Bool?] in [[nil], [true, nil]] {
+            let picker = Picker(decisions)
+            defer { picker.stop() }
+            let task = Task { @MainActor in _ = try await AttachWorkspaceIntent().perform() }
+            picker.cancelTask = { task.cancel() }
+            do { try await task.value; XCTFail("Cancellation must stop the picker") }
+            catch is CancellationError {}
+            XCTAssertEqual(picker.dialogs.count, decisions.count)
+            XCTAssertNil(NSApp.modalWindow)
+            XCTAssertFalse(fixture.app.choosingWorkspace)
+            XCTAssertEqual(fixture.app.workspaceEntities().map(\.id), initial)
+            XCTAssertTrue(first.session.acceptsLocalAgentRequests)
+        }
+        let session = first.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    func testAttachIntentInterruptsAStalledListAndAttach() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { NSApp.delegate = previous; try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("relay")
+        // Use a real child process and block only after the selected request
+        // has arrived. No SSH server or user's daemon is involved.
+        let source = #"""
+        #!/usr/bin/env python3
+        import json, os, pathlib, struct, sys, time
+        stream = sys.stdin.buffer
+        while True:
+            header = stream.read(4)
+            if not header:
+                break
+            op = json.loads(stream.read(struct.unpack(">I", header)[0]))["op"]
+            if op == os.environ["STALL"]:
+                pathlib.Path(os.environ["MARK"]).touch()
+                time.sleep(4)
+            data = {"hello": {"protocol": 1}, "list": [{"name": "build-local", "attached": False,
+                    "exited": False}], "attach": {}}[op]
+            reply = json.dumps(dict(version=1, ok=True, data=data)).encode()
+            sys.stdout.buffer.write(struct.pack(">I", len(reply)) + reply)
+            sys.stdout.buffer.flush()
+        """#
+        try source.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        for name in ["list", "attach"] {
+            let mark = root.appendingPathComponent(name)
+            var variables = ProcessInfo.processInfo.environment
+            variables["MARK"] = mark.path
+            variables["STALL"] = name
+            let app = AkittyApplication(workspaceClient: WorkspaceClient(helper: helper, environment: variables))
+            NSApp.delegate = app
+            let picker = Picker(name == "list" ? [true] : [true, true])
+            defer { picker.stop() }
+            let task = Task { @MainActor in _ = try await AttachWorkspaceIntent().perform() }
+            for _ in 0..<250 {
+                if FileManager.default.fileExists(atPath: mark.path) { break }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(FileManager.default.fileExists(atPath: mark.path))
+            XCTAssertTrue(app.choosingWorkspace)
+            let start = ContinuousClock.now
+            task.cancel()
+            do { try await task.value; XCTFail("A cancelled exchange must not return panes") }
+            catch is CancellationError {}
+            XCTAssertLessThan(start.duration(to: .now), .seconds(2), "Did not interrupt stalled \(name)")
+            XCTAssertFalse(app.choosingWorkspace)
+            XCTAssertTrue(app.windows.isEmpty)
+            XCTAssertEqual(picker.dialogs.count, picker.decisions.count)
+        }
+    }
+
+    func testAttachIntentRequiresBothDialogsAndReturnsOnlyFreshTerminalOnlyPanes() async throws {
+        let fixture = try Fixture()
+        let previous = NSApp.delegate
+        NSApp.delegate = fixture.app
+        defer { fixture.shutdown(); NSApp.delegate = previous }
+        let first = try await fixture.open(layouts: true)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        controller.perform(.newTab)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        let old = fixture.app.workspaceEntities()
+        XCTAssertTrue(first.session.acceptsLocalAgentRequests)
+        let dialog = Picker([true, true, false, true, false, true, true])
+        defer { dialog.stop() }
+        let current = try await AttachWorkspaceIntent().perform()
+        XCTAssertEqual(current.value?.map(\.id), old.map(\.id))
+        XCTAssertTrue(first.session.acceptsLocalAgentRequests)
+        XCTAssertEqual(fixture.app.windows.count, 1)
+        controller.window?.close()
+        let client = fixture.app.workspaceClient
+        for _ in 0..<200 {
+            if try await client.list(host: nil).first?.attached == false { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for _ in 0..<2 {
+            do { _ = try await AttachWorkspaceIntent().perform(); XCTFail("Cancelled picker must not attach") }
+            catch is CancellationError {}
+            XCTAssertTrue(fixture.app.windows.isEmpty)
+            XCTAssertFalse(fixture.app.choosingWorkspace)
+        }
+        let attached = try await AttachWorkspaceIntent().perform()
+        let panes = try XCTUnwrap(attached.value)
+        try fixture.app.createInitialWindowIfNeeded(defaultLaunch: true, headless: true)
+        XCTAssertEqual(fixture.app.windows.count, 1)
+        XCTAssertEqual(panes.map(\.name), old.map(\.name))
+        XCTAssertTrue(Set(panes.map(\.id)).isDisjoint(with: old.map(\.id)))
+        let rows = try await fixture.list()
+        XCTAssertTrue(rows.isEmpty)
+        let restored = try XCTUnwrap(fixture.app.windows.last)
+        XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.session.workspaceApproval == nil })
+        XCTAssertEqual(dialog.dialogs, [
+            "workspace-host-dialog", "workspace-picker-dialog", "workspace-host-dialog",
+            "workspace-host-dialog", "workspace-picker-dialog", "workspace-host-dialog", "workspace-picker-dialog",
+        ])
+        let focus = FocusWorkspacePaneIntent()
+        focus.pane = try XCTUnwrap(panes.first)
+        _ = try await focus.perform()
+        let active = try XCTUnwrap(restored.active)
+        XCTAssertEqual(active.session.workspacePane?.id, 1)
+        let session = active.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     func testSplitApprovalsBindToTheChosenShellAndRenewSeparatelyOnReattach() async throws {
