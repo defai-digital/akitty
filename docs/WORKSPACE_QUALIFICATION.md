@@ -67,8 +67,9 @@ without counting their resize signals.
 | --- | ---: | ---: | ---: | ---: |
 | [Four workspaces with eight panes each](qualification/workspace-macos-muse-32.json) | 32 | 704 | 28 | 32 |
 | [Two cycles of two workspaces with four panes each](qualification/workspace-macos-muse-smoke.json) | 8 | 208 | 16 | 16 |
+| [Four workspaces with eight panes each for 19 hours](qualification/workspace-macos-muse-19h.json) | 32 | 176,200 | 4,403 | 32 |
 
-The 32-process run lasted 85.276 s including startup and shutdown. The
+The first 32-process run lasted 85.276 s including startup and shutdown. The
 longest workspace startup took 35.109 s. Prompt traffic ran for 12 s
 after all sessions opened. The second run sent prompts for four seconds
 per cycle and additionally rejected unexpected activity from the adapter.
@@ -83,12 +84,74 @@ Agent memory is the sum of process RSS for each workspace and can count
 shared memory more than once. The daemon has separate samples. These
 results do not measure model inference, tool execution or a live provider.
 
+The 19-hour run used the same 32 processes throughout. Each workspace
+reattached after every fifth round. Startup, prompts and shutdown took
+68,475.571 seconds. All 32 processes exited normally. The daemon peaked at
+26,288 KiB resident in the samples and ended at 21,696 KiB with five
+descriptors and two threads.
+
+Memory for the Muse processes grew throughout the run. Adding the four
+groups' first RSS readings gives 6.05 GiB. Adding their last readings
+gives 25.82 GiB. Each group kept its conversations open. The measurements
+cannot distinguish retained conversation state from other allocations or
+establish a leak. Account for agent memory separately when sizing a host.
+
+## Swift App Intents over 15 hours
+
+An [optimized private AppKit host](qualification/app-intents-muse-15h.json)
+at `beece34` attached four local Muse Code processes in two tabs. The host
+kept the window hidden. Every ten seconds the harness sent a unique marker
+to each pane. Swift actions only read the panes. The test checked the two
+list results, resolved all four references in reverse order and read every
+workspace status. Each view had to show the original PID and its own
+response with the notification channel active. Focus stayed on the
+original pane and local agent requests stayed off.
+
+All 5,401 rounds completed in 54,002.643 seconds, including the first
+checks at startup. There were 10,802 list calls, 5,401 ordered queries,
+21,604 status calls and 21,604 matching outputs. All four CLI processes
+exited normally. The 181 samples are indexed by the scheduled round,
+not a recorded timestamp. Each showed 12 host descriptors and 51 daemon
+descriptors. After shutdown the daemon returned to six descriptors and
+two threads.
+
+This run disclosed growth in the host's resident memory, from 91,200
+to 228,928 KiB with a sampled peak of 246,464 KiB. The daemon peaked
+at 10,048 KiB. We reproduced growth with four scripted shells and no
+App Intents calls during output. A single Swift worker kept temporary
+Foundation objects alive between notifications. Commit `7194aee` drains
+those objects after each exchange. The [lifetime test](../macos/Tests/AkittyKitTests/WorkspaceTests.swift)
+checks release after a change, heartbeat, invalid response, transport
+error or cancellation. The 15-hour data predates that fix.
+
+To isolate the growth, we instrumented a separate debug host on the same
+Mac. Four hidden shell panes each echoed a unique marker in every round.
+The first 1,800 rounds verified each output. The next 1,800 also called
+the workspace list action and four status actions per round. Two seconds
+after the last round, while still attached, we compared the process's
+allocated bytes in use (`malloc_zone_statistics`, `size_in_use`)
+with its reading before the first round.
+
+| Debug host | Start (bytes) | End (bytes) | Increase (MiB) |
+| --- | ---: | ---: | ---: |
+| Before draining each reply | 26,062,608 | 80,378,256 | 51.80 |
+| With per-reply draining | 25,856,080 | 26,270,624 | 0.40 |
+
+This was a single diagnostic pair using a temporary driver. The counts
+cover the whole process and measure live allocations separately from
+resident pages. They do not predict memory use over 15 hours.
+
+The private host invoked Swift directly. The test did not exercise
+Shortcuts discovery, spoken Siri recognition or delivery through macOS.
+See the [system test instructions](SIRI.md#test-app-intents-in-a-private-app).
+
 ## SSH permission review and App Intents
 
 | Test | Observed result |
 | --- | --- |
 | [OpenSSH reconnects on Linux](qualification/workspace-linux-ssh.json) | 100 reconnects, 404 verified outputs and the same 4 shells in 2 tabs. Unanswered requests were cancelled on writer disconnect, control disconnect and deadline expiry. Recovered 2 previous receipts. |
 | [Concurrent Linux permission hooks](qualification/workspace-linux-hooks.json) | 5 rounds with 4 simultaneous requests. Recorded 8 allowed replies, 8 denials and 4 cancellations after 1 disconnect. |
+| [Linux permission hooks, 20 hours](qualification/workspace-linux-hooks-20h.json) | 9,001 rounds of 4 concurrent requests. Verified 17,642 allowed replies, 17,642 denials and 720 cancellations after 180 disconnects. |
 | [Linux Claude Code 2.1.346 and Codex 0.177.4](qualification/workspace-linux-clients-100.json) | 100 rounds of 4 concurrent CLI turns. Verified 196 approved writes, 196 denials and 8 cancellations after 2 disconnects. |
 | [Linux Claude Code and Codex, 16 hours](qualification/workspace-linux-clients-16h.json) | 321 rounds of 4 concurrent CLI turns. Verified 628 approved writes, 628 denials and 28 cancellations after 7 disconnects. |
 | [AppKit and Linux](../macos/Tests/AkittyKitTests/WorkspaceLinuxTests.swift) | The Mac OpenSSH client connected to Linux through Docker stdio. Both tabs subscribed to output after restoration. The original shell PID survived. Both reclaim and detach withdrew a pending review without sending a decision. |
@@ -101,11 +164,17 @@ It drove both native dialogs, checked that the old reference expired and
 verified that the restored panes had review off. The [App Intents checks](SIRI.md#build-and-verification)
 cover the rest of the action set and describe separate device tests.
 
-The first two Linux tests used real helper processes and synthetic Claude Code and
-Codex Bash permission events. They checked the decision returned to the
-hook and that the command under review did not run. The two arguments of
-`--permission-soak` specify the round count and interval in seconds. The
-harness disconnects on round 2 and every 50 rounds thereafter.
+The Linux reconnect and hook tests used real helper processes and synthetic
+Claude Code and Codex Bash permission events. They checked the decision
+returned to each hook and that the command under review did not run. The
+two arguments of `--permission-soak` specify the round count and interval
+in seconds. The harness disconnects on round 2 and every 50 rounds thereafter.
+
+The 20-hour hook run verified 36,004 receipts and the four original shell
+PIDs. All 92 retained samples showed 50 descriptors and 15 threads while
+attached. After shutdown the daemon had five descriptors and two threads.
+That run predates support for hooks launched in a separate Linux session.
+The two CLI tests below exercise that later implementation.
 
 Both CLI tests launched the same pinned Linux executables in four
 persistent shells on two tabs. Each turn started a fresh client and
@@ -176,7 +245,11 @@ harness also checks resize signals during the longer test.
 python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux --rounds 1000 --detached-seconds 60
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 3600 --cycles 20 --interval 2 --reattach-every 20
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 3600 --cycles 20 --interval 3 --reattach-every 40
+python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 4 --panes 8 --seconds 68400 --interval 12 --reattach-every 5
+docker run --init --rm --network none akitty-workspace-check --permission-soak 9001 8
 scripts/test-workspace-agent-hooks.sh --rounds 321 --interval 180
+scripts/build-app.sh release
+scripts/test-app-intents.sh --check-release --soak-muse 54000 "$(command -v muse)"
 ```
 
 ## Build identities
@@ -188,7 +261,9 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | --- | --- | --- | --- |
 | Mac shell cycles | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
+| Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
 | Linux hourly cycles | `fbb64ec` | `fcd7402` | `7e202cbf832f58c3dd6113975d57dbd182366acda25253d0839fa005cca7f5a1` |
 | Mac Vim and Muse | `3d0b429` | `552bfe3` for Vim and the two-cycle run, `4e945f0` for 32 agents | `b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9` |
 | Linux editors, SSH and permission hooks | `3d0b429` | `552bfe3` for immediate reattachment and `0a539428` for one-minute absences, both with `fcd7402` soak utilities. `3e65c48` for SSH and hooks | `8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790` |
+| Linux hooks, 20 hours | `0b40c33` | `0b40c33` | `9212c858046905f84fe3602e20f26ecb2d251b95ddbe982419411fb264de3a6b` |
 | Linux CLI clients | `3e80323` | `1f892d3` for 100 rounds and `710a1d1` for 16 hours | `8b9de096ab1f1228b2904060e51df5ddaea733b4999633c60d1401b26e4186d3` |

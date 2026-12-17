@@ -396,6 +396,10 @@ The test requires all four event sources to remain connected, focus to stay
 put and the agent listener to stay off. It calls Swift directly.
 The report includes process samples and requires all four CLI processes to
 exit normally. Use `--run` separately to test delivery through macOS.
+The [15-hour run](WORKSPACE_QUALIFICATION.md#swift-app-intents-over-15-hours)
+checked 5,401 rounds of list and status calls. It also exposed memory
+growth on the workspace notification connection, which led to a fix
+in `7194aee`.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
 using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,
