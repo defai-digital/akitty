@@ -10,6 +10,7 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 # Exercise all 32 workspaces after the other PTY suites have released their shells.
 cargo test --locked -p akitty-core --test workspaces full_daemon_reattachment -- --ignored --nocapture
+python3 scripts/test_workspace_soak.py
 python3 scripts/check-engine-source.py
 AKITTY_VT_CLIPPY=1 bash scripts/build-vt-wasm.sh
 node scripts/test-vt-wasm.ts

@@ -126,6 +126,14 @@ of the workspace and pane counts cannot exceed 32. The timing starts when input 
 and ends when the expected output reaches a snapshot. It excludes drawing.
 Use the live-agent and sleep/wake runs separately to qualify those workflows.
 
+To distinguish allocator warm-up from repeated growth, pass `--cycles 50`
+and `--seconds 10` to create and end every workspace 50 times on the same
+daemon. The harness samples RSS after each cycle and checks that all child
+processes and workspace entries are gone, descriptor counts return to the
+original baseline, and at most one extra thread remains. Total requested
+output time across cycles is limited to 72 hours. The report records observed
+resident memory without imposing a platform-independent memory threshold.
+
 To exercise OpenSSH with a Linux helper, use Docker and a committed tree.
 The build downloads pinned Rust dependencies and Debian OpenSSH packages.
 The test runs with loopback only, using a disposable user, new keys and a

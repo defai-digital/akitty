@@ -190,6 +190,52 @@ def daemon_children(pid):
     return sum(int(parent) == pid for _, parent in (line.split() for line in pairs.splitlines() if line.strip()))
 
 
+def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
+    stop = threading.Event()
+    with ThreadPoolExecutor(max_workers=args.workspaces) as pool:
+        jobs = [pool.submit(one_workspace, path, fixture, f"soak-{n}", args, stop)
+                for n in range(args.workspaces)]
+        try:
+            while not all(job.done() for job in jobs):
+                if any(job.done() and job.exception() is not None for job in jobs):
+                    break
+                now = time.monotonic()
+                if now >= next_sample:
+                    current = resources(daemon.pid)
+                    for key in peak:
+                        peak[key] = max(peak[key], current[key])
+                    seconds = round(now - started, 2)
+                    # Track the shape of RSS over time without writing
+                    # every poll or running lsof at the input cadence.
+                    if seconds >= series[-1]["seconds"] + 30:
+                        series.append({"seconds": seconds, **current})
+                    next_sample = now + 5
+                if stop.wait(0.25):
+                    break
+        finally:
+            stop.set()
+    return jobs, next_sample
+
+
+def settled_resources(daemon, path, baseline):
+    with connect(path) as client:
+        if rpc(client, "list"):
+            raise RuntimeError("test workspaces remained after shutdown")
+
+    # Compare every cycle with the same fresh daemon, including the final
+    # listing connection. A slowly growing descriptor count must fail.
+    deadline = time.monotonic() + 10
+    while True:
+        after = resources(daemon.pid)
+        if (daemon_children(daemon.pid) == 0
+                and after["descriptors"] <= baseline["descriptors"]
+                and after["threads"] <= baseline["threads"] + 1):
+            return after
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"daemon resources did not settle: baseline {baseline}, observed {after}")
+        time.sleep(0.02)
+
+
 def run(args, work):
     fixture = work / "shell"
     fixture.write_text(r'''#!/bin/sh
@@ -206,7 +252,6 @@ done
         daemon = subprocess.Popen([args.helper, "serve"], stdin=subprocess.DEVNULL,
                                   stdout=log, stderr=log, env={**os.environ, "HOME": str(work),
                                                                "AKITTY_WORKSPACE_DIR": str(directory)})
-        stop = threading.Event()
         try:
             wait_for(lambda: path.exists() or daemon.poll() is not None)
             if daemon.poll() is not None:
@@ -217,43 +262,19 @@ done
             started = time.monotonic()
             series = [{"seconds": 0, **baseline}]
             next_sample = started
-            with ThreadPoolExecutor(max_workers=args.workspaces) as pool:
-                jobs = [pool.submit(one_workspace, path, fixture, f"soak-{n}", args, stop)
-                        for n in range(args.workspaces)]
-                try:
-                    while not all(job.done() for job in jobs):
-                        if any(job.done() and job.exception() is not None for job in jobs):
-                            break
-                        now = time.monotonic()
-                        if now >= next_sample:
-                            current = resources(daemon.pid)
-                            peak = {key: max(peak[key], current[key]) for key in peak}
-                            seconds = round(now - started, 2)
-                            # Track the shape of RSS over time without writing
-                            # every poll or running lsof at the input cadence.
-                            if seconds >= series[-1]["seconds"] + 30:
-                                series.append({"seconds": seconds, **current})
-                            next_sample = now + 5
-                        if stop.wait(0.25):
-                            break
-                finally:
-                    stop.set()
             totals = Counter()
             samples = reattachments = 0
-            for job in jobs:
-                count, moved, timings = job.result()
-                samples += count
-                reattachments += moved
-                totals.update(timings)
-            def settled():
-                after = resources(daemon.pid)
-                return (daemon_children(daemon.pid) == 0
-                        and after["descriptors"] <= baseline["descriptors"]
-                        and after["threads"] <= baseline["threads"] + 1)
-            wait_for(settled, timeout=10)
-            with connect(path) as client:
-                if rpc(client, "list"):
-                    raise RuntimeError("test workspaces remained after shutdown")
+            cycles = []
+            for cycle in range(1, args.cycles + 1):
+                jobs, next_sample = run_cycle(args, daemon, path, fixture, peak, series, started, next_sample)
+                for job in jobs:
+                    count, moved, timings = job.result()
+                    samples += count
+                    reattachments += moved
+                    totals.update(timings)
+                after = settled_resources(daemon, path, baseline)
+                if args.cycles > 1:
+                    cycles.append({"cycle": cycle, "seconds": round(time.monotonic() - started, 2), **after})
             return {
                 "elapsed_seconds": round(time.monotonic() - started, 3),
                 "workspaces": args.workspaces,
@@ -263,12 +284,12 @@ done
                 "input_to_snapshot_histogram_upper_ms": dict(totals),
                 "daemon_baseline": baseline,
                 "daemon_peak": peak,
-                "daemon_after": resources(daemon.pid),
+                "daemon_after": after,
+                **({"cycle_samples": cycles} if cycles else {}),
                 "daemon_samples": series,
                 "result": "pass",
             }
         finally:
-            stop.set()
             daemon.terminate()
             try:
                 daemon.wait(timeout=5)
@@ -282,22 +303,26 @@ def main():
     parser.add_argument("--helper", type=Path, default=Path("target/release/akitty-workspace"))
     parser.add_argument("--workspaces", type=int, default=8)
     parser.add_argument("--panes", type=int, default=1)
-    parser.add_argument("--seconds", type=int, default=30)
+    parser.add_argument("--seconds", type=int, default=30, help="seconds of output per cycle")
+    parser.add_argument("--cycles", type=int, default=1, help="open and close all PTYs on the same daemon")
     parser.add_argument("--interval", type=float, default=1)
     parser.add_argument("--reattach-every", type=int, default=10)
     args = parser.parse_args()
     if not (1 <= args.workspaces <= 32 and 1 <= args.panes <= 8 and args.workspaces * args.panes <= 32
-            and 1 <= args.seconds <= 72 * 3600
+            and 1 <= args.cycles <= 100 and 1 <= args.seconds and args.seconds * args.cycles <= 72 * 3600
             and 0.25 <= args.interval <= 30 and 1 <= args.reattach_every <= 1000):
-        parser.error("workspaces 1–32, panes 1–8 (maximum 32 PTYs), seconds 1–259200, interval 0.25–30, reattach-every 1–1000")
+        parser.error("workspaces 1–32, panes 1–8 (maximum 32 PTYs), cycles 1–100, seconds per cycle ≥1 "
+                     "(maximum 72 hours total), interval 0.25–30, reattach-every 1–1000")
     args.helper = args.helper.resolve(strict=True)
     binary = hashlib.sha256(args.helper.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="ak-soak-", dir="/tmp") as work:
         result = run(args, Path(work))
     result.update(schema=1, helper_sha256=binary, platform=platform.system(),
                   os_release=platform.release(), architecture=platform.machine(),
-                  requested_seconds=args.seconds, interval_seconds=args.interval,
+                  requested_seconds=args.seconds * args.cycles, interval_seconds=args.interval,
                   reattach_every=args.reattach_every)
+    if args.cycles > 1:
+        result.update(cycles=args.cycles, seconds_per_cycle=args.seconds)
     print(json.dumps(result, indent=2))
 
 
