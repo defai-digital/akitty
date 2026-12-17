@@ -35,6 +35,36 @@ The canonical [verification gate](../scripts/verify.sh) runs the required automa
 | ProMotion display timing | [Native refresh policy tests](../macos/Tests/AkittyKitTests/AkittyTests.swift), [renderer architecture](ARCHITECTURE.md) | ProMotion is the display target. Use a physical display to measure presentation cadence and key-to-paint latency. The published PTY benchmark measures write-to-reply throughput with the apps hidden. |
 | Native renderer fallback warning | [Pane status tests](../macos/Tests/AkittyKitTests/CalmChromeTests.swift) | Forced software rendering shows a short warning with full diagnostics in the tooltip and accessibility help. The warning and keyboard reclaim action coexist during an agent input lease. |
 
+## External terminal tests
+
+[esctest2](https://github.com/ThomasDickey/esctest2/tree/82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb)
+runs separately from AkiTTY. To run the full xterm profile on a native build
+host, start in this repository with Python 3 and the pinned Rust toolchain.
+Keep the external checkout outside this repository.
+
+```sh
+suite_dir="$(mktemp -d)"
+git clone https://github.com/ThomasDickey/esctest2.git "$suite_dir/esctest2"
+git -C "$suite_dir/esctest2" checkout --detach 82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb
+mkdir -p build
+python3 scripts/qualify-esctest.py "$suite_dir/esctest2" >build/esctest.json
+```
+
+The runner links the native debug core through ABI 1, creates an 80 × 25 PTY
+with no scrollback and runs the unmodified suite with a one-second response
+timeout. The core reads every escape sequence and supplies all replies.
+The driver provides no screen contents or simulated responses. The tests
+have no GUI window, display server, clipboard access or shell integration.
+Use `--family DECALNTests` to narrow a diagnostic run.
+
+Exit code 0 means the selected profile reported no failures, 1 means it
+completed with failures, and 2 means the run was incomplete. The runner
+checks every case against the upstream totals, including all 640 cases
+when no family is specified. Counts of profile-specific expected differences,
+assertions, timeouts and unexpected successes remain separate. A checksum
+timeout can prevent a screen-content assertion from running. It does not
+establish that the underlying edit or cursor operation failed.
+
 ## Checking local workspace approvals across an app update
 
 The [native approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)

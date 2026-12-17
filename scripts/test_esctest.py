@@ -1,0 +1,53 @@
+"""Check classification and completeness without an external suite dependency."""
+from pathlib import Path
+import runpy
+import unittest
+
+summarize = runpy.run_path(str(Path(__file__).with_name("qualify-esctest.py")))["summarize"]
+
+
+class EsctestReportTests(unittest.TestCase):
+    def test_reconcile_all_results_even_when_the_external_process_exits_zero(self):
+        log = """Run test: Move.test_1
+Passed.
+Run test: Move.test_2
+Fails as expected: profile difference
+Run test: Move.test_3
+*** TEST Move.test_3 FAILED:
+esctypes.TestFailure: mismatch
+Run test: Read.test_4
+*** TEST Read.test_4 FAILED:
+GetChecksumOfRect
+esctypes.InternalError: Timeout waiting to read.
+Run test: Read.test_5
+*** TEST Read.test_5 FAILED:
+esctypes.InternalError: Timeout waiting to read.
+Run test: Read.test_6
+*** TEST Read.test_6 FAILED:
+esctypes.InternalError: Should have failed: command was accepted
+Run test: Read.test_7
+*** TEST Read.test_7 FAILED:
+unexpected condition
+*** 1 test passed, 1 known bug, 5 TESTS FAILED ***
+"""
+        result = summarize(log, full=False)
+        self.assertEqual((result["cases"], result["failed"]), (7, 5))
+        self.assertEqual(result["families"]["Move"], {"passed": 1, "expected_difference": 1, "assertion": 1})
+        self.assertEqual(result["families"]["Read"], {"checksum_timeout": 1, "other_timeout": 1,
+                                                       "unexpected_success": 1, "other_failure": 1})
+
+    def test_reject_missing_duplicate_or_misreported_results(self):
+        case = "Run test: Example.test_one\nPassed.\n"
+        end = "*** 1 test passed, 0 known bugs, 0 tests failed ***\n"
+        for log in [case, end, case + end + end, end + case, case + case + end.replace("1 test", "2 tests"),
+                    case + end.replace("1 test passed, 0 known bugs", "0 tests passed, 1 known bug"),
+                    case.replace("Passed.", "Interrupted") + end]:
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                summarize(log, full=False)
+        self.assertEqual(summarize(case + end, full=False)["failed"], 0)
+        with self.assertRaises(ValueError):
+            summarize(case + end, full=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
