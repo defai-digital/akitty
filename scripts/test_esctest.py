@@ -1,5 +1,8 @@
 """Check classification and completeness without an external suite dependency."""
+from collections import Counter
+import json
 from pathlib import Path
+import re
 import runpy
 import shlex
 import sys
@@ -81,6 +84,66 @@ unexpected condition
             log = (f"Run test: Attr.test_one\n*** TEST Attr.test_one FAILED:\nesctypes.{name}: mismatch\n"
                    "*** 0 tests passed, 0 known bugs, 1 test failed ***\n")
             self.assertEqual(summarize(log, full=False)["counts"], {"style_mismatch": 1})
+
+
+class PublishedEsctestReports(unittest.TestCase):
+    def check_profile(self, profile, revision):
+        self.assertTrue(profile["source"].startswith(revision))
+        self.assertFalse(profile["modified_core"])
+        self.assertEqual(profile["esctest2"], runner["SUITE"])
+        self.assertEqual(profile["family"], "all")
+        self.assertEqual(profile["cases"], runner["TOTAL"])
+        self.assertEqual(len(profile["families"]), 87)
+        self.assertEqual((profile["tty"], profile["scrollback"], profile["timeout_seconds"]), ("80x25", 0, 1))
+        self.assertRegex(profile["log_sha256"], r"^[0-9a-f]{64}$")
+        counts = Counter()
+        for family in profile["families"].values():
+            self.assertTrue(family and all(type(n) is int and n > 0 for n in family.values()))
+            counts.update(family)
+        self.assertEqual(dict(counts), profile["counts"])
+        self.assertEqual(sum(counts.values()), profile["cases"])
+        self.assertEqual(profile["failed"], profile["cases"] - counts["passed"] - counts["expected_difference"])
+
+    def test_published_totals_match_families_and_paired_outcomes(self):
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        text = (docs / "COMPATIBILITY.md").read_text()
+        reports = {path.name: path for path in (docs / "qualification").glob("esctest2-*.json")}
+        self.assertTrue(reports)
+        self.assertEqual(set(re.findall(r"\(qualification/(esctest2-[a-z0-9-]+\.json)\)", text)), set(reports))
+        for name, path in reports.items():
+            with self.subTest(name=name):
+                revision = path.stem.split("-")[-1]
+                data = json.loads(path.read_bytes())
+                native = data.get("native", data)
+                self.check_profile(native, revision)
+                self.assertEqual(native["profile"], "xterm")
+                self.assertRegex(native["native_library_sha256"], r"^[0-9a-f]{64}$")
+                counts = native["counts"]
+                if "grid" in data:
+                    grid = data["grid"]
+                    self.check_profile(grid, revision)
+                    self.assertEqual(native["mode"], "native-pty")
+                    self.assertEqual(grid["mode"], "test-only-vt-grid")
+                    self.assertEqual(grid["profile"], "xterm-checksum-334")
+                    self.assertRegex(grid["grid_driver_sha256"], r"^[0-9a-f]{64}$")
+                    self.assertEqual(grid["source"], native["source"])
+                    pairs = data["native_to_grid"]
+                    self.assertEqual({k: sum(v.values()) for k, v in pairs.items()}, counts)
+                    self.assertEqual(sum((Counter(v) for v in pairs.values()), Counter()), grid["counts"])
+                    subset = Counter(pairs["checksum_timeout"])
+                    values = [counts["passed"], grid["counts"]["passed"], counts["checksum_timeout"],
+                              subset["passed"], subset["checksum_mismatch"], subset["assertion"]]
+                    self.assertEqual(sum(values[3:]), values[2])
+                    queries = grid["grid_queries"]
+                    self.assertGreater(queries["answered"], 0)
+                    if revision not in {"f9d3813", "0d6dd81"}:
+                        check_probe(json.dumps(queries).encode(), full=True)
+                else:
+                    values = [counts[k] for k in ("passed", "expected_difference", "assertion",
+                                                  "checksum_timeout", "other_timeout", "unexpected_success")]
+                    values.append(native["failed"])
+                expected = f"| [{revision}](qualification/{name}) | " + " | ".join(map(str, values)) + " |"
+                self.assertIn(expected, text.splitlines())
 
 
 class GridProbeTests(unittest.TestCase):

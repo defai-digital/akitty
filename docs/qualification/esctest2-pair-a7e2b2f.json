@@ -1,0 +1,716 @@
+{
+  "grid": {
+    "cases": 640,
+    "counts": {
+      "assertion": 62,
+      "expected_difference": 33,
+      "other_timeout": 33,
+      "passed": 501,
+      "unexpected_success": 11
+    },
+    "elapsed_seconds": 44.285,
+    "esctest2": "82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb",
+    "failed": 106,
+    "families": {
+      "APCTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "BSTests": {
+        "assertion": 6,
+        "passed": 9
+      },
+      "CBTTests": {
+        "passed": 4
+      },
+      "CHATests": {
+        "passed": 6
+      },
+      "CHTTests": {
+        "passed": 3
+      },
+      "CNLTests": {
+        "passed": 5
+      },
+      "CPLTests": {
+        "passed": 5
+      },
+      "CRTests": {
+        "passed": 5
+      },
+      "CUBTests": {
+        "assertion": 2,
+        "passed": 5
+      },
+      "CUDTests": {
+        "passed": 5
+      },
+      "CUFTests": {
+        "passed": 5
+      },
+      "CUPTests": {
+        "passed": 6
+      },
+      "CUUTests": {
+        "passed": 5
+      },
+      "ChangeColorTests": {
+        "assertion": 7,
+        "passed": 6
+      },
+      "ChangeDynamicColorTests": {
+        "assertion": 7,
+        "passed": 6
+      },
+      "ChangeSpecialColorTests": {
+        "assertion": 7,
+        "other_timeout": 1,
+        "passed": 6
+      },
+      "DA2Tests": {
+        "assertion": 2
+      },
+      "DATests": {
+        "assertion": 2
+      },
+      "DCHTests": {
+        "passed": 6
+      },
+      "DCSTests": {
+        "passed": 1
+      },
+      "DECALNTests": {
+        "passed": 3
+      },
+      "DECBITests": {
+        "passed": 5
+      },
+      "DECCARA_RectangleTests": {
+        "passed": 12
+      },
+      "DECCARA_StreamTests": {
+        "passed": 12
+      },
+      "DECCRATests": {
+        "passed": 10
+      },
+      "DECDCTests": {
+        "passed": 7
+      },
+      "DECDSRTests": {
+        "other_timeout": 2,
+        "passed": 8
+      },
+      "DECERATests": {
+        "passed": 7
+      },
+      "DECFITests": {
+        "passed": 5
+      },
+      "DECFRATests": {
+        "passed": 10
+      },
+      "DECICTests": {
+        "passed": 7
+      },
+      "DECIDTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "DECRARA_RectangleTests": {
+        "passed": 12
+      },
+      "DECRARA_StreamTests": {
+        "passed": 12
+      },
+      "DECRCTests": {
+        "assertion": 1,
+        "passed": 9
+      },
+      "DECRQMTests": {
+        "assertion": 10,
+        "expected_difference": 19,
+        "passed": 22,
+        "unexpected_success": 1
+      },
+      "DECRQSSTests": {
+        "assertion": 4,
+        "expected_difference": 3,
+        "passed": 7
+      },
+      "DECSCLTests": {
+        "expected_difference": 1,
+        "passed": 5
+      },
+      "DECSEDTests": {
+        "expected_difference": 1,
+        "passed": 17
+      },
+      "DECSELTests": {
+        "expected_difference": 1,
+        "passed": 10
+      },
+      "DECSERATests": {
+        "passed": 8
+      },
+      "DECSETTests": {
+        "assertion": 5,
+        "passed": 2,
+        "unexpected_success": 1
+      },
+      "DECSET_DECAWM_Tests": {
+        "passed": 6
+      },
+      "DECSET_DECLRMM_Tests": {
+        "passed": 5
+      },
+      "DECSET_DECOM_Tests": {
+        "passed": 3
+      },
+      "DECSET_RevWrap_Tests": {
+        "assertion": 1,
+        "passed": 4
+      },
+      "DECSET_TiteInhibit_Tests": {
+        "assertion": 1,
+        "passed": 9
+      },
+      "DECSTBMTests": {
+        "passed": 11
+      },
+      "DECSTRTests": {
+        "passed": 11
+      },
+      "DLTests": {
+        "passed": 10
+      },
+      "DirectColorSGRTests": {
+        "passed": 4
+      },
+      "ECHTests": {
+        "passed": 6
+      },
+      "EDTests": {
+        "passed": 10
+      },
+      "ELTests": {
+        "passed": 7
+      },
+      "FFTests": {
+        "passed": 6
+      },
+      "HPATests": {
+        "passed": 4
+      },
+      "HPRTests": {
+        "passed": 4
+      },
+      "HTSTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "HVPTests": {
+        "passed": 6
+      },
+      "ICHTests": {
+        "passed": 6
+      },
+      "ILTests": {
+        "passed": 6
+      },
+      "INDTests": {
+        "passed": 6,
+        "unexpected_success": 1
+      },
+      "IndexedColorSGRTests": {
+        "passed": 2
+      },
+      "LFTests": {
+        "passed": 6
+      },
+      "ManipulateSelectionDataTests": {
+        "expected_difference": 1
+      },
+      "NELTests": {
+        "passed": 6,
+        "unexpected_success": 1
+      },
+      "NonColorSGRTests": {
+        "expected_difference": 1,
+        "passed": 9
+      },
+      "PMTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "REPTests": {
+        "passed": 4
+      },
+      "RISTests": {
+        "assertion": 1,
+        "other_timeout": 1,
+        "passed": 6
+      },
+      "RITests": {
+        "passed": 6,
+        "unexpected_success": 1
+      },
+      "RMTests": {
+        "passed": 1
+      },
+      "ResetColorTests": {
+        "passed": 2
+      },
+      "ResetSpecialColorTests": {
+        "assertion": 3,
+        "other_timeout": 2
+      },
+      "S8C1TTests": {
+        "expected_difference": 2,
+        "unexpected_success": 1
+      },
+      "SCORCTests": {
+        "assertion": 1,
+        "passed": 9
+      },
+      "SDTests": {
+        "passed": 9
+      },
+      "SMTests": {
+        "assertion": 1,
+        "passed": 5
+      },
+      "SMTitleTests": {
+        "expected_difference": 4
+      },
+      "SOSTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "SUTests": {
+        "passed": 9
+      },
+      "TBCTests": {
+        "passed": 4
+      },
+      "VPATests": {
+        "passed": 4
+      },
+      "VPRTests": {
+        "passed": 4
+      },
+      "VTTests": {
+        "passed": 6
+      },
+      "XtermSaveTests": {
+        "passed": 2
+      },
+      "XtermWinopsTests": {
+        "assertion": 1,
+        "other_timeout": 27
+      }
+    },
+    "family": "all",
+    "grid_driver_sha256": "0d72c75d8c19b1949f8ed03180567c2753a829cb7f5a175adaf54ddf6e889e93",
+    "grid_queries": {
+      "answered": 4540,
+      "style_answered": 2135,
+      "style_unsupported": 0,
+      "unsupported": 0
+    },
+    "host": "arm64",
+    "log_sha256": "ed675e76c3c7a4c3e37004ff097c263f669b2383bd3731b900e21b323ecdea67",
+    "macos": "27.2.1",
+    "mode": "test-only-vt-grid",
+    "modified_core": false,
+    "profile": "xterm-checksum-334",
+    "python": "3.15.3",
+    "scrollback": 0,
+    "source": "a7e2b2f28e9a63e5090cd8c804c4de014665e5e0",
+    "timeout_seconds": 1,
+    "tty": "80x25"
+  },
+  "native": {
+    "cases": 640,
+    "counts": {
+      "assertion": 61,
+      "checksum_timeout": 240,
+      "expected_difference": 37,
+      "other_timeout": 92,
+      "passed": 203,
+      "unexpected_success": 7
+    },
+    "elapsed_seconds": 354.389,
+    "esctest2": "82893b9fcf97cedc5c856d70dc2fbfde8a3bc6bb",
+    "failed": 400,
+    "families": {
+      "APCTests": {
+        "checksum_timeout": 1,
+        "expected_difference": 1
+      },
+      "BSTests": {
+        "assertion": 6,
+        "checksum_timeout": 2,
+        "passed": 7
+      },
+      "CBTTests": {
+        "passed": 4
+      },
+      "CHATests": {
+        "checksum_timeout": 1,
+        "passed": 5
+      },
+      "CHTTests": {
+        "passed": 3
+      },
+      "CNLTests": {
+        "passed": 5
+      },
+      "CPLTests": {
+        "passed": 5
+      },
+      "CRTests": {
+        "checksum_timeout": 1,
+        "passed": 4
+      },
+      "CUBTests": {
+        "assertion": 2,
+        "passed": 5
+      },
+      "CUDTests": {
+        "passed": 5
+      },
+      "CUFTests": {
+        "passed": 5
+      },
+      "CUPTests": {
+        "checksum_timeout": 1,
+        "passed": 5
+      },
+      "CUUTests": {
+        "passed": 5
+      },
+      "ChangeColorTests": {
+        "assertion": 7,
+        "passed": 6
+      },
+      "ChangeDynamicColorTests": {
+        "assertion": 7,
+        "passed": 6
+      },
+      "ChangeSpecialColorTests": {
+        "assertion": 7,
+        "other_timeout": 1,
+        "passed": 6
+      },
+      "DA2Tests": {
+        "assertion": 2
+      },
+      "DATests": {
+        "assertion": 2
+      },
+      "DCHTests": {
+        "checksum_timeout": 6
+      },
+      "DCSTests": {
+        "checksum_timeout": 1
+      },
+      "DECALNTests": {
+        "checksum_timeout": 1,
+        "passed": 2
+      },
+      "DECBITests": {
+        "checksum_timeout": 2,
+        "passed": 3
+      },
+      "DECCARA_RectangleTests": {
+        "other_timeout": 11,
+        "passed": 1
+      },
+      "DECCARA_StreamTests": {
+        "other_timeout": 11,
+        "passed": 1
+      },
+      "DECCRATests": {
+        "checksum_timeout": 9,
+        "passed": 1
+      },
+      "DECDCTests": {
+        "checksum_timeout": 7
+      },
+      "DECDSRTests": {
+        "other_timeout": 2,
+        "passed": 8
+      },
+      "DECERATests": {
+        "checksum_timeout": 6,
+        "passed": 1
+      },
+      "DECFITests": {
+        "checksum_timeout": 2,
+        "passed": 3
+      },
+      "DECFRATests": {
+        "checksum_timeout": 9,
+        "passed": 1
+      },
+      "DECICTests": {
+        "checksum_timeout": 7
+      },
+      "DECIDTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "DECRARA_RectangleTests": {
+        "other_timeout": 11,
+        "passed": 1
+      },
+      "DECRARA_StreamTests": {
+        "other_timeout": 11,
+        "passed": 1
+      },
+      "DECRCTests": {
+        "assertion": 1,
+        "checksum_timeout": 4,
+        "passed": 5
+      },
+      "DECRQMTests": {
+        "assertion": 10,
+        "expected_difference": 19,
+        "passed": 22,
+        "unexpected_success": 1
+      },
+      "DECRQSSTests": {
+        "assertion": 4,
+        "expected_difference": 3,
+        "passed": 7
+      },
+      "DECSCLTests": {
+        "checksum_timeout": 2,
+        "expected_difference": 1,
+        "passed": 3
+      },
+      "DECSEDTests": {
+        "checksum_timeout": 17,
+        "expected_difference": 1
+      },
+      "DECSELTests": {
+        "checksum_timeout": 10,
+        "expected_difference": 1
+      },
+      "DECSERATests": {
+        "checksum_timeout": 7,
+        "passed": 1
+      },
+      "DECSETTests": {
+        "assertion": 5,
+        "checksum_timeout": 1,
+        "expected_difference": 1,
+        "passed": 1
+      },
+      "DECSET_DECAWM_Tests": {
+        "checksum_timeout": 3,
+        "passed": 3
+      },
+      "DECSET_DECLRMM_Tests": {
+        "checksum_timeout": 3,
+        "passed": 2
+      },
+      "DECSET_DECOM_Tests": {
+        "checksum_timeout": 3
+      },
+      "DECSET_RevWrap_Tests": {
+        "assertion": 1,
+        "passed": 4
+      },
+      "DECSET_TiteInhibit_Tests": {
+        "assertion": 1,
+        "checksum_timeout": 4,
+        "passed": 5
+      },
+      "DECSTBMTests": {
+        "checksum_timeout": 10,
+        "passed": 1
+      },
+      "DECSTRTests": {
+        "checksum_timeout": 5,
+        "passed": 6
+      },
+      "DLTests": {
+        "checksum_timeout": 10
+      },
+      "DirectColorSGRTests": {
+        "other_timeout": 4
+      },
+      "ECHTests": {
+        "checksum_timeout": 6
+      },
+      "EDTests": {
+        "checksum_timeout": 10
+      },
+      "ELTests": {
+        "checksum_timeout": 7
+      },
+      "FFTests": {
+        "checksum_timeout": 5,
+        "passed": 1
+      },
+      "HPATests": {
+        "passed": 4
+      },
+      "HPRTests": {
+        "checksum_timeout": 1,
+        "passed": 3
+      },
+      "HTSTests": {
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "HVPTests": {
+        "checksum_timeout": 1,
+        "passed": 5
+      },
+      "ICHTests": {
+        "checksum_timeout": 6
+      },
+      "ILTests": {
+        "checksum_timeout": 6
+      },
+      "INDTests": {
+        "checksum_timeout": 5,
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "IndexedColorSGRTests": {
+        "other_timeout": 2
+      },
+      "LFTests": {
+        "checksum_timeout": 5,
+        "passed": 1
+      },
+      "ManipulateSelectionDataTests": {
+        "expected_difference": 1
+      },
+      "NELTests": {
+        "checksum_timeout": 5,
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "NonColorSGRTests": {
+        "expected_difference": 1,
+        "other_timeout": 9
+      },
+      "PMTests": {
+        "checksum_timeout": 1,
+        "expected_difference": 1
+      },
+      "REPTests": {
+        "checksum_timeout": 4
+      },
+      "RISTests": {
+        "assertion": 1,
+        "checksum_timeout": 3,
+        "other_timeout": 1,
+        "passed": 3
+      },
+      "RITests": {
+        "checksum_timeout": 5,
+        "passed": 1,
+        "unexpected_success": 1
+      },
+      "RMTests": {
+        "checksum_timeout": 1
+      },
+      "ResetColorTests": {
+        "passed": 2
+      },
+      "ResetSpecialColorTests": {
+        "assertion": 3,
+        "other_timeout": 2
+      },
+      "S8C1TTests": {
+        "expected_difference": 2,
+        "unexpected_success": 1
+      },
+      "SCORCTests": {
+        "assertion": 1,
+        "checksum_timeout": 4,
+        "passed": 5
+      },
+      "SDTests": {
+        "checksum_timeout": 9
+      },
+      "SMTests": {
+        "checksum_timeout": 5,
+        "passed": 1
+      },
+      "SMTitleTests": {
+        "expected_difference": 4
+      },
+      "SOSTests": {
+        "checksum_timeout": 1,
+        "expected_difference": 1
+      },
+      "SUTests": {
+        "checksum_timeout": 9
+      },
+      "TBCTests": {
+        "passed": 4
+      },
+      "VPATests": {
+        "passed": 4
+      },
+      "VPRTests": {
+        "checksum_timeout": 1,
+        "passed": 3
+      },
+      "VTTests": {
+        "checksum_timeout": 5,
+        "passed": 1
+      },
+      "XtermSaveTests": {
+        "passed": 2
+      },
+      "XtermWinopsTests": {
+        "assertion": 1,
+        "other_timeout": 27
+      }
+    },
+    "family": "all",
+    "host": "arm64",
+    "log_sha256": "a72c821a64243d70a8632d2b9c6e63c65ae7a56b79b082100328a239b57043fa",
+    "macos": "27.2.1",
+    "mode": "native-pty",
+    "modified_core": false,
+    "native_library_sha256": "309b4cc88d447189ef8467e97fbaceff2514e63e683405194c0e500f8adcc90f",
+    "profile": "xterm",
+    "python": "3.15.3",
+    "scrollback": 0,
+    "source": "a7e2b2f28e9a63e5090cd8c804c4de014665e5e0",
+    "timeout_seconds": 1,
+    "tty": "80x25"
+  },
+  "native_to_grid": {
+    "assertion": {
+      "assertion": 61
+    },
+    "checksum_timeout": {
+      "assertion": 1,
+      "passed": 239
+    },
+    "expected_difference": {
+      "expected_difference": 33,
+      "unexpected_success": 4
+    },
+    "other_timeout": {
+      "other_timeout": 33,
+      "passed": 59
+    },
+    "passed": {
+      "passed": 203
+    },
+    "unexpected_success": {
+      "unexpected_success": 7
+    }
+  }
+}

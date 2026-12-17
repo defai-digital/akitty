@@ -54,14 +54,15 @@ scripts/check-macos-target.sh 27.0
 scripts/check-macos-target.sh 27.2
 ```
 
-On 2026-12-17 UTC at `0eaf7e0`, all three targets built on Apple Silicon
+On 2026-12-17 UTC at `a7e2b2f`, all three targets built on Apple Silicon
 with Xcode 27.3 and macOS 27.2.1. Each produced the requested minimum for
 Akitty, akitty-agent and akitty-workspace. All three emitted the same 14
 actions and identical `extract.actionsdata` bytes (SHA-256
 `931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0`).
-For each target, 69 tests passed and the optional Docker test was skipped.
+For each target, 71 tests passed and the optional Docker test was skipped.
 The [Mac–Linux integration test](../scripts/test-workspace-ssh-mac.sh)
-passed separately with the normal 27.2 target.
+passed separately with the normal 27.2 target, all four workspace
+actions and seven permission turns using Claude Code and Codex.
 
 All tests executed on **27.2.1**. A lower minimum still needs actual
 machines for launch, Shortcuts discovery, rendering, input methods,
@@ -224,6 +225,7 @@ checksum in the native profile.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | [f9d3813](qualification/esctest2-pair-f9d3813.json) | 201 | 371 | 240 | 170 | 69 | 1 |
 | [0d6dd81](qualification/esctest2-pair-0d6dd81.json) | 202 | 440 | 240 | 238 | 1 | 1 |
+| [a7e2b2f](qualification/esctest2-pair-a7e2b2f.json) | 203 | 501 | 240 | 239 | 0 | 1 |
 
 The first paired run preceded DEC column and rectangle editing. All 201
 native passes also passed in the grid profile. The grid answered 4,516
@@ -231,11 +233,30 @@ queries without rejecting a rectangle. Three expected differences became
 unexpected successes under the other profile. Both still count separately
 from passes.
 
-Both of these runs predate the style probe. The second run followed the
+The first two runs predate the style probe. The second run followed the
 column, rectangle and field-protection changes. All 202 native passes
 also passed in the grid profile. The remaining checksum difference in
 that run reproduced only when ED followed an ISO-protected ECH case.
 The intervening soft reset kept the old field active during erasure.
+
+The third run includes the reset fix, attribute edits and the style
+probe. The native result was **203 passed, 37 expected differences and
+400 failed**. Of those failures, 61 were assertions, 240 checksum
+timeouts, 92 other timeouts and 7 unexpected successes. All 203 native
+passes also passed in the grid profile.
+
+The diagnostic result was **501 passed, 33 expected differences and
+106 failed**. The probe answered 4,540 checksum and 2,135 style requests
+without rejecting any. Of the native checksum timeouts, 239 cases passed
+and one reached a line-feed assertion in `SMTests`. The other 59
+additional passes came from cases that had timed out waiting for a
+style report. All 48 DECCARA and DECRARA cases passed in this profile.
+There were still 62 assertions, 33 other timeouts and 11 unexpected
+successes. Both profiles returned exit status 1.
+
+The verification gate [checks the published totals](../scripts/test_esctest.py)
+against the per-family counts and paired outcomes. Rerunning the external
+suite requires the separate checkout described above.
 
 ## Checking local workspace approvals across an app update
 
