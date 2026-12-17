@@ -208,6 +208,27 @@ actions, ten default shortcuts, the read-only background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
 
+### Test App Intents across processes
+
+The optional [Xcode UI test](../macos/Tests/AppIntentsSystem/IntentTests.swift)
+uses [Apple's App Intents Testing framework](https://developer.apple.com/documentation/appintentstesting/testing-your-app-intents-code).
+It targets a temporary bundle that links the real debug AkittyKit, with a
+separate bundle identifier, one headless terminal and a private workspace
+running `/bin/sh`. It leaves installed copies of AkiTTY alone.
+
+| Command | What it checks |
+| --- | --- |
+| `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
+| `scripts/test-app-intents.sh --check-host` | Also runs the host's own checks on its terminal and workspace references. |
+| `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query workspace panes and pass the returned references to both status actions. |
+
+Run the last command on an unlocked test Mac. Xcode may ask you to
+authorize UI Automation locally. A setup timeout or a successful build
+alone does not verify cross-process invocation. The normal verification
+gate type-checks the runner and fixture without requesting that permission.
+
+### Check the installed app
+
 Device qualification still needs the following checks on the installed macOS
 27.2 bundle; calling `perform()` in a unit test does not establish spoken Siri
 recognition or system discovery:
@@ -240,6 +261,7 @@ recognition or system discovery:
 ## Apple references reviewed before implementation
 
 - [App Shortcuts](https://developer.apple.com/documentation/appintents/app-shortcuts)
+- [Testing your App Intents code](https://developer.apple.com/documentation/appintentstesting/testing-your-app-intents-code)
 - [supportedModes](https://developer.apple.com/documentation/appintents/appintent/supportedmodes)
 - [Configuring intent runtime behavior](https://developer.apple.com/documentation/appintents/configuring-the-runtime-behavior-of-your-app-intents)
 - [AppIntentsPackage](https://developer.apple.com/documentation/appintents/appintentspackage)

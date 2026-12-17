@@ -106,6 +106,7 @@ hot paths, sleep/wake handling, or agent integrations.
 | Live MCP clients (contacts model providers) | `AKITTY_MCP_LIVE_CLI=grok,muse swift test --package-path macos --filter MCPIntegrationTests` |
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
+| System App Intents on an unlocked test Mac | [Build the isolated runner or run the UI test](docs/SIRI.md#test-app-intents-across-processes). |
 
 For a continuous workspace soak, build the release helper and run the
 following commands. The harness starts a daemon in an isolated socket
