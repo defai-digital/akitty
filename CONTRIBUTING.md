@@ -149,9 +149,19 @@ docker run --init --rm --network none akitty-workspace-check
 ```
 
 The fixture terminates the SSH clients 100 times and checks the layout,
-notifications and distinct shell PIDs after each reconnect. It covers the
-real SSH stdio relay on one machine. Test network loss, actual user services
-and GUI behavior on a separate host.
+notifications and distinct shell PIDs after each reconnect. It also passes
+synthetic Bash permission events through the actual Linux hook, checks allow
+and deny responses, waits for expiry and disconnects each channel. This
+covers the real SSH stdio relay on one machine.
+
+On an Apple Silicon development Mac with Docker, run
+`scripts/test-workspace-ssh-mac.sh` from the committed revision. The script
+starts an offline Linux container and connects AppKit to its OpenSSH client
+and server via Docker stdio. The test uses real PTYs, native permission
+sheets with scripted choices and direct Swift App Intent calls. The hook
+events are synthetic. Docker transports the frames for this fixture. A
+separate host is needed for the Mac OpenSSH client, real network loss,
+agent versions and host service configuration.
 
 The timing probe includes JSON request overhead and does not measure UI
 latency, GPU behavior, idle power, or long-running stability.

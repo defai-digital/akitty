@@ -40,7 +40,6 @@ pub struct Session {
     /// Device number of the PTY's terminal side. A process whose controlling terminal has this
     /// number was started inside this pane; the host uses it to bind local requests to their pane.
     tty_device: Option<u64>,
-    #[cfg(target_os = "macos")]
     pub(crate) shell_pid: Option<u32>,
 }
 /// Nonblocking, close-on-exec pipe used for readiness only, never for payload: a full pipe is
@@ -184,7 +183,6 @@ impl Session {
                 notify: None,
                 worker: Mutex::new(None),
                 tty_device: None,
-                #[cfg(target_os = "macos")]
                 shell_pid: None,
             });
         }
@@ -247,7 +245,6 @@ impl Session {
         cmd.env("TERM_PROGRAM", "Akitty");
         cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
         let child = pty.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-        #[cfg(target_os = "macos")]
         let shell_pid = child.process_id();
         drop(pty.slave);
         let child = ChildGuard::new(child, fd, slot);
@@ -303,7 +300,6 @@ impl Session {
             notify: Some(notify),
             worker: Mutex::new(Some(worker)),
             tty_device,
-            #[cfg(target_os = "macos")]
             shell_pid,
         })
     }

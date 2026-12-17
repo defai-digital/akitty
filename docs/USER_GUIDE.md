@@ -207,13 +207,44 @@ The helper starts the per-account daemon on demand. Hosts configured to end
 user services on SSH logout need a persistent user service running
 `akitty-workspace serve` under the same account. Each optional starting directory
 belongs to the selected machine. **⌘F** searches the workspace pane. Agent
-Overview shows SSH and terminal-only workspaces for observation. SSH does
-not forward the local agent socket or enable approvals. The current source
+Overview shows SSH and terminal-only workspaces. SSH never forwards the
+local agent socket. A new SSH attachment starts with reviews off. The current source
 build lets [Shortcuts attach, list, inspect or focus panes](SIRI.md#use-an-attached-workspace-in-shortcuts).
 The interactive attach action asks you to confirm the machine and workspace.
 It starts new attachments with agent requests off. **Request Command**, **Find in All Terminals**,
 clipboard escape requests, the Dock's **New Tab** and saved window layouts
 remain unavailable for workspaces.
+
+### Review a remote Bash permission request
+
+Use a matching **current source build** on the Mac and Linux host. This
+option is unavailable in 2.7.3. Only enable it on a trusted host and account.
+
+1. On Linux, configure one command hook for the agent's `PermissionRequest`
+   event with matcher `Bash`. For [Claude Code](https://code.claude.com/docs/en/hooks)
+   use `akitty-workspace permission-hook claude-code`. For
+   [Codex](https://learn.chatgpt.com/docs/hooks) use
+   `akitty-workspace permission-hook codex`. Use the installed absolute path
+   if the helper is outside the agent's PATH. Allow at least 60 seconds for
+   the hook. The app leaves your remote configuration untouched.
+2. Attach to the SSH workspace. Select the pane where the agent will run.
+   Choose **Shell → Review SSH Agent Requests…** and check the destination,
+   workspace and pane number before choosing **Review This Pane**. Agent
+   Overview shows **SSH permission review** when the connection is ready.
+3. Run the agent in that pane. Check the exact Bash command in each prompt.
+   **Deny** is the default. **Allow Once** returns a single answer to the
+   agent. AkiTTY never types the command. The agent name, directory and
+   reason are reported by the remote host.
+4. To stop, choose **Shell → Stop Reviewing SSH Agent Requests** or **Stop
+   SSH Review** in Agent Overview. Detach, reclaim and disconnect also stop
+   reviews. Start again explicitly after reconnecting.
+
+The helper accepts one request per pane at a time for up to 45 seconds.
+If a request expires or cannot be shown, the agent follows its own
+permission settings. Check its prompt. If an answer is unconfirmed, re-enable
+review in the original SSH pane and choose **Check Receipt** in Request
+History during this app launch. A receipt confirms only that the helper
+sent the answer. Check the agent's result before taking further action.
 
 ## Keep a shell within reach
 
@@ -290,7 +321,7 @@ uses its existing approval sheet.
 ### Find a request and check its receipt
 
 Choose **Request History** in Agent Overview or **AkiTTY → Agent Request
-History** to find a command or a permission request by ID, terminal or local
+History** to find a command or a permission request by ID, terminal or
 workspace. Pending requests come first, with their remaining time. Select one
 and choose **Show Approval** to bring its existing sheet forward. Only the
 sheet can answer it. The list includes the last 256 finished requests from
@@ -303,7 +334,9 @@ For a local workspace, reattach to the original workspace with reviews on,
 enable Local Agent Requests, filter by **Initially Unknown**, select the
 request and choose **Check Receipt**.
 This reads the daemon's record without typing anything. An absent receipt
-cannot tell you whether the command ran.
+cannot tell you whether the command ran. For an SSH hook, enable review in
+the original pane to check whether the helper sent your answer. The decision
+column records your choice, even if the status says delivery was cancelled.
 
 ### Review a command or permission prompt
 

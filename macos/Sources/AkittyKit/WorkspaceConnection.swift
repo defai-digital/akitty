@@ -55,7 +55,8 @@ final class WorkspaceConnection: @unchecked Sendable {
     private let state = NSLock()
     private var socket: FileHandle?
     private let process: Process?
-    private let isRemote: Bool
+    let sshHost: String?
+    private var isRemote: Bool { sshHost != nil }
     let openSibling: @Sendable () throws -> WorkspaceConnection
     private static let requestLimit = 1_048_576
     private static let snapshotLimit = 8 * 1_048_576
@@ -69,7 +70,7 @@ final class WorkspaceConnection: @unchecked Sendable {
             throw AkittyError.core("Cannot verify the local workspace daemon against the bundled helper.")
         }
         process = nil
-        isRemote = false
+        sshHost = nil
         socket = handle
     }
 
@@ -123,7 +124,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {
         openSibling = { try WorkspaceConnection(host: host, helper: helper, environment: environment) }
         let command = Process()
-        isRemote = host != nil
+        sshHost = host
         if let host {
             command.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
             command.arguments = try WorkspaceTarget.sshArguments(host: host)
@@ -198,6 +199,7 @@ final class WorkspaceConnection: @unchecked Sendable {
         let `protocol`: Int
         let workspace_layouts: Bool?
         let local_approval: Bool?
+        let ssh_permission_protocol: Int?
     }
 
     func features() throws -> Features {
@@ -216,6 +218,18 @@ final class WorkspaceConnection: @unchecked Sendable {
     func localRequest(_ request: [String: Any]) throws -> Data {
         guard process == nil else { throw AkittyError.core("Workspace approval requires a direct local connection.") }
         return try exchange(["local": request], limit: 1_048_576, version: 2)
+    }
+
+    func preparePermissionReview(pane: UInt32) throws -> Data {
+        guard isRemote, try features().ssh_permission_protocol == 3 else {
+            throw AkittyError.core("SSH permission reviews require a matching Linux workspace helper.")
+        }
+        return try exchange(["op": "prepare_permission_review", "pane": pane], limit: 1024)
+    }
+
+    func permissionRequest(_ request: [String: Any]) throws -> Data {
+        guard isRemote else { throw AkittyError.core("SSH permission reviews require an SSH transport.") }
+        return try exchange(["permission": request], limit: 32_768, version: 3)
     }
 
     func payload(_ request: [String: Any], limit: Int = snapshotLimit) throws -> Data {
@@ -241,7 +255,7 @@ final class WorkspaceConnection: @unchecked Sendable {
         var request = request
         request["version"] = version
         let payload = try JSONSerialization.data(withJSONObject: request)
-        guard payload.count <= (version == 2 ? 32_768 : Self.requestLimit) else { throw AkittyError.core("Workspace request is too large.") }
+        guard payload.count <= (version == 1 ? Self.requestLimit : 32_768) else { throw AkittyError.core("Workspace request is too large.") }
         return try io.withLock {
             guard let socket = connectedSocket else { throw disconnectedError }
             // Disconnect can interrupt this exchange, but the descriptor must not
@@ -251,7 +265,7 @@ final class WorkspaceConnection: @unchecked Sendable {
                 let fd = socket.fileDescriptor
                 // Give the relay time to return a bounded frame or report its
                 // own 20-second write deadline, including large image replies.
-                let deadline = ProcessInfo.processInfo.systemUptime + (version == 2 ? 3 : 25)
+                let deadline = ProcessInfo.processInfo.systemUptime + (version == 2 ? 3 : version == 3 ? 12 : 25)
                 var length = UInt32(payload.count).bigEndian
                 try withUnsafeBytes(of: &length) { try Self.send(fd, $0, deadline: deadline) }
                 try payload.withUnsafeBytes { try Self.send(fd, $0, deadline: deadline) }

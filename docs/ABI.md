@@ -461,3 +461,46 @@ review. The supplied PID labels the local requester and grants no authority.
 The daemon keeps core lease and grant IDs private. A successful dispatch leaves the input
 lease in force until reclaim or disconnect. Shell output and command
 completion remain untrusted. [Architecture](ARCHITECTURE.md#local-workspace-approvals)
+
+## SSH workspace permission protocol
+
+The Linux helper advertises `ssh_permission_protocol: 3` in its version 1
+`hello` reply. This optional channel carries one-time decisions for remote
+Bash permission hooks. Terminal operations stay on version 1. The native C
+ABI, local version 2 controls and local agent IPC stay unchanged.
+
+On a layout attachment the data writer sends `prepare_permission_review`
+with a `pane` ID. Its response contains `instance`, `attachment` and `key`,
+each 32 random bytes encoded as 64 lowercase hexadecimal characters.
+The instance identifies the original pane for its lifetime. Each new
+offer replaces the previous review channel and expires after 20 seconds.
+
+The app opens a second OpenSSH relay to the same destination. The first
+frame is a four-byte big-endian length followed by UTF-8 JSON of the form
+`{"version":3,"permission":{"op":"bind","name":"build","pane":1,"key":"…"}}`.
+A local hook on the Linux host instead starts a one-request connection
+directly to that account's daemon. Requests and control responses are
+bounded to 32 KiB. Replies use the existing version 1 response envelope.
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `bind` | `name`, `pane`, `key` | Consume the key once. The app compares both returned identifiers with the original offer. |
+| `request` | `review` | Linux hook socket only. Wait for one `decision` of `allow` or `deny`. No pane selector or request ID is accepted. |
+| `next` | None | Return `request` once with `ticket`, `pid`, `review` and `remaining_ms`. Return null after five seconds of silence. |
+| `check` | `ticket` | Return `current` while the presented request, caller and attachment remain live. |
+| `decide` | `ticket`, `allow` (boolean) | Consume the current request and return a receipt for the write to the original waiting hook. |
+| `cancel` | `ticket` | Withdraw a matching presented request without answering. A stale cancellation does nothing. |
+| `receipt` | `ticket` | Read one of the last 64 outcomes of this pane across attachments. Never repeat a decision. |
+
+Only the bound control socket accepts the last five operations. The app
+checks a pending request once a second. A control socket with no request
+for 15 seconds expires. Each pane has room for one pending review for at
+most 45 seconds. The daemon creates a fresh 256-bit ticket for each review.
+
+A review contains an `agent` of `claude-code` or `codex`, a nonempty
+`command` of at most 4,096 UTF-8 bytes, and optional `cwd` (absolute,
+512 bytes) and `reason` (1,024 bytes). The app validates the command again
+before showing it. A receipt of `allow_sent` or `deny_sent` means the
+helper wrote a complete framed answer. `cancelled` indicates withdrawal.
+An absent, evicted or indeterminate receipt is `unknown`. No receipt
+establishes agent execution or success.

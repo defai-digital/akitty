@@ -4,6 +4,8 @@ import AgentIPC
 /// Same-user processes may request. A human sheet or explicit client enrollment supplies host authority.
 @MainActor final class AgentRequests {
     private let source: () -> [TerminalView]
+    // Only the native approval UI can see SSH panes. Local IPC keeps its own filtered source.
+    private let reviewPanes: () -> [TerminalView]
     let store: AgentEventStore
     private let savedApprovals: SavedAgentApprovals
     private let trustedAgents = TrustedAgents()
@@ -95,6 +97,8 @@ import AgentIPC
         var workspaceScope: WorkspaceApproval.Scope?
         var workspaceInstance: String?
         var observedWorkspaceReceipt = false
+        var sshReference: SSHReviewReference?
+        var sshReceipt: String?
 
         var approvalFields: [String: Any] {
             var fields = client?.fields ?? [:]
@@ -117,6 +121,7 @@ import AgentIPC
     init(source: @escaping () -> [TerminalView], store: AgentEventStore? = nil, path: String = LocalSocket.defaultPath,
          approvalDefaults: UserDefaults = .standard) {
         self.source = { source().filter { $0.session.acceptsLocalAgentRequests } }
+        reviewPanes = source
         self.store = store ?? AgentEventStore(); server = LocalRequestServer(path: path)
         savedApprovals = SavedAgentApprovals(defaults: approvalDefaults)
     }
@@ -188,7 +193,11 @@ import AgentIPC
             }
         }
     }
-    func stop() { stopped = true; cancelPendingApproval(); try? setEnabled(false); collectAll(drain: true); timer?.invalidate(); timer = nil }
+    func stop() {
+        stopped = true
+        for terminal in reviewPanes() { terminal.sshReview?.stop() }
+        cancelPendingApproval(); try? setEnabled(false); collectAll(drain: true); timer?.invalidate(); timer = nil
+    }
     private func cancelPendingApproval(localOnly: Bool = false) {
         for (id, entry) in presented where !localOnly || entry.local { endSheet(id) }
     }
@@ -234,7 +243,7 @@ import AgentIPC
     /// Current state of a request this launch received. Any same-user process can ask, so the reply carries no
     /// command text or fingerprint: a hash of a short command is easy to guess.
     func status(of requestID: String) -> [String: Any]? {
-        guard let record = records[requestID] else { return nil }
+        guard let record = records[requestID], record.sshReference == nil else { return nil }
         var result: [String: Any] = ["request_id": record.id, "state": record.state, "pane": record.pane]
         if let position = queues[record.paneSession]?.firstIndex(of: record.id) { result["queue_position"] = position }
         result.merge(record.approvalFields) { _, new in new }
@@ -347,31 +356,57 @@ import AgentIPC
                           tty_device: snapshot.exited ? nil : approval.device)
     }
     private func currentAttachment(_ id: String, _ terminal: TerminalView) -> Bool {
+        if let reference = records[id]?.sshReference {
+            guard let permission = terminal.sshReview?.current else { return false }
+            return permission.reference == reference && permission.valid
+        }
         guard terminal.session.workspace != nil else { return true }
         guard let approval = terminal.session.workspaceApproval, let scope = records[id]?.workspaceScope else { return false }
         return approval.current(scope) && terminal.snapshot?.exited != true
     }
     private func paneID(_ terminal: TerminalView) -> String { "\(instance)/\(terminal.session.id)" }
     enum Origin {
-        case localProcess(LocalPeer), siri
+        case localProcess(LocalPeer), siri, ssh(SSHPermission)
+        var remote: SSHPermission? {
+            if case .ssh(let permission) = self { return permission }
+            return nil
+        }
         var actor: String {
-            switch self { case .localProcess(let peer): return "local process \(peer.pid)"; case .siri: return "Siri / Shortcuts" }
+            switch self {
+            case .localProcess(let peer): return "local process \(peer.pid)"
+            case .siri: return "Siri / Shortcuts"
+            case .ssh: return "SSH permission hook"
+            }
         }
-        func isValid(enabled: Bool) -> Bool {
-            switch self { case .localProcess(let peer): return enabled && peer.connected; case .siri: return true }
+        @MainActor func isValid(enabled: Bool) -> Bool {
+            switch self {
+            case .localProcess(let peer): return enabled && peer.connected
+            case .siri: return true
+            case .ssh(let permission): return permission.valid
+            }
         }
-        var fields: [String: Any] {
+        @MainActor var fields: [String: Any] {
             switch self {
             case .localProcess(let peer): return ["peer_uid": peer.uid, "peer_pid": peer.pid]
             case .siri: return ["request_source": "siri_shortcuts"]
+            case .ssh(let permission):
+                return ["request_source": "ssh_permission", "remote_pid_reported": permission.reportedPID,
+                        "workspace_pane": permission.reference.pane]
             }
         }
         var explanation: String {
             switch self {
             case .localProcess(let peer): return "Connection opened by OS process \(peer.pid), user \(peer.uid). Agent/product identity and shell-reported directory are not verified. This command uses your shell's permissions. Reclaim returns input without stopping it."
             case .siri: return "Requested through Siri or Shortcuts. Review the exact command and target; speech recognition may differ from what you intended. The directory is reported by the shell and is not verified. This command uses your shell's permissions. Reclaim returns input without stopping it."
+            case .ssh: return "The remote agent handles execution."
             }
         }
+    }
+    private func includes(_ terminal: TerminalView, for origin: Origin) -> Bool {
+        if let permission = origin.remote {
+            return terminal.sshReview?.current === permission && reviewPanes().contains { $0 === terminal }
+        }
+        return source().contains { $0 === terminal }
     }
     /// Ends a request before approval without dispatch. `state` is what `status` reports.
     private struct QueueEnd: LocalizedError {
@@ -406,7 +441,7 @@ import AgentIPC
             // Enumerating panes is the costly check; a request behind others repeats it about once a second.
             let checkSource = head || round % 10 == 0
             round += 1
-            guard !terminal.isShutdown, !checkSource || source().contains(where: { $0 === terminal }) else {
+            guard !terminal.isShutdown, !checkSource || includes(terminal, for: origin) else {
                 throw QueueEnd(message: "Request source or target terminal is no longer available. Nothing was dispatched.", state: "cancelled")
             }
             let now = ProcessInfo.processInfo.systemUptime
@@ -427,7 +462,10 @@ import AgentIPC
     }
     /// Checks a request's ID and limits, then queues it for its pane. The caller must balance it with `release`.
     private func admit(requestID: String?, terminal: TerminalView, origin: Origin, client: TrustedAgents.Client? = nil) throws -> (id: String, deadline: TimeInterval) {
-        if terminal.session.workspace != nil {
+        if let permission = origin.remote {
+            guard client == nil, requestID == nil, terminal.session.workspace?.host != nil,
+                  terminal.sshReview?.current === permission else { throw Self.cancelledApproval }
+        } else if terminal.session.workspace != nil {
             guard case .localProcess = origin, terminal.session.acceptsLocalAgentRequests else {
                 throw AkittyError.core("Only local agent requests can ask for workspace approval.")
             }
@@ -450,7 +488,7 @@ import AgentIPC
             }
         }
         guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
-              source().contains(where: { $0 === terminal }), terminal.window != nil else {
+              includes(terminal, for: origin), terminal.window != nil else {
             throw AkittyError.core("Request source or target terminal is no longer available.")
         }
         guard failure == nil else { throw AkittyError.core("Event recording failed; restart AkiTTY after restoring event storage.") }
@@ -473,16 +511,18 @@ import AgentIPC
             }
         }
         if requestID != nil { seenRequestIDs.insert(id) }
+        let deadline = min(enqueued + requestTimeout, origin.remote?.deadline ?? .infinity)
         records[id] = RequestRecord(id: id, pane: paneID(terminal), paneSession: pane, enqueued: enqueued,
-                                    deadline: enqueued + requestTimeout, workspaceName: terminal.session.workspaceLabel,
+                                    deadline: deadline, workspaceName: terminal.session.workspaceLabel,
                                     state: "queued", client: client)
+        records[id]?.sshReference = origin.remote?.reference
         if let approval = terminal.session.workspaceApproval {
             records[id]?.workspaceScope = approval.scope(timeout: requestTimeout)
             records[id]?.workspaceInstance = approval.instance
         }
         queues[pane, default: []].append(id)
         inFlight += 1
-        return (id, enqueued + requestTimeout)
+        return (id, deadline)
     }
     /// Ends a request's slot: frees its window (arming the cooldown only after a sheet the human saw) and records its state.
     private func release(_ id: String, reserved: ObjectIdentifier?, prompted: Bool, outcome: String) {
@@ -623,6 +663,7 @@ import AgentIPC
     }
     private func request(_ command: String, in terminal: TerminalView, origin: Origin, requestID: String?, source: Source, client: TrustedAgents.Client?) async throws -> [String: Any] {
         try Task.checkCancellation()
+        guard origin.remote == nil else { throw AkittyError.core("SSH permission hooks cannot request terminal input.") }
         try AgentCommandHost.validateCommand(command)
         let (id, deadline) = try admit(requestID: requestID, terminal: terminal, origin: origin, client: client)
         // The cooldown only follows a sheet the human actually saw: a request that failed before display
@@ -797,12 +838,13 @@ import AgentIPC
         }
     }
     private static let alwaysAllowButton = NSUserInterfaceItemIdentifier("AgentPermissionAlwaysAllow")
-    static func decisionAlert(_ request: PermissionRequest, pane: UInt64, offerAlwaysAllow: Bool = false, workspaceName: String? = nil) -> NSAlert {
-        let offerAlwaysAllow = offerAlwaysAllow && workspaceName == nil
+    static func decisionAlert(_ request: PermissionRequest, pane: UInt64, offerAlwaysAllow: Bool = false,
+                              workspaceName: String? = nil, ssh: Bool = false) -> NSAlert {
+        let offerAlwaysAllow = offerAlwaysAllow && workspaceName == nil && !ssh
         let name = agentNames[request.agent] ?? request.agent
         let alert = NSAlert(); alert.messageText = "Allow \(name) to run this \(request.tool) command?"
         let reason = request.reason.map { "\nReason given by \(name): \(ProgramStatusRecord.displayText(String($0.prefix(300))))" } ?? ""
-        let target = workspaceName.map { "Local workspace \($0) on this Mac" } ?? "Terminal \(pane)"
+        let target = workspaceName.map { ssh ? "SSH workspace \($0)" : "Local workspace \($0) on this Mac" } ?? "Terminal \(pane)"
         alert.informativeText = "\(target)\nDirectory reported by \(name): \(request.cwd.map { ProgramStatusRecord.displayText(String($0.prefix(512))) } ?? "unknown")\(reason)"
         let allow = alert.addButton(withTitle: "Allow Once")
         allow.keyEquivalent = ""
@@ -824,7 +866,9 @@ import AgentIPC
         text.font = .monospacedSystemFont(ofSize: 12, weight: .regular); text.string = request.command
         text.setAccessibilityLabel("Complete exact command")
         let scroll = NSScrollView(frame: text.frame); scroll.hasVerticalScroller = true; scroll.documentView = text
-        let note = NSTextField(wrappingLabelWithString: "\(name) asked from a process running in this terminal. \(name) runs the command itself, under its own sandbox and permission settings; AkiTTY only returns your answer and sends no input. The agent's identity, directory and reason are not verified.")
+        let note = NSTextField(wrappingLabelWithString: ssh
+            ? "The remote helper reports a request from this pane. The agent on the SSH host runs the command. AkiTTY only returns your answer to the waiting hook. Agent identity, directory and reason are unverified."
+            : "\(name) asked from a process running in this terminal. \(name) runs the command itself, under its own sandbox and permission settings; AkiTTY only returns your answer and sends no input. The agent's identity, directory and reason are not verified.")
         var views: [NSView] = [scroll, note]
         if offerAlwaysAllow {
             views.append(NSTextField(wrappingLabelWithString: "Always Allow saves this exact command for \(name) in the displayed directory. Clear saved approvals in Settings → Agents."))
@@ -839,6 +883,7 @@ import AgentIPC
     func decide(_ request: PermissionRequest, in terminal: TerminalView, origin: Origin, requestID: String? = nil) async throws -> [String: Any] {
         try Task.checkCancellation()
         try Self.validateDecisionCommand(request.command)
+        if let permission = origin.remote, !permission.matches(request) { throw Self.cancelledApproval }
         let fingerprint = terminal.session.workspace == nil ? request.approvalFingerprint : nil
         let (id, deadline) = try admit(requestID: requestID, terminal: terminal, origin: origin)
         records[id]?.decision = true
@@ -847,7 +892,7 @@ import AgentIPC
         var outcome = "failed"
         defer { release(id, reserved: reserved, prompted: prompted, outcome: outcome) }
         startRecording(); register(terminal)
-        let eventSession = sessions[terminal.session.id] ?? "unknown"
+        let eventSession = origin.remote?.eventSession ?? sessions[terminal.session.id] ?? "unknown"
         do {
             return try await withTaskCancellationHandler {
                 // The agent's pane is busy running the agent, so neither a ready prompt nor a free lease is required.
@@ -869,7 +914,7 @@ import AgentIPC
                 } else {
                     let alert = Self.decisionAlert(request, pane: terminal.session.id,
                                                    offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit,
-                                                   workspaceName: terminal.session.workspaceLabel)
+                                                   workspaceName: terminal.session.workspaceLabel, ssh: origin.remote != nil)
                     answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
                         prompted = true
                         records[id]?.state = "awaiting_approval"
@@ -879,7 +924,8 @@ import AgentIPC
                 outcome = allowed ? "allowed" : "denied"
                 markApproval(id, by: fromSavedRule ? "saved_rule" : "human", allowed: allowed)
                 let approvalFields = records[id]?.approvalFields ?? [:]
-                do { try await store.appendDurably(event: allowed ? "permission_allowed" : "permission_denied", session: eventSession, provenance: "host", fields: approvalFields.merging(["request_id": id]) { _, new in new }) }
+                let choice = origin.remote == nil ? (allowed ? "permission_allowed" : "permission_denied") : "ssh_permission_chosen"
+                do { try await store.appendDurably(event: choice, session: eventSession, provenance: "host", fields: approvalFields.merging(["request_id": id]) { _, new in new }) }
                 catch {
                     // A human Deny stands even if it could not be recorded; an unrecorded Allow fails closed.
                     failure = error.localizedDescription
@@ -892,6 +938,22 @@ import AgentIPC
                         throw error
                     }
                 }
+                if let permission = origin.remote {
+                    try Task.checkCancellation()
+                    guard !stopped, currentAttachment(id, terminal), includes(terminal, for: origin),
+                          terminal.window === window, ProcessInfo.processInfo.systemUptime < deadline else {
+                        throw Self.cancelledApproval
+                    }
+                    let delivery = try? await permission.answer(allowed)
+                    guard permission.attempted, delivery != .cancelled else { throw Self.cancelledApproval }
+                    if delivery != .sent {
+                        // A lost acknowledgement can follow successful delivery. Do not send a second decision.
+                        outcome = "outcome_unknown"
+                        later("ssh_permission_unconfirmed", session: eventSession, provenance: "host", fields: ["request_id": id])
+                        throw AkittyError.core("SSH permission delivery is unconfirmed. Check the original pane's receipt.")
+                    }
+                    later("ssh_permission_sent", session: eventSession, provenance: "host", fields: ["request_id": id])
+                }
                 if answer == .alwaysAllow, let fingerprint { try savedApprovals.save(fingerprint) }
                 let fields: [String: Any] = ["decision": allowed ? "allow" : "deny", "request_id": id, "executor": request.agent, "akitty_sent_input": false]
                 return fields.merging(approvalFields) { _, new in new }
@@ -903,6 +965,12 @@ import AgentIPC
         }
     }
     private func validateWorkspaceHook(_ id: String, terminal: TerminalView, origin: Origin) async throws {
+        if origin.remote != nil {
+            guard !stopped, failure == nil, currentAttachment(id, terminal), includes(terminal, for: origin) else {
+                throw Self.cancelledApproval
+            }
+            return
+        }
         guard let approval = terminal.session.workspaceApproval else { return }
         try await approval.check()
         try Task.checkCancellation()
@@ -1547,10 +1615,10 @@ extension AgentRequests {
     /// No second log. Finished records disappear with the existing per-launch status history.
     func historyRows() -> [AgentRequestHistoryRow] {
         let now = ProcessInfo.processInfo.systemUptime
-        let panes = source().filter { !$0.isShutdown }
+        let panes = reviewPanes().filter { !$0.isShutdown }
         return records.values.map { record in
             AgentRequestHistoryRow(record, now: now, canShow: activeSheet(record, panes: panes, now: now) != nil,
-                                   canCheck: receiptChannel(record, panes: panes) != nil)
+                                   canCheck: receiptChannel(record, panes: panes) != nil || sshReceiptChannel(record, panes: panes) != nil)
         }.sorted(by: AgentRequestHistoryRow.ordered)
     }
 
@@ -1566,7 +1634,7 @@ extension AgentRequests {
     /// Never fall through to the next request on the pane if the selected sheet has ended.
     func showApproval(for key: AgentRequestHistoryRow.Key) -> Bool {
         guard let record = records[key.id], record.historyKey == key,
-              let entry = activeSheet(record, panes: source().filter { !$0.isShutdown },
+              let entry = activeSheet(record, panes: reviewPanes().filter { !$0.isShutdown },
                                       now: ProcessInfo.processInfo.systemUptime) else { return false }
         return reveal(entry)
     }
@@ -1577,9 +1645,24 @@ extension AgentRequests {
         return panes.lazy.compactMap { $0.session.workspaceApproval }.first { $0.instance == instance }
     }
 
+    private func sshReceiptChannel(_ record: RequestRecord, panes: [TerminalView]) -> SSHWorkspaceReview? {
+        guard !stopped, record.state == "outcome_unknown", record.sshReceipt == nil,
+              let reference = record.sshReference else { return nil }
+        return panes.lazy.compactMap(\.sshReview).first { $0.matches(reference) }
+    }
+
     /// Reattachment can give a workspace a different pane ID. Match the daemon's instance,
     /// then ensure the same channel and original record survived the async read.
     func checkWorkspaceReceipt(for key: AgentRequestHistoryRow.Key) async -> Bool {
+        if let record = records[key.id], record.historyKey == key, let reference = record.sshReference {
+            let expected = record.approvalDecision == "allowed" ? "allow_sent" : "deny_sent"
+            guard let review = sshReceiptChannel(record, panes: reviewPanes()),
+                  let receipt = try? await review.receipt(reference), receipt == expected || receipt == "cancelled",
+                  let current = records[key.id], current.historyKey == key,
+                  sshReceiptChannel(current, panes: reviewPanes()) === review else { return false }
+            records[key.id]?.sshReceipt = receipt
+            return true
+        }
         guard let record = records[key.id], record.historyKey == key,
               let approval = receiptChannel(record, panes: source().filter { !$0.isShutdown }),
               (try? await approval.receipt(id: key.id)) == "dispatched",

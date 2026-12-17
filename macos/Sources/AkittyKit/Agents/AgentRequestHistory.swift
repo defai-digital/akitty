@@ -11,6 +11,7 @@ struct AgentRequestHistoryRow: Equatable {
         case dispatched = "Input queued", allowed = "Permission allowed", denied = "Denied"
         case expired = "Expired", cancelled = "Cancelled", failed = "Failed"
         case unknown = "Outcome unknown", receipt = "Input queued (receipt)"
+        case answerSent = "Answer sent (receipt)", withdrawn = "Cancelled (receipt)"
     }
     let key: Key
     let target, kind, decision: String
@@ -22,13 +23,14 @@ struct AgentRequestHistoryRow: Equatable {
     let detail: String
     var pending: Bool { phase == .queued || phase == .review || phase == .finishing }
     var needsCheck: Bool { phase == .unknown }
+    var initiallyUnknown: Bool { needsCheck || phase == .receipt || phase == .answerSent || phase == .withdrawn }
 
     init(_ record: AgentRequests.RequestRecord, now: TimeInterval, canShow: Bool, canCheck: Bool) {
         key = record.historyKey
         received = record.received
         enqueued = record.enqueued
         target = (record.workspaceName.map { "Workspace · \($0) · " } ?? "") + "Terminal \(record.paneSession)"
-        kind = record.decision ? "Permission" : "Command"
+        kind = record.sshReference != nil ? "SSH permission" : record.decision ? "Permission" : "Command"
         let action: String
         switch record.approvalDecision {
         case "allowed": action = " · Allow"
@@ -52,12 +54,23 @@ struct AgentRequestHistoryRow: Equatable {
         case "expired": phase = .expired
         case "cancelled": phase = .cancelled
         case "failed": phase = .failed
+        case "outcome_unknown" where record.sshReceipt != nil:
+            phase = record.sshReceipt == "cancelled" ? .withdrawn : .answerSent
         default: phase = record.observedWorkspaceReceipt ? .receipt : .unknown
         }
         remaining = phase == .review || phase == .queued ? Int(ceil(record.deadline - now)) : nil
         self.canShow = phase == .review && canShow
         self.canCheck = phase == .unknown && canCheck
         switch phase {
+        case .unknown where record.sshReference != nil:
+            detail = canCheck ? "Check whether the SSH helper sent the answer. Do not retry."
+                : "Reconnect and enable SSH review in the original pane to check the answer. Do not retry."
+        case .answerSent: detail = "A later receipt confirms the SSH helper sent the answer to the hook. Execution is unverified."
+        case .withdrawn: detail = "The SSH helper cancelled the request. The agent handles its own prompt."
+        case .cancelled where record.sshReference != nil:
+            detail = "No answer was delivered to the SSH hook. The decision column shows any choice you made before cancellation."
+        case .allowed where record.sshReference != nil, .denied where record.sshReference != nil:
+            detail = "The SSH helper sent your answer to the hook. Execution is unverified."
         case .unknown where record.workspaceInstance != nil:
             detail = canCheck ? "Check whether the workspace queued input. Do not retry."
                 : "Reconnect the original workspace with reviews and Local Agent Requests enabled. Do not retry."
@@ -146,7 +159,7 @@ struct AgentRequestHistoryRow: Equatable {
         showButton.target = self; showButton.action = #selector(showSelected(_:))
         showButton.setAccessibilityHelp("Go to this request's existing approval sheet without answering.")
         checkButton.target = self; checkButton.action = #selector(checkSelected(_:))
-        checkButton.setAccessibilityHelp("Ask the original workspace if input was queued. No command is sent.")
+        checkButton.setAccessibilityHelp("Ask the original workspace whether it queued input or sent a permission answer. No command is sent.")
         let footer = NSStackView(views: [detail, checkButton, showButton])
         footer.orientation = .horizontal; footer.spacing = 10
         let content = NSView()
@@ -193,7 +206,7 @@ struct AgentRequestHistoryRow: Equatable {
         let query = String(search.stringValue.unicodeScalars.prefix(128))
         if search.stringValue != query { search.stringValue = query }
         let next = all.filter { row in
-            (scope == .all || scope == .pending && row.pending || scope == .unknown && (row.needsCheck || row.phase == .receipt))
+            (scope == .all || scope == .pending && row.pending || scope == .unknown && row.initiallyUnknown)
                 && (query.isEmpty || row.key.id.localizedCaseInsensitiveContains(query) || row.target.localizedCaseInsensitiveContains(query))
         }
         let counts = "\(next.count) shown · \(all.count(where: \.pending)) pending · \(all.count(where: \.needsCheck)) unknown"

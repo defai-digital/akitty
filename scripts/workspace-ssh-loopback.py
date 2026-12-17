@@ -3,10 +3,14 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import pwd
+import shlex
 import socket
+import struct
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -20,18 +24,22 @@ HELPER = Path("/usr/local/bin/akitty-workspace")
 USER = "akittycheck"
 
 
+def ssh_command(root):
+    return [
+        "ssh", "-F", "/dev/null", "-p", "2222", "-i", str(root / "client"),
+        "-o", f"UserKnownHostsFile={root / 'known'}", "-o", "IdentitiesOnly=yes",
+        "-T", "-e", "none", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "-o", "ControlMaster=no",
+        "-o", "ControlPath=none", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
+        "-o", "ServerAliveCountMax=2", "--", USER + "@127.0.0.1", "akitty-workspace relay",
+    ]
+
+
 class Relay:
     """One SSH client per connection, matching the native app's stdio transport."""
 
     def __init__(self, root):
-        command = [
-            "ssh", "-F", "/dev/null", "-p", "2222", "-i", str(root / "client"),
-            "-o", f"UserKnownHostsFile={root / 'known'}", "-o", "IdentitiesOnly=yes",
-            "-T", "-e", "none", "-a", "-x", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-            "-o", "ClearAllForwardings=yes", "-o", "PermitLocalCommand=no", "-o", "ControlMaster=no",
-            "-o", "ControlPath=none", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5",
-            "-o", "ServerAliveCountMax=2", "--", USER + "@127.0.0.1", "akitty-workspace relay",
-        ]
+        command = ssh_command(root)
         self.sock, child = socket.socketpair()
         self.sock.settimeout(25)
         with child:
@@ -50,6 +58,110 @@ class Relay:
 
     def rpc(self, op, **fields):
         return soak.rpc(self.sock, op, **fields)
+
+    def permission(self, op, *, refused=False, **fields):
+        message = json.dumps({"version": 3, "permission": dict(op=op, **fields)}).encode()
+        self.sock.sendall(struct.pack(">I", len(message)) + message)
+        size, = struct.unpack(">I", soak.read_bytes(self.sock, 4))
+        if not 0 < size <= 32_768:
+            raise RuntimeError("Invalid permission reply size")
+        response = json.loads(soak.read_bytes(self.sock, size))
+        if response.get("version") != 1 or response.get("ok") is not (not refused):
+            raise RuntimeError(f"Unexpected result for permission operation {op}")
+        return response.get("data")
+
+
+def check_permissions(root):
+    """Run the actual hook in remote PTYs, using synthetic PermissionRequest events."""
+    home = Path(pwd.getpwnam(USER).pw_dir)
+    name = "review-" + uuid.uuid4().hex[:12]
+    data = Relay(root)
+    if data.rpc("hello").get("ssh_permission_protocol") != 3:
+        raise RuntimeError("Linux helper has no permission hook protocol")
+    panes, layout = soak.open_workspace(data.sock, name, Path("/bin/sh"), 2)
+    proof = home / f"{name}-not-executed"
+
+    def request(pane, agent, tag):
+        path = home / f"{name}-{tag}"
+        event = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "cwd": str(home),
+                 "tool_input": {"command": f"touch {proof}", "description": tag}}
+        command = f"printf '%s' {shlex.quote(json.dumps(event))} | akitty-workspace permission-hook {agent}"
+        soak.call(data.sock, pane, "input", text=f"{command} > {path}.tmp && mv {path}.tmp {path}\r")
+        return path
+
+    def verify(path, expected):
+        soak.wait_for(path.exists, timeout=10)
+        output = path.read_text()
+        decision = json.loads(output)["hookSpecificOutput"]["decision"]["behavior"] if output else None
+        if decision != expected or proof.exists():
+            raise RuntimeError("Expected only the requested permission response and no execution")
+
+    def subscribe():
+        offer = data.rpc("prepare_permission_review", pane=panes[0])
+        client = Relay(root)
+        identity = client.permission("bind", name=name, pane=panes[0], key=offer["key"])
+        if identity != {"instance": offer["instance"], "attachment": offer["attachment"]}:
+            raise RuntimeError("The SSH permission channel does not belong to this attachment")
+        return client, identity
+
+    def current(tag, agent):
+        path = request(panes[0], agent, tag)
+        value = channel.permission("next").get("request")
+        if (not value or value["review"]["agent"] != agent or value["review"]["reason"] != tag
+                or value["review"]["command"] != f"touch {proof}" or value["review"]["cwd"] != str(home)
+                or not 0 < value["remaining_ms"] <= 45_000):
+            raise RuntimeError(f"Unexpected permission request for {tag}")
+        return path, value["ticket"]
+
+    verify(request(panes[0], "codex", "off"), None)
+    channel, original = subscribe()
+    verify(request(panes[1], "codex", "sibling"), None)
+    for agent, allow in [("claude-code", False), ("codex", True)]:
+        output, ticket = current(agent, agent)
+        if not channel.permission("check", ticket=ticket)["current"]:
+            raise RuntimeError("Permission expired while being displayed")
+        receipt = channel.permission("decide", ticket=ticket, allow=allow)["receipt"]
+        decision = "allow" if allow else "deny"
+        if receipt != decision + "_sent":
+            raise RuntimeError("Missing permission receipt")
+        verify(output, decision)
+        channel.permission("decide", ticket=ticket, allow=allow, refused=True)
+
+    output, cancelled = current("disconnect", "claude-code")
+    data.close(abrupt=True)
+    verify(output, None)
+    channel.close()
+    data = Relay(root)
+    soak.wait_for(lambda: not data.rpc("list")[0]["attached"])
+    if data.rpc("attach_layout", name=name)["layout"] != layout:
+        raise RuntimeError("Permission cancellation changed the layout")
+    verify(request(panes[0], "codex", "reattached"), None)
+    channel, restored = subscribe()
+    if restored["instance"] != original["instance"] or restored["attachment"] == original["attachment"]:
+        raise RuntimeError("Reattachment must keep the shell and replace its authorization")
+    if (channel.permission("receipt", ticket=cancelled)["receipt"] != "cancelled"
+            or channel.permission("receipt", ticket=ticket)["receipt"] != "allow_sent"):
+        raise RuntimeError("Missing original pane receipts after reattachment")
+    channel.permission("decide", ticket=cancelled, allow=True, refused=True)
+    output, expired = current("expire", "codex")
+    start = time.monotonic()
+    while channel.permission("check", ticket=expired)["current"]:
+        if time.monotonic() - start > 49:
+            raise RuntimeError("The unanswered permission did not expire")
+        time.sleep(1)
+    if time.monotonic() - start < 42:
+        raise RuntimeError("The unanswered permission ended unexpectedly early")
+    verify(output, None)
+    channel.permission("decide", ticket=expired, allow=True, refused=True)
+    if channel.permission("receipt", ticket=expired)["receipt"] != "cancelled":
+        raise RuntimeError("Expired permission was not cancelled")
+    output, _ = current("stop", "codex")
+    channel.close(abrupt=True)
+    verify(output, None)
+    data.rpc("end")
+    data.close()
+    return {"hook_fixtures": ["claude-code", "codex"], "decisions": ["deny", "allow"],
+            "cancelled_by": ["writer_disconnect", "control_disconnect", "deadline"], "reattach_receipts": 2}
 
 
 def observe(data, pane, marker, pids):
@@ -106,7 +218,9 @@ def check(root):
     if data.rpc("list"):
         raise RuntimeError("Workspace remained after ending")
     data.close()
+    permissions = check_permissions(root)
     return {"result": "pass", "ssh_reconnects": CYCLES, "verified_output_samples": samples,
+            "remote_permissions": permissions,
             "tabs": len(layout["tabs"]), "panes": len(panes), "unique_shells": len(set(pids.values())),
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "helper_sha256": hashlib.sha256(HELPER.read_bytes()).hexdigest()}
@@ -115,6 +229,11 @@ def check(root):
 def main():
     if not Path("/.dockerenv").exists() or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}:
         raise SystemExit("Run in the disposable workspace test image with --network none.")
+    marker = Path("/run/akitty-loopback")
+    if sys.argv[1:] == ["--native-relay"]:
+        os.execvp("ssh", ssh_command(Path(marker.read_text())))
+    if sys.argv[1:] not in [[], ["--native-server"]]:
+        raise SystemExit("Expected no arguments, --native-server or --native-relay.")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         for name in ["host", "client"]:
@@ -142,6 +261,9 @@ PidFile {root}/pid
                 soak.wait_for(lambda: (root / "pid").exists() or server.poll() is not None)
                 if server.poll() is not None:
                     raise RuntimeError("Cannot start the loopback SSH server")
+                if sys.argv[1:] == ["--native-server"]:
+                    marker.write_text(str(root))
+                    raise SystemExit(server.wait())
                 print(json.dumps(check(root), indent=2))
             finally:
                 server.terminate()

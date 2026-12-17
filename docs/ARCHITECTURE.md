@@ -220,7 +220,7 @@ live task by its socket's audit token still works after an in-place update
 removes the original executable. If either check fails, the app closes the
 connection before sending a workspace request.
 
-The daemon permits 112 simultaneous connections. Each group has one data
+The macOS daemon permits 112 simultaneous connections. Each group has one data
 socket and up to one notification socket and one control socket per pane.
 Even 32 separate reviewed workspaces leave room for listing, startup and
 reconnection. On macOS the daemon raises its own
@@ -269,6 +269,33 @@ no exchange can access a recycled descriptor.
 [Layout protocol](ABI.md#workspace-layouts) ·
 [Local protocol](ABI.md#local-workspace-control-protocol) ·
 [Approval rules](AGENT_NATIVE.md#persistent-workspace-approvals)
+
+### SSH workspace permission hooks
+
+Each Linux pane can opt into a separate [permission channel](ABI.md#ssh-workspace-permission-protocol).
+The user chooses a pane and confirms its SSH destination and workspace on
+the Mac. The attached data writer prepares a short-lived offer. A second
+OpenSSH relay to the same destination consumes it. The app checks the
+returned instance and attachment against the writer's offer before
+reading a request. The Linux daemon permits 144 simultaneous connections,
+including room for one waiting hook per pane.
+
+A hook uses the existing Unix socket on the Linux host. It cannot select
+a target. The daemon reads the peer PID and account from the socket and
+matches the Linux session leader to one live, attached pane. This binds
+routing to a shell session. It does not attest the remote executable,
+account, reported directory or command. The user must trust the SSH host,
+account and helper. Local signing checks apply only to local approvals.
+
+AkiTTY shows the remote request through the same human review queue and
+records a command digest, a human choice and the delivery outcome separately.
+Only a decision for the presented ticket returns to the original hook.
+No terminal input, input lease, trusted client token or saved rule is involved.
+Neither terminal bytes nor agent activity reports can open a review.
+Losing the writer or control connection, detaching, ending the shell or
+reclaiming control withdraws unanswered requests. Loss of an acknowledgement
+after a choice is indeterminate. The same app launch can query the original
+pane's receipt after a new opt-in without repeating the decision.
 
 ### Swift App Intents
 

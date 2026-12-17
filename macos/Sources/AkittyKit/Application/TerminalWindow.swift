@@ -1029,6 +1029,7 @@ import AppKit
     func finishEndingWorkspace() { endingWorkspace = false }
 
     func prepareWorkspaceDetach() {
+        for pane in panes { pane.terminal.sshReview?.stop() }
         if !endingWorkspace { workspaceController?.detach() }
     }
 

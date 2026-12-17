@@ -657,6 +657,12 @@ public final class TerminalSession: @unchecked Sendable {
         guard let connection, let workspace else { return nil }
         return WorkspaceUpdates(workspaceName: workspace.name, data: connection, pane: workspacePane?.id)
     }
+
+    var sshReviewTransport: WorkspaceConnection? {
+        guard let host = workspace?.host, host == connection?.sshHost, workspacePane != nil,
+              !workspaceDisconnected else { return nil }
+        return connection
+    }
     @discardableResult
     func endWorkspace() throws -> String? {
         guard let connection, !isClosed else { throw AkittyError.core("Attach to a workspace first.") }

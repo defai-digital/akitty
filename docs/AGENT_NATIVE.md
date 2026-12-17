@@ -60,10 +60,10 @@ enabled attachments to [local workspaces](USER_GUIDE.md#review-requests-in-a-loc
 
 ### Persistent workspace approvals
 
-The signed Mac app accepts workspace requests only while both Local Agent
-Requests and the current attachment's review option are on. Agent Overview
-also shows terminal-only and SSH windows for observation. Neither appears in
-the agent socket's pane list. [Workspace App Intents](SIRI.md#use-an-attached-workspace-in-shortcuts)
+The signed Mac app accepts local workspace requests only while both Local
+Agent Requests and the current attachment's review option are on. Agent
+Overview also shows terminal-only and SSH windows. Neither appears in the
+local agent socket's pane list. [Workspace App Intents](SIRI.md#use-an-attached-workspace-in-shortcuts)
 can open the attachment picker, list, inspect or focus a pane independently
 of this socket. An attachment opened through Shortcuts starts with reviews off.
 The **Request Command** shortcut, saved window layouts and worktree task
@@ -103,6 +103,25 @@ launch can include `workspace_receipt: "dispatched"` after reattaching with
 reviews enabled to the same instance. The original state remains
 `outcome_unknown`. A dispatch receipt establishes only that input was queued.
 Check the terminal before deciding what to do next.
+
+### Remote Bash permission hooks
+
+In the current source build a user can [enable review for one SSH pane](USER_GUIDE.md#review-a-remote-bash-permission-request).
+It works independently of Local Agent Requests. A remote operator configures
+the matching Linux helper as a Bash `PermissionRequest` hook. The helper reads
+up to 1 MiB of JSON on standard input and accepts only a command with an
+optional description. Unsupported tool options and Codex network requests
+stay with the agent. A missing daemon, expired review or disconnect produces
+no approval. Clients retain their own permission behavior when the hook
+prints nothing. The helper never queues PTY input or grants an input lease.
+
+The native review uses the selected SSH destination, workspace and pane.
+The agent label, directory and explanation come from the remote account.
+The remote host and account must be trusted. Other programs running there
+can report events, and the agent remains responsible for execution. This
+does not provide process isolation or mandatory policy enforcement.
+The Mac's local agent server, tokens and MCP bridge stay local.
+[Wire contract](ABI.md#ssh-workspace-permission-protocol)
 
 ## See what each agent is doing
 

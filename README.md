@@ -126,7 +126,10 @@ running in. `akitty-agent` and the MCP bridge stop at the approval sheet.
 A native frame is read, parsed, snapshotted, and drawn. An agent command is
 reviewed before anything runs. In the current source build, an updated helper
 keeps up to eight panes in a workspace, including tab order, split widths
-and focus. AkiTTY 2.7.3 supports one pane per workspace.
+and focus. The source build also lets you [review remote Bash permission
+requests](docs/USER_GUIDE.md#review-a-remote-bash-permission-request) from
+Claude Code and Codex in a selected SSH pane. AkiTTY 2.7.3 supports one pane
+per workspace and local approvals only.
 [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
 [Agent approvals](docs/AGENT_NATIVE.md)
 

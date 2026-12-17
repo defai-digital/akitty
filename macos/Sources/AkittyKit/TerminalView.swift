@@ -148,6 +148,7 @@ struct RenderReuse: Equatable {
     static let safetyPollInterval: TimeInterval = 1
     private var timer: Timer?
     private var workspaceUpdates: WorkspaceUpdates?
+    var sshReview: SSHWorkspaceReview?
     private var usesWorkspaceUpdates = false
     var hasWorkspaceUpdateSource: Bool { usesWorkspaceUpdates }
     /// Core wakeup pipe: readable whenever the PTY worker advanced the model, so an idle pane sleeps.
@@ -322,6 +323,7 @@ struct RenderReuse: Equatable {
     }
     public func shutdown(completion: @escaping @Sendable () -> Void = {}) {
         if !stopped {
+            sshReview?.stop()
             onWillShutdown?(); onWillShutdown = nil
             stopped = true
             automaticRefresh.invalidate()
@@ -535,6 +537,11 @@ struct RenderReuse: Equatable {
         return try await host.execute(actor: actor, command: command) { await AgentCommandHost.confirm($0, in: window) }
     }
     @objc public func reclaimAgentControl(_ sender: Any?) {
+        if let sshReview {
+            sshReview.stop()
+            if sender is NSButton { window?.makeFirstResponder(self) }
+            return
+        }
         if let approval = session.workspaceApproval {
             if sender is NSButton { window?.makeFirstResponder(self) }
             approval.reclaim { [weak self] error in
@@ -559,6 +566,7 @@ struct RenderReuse: Equatable {
             if source.drain() { source.resume() } else { wakeSource = nil }
         }
         if session.workspaceDisconnected {
+            sshReview?.stop()
             if !workspaceDisconnectReported {
                 workspaceDisconnectReported = true
                 show(AkittyError.core("Workspace disconnected. Attach again from the Shell menu."))
@@ -659,6 +667,7 @@ struct RenderReuse: Equatable {
                 // A turn cannot outlive its shell. Shell readiness is no exit signal here: agents such as Kimi Code
                 // draw their own OSC 133 prompt zones while they run.
                 if next.exited {
+                    sshReview?.stop()
                     agentAttention.report("idle", visible: false)
                     if agentActivity != nil { setAgentActivity(nil) }
                 }
@@ -681,7 +690,7 @@ struct RenderReuse: Equatable {
             }
             showClipboardRequest()
         } catch {
-            if session.workspaceDisconnected { workspaceDisconnectReported = true }
+            if session.workspaceDisconnected { sshReview?.stop(); workspaceDisconnectReported = true }
             show(error)
         }
     }

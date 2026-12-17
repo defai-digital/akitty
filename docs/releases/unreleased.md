@@ -4,6 +4,10 @@
   workspace with a matching helper. Reattaching restores the same shells,
   tab order, divider positions and focus. Close the window to detach, or
   confirm which panes to end. Local approvals stay separate for each shell.
+- Review individual Claude Code and Codex Bash permission requests in an
+  SSH pane with a matching Linux helper. Enable it for each pane after
+  connecting. The remote agent runs the command. Check a lost reply in
+  Request History without sending the answer again.
 - In Shortcuts, choose a workspace to attach, list its panes, check their
   last observed state or bring one forward. These four actions work with
   local and SSH windows. Attaching requires a choice in AkiTTY. The ten

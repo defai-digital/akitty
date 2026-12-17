@@ -25,7 +25,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
-    @MainActor private func newWorkspace(reserveUpdateOffer: Bool = false, layouts: Bool = false,
+    @MainActor func newWorkspace(reserveUpdateOffer: Bool = false, layouts: Bool = false,
                                         displayHost: String? = nil) async throws -> (AkittyApplication, URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
@@ -256,7 +256,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(pane.accessibilitySelectedText(), "")
     }
 
-    @MainActor private func waitForLayout(_ window: TerminalWindow, count: Int) async throws {
+    @MainActor func waitForLayout(_ window: TerminalWindow, count: Int) async throws {
         for _ in 0..<300 {
             if !window.workspaceEditing && window.panes.count == count {
                 window.window?.layoutIfNeeded()
@@ -281,7 +281,7 @@ final class WorkspaceTests: XCTestCase {
         }.value
     }
 
-    @MainActor private func reattach(_ app: AkittyApplication, helper: URL, env: [String: String],
+    @MainActor func reattach(_ app: AkittyApplication, helper: URL, env: [String: String],
                                      target: WorkspaceTarget) async throws -> TerminalWindow {
         let opening = try await reopen(helper: helper, env: env, target: target)
         try app.showWorkspaceTerminal(opening)
@@ -558,7 +558,7 @@ final class WorkspaceTests: XCTestCase {
         }.first
     }
 
-    @MainActor private func waitForScreen(_ pane: TerminalView, until ready: (Snapshot) -> Bool) async throws -> Snapshot {
+    @MainActor func waitForScreen(_ pane: TerminalView, until ready: (Snapshot) -> Bool) async throws -> Snapshot {
         for _ in 0..<200 {
             pane.poll()
             if let snapshot = pane.snapshot, ready(snapshot) { return snapshot }

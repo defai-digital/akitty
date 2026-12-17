@@ -8,7 +8,7 @@ extension AkittyApplication {
         let approval = Self.workspaceApprovalCheckbox()
         let prompt = NSAlert()
         prompt.messageText = "New Workspace"
-        prompt.informativeText = "A workspace keeps running after its window closes. Enter an SSH host to run it there. Reviewing requests requires a local bash or zsh workspace with shell integration and Local Agent Requests enabled."
+        prompt.informativeText = "A workspace keeps running after its window closes. Local approvals require bash or zsh with shell integration and Local Agent Requests. For SSH permission hooks, use Shell → Review SSH Agent Requests after connecting."
         Self.workspaceFields([hostField, nameField, folderField, approval], in: prompt)
         prompt.window.initialFirstResponder = nameField
         prompt.addButton(withTitle: "Create")
@@ -26,7 +26,7 @@ extension AkittyApplication {
             return
         }
         guard host == nil || approval.state == .off else {
-            presentWorkspaceError(AkittyError.core("Workspace approvals are available only on this Mac. Clear the approval checkbox for SSH."))
+            presentWorkspaceError(AkittyError.core("Clear the local approval checkbox for SSH. To review permission hooks, choose Shell → Review SSH Agent Requests after connecting."))
             return
         }
         let target = WorkspaceTarget(host: host, name: name)
@@ -154,6 +154,33 @@ extension AkittyApplication {
         stale.forEach { $0.window?.close() }
         if rememberHost { UserDefaults.standard.set(target.host, forKey: "lastWorkspaceHost") }
         return controller
+    }
+
+    static func sshReviewPrompt(target: String) -> NSAlert {
+        let prompt = NSAlert()
+        prompt.messageText = "Review SSH permission requests for \(target)?"
+        prompt.informativeText = """
+            Trust this SSH host and account before continuing. A configured Claude Code or Codex hook can ask you about one Bash command at a time. The remote agent runs it. Agent identity and directory are unverified.
+
+            Review stops when you detach or reclaim control. If no answer arrives, the agent handles its own prompt. This does not grant terminal input or connect the remote host to Local Agent Requests.
+            """
+        prompt.addButton(withTitle: "Cancel")
+        prompt.addButton(withTitle: "Review This Pane")
+        prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-ssh-review")
+        return prompt
+    }
+
+    @objc func toggleSSHReview(_ sender: Any?) {
+        guard let window = NSApp.keyWindow?.windowController as? TerminalWindow, let terminal = window.active else { return }
+        if let review = terminal.sshReview { review.stop(); return }
+        guard !window.workspaceEditing, let writer = terminal.session.sshReviewTransport,
+              let label = terminal.session.workspaceLabel else { return }
+        let prompt = Self.sshReviewPrompt(target: label)
+        guard prompt.runModal() == .alertSecondButtonReturn, !window.workspaceEditing,
+              windows.contains(where: { $0 === window }), window.active === terminal,
+              terminal.session.sshReviewTransport === writer else { return }
+        do { try SSHWorkspaceReview.start(in: terminal, service: agentRequests, writer: writer) }
+        catch { presentWorkspaceError(error) }
     }
 
     @objc func endPersistentWorkspace(_ sender: Any?) {

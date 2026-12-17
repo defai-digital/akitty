@@ -92,6 +92,8 @@ the list. Only **Attach** connects to the selected workspace. Cancelling
 either dialog leaves all workspaces as they were. A shortcut cannot supply
 a host, a workspace name or approval settings. A new attachment starts with
 reviews off. Showing an already attached window preserves its current setting.
+SSH review requires a separate choice in AkiTTY. A shortcut cannot answer
+a permission prompt or retrieve its command, reason or receipt.
 Cancelling a shortcut during a lookup or attachment interrupts the pending
 connection. Existing windows and running shells stay open.
 

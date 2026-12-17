@@ -904,6 +904,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         file.addItem(.separator())
         for (title, action) in [("New Workspace…", #selector(newPersistentWorkspace(_:))),
                                 ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
+                                ("Review SSH Agent Requests…", #selector(toggleSSHReview(_:))),
                                 ("End Workspace…", #selector(endPersistentWorkspace(_:)))] {
             file.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
@@ -956,6 +957,13 @@ extension AkittyApplication: NSMenuItemValidation {
     /// The app menu keeps automatic validation on, so Check for Updates and the rest still validate themselves.
     /// Only the default-terminal item is decided here. Every other item keeps the enabled state its menu already set.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleSSHReview(_:)) {
+            let window = NSApp.keyWindow?.windowController as? TerminalWindow
+            let reviewing = window?.active?.sshReview != nil
+            item.title = reviewing ? "Stop Reviewing SSH Agent Requests" : "Review SSH Agent Requests…"
+            return reviewing || (window?.workspaceEditing == false && window?.active?.session.sshReviewTransport != nil
+                && window?.active?.snapshot?.exited != true)
+        }
         if item.action == #selector(endPersistentWorkspace(_:)) {
             return (NSApp.keyWindow?.windowController as? TerminalWindow)?.active.map {
                 $0.session.workspace != nil && !$0.session.workspaceDisconnected

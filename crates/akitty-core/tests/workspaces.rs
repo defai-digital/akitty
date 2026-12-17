@@ -410,3 +410,7 @@ fn workspace_updates_wake_on_output_and_revoke_the_old_offer_on_detach() {
 
 #[path = "workspaces/layout.rs"]
 mod layout;
+
+#[cfg(target_os = "linux")]
+#[path = "workspaces/remote.rs"]
+mod remote;

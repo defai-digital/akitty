@@ -69,9 +69,10 @@ New request sources need denial, disconnect, timeout, and reclaim regressions,
 and a real PTY test with an observed effect.
 
 Keep decisions scoped to one attachment and verify the signed app and daemon
-together after upgrades. Remote approvals remain open. They require authenticated
-host and workspace binding, cancellation on disconnect, replay protection and
-receipt reconciliation over SSH. The local agent socket stays private to this Mac.
+together after upgrades. The current source build adds SSH permission review
+for individual remote Bash hooks. The local agent socket stays private to
+this Mac. Remote command dispatch and input leases remain out of scope
+for the permission channel.
 
 ### P1: accessibility
 
@@ -104,9 +105,9 @@ single-pane polling path.
 1. Qualify more environments with the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).
    Record multi-day agent runs, sleep/wake and remote network interruptions
    separately from scripted PTY output and loopback SSH checks.
-2. Qualify remote approvals separately. Define the authenticated SSH host,
-   workspace and pane identity for each decision and cover disconnect,
-   reclaim, stale decisions and receipt reconciliation before enabling it.
+2. Qualify [SSH permission reviews](USER_GUIDE.md#review-a-remote-bash-permission-request)
+   with live agent versions on a separate Linux host. Compare them with
+   loopback results for disconnects, reclaim, stale decisions and receipts.
 
 ### Follow-up qualification and distribution
 

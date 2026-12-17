@@ -21,7 +21,8 @@ const VERSION: u32 = 1;
 const MAX_SESSIONS: usize = 32;
 // Data, optional approvals, and optional output notifications each get a
 // connection. The remaining slots cover listings, startup, and handoff.
-const MAX_CONNECTIONS: usize = 3 * MAX_SESSIONS + 16;
+// Linux also accepts one waiting permission hook from each shell session.
+const MAX_CONNECTIONS: usize = (3 + cfg!(target_os = "linux") as usize) * MAX_SESSIONS + 16;
 const MAX_IMAGE: usize = 32 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -29,6 +30,8 @@ const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(target_os = "macos")]
 mod local;
 mod layout;
+#[cfg(target_os = "linux")]
+mod remote;
 mod updates;
 
 use layout::{Layout, Placement};
@@ -67,6 +70,8 @@ enum Action {
     EndPanes { panes: Vec<u32> },
     PaneCall { pane: u32, request: Request },
     PaneImage { pane: u32, image: u32, bytes: usize },
+    #[cfg(target_os = "linux")]
+    PreparePermissionReview { pane: u32 },
     PreparePaneUpdates { pane: u32 },
     PrepareUpdates,
     SubscribeUpdates {
@@ -92,10 +97,14 @@ struct Pane {
     updates: Option<Arc<updates::Subscription>>,
     #[cfg(target_os = "macos")]
     local: Option<Arc<local::Workspace>>,
+    #[cfg(target_os = "linux")]
+    remote: Option<Arc<remote::Channel>>,
 }
 
 impl Pane {
-    fn revoke_updates(&mut self) {
+    fn revoke_channels(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(channel) = &self.remote { channel.revoke(); }
         if let Some(subscription) = self.updates.take() {
             subscription.revoke();
         }
@@ -137,6 +146,8 @@ impl Template {
         Ok(Pane {
             session,
             updates: None,
+            #[cfg(target_os = "linux")]
+            remote: None,
             #[cfg(target_os = "macos")]
             local,
         })
@@ -218,7 +229,7 @@ impl Drop for Attachment<'_> {
         #[cfg(target_os = "macos")]
         let retired = self.reviews.take().map(local::Reviews::revoke).unwrap_or_default();
         if let Ok(entry) = self.entry(&mut self.sessions.lock().unwrap()) {
-            for pane in entry.panes.values_mut() { pane.revoke_updates(); }
+            for pane in entry.panes.values_mut() { pane.revoke_channels(); }
             entry.starting = false;
             entry.attached = false;
         }
@@ -318,7 +329,7 @@ impl Attachment<'_> {
             let closing = entry.panes.iter_mut()
                 .filter(|(id, _)| panes.as_ref().is_none_or(|ids| ids.contains(id)))
                 .map(|(&id, pane)| {
-                    pane.revoke_updates();
+                    pane.revoke_channels();
                     (id, Arc::clone(&pane.session))
                 }).collect::<Vec<_>>();
             (next, closing)
@@ -442,11 +453,13 @@ fn handle_action<'a>(
     action: Action,
     sessions: &'a Sessions,
     attached: &mut Option<Attachment<'a>>,
+    _writer: Option<&Arc<UnixStream>>,
 ) -> Result<Reply, String> {
     let data = match action {
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
                                 "local_approval": cfg!(target_os = "macos"),
-                                "output_updates": true, "workspace_layouts": true}),
+                                "output_updates": true, "workspace_layouts": true,
+                                "ssh_permission_protocol": cfg!(target_os = "linux").then_some(3)}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
             let entries = sessions.lock().unwrap().iter().filter_map(|(name, entry)| {
@@ -497,6 +510,11 @@ fn handle_action<'a>(
                 | Request::Find { .. } => dispatch_session(request, &session, true),
                 _ => Err("This operation is unavailable in workspaces.".into()),
             };
+        }
+        #[cfg(target_os = "linux")]
+        Action::PreparePermissionReview { pane } => {
+            let attachment = attached.as_ref().ok_or("Attach to a workspace first.")?;
+            remote::offer(attachment, pane, _writer.ok_or("Missing workspace writer.")?)?
         }
         Action::PrepareUpdates | Action::PreparePaneUpdates { .. } => {
             let attachment = attached.as_ref().ok_or("Attach to a workspace first.")?;
@@ -556,6 +574,7 @@ fn respond_to_frame<'a>(
     bytes: &[u8],
     sessions: &'a Sessions,
     attached: &mut Option<Attachment<'a>>,
+    writer: Option<&Arc<UnixStream>>,
 ) -> Response {
     let result = (|| {
         let frame: Frame =
@@ -582,7 +601,7 @@ fn respond_to_frame<'a>(
                 .ok_or("Workspace image no longer available.")?;
             return Ok(Response::Image(pixels));
         }
-        let reply = handle_action(frame.action, sessions, attached);
+        let reply = handle_action(frame.action, sessions, attached, writer);
         Ok(Response::Payload(response_bytes(reply)))
     })();
     result.unwrap_or_else(|error| Response::Payload(response_bytes(Err(error))))
@@ -624,6 +643,7 @@ fn write_frame(writer: &mut impl Write, data: &[u8]) -> io::Result<()> {
 }
 
 fn serve_client(stream: UnixStream, sessions: &Sessions) -> io::Result<()> {
+    let stream = Arc::new(stream);
     stream.set_nonblocking(true)?;
     let fd = stream.as_raw_fd();
     let mut attached = None;
@@ -633,6 +653,12 @@ fn serve_client(stream: UnixStream, sessions: &Sessions) -> io::Result<()> {
             serde_json::from_slice(bytes)
     {
         return updates::serve(&stream, sessions, &name, &key);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(request) = next.as_deref()
+        && remote::is_handshake(request)
+    {
+        return remote::serve(&stream, request, sessions);
     }
     #[cfg(target_os = "macos")]
     if let Some(request) = next.as_deref()
@@ -646,7 +672,7 @@ fn serve_client(stream: UnixStream, sessions: &Sessions) -> io::Result<()> {
         next = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)?;
     }
     while let Some(request) = next {
-        let response = respond_to_frame(&request, sessions, &mut attached);
+        let response = respond_to_frame(&request, sessions, &mut attached, Some(&stream));
         response.write_to(&mut TimedFd::frame(fd))?;
         next = read_frame(fd, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)?;
     }
@@ -675,33 +701,16 @@ fn private_directory(path: &Path) -> io::Result<()> {
 }
 
 fn peer_is_owner(stream: &UnixStream) -> bool {
-    let fd = stream.as_raw_fd();
     #[cfg(target_os = "macos")]
     {
+        let fd = stream.as_raw_fd();
         let (mut user, mut group) = (0, 0);
         // SAFETY: fd belongs to stream and the outputs are live uid_t/gid_t values.
         (unsafe { libc::getpeereid(fd, &mut user, &mut group) }) == 0 && user == uid()
     }
     #[cfg(target_os = "linux")]
     {
-        let mut credentials = libc::ucred {
-            pid: 0,
-            uid: 0,
-            gid: 0,
-        };
-        let mut len = std::mem::size_of_val(&credentials) as libc::socklen_t;
-        // SAFETY: credentials and its size are valid writable storage for SO_PEERCRED.
-        (unsafe {
-            libc::getsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&mut credentials as *mut libc::ucred).cast(),
-                &mut len,
-            )
-        }) == 0
-            && len as usize == std::mem::size_of_val(&credentials)
-            && credentials.uid == uid()
+        remote::peer_pid(stream).is_some()
     }
 }
 
@@ -991,8 +1000,12 @@ pub fn run() -> io::Result<()> {
     match (std::env::args().nth(1).as_deref(), std::env::args().len()) {
         (Some("serve"), 2) => serve(&directory),
         (Some("relay"), 2) => relay(&directory),
+        #[cfg(target_os = "linux")]
+        (Some("permission-hook"), 3) => remote::hook(&directory, &std::env::args().nth(2).unwrap()),
         (Some("--help"), 2) => {
             println!("Usage: akitty-workspace serve | relay");
+            #[cfg(target_os = "linux")]
+            println!("       akitty-workspace permission-hook claude-code|codex");
             Ok(())
         }
         _ => Err(io::Error::other("usage: akitty-workspace serve | relay")),
@@ -1010,6 +1023,8 @@ mod tests {
         let pane = Pane {
             session: Arc::clone(session),
             updates: None,
+            #[cfg(target_os = "linux")]
+            remote: None,
             #[cfg(target_os = "macos")]
             local: None,
         };
@@ -1035,7 +1050,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let response = respond_to_frame(&request(8), &sessions, &mut attached);
+        let response = respond_to_frame(&request(8), &sessions, &mut attached, None);
         let Response::Image(pixels) = &response else {
             panic!("expected raw image")
         };
@@ -1044,7 +1059,7 @@ mod tests {
         response.write_to(&mut wire).unwrap();
         assert_eq!(wire, [0, 0, 0, 9, 0, 255, 0, 0, 255, 0, 255, 0, 255]);
         let Response::Payload(error) =
-            respond_to_frame(&request(MAX_IMAGE), &sessions, &mut attached)
+            respond_to_frame(&request(MAX_IMAGE), &sessions, &mut attached, None)
         else {
             panic!("expected a size mismatch");
         };
@@ -1062,7 +1077,7 @@ mod tests {
         session.fail_worker_cleanup(warning);
         let mut attached = Some(fixture(&sessions, "finished", &session));
         let request = br#"{"version":1,"op":"end"}"#;
-        let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached) else {
+        let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached, None) else {
             panic!("expected a JSON reply");
         };
         assert!(attached.is_none());
@@ -1071,7 +1086,7 @@ mod tests {
         assert_eq!(response, json!({"version":1, "ok":true, "data":{"cleanup_warning":warning}}));
 
         // A request on an unattached connection still fails before doing anything.
-        let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached) else {
+        let Response::Payload(response) = respond_to_frame(request, &sessions, &mut attached, None) else {
             panic!("expected a JSON reply");
         };
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
@@ -1093,7 +1108,7 @@ mod tests {
             std::thread::scope(|scope| {
                 let registry = &sessions;
                 let worker = scope.spawn(move || {
-                    handle_action(action, registry, &mut None).unwrap();
+                    handle_action(action, registry, &mut None, None).unwrap();
                 });
                 // A cloned session means the worker has looked up the entry.
                 // It cannot finish its model access until we release the guard.
