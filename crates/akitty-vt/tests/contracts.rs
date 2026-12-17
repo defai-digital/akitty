@@ -83,6 +83,17 @@ fn rectangular_edits_with_resizing_and_both_screens_preserve_grid_invariants() {
     ]);
 }
 
+#[test]
+fn field_protection_with_mixed_erase_and_reflow_preserves_grid_invariants() {
+    exercise_grid(&[
+        "\x1b[1\"q", "\x1b[0\"q", "\x1bV", "\x1bW", "\x1b[?J", "\x1b[?1J", "\x1b[?2J",
+        "\x1b[?K", "\x1b[?1K", "\x1b[?2K", "\x1b[?69h\x1b[3;8s", "\x1b[?69l",
+        "\x1b[1;2;3;5${", "\x1b[85;1;1;2;2$x", "\x1b[1;1;4;4;1;1;2;1$v", "\x1b[1;2;4;7$z",
+        "\x1b[38;2;9;8;7m好", "\x1b[48;2;9;8;7m界", "\x1b]8;;https://example.org/\x1b\\語",
+        "\x1b[m\x1b]8;;\x1b\\", "\x1b['~", "\x1b[2'}", "\x1b[!p",
+    ]);
+}
+
 fn exercise_grid(extra: &[&str]) {
     let commands = [
         "x",

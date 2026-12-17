@@ -87,6 +87,23 @@ attributes and use at most one row of temporary cells. Page numbers
 refer to the active screen only. A partial wide glyph becomes a blank.
 Fill accepts decimal 32–126 and 160–255 and treats a missing or zero
 character as a space. The grid holds no extra DEC pages.
+
+[Character protection](https://vt100.net/dec/ek-vt520-rm.pdf#page=275)
+is independent of color and other visual attributes. Selective line
+and display erasure (DECSEL and DECSED) skips both DEC and ISO protected
+text. Ordinary EL, ED and ECH respect only ISO fields delimited by
+`ESC V` and `ESC W`. A screen with ISO fields keeps them in place during
+ED 2 and does not move the partially erased page into history. Selective
+rectangle erasure (DECSERA) checks only DEC protection and replaces each
+erased glyph with spaces in its original rendition. Tests cover wide
+glyphs, marks, links, color resets, copy, resize and the alternate screen.
+These attributes affect display editing only.
+
+[Mode 95](https://vt100.net/dec/ek-vt520-rm.pdf#page=228) suppresses the
+screen clear normally triggered by a DECCOLM request. AkiTTY resets the
+margins and homes the cursor. The host retains control over the window
+and PTY dimensions. An explicit conformance level below five disables
+mode 95.
 Carriage return behavior varies among xterm versions. In a 20 × 8 VT420
 profile with origin mode off and margins at columns 4 and 11, a return
 from column 5 inside the scrolling region reached column 4 in xterm 398

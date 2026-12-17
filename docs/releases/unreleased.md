@@ -48,6 +48,10 @@
   whole columns within the scrolling region using DECIC and DECDC.
 - Terminal programs can copy, fill or erase rectangular blocks of text
   in place. Copying preserves styles and handles overlapping blocks.
+- Terminal forms can preserve protected fields during selective erase.
+  Mode 95 lets programs keep existing text during a column-mode request.
+  Editing columns inside the screen now keeps automatic line breaks
+  intact when copying text and resizing windows.
 - Terminal programs can enable reverse wrapping, save and restore individual
   private switches and query more device states. OSC colors now accept
   three, six, nine and twelve hexadecimal digits using X11 conventions.

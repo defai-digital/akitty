@@ -1114,5 +1114,82 @@
     "cursor": [1, 1],
     "history": 0,
     "replies": ""
+  },
+  {
+    "name": "selective erase protects DEC text across a rendition reset and a saved cursor",
+    "cols": 7,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "a\u001b[1\"qB\u001b[mC\u001b7\u001b[0\"q.\u001b8D\u001b[2\"qe\u001b[?2K\u001bP$q\"q\u001b\\",
+    "lines": [" BCD   ", "       "],
+    "cursor": [5, 0],
+    "history": 0,
+    "replies": "\u001bP1$r0\"q\u001b\\"
+  },
+  {
+    "name": "selective display erase keeps only protected text without changing scrollback",
+    "cols": 6,
+    "rows": 3,
+    "history_limit": 7,
+    "input": "a\u001b[1\"q界\u001b[0\"qbc\r\n\u001b[1\"qZ\u001b[0\"qzz\r\nrest\u001b[2;3r\u001b[?2J",
+    "lines": [" 界   ", "Z     ", "      "],
+    "cursor": [0, 0],
+    "history": 0,
+    "replies": ""
+  },
+  {
+    "name": "selective rectangles clip in origin mode and preserve protected cells after copying",
+    "cols": 8,
+    "rows": 3,
+    "history_limit": 0,
+    "input": "a\u001b[1\"qB\u001b[\"qcdefgh\u001b[1;1;1;8;1;2;1;1$v\u001b[?69h\u001b[2;6s\u001b[2;3r\u001b[?6h\u001b[1;1;1;5${",
+    "lines": ["aBcdefgh", "aB    gh", "        "],
+    "cursor": [1, 1],
+    "history": 0,
+    "replies": ""
+  },
+  {
+    "name": "ISO protected text survives ordinary erase but DEC protection only affects selective erase",
+    "cols": 7,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "ab\u001bVCD\u001bW\u001b[1\"qEF\u001b[0\"qg\r\u001b[7X\r\nx\u001bV語\u001bWy\u001b[2J",
+    "lines": ["  CD   ", " 語    "],
+    "cursor": [4, 1],
+    "history": 0,
+    "replies": ""
+  },
+  {
+    "name": "soft reset drops the active DEC protection without removing protection on previously printed cells",
+    "cols": 5,
+    "rows": 1,
+    "history_limit": 0,
+    "input": "\u001b[1\"qX\u001bP$q\"q\u001b\\\u001b[!pY\u001b[?2K\u001bP$q\"q\u001b\\",
+    "lines": ["X    "],
+    "cursor": [2, 0],
+    "history": 0,
+    "replies": "\u001bP1$r1\"q\u001b\\\u001bP1$r0\"q\u001b\\"
+  },
+  {
+    "name": "DECNCSM keeps text during a column switch until explicitly disabled",
+    "cols": 7,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "data\u001b[?95h\u001b[?3h\u001b[?95$p\u001b[6n\u001b[!p\u001b[?95$p\u001b[?95l\u001b[?95$p",
+    "lines": ["data   ", "       "],
+    "cursor": [0, 0],
+    "history": 0,
+    "replies": "\u001b[?95;1$y\u001b[1;1R\u001b[?95;1$y\u001b[?95;2$y"
+  },
+  {
+    "name": "column switch still clears below VT level five",
+    "cols": 6,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "\u001b[64;1\"p\u001b[?95htext\u001b[?3l\u001b[?95$p",
+    "lines": ["      ", "      "],
+    "cursor": [0, 0],
+    "history": 0,
+    "replies": "\u001b[?95;0$y"
   }
 ]

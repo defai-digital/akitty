@@ -204,9 +204,18 @@ impl std::fmt::Debug for Combining {
 /// while it is shared as a style template.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct CellExtras {
+    protection: Protection,
     combining: Combining,
     link: Option<Arc<Link>>,
     style: Option<Style>,
+}
+
+/// Erase protection follows the character. It is independent of SGR
+/// and never appears in a renderer's presentation attributes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Protection {
+    pub dec: bool,
+    pub iso: bool,
 }
 
 impl CellExtras {
@@ -317,6 +326,7 @@ impl Cell {
         let encoded = pack_color(bg);
         let extras = (encoded == PACKED_RARE).then(|| {
             Arc::new(CellExtras {
+                protection: Protection::default(),
                 combining: Combining::default(),
                 link: None,
                 style: Some(Style { bg, ..Style::default() }),
@@ -530,12 +540,16 @@ impl Cell {
         text.extend(self.combining());
         text
     }
+    pub(crate) fn protection(&self) -> Protection {
+        self.extras.as_ref().map(|record| record.protection).unwrap_or_default()
+    }
     pub fn occupied(&self) -> bool {
         self.ch != ' '
             || self.combining_len() != 0
             || self.width() != 1
             || self.style() != Style::default()
             || self.link().is_some()
+            || self.protection() != Protection::default()
     }
     /// Heap bytes of this cell's record. Shared records must only be charged once per row.
     #[inline]
@@ -583,8 +597,10 @@ impl Cell {
             // those marks the spacer needs no side record at all: its character is blank,
             // its width is zero, and the packed word already carries its presentation, so
             // a wide emoji cluster stops allocating a record for its second column.
-            Some(record) if record.link.is_none() && record.style.is_none() => None,
+            Some(record) if record.link.is_none() && record.style.is_none()
+                && record.protection == Protection::default() => None,
             Some(record) => Some(Arc::new(CellExtras {
+                protection: record.protection,
                 combining: Combining::default(),
                 link: record.link.clone(),
                 style: record.style,
@@ -713,12 +729,20 @@ impl CellStyle {
             | u32::from(style.underline.min(7)) << UNDERLINE_SHIFT;
         let extras = (rare || link.is_some()).then(|| {
             Arc::new(CellExtras {
+                protection: Protection::default(),
                 combining: Combining::default(),
                 link: link.cloned(),
                 style: rare.then_some(*style),
             })
         });
         Self { packed, extras }
+    }
+    pub(crate) fn with_protection(mut self, protection: Protection) -> Self {
+        if protection != Protection::default() {
+            let record = self.extras.get_or_insert_with(Arc::default);
+            Arc::make_mut(record).protection = protection;
+        }
+        self
     }
     /// One cell of this presentation. The side record is shared by reference.
     #[inline]
@@ -1236,6 +1260,7 @@ mod tests {
     #[test]
     fn equality_ignores_side_record_sharing_but_not_content() {
         let shared = Arc::new(CellExtras {
+            protection: Protection::default(),
             combining: marks(&['\u{301}']),
             link: Some(Arc::new(Link { id: 1, uri: "https://a.test".into() })),
             style: None,
@@ -1244,6 +1269,7 @@ mod tests {
         left.extras = Some(Arc::clone(&shared));
         let mut right = Cell::plain('e');
         right.extras = Some(Arc::new(CellExtras {
+            protection: Protection::default(),
             combining: marks(&['\u{301}']),
             link: Some(Arc::new(Link { id: 1, uri: "https://a.test".into() })),
             style: None,
