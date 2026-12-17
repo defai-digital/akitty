@@ -27,6 +27,12 @@ extension WorkspaceTests {
             throw XCTSkip("Run scripts/test-workspace-ssh-mac.sh to test the Linux SSH helper with AppKit.")
         }
         guard compiledForOfflineSSH else { return XCTFail("Use the isolated SSH fixture build.") }
+        let clients = environment["AKITTY_TEST_SSH_CLIENTS"] == "1"
+        func trial(_ tag: String, marker: String) -> String {
+            // Linux prepares only these fixture paths. Its independent check
+            // reads the CLI result and proof file after the last turn.
+            "sh \"$HOME/\(tag)/run\" && printf '\\n%s%s\\n' AGENT_ \(marker)\r"
+        }
         _ = NSApplication.shared
         let client = WorkspaceClient(environment: environment)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("linux-events-\(UUID().uuidString)")
@@ -53,6 +59,9 @@ extension WorkspaceTests {
         let list = try await ListWorkspacePanesIntent().perform()
         XCTAssertEqual(list.value?.count, 2)
         let selected = try XCTUnwrap(list.value?.first { $0.name == "linux-test · Pane 1" })
+        let sibling = try XCTUnwrap(list.value?.first { $0.name == "linux-test · Pane 2" })
+        let otherStatus = GetWorkspacePaneStatusIntent()
+        otherStatus.pane = sibling
         XCTAssertEqual(selected.connection, "SSH")
         XCTAssertFalse(selected.summary.contains("127.0.0.1"))
         XCTAssertFalse(selected.summary.contains("akittycheck"))
@@ -81,22 +90,57 @@ extension WorkspaceTests {
         try await waitForSSH("review connection") { first.sshReview?.connected == true }
         let host = try XCTUnwrap(window.window)
         let event = #"{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"touch /tmp/no-execution"}}"#
-        for (agent, answer) in [("claude-code", "deny"), ("codex", "allow")] {
-            first.send("printf '%s' '\(event)' | akitty-workspace permission-hook \(agent) | grep -q '\"behavior\":\"\(answer)\"' && test ! -e /tmp/no-execution && printf '\\n%s%s\\n' HOOK_ \(answer)\r")
-            try await waitForSSH("permission sheet") { host.attachedSheet != nil }
+        let command = clients ? "printf x >> decision-check" : "touch /tmp/no-execution"
+        func review(_ agent: String, tag: String) throws -> (NSWindow, SSHPermission) {
             let sheet = try XCTUnwrap(host.attachedSheet)
-            XCTAssertEqual(service.pendingApprovalCount, 1)
-            XCTAssertEqual(first.sshReview?.current?.request.agent, agent)
-            XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
+            let pending = try XCTUnwrap(first.sshReview?.current)
+            guard pending.request.agent == agent, pending.request.command == command,
+                  !clients || pending.request.cwd?.hasSuffix("/" + tag) == true,
+                  pending.reference.target == target, pending.reference.pane == 1,
+                  sheet.defaultButtonCell?.title == "Deny" else {
+                throw AkittyError.core("Unexpected approval context for " + tag)
+            }
+            return (sheet, pending)
+        }
+        var choices = [("claude-code", "deny"), ("codex", "allow")]
+        if clients { choices += [("codex", "deny"), ("claude-code", "allow")] }
+        for (agent, answer) in choices {
+            let tag = agent + "-" + answer
+            let marker = clients ? "AGENT_" + tag : "HOOK_" + answer
+            if clients {
+                first.send(trial(tag, marker: tag))
+            } else {
+                first.send("printf '%s' '\(event)' | akitty-workspace permission-hook \(agent) | grep -q '\"behavior\":\"\(answer)\"' && test ! -e /tmp/no-execution && printf '\\n%s%s\\n' HOOK_ \(answer)\r")
+            }
+            try await waitForSSH("permission sheet") { host.attachedSheet != nil }
+            let (sheet, pending) = try review(agent, tag: tag)
+            let read = try await status.perform()
+            XCTAssertEqual(read.value?.id, selected.id)
+            XCTAssertFalse(try XCTUnwrap(read.value).summary.contains(command))
+            let background = try await otherStatus.perform()
+            XCTAssertEqual(background.value?.id, sibling.id)
+            XCTAssertFalse(try XCTUnwrap(background.value).summary.contains(command))
+            XCTAssertTrue(window.active === first, "Inspecting a sibling must leave the review target focused")
+            let whilePending = try await ListWorkspacePanesIntent().perform()
+            XCTAssertEqual(whilePending.value?.map(\.id), list.value?.map(\.id))
+            guard first.sshReview?.current === pending, host.attachedSheet === sheet,
+                  service.pendingApprovalCount == 1, window.active === first else {
+                return XCTFail("A read-only action changed a pending review")
+            }
             host.endSheet(sheet, returnCode: answer == "allow" ? .alertFirstButtonReturn : .alertSecondButtonReturn)
             try await waitForSSH("hook reply") {
-                host.attachedSheet == nil && first.snapshot?.lines.contains { $0.hasPrefix("HOOK_" + answer) } == true
+                host.attachedSheet == nil && first.snapshot?.lines.contains { $0.hasPrefix(marker) } == true
             }
             XCTAssertEqual(service.historyRows().first?.phase, answer == "allow" ? .allowed : .denied)
         }
         for reason in ["reclaim", "detach"] {
-            first.send("printf '%s' '\(event)' | akitty-workspace permission-hook codex > /tmp/decision && test ! -s /tmp/decision && test ! -e /tmp/no-execution && printf '\\n%s%s\\n' CANCELLED_ \(reason)\r")
+            if clients {
+                first.send(trial(reason, marker: reason))
+            } else {
+                first.send("printf '%s' '\(event)' | akitty-workspace permission-hook codex > /tmp/decision && test ! -s /tmp/decision && test ! -e /tmp/no-execution && printf '\\n%s%s\\n' CANCELLED_ \(reason)\r")
+            }
             try await waitForSSH("pending review before " + reason) { host.attachedSheet != nil }
+            _ = try review(clients && reason == "reclaim" ? "claude-code" : "codex", tag: reason)
             let pending = try XCTUnwrap(service.historyRows().first?.key)
             if reason == "reclaim" { first.reclaimAgentControl(nil) } else { host.close() }
             try await waitForSSH("cancelled review") { !service.hasActiveRequest && first.sshReview == nil }
@@ -104,7 +148,9 @@ extension WorkspaceTests {
             XCTAssertEqual(service.historyRows().first?.phase, .cancelled)
             if reason == "reclaim" {
                 try await waitForSSH("withdrawal without a decision") {
-                    host.attachedSheet == nil && first.snapshot?.lines.contains { $0.hasPrefix("CANCELLED_reclaim") } == true
+                    host.attachedSheet == nil && first.snapshot?.lines.contains {
+                        $0.hasPrefix(clients ? "AGENT_reclaim" : "CANCELLED_reclaim")
+                    } == true
                 }
                 XCTAssertTrue(writer.isConnected)
                 try SSHWorkspaceReview.start(in: first, service: service, writer: writer)
@@ -141,7 +187,15 @@ extension WorkspaceTests {
             restored.panes.allSatisfy { $0.terminal.hasWorkspaceUpdateSource }
         }
         try await waitForSSH("withdrawal on detach") {
-            pane.snapshot?.lines.contains { $0.hasPrefix("CANCELLED_detach") } == true
+            pane.snapshot?.lines.contains { $0.hasPrefix(clients ? "AGENT_detach" : "CANCELLED_detach") } == true
+        }
+        if clients {
+            pane.send(trial("after-attach", marker: "off"))
+            try await waitForSSH("ordinary agent fallback with review off") {
+                pane.snapshot?.lines.contains { $0.hasPrefix("AGENT_off") } == true
+            }
+            XCTAssertNil(pane.sshReview)
+            XCTAssertNil(restored.window?.attachedSheet)
         }
         pane.send("sleep 1; printf '\\n%s%s\\n' RESTORED_ \"$$\"\r")
         try await waitForSSH("same shell after attaching") {

@@ -263,8 +263,19 @@ an allowed Bash request, reclaim and detach with a pending request, and
 the original shell PID after attaching through the native dialogs. The
 PTYs, SSH connections, hook executables and sheets are real. Test code
 calls the Swift actions, supplies synthetic hook events and chooses the
-sheet responses. Use a separate host for network loss, live agent versions
-and service configuration.
+sheet responses. The status action reads the background pane while the
+foreground pane awaits review. The original sheet, request, focus and
+pane references must remain unchanged.
+
+Run `scripts/test-workspace-ssh-mac.sh --agents` to replace synthetic events
+with the same pinned CLI clients and loopback model used on Linux. This
+requires Docker with Linux ARM64 support and npm. The Mac drives the
+native sheets for a denial and an approval per client, then reclaims
+control during a Claude Code turn and detaches during a Codex turn.
+After the attach action, Codex must use its own noninteractive fallback.
+Linux independently checks all seven CLI exit statuses, structured results
+and file effects. The fixture never contacts a model service. Use a separate
+host for real network loss, other agent versions and service configuration.
 
 The timing probe includes JSON request overhead and does not measure UI
 latency, GPU behavior, idle power, or long-running stability.

@@ -368,19 +368,20 @@ def main():
     modes.add_argument("--native-server", metavar="ED25519_PUBLIC_KEY")
     modes.add_argument("--permission-soak", nargs=2, type=int, metavar=("ROUNDS", "INTERVAL_SECONDS"))
     args = parser.parse_args()
-    if args.native_server is not None and not re.fullmatch(r"[A-Za-z0-9+/]{68}", args.native_server):
-        parser.error("Expected the base64 field of a disposable Ed25519 public key")
     if args.permission_soak:
         rounds, interval = args.permission_soak
         if not 3 <= rounds <= 30_000 or not 1 <= interval <= 10 or (rounds - 1) * interval > 72 * 3600:
             parser.error("Use 3–30000 rounds at 1–10 second intervals for at most 72 hours")
-    if args.permission_soak:
         run_server(lambda root: permission_soak(root, *args.permission_soak))
+    elif args.native_server is not None:
+        run_server(None, native_server=args.native_server)
     else:
-        run_server(check, native_server=args.native_server)
+        run_server(check)
 
 
 def run_server(checker, native_server=None):
+    if native_server is not None and not re.fullmatch(r"[A-Za-z0-9+/]{68}", native_server):
+        raise SystemExit("Expected the base64 field of a disposable Ed25519 public key")
     if not Path("/.dockerenv").exists() or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}:
         raise SystemExit("Run in the disposable workspace test image with --network none.")
     with tempfile.TemporaryDirectory() as directory:
@@ -411,6 +412,8 @@ PidFile {root}/pid
             subprocess.run(["/usr/sbin/sshd", "-t", "-f", config], check=True)
             Path("/run/akitty-sshd.conf").symlink_to(config)
             Path("/run/akitty-known").symlink_to(root / "known")
+            if checker is not None:
+                checker(root)
             time.sleep(900)  # Upper bound for an interrupted test runner.
             return
         with subprocess.Popen(["/usr/sbin/sshd", "-D", "-f", config]) as server:

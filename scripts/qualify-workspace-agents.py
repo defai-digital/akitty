@@ -138,10 +138,20 @@ def read_result(path, limit):
     return data
 
 
+def runner_text(work, command):
+    directory = shlex.quote(str(work))
+    return (f"cd {directory} || exit 1\n{command} </dev/null >output 2>/dev/null\n"
+            'status=$?\n'
+            f'echo "$status" >exit.tmp && cd / && mv {directory}/exit.tmp {directory}/exit || exit 1\n'
+            'exit "$status"\n')
+
+
 def completed_turn(agent, output, decision):
     """Check the CLI's structured result independently of daemon receipts and file contents."""
     if agent == "claude-code":
         result = json.loads(output)
+        # In this noninteractive mode Claude reports a Bash denial for
+        # both explicit deny and its own fallback after a withdrawn hook.
         denied = [(d["tool_name"], d["tool_input"]["command"]) for d in result["permission_denials"]]
         return (not result["is_error"] and result["result"] == "Fixture complete."
                 and denied == ([] if decision == "allow" else [("Bash", COMMAND)]))
@@ -198,17 +208,15 @@ wire_api = "responses"
             args = ["codex", "exec", "--ephemeral", "--json", "--skip-git-repo-check", prompt]
         return shlex.join(["env", "-i", *(f"{k}={v}" for k, v in env.items()), "timeout", "65s", *args])
 
-    def launch(self, data, pane, agent, tag):
+    def prepare(self, agent, tag):
         work = self.home / tag
         work.mkdir()
         runner = work / "run"
         command = self.command(agent, work)
-        runner.write_text(f"cd {work} || exit 1\n{command} </dev/null >output 2>/dev/null\n"
-                          f'echo "$?" >exit.tmp && cd / && mv {work}/exit.tmp {work}/exit\n')
+        runner.write_text(runner_text(work, command))
         os.chown(work, self.user.pw_uid, self.user.pw_gid)
         proof = work / "decision-check"
         result = work / "exit"
-        ssh.soak.call(data.sock, pane, "input", text=f"sh {runner}\r")
 
         def read_ticket(channel):
             expected = dict(agent=agent, command=COMMAND, reason=DESCRIPTION, cwd=str(work))
@@ -231,26 +239,56 @@ wire_api = "responses"
             elif proof.exists():
                 raise RuntimeError(f"Unexpected execution in {tag}")
             self.outcomes[agent][decision or "disconnect"] += 1
-            self.pane_outcomes.setdefault(pane, set()).add(decision)
             shutil.rmtree(work)
+        return runner, read_ticket, verify_result
+
+    def launch(self, data, pane, agent, tag):
+        runner, read_ticket, verify = self.prepare(agent, tag)
+        ssh.soak.call(data.sock, pane, "input", text=f"sh {runner}\r")
+
+        def verify_result(decision):
+            verify(decision)
+            self.pane_outcomes.setdefault(pane, set()).add(decision)
         return read_ticket, verify_result
 
 
-def check(root, rounds, interval):
+def native_trials(clients, versions):
+    """AppKit drives the sheets. Check independent evidence inside Linux after the turns finish."""
+    trials = [(agent, decision, agent + "-" + decision)
+              for agent in CLIENTS for decision in ("deny", "allow")]
+    trials.extend([("claude-code", None, "reclaim"), ("codex", None, "detach"),
+                   ("codex", None, "after-attach")])
+    pending = []
+    for agent, decision, tag in trials:
+        runner, _, verify = clients.prepare(agent, tag)
+        pending.append((runner.with_name("exit"), decision, verify))
+    Path("/run/akitty-clients-ready").touch(exist_ok=False)
+    ssh.soak.wait_for(lambda: all(result.exists() for result, _, _ in pending), timeout=240)
+    for _, decision, verify in pending:
+        verify(decision)
+    report = dict(result="pass", agent_clients=versions, verified_native_turns=[tag for _, _, tag in trials])
+    path = Path("/run/akitty-clients.json")
+    path.with_suffix(".tmp").write_text(json.dumps(report, indent=2) + "\n")
+    path.with_suffix(".tmp").rename(path)
+
+
+def check(root, args):
     versions = install_clients()
     with ThreadingHTTPServer(("127.0.0.1", 0), Model) as server:
         clients = Clients(f"http://127.0.0.1:{server.server_port}")
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            report = ssh.permission_soak(root, rounds, interval, clients.launch)
+            if args.native_server:
+                return native_trials(clients, versions)
+            report = ssh.permission_soak(root, args.rounds, args.interval, clients.launch)
         finally:
             server.shutdown()
             thread.join(timeout=5)
     if len(clients.pane_outcomes) != 4 or any(outcomes != {"allow", "deny", None}
                                             for outcomes in clients.pane_outcomes.values()):
         raise RuntimeError("A pane did not exercise all three outcomes")
-    if any(set(counts) != {"allow", "deny", "disconnect"} or sum(counts.values()) != 2 * rounds
+    if any(set(counts) != {"allow", "deny", "disconnect"} or sum(counts.values()) != 2 * args.rounds
            for counts in clients.outcomes.values()):
         raise RuntimeError("An agent did not exercise all three outcomes")
     report.update(agent_clients=versions, verified_agent_outcomes=clients.outcomes)
@@ -259,9 +297,10 @@ def check(root, rounds, interval):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-server", metavar="ED25519_PUBLIC_KEY")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--interval", type=int, default=8)
     args = parser.parse_args()
     if not 5 <= args.rounds <= 1000 or not 1 <= args.interval <= 10:
         parser.error("Use 5–1,000 rounds, at intervals of 1–10 seconds")
-    ssh.run_server(lambda root: check(root, args.rounds, args.interval))
+    ssh.run_server(lambda root: check(root, args), native_server=args.native_server)

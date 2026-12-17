@@ -321,6 +321,14 @@ reads status without changing tabs, focuses a pane, detaches and uses
 **Attach AkiTTY Workspace** to restore the same shell with a new reference.
 It checks that reattaching leaves SSH review off.
 
+To use real CLI requests in that test, run
+`scripts/test-workspace-ssh-mac.sh --agents`. While an AppKit approval
+sheet is open, the status action reads the selected and background panes.
+The test requires both references and the original pending request to
+survive with focus unchanged. Test code chooses the sheet responses
+separately. Linux checks the effects of the decisions made on the Mac.
+The CLI clients use a fixed offline model response.
+
 Run `scripts/test-app-intents.sh --run` on an unlocked test Mac. Xcode may ask you to
 authorize UI Automation locally. A setup timeout or a successful build
 alone does not verify cross-process invocation. The normal verification

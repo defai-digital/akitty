@@ -2,6 +2,8 @@
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 spec = importlib.util.spec_from_file_location("clients", Path(__file__).with_name("qualify-workspace-agents.py"))
@@ -10,6 +12,15 @@ spec.loader.exec_module(clients)
 
 
 class AgentTurns(unittest.TestCase):
+    def test_a_failed_cli_records_its_exit_without_printing_the_mac_success_marker(self):
+        with tempfile.TemporaryDirectory(prefix="agent fixture ") as directory:
+            work = Path(directory)
+            (work / "run").write_text(clients.runner_text(work, "sh -c 'exit 2'"))
+            result = subprocess.run(["sh", "-c", "sh run && printf done"], cwd=work, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual((work / "exit").read_bytes(), b"2\n")
+
     def test_claude_requires_a_complete_turn_and_an_exact_denial(self):
         def turn(command=None, error=False):
             denied = [] if command is None else [{"tool_name": "Bash", "tool_input": {"command": command}}]
