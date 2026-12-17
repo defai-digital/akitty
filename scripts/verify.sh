@@ -52,7 +52,7 @@ native_bin=$(swift build --package-path macos --show-bin-path)
 # Check both sides of its API here without enabling UI Automation.
 developer=$(xcrun --sdk macosx --show-sdk-platform-path)/Developer
 xcrun --sdk macosx swiftc -typecheck -module-name Akitty -target arm64-apple-macos27.2 -swift-version 5 \
-    -I "$native_bin" -I macos/Bridge -F "$native_bin" macos/Tests/AppIntentsSystem/main.swift macos/Sources/Akitty/AkittyShortcuts.swift
+    -I "$native_bin" -I macos/Bridge -F "$native_bin" macos/Tests/AppIntentsSystem/{main,IntentHostChecks}.swift macos/Sources/Akitty/AkittyShortcuts.swift
 xcrun --sdk macosx swiftc -typecheck -target arm64-apple-macos27.2 -swift-version 5 \
     -I "$developer/usr/lib" -F "$developer/Library/Frameworks" macos/Tests/AppIntentsSystem/IntentTests.swift
 # Catch API drift in the opt-in native probe without opening a benchmark window.

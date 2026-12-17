@@ -30,13 +30,16 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private(set) var windows: [TerminalWindow] = []
     let intentInstance = UUID().uuidString
     let workspaceClient: WorkspaceClient
+    private let eventStore: AgentEventStore?
     var choosingWorkspace = false
     public override init() {
         workspaceClient = WorkspaceClient()
+        eventStore = nil
         super.init()
     }
-    init(workspaceClient: WorkspaceClient) {
+    init(workspaceClient: WorkspaceClient, eventStore: AgentEventStore? = nil) {
         self.workspaceClient = workspaceClient
+        self.eventStore = eventStore
         super.init()
     }
     private var eventMenuItem: NSMenuItem?
@@ -47,7 +50,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private(set) lazy var agentRequests: AgentRequests = {
         let requests = AgentRequests(source: { [weak self] in
             self?.windows.flatMap(\.panes).map(\.terminal) ?? []
-        })
+        }, store: eventStore)
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
         requests.onPendingChange = { count in Self.showPendingApprovals(count, on: NSApp.dockTile) }
         requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }

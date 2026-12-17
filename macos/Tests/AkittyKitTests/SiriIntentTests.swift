@@ -49,6 +49,70 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertThrowsError(try app.resolveIntentTerminal(entity.id))
     }
 
+    @MainActor func testEntityQueryBoundsPreserveSelectionOrderAndRejectCancelledWork() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication(); NSApp.delegate = app
+        let window = try app.createTerminalWindow(headless: true)
+        defer {
+            window.panes.forEach { $0.terminal.shutdown() }; window.window?.close()
+            NSApp.delegate = previous
+        }
+        try window.newTab()
+        let query = TerminalEntityQuery()
+        let ids = try await query.allEntities().map(\.id)
+        XCTAssertEqual(ids.count, 2)
+        let selected = try await query.entities(for: [ids[1], String(repeating: "x", count: 129), ids[0], ids[1]])
+        XCTAssertEqual(selected.map(\.id), [ids[1], ids[0], ids[1]])
+        let max = try await query.entities(for: Array(repeating: ids[0], count: 256))
+        XCTAssertEqual(max.count, 256)
+        do { _ = try await query.entities(for: Array(repeating: ids[0], count: 257)); XCTFail("Request was unbounded") }
+        catch AkittyError.core(let message) { XCTAssertTrue(message.contains("256")) }
+        let cancelled = Task { @MainActor in try await query.allEntities() }
+        cancelled.cancel()
+        do { _ = try await cancelled.value; XCTFail("Query ignored cancellation") } catch is CancellationError {}
+        let workspace = Task { @MainActor in try await WorkspacePaneEntityQuery().entities(matching: "sample") }
+        workspace.cancel()
+        do { _ = try await workspace.value; XCTFail("Workspace query ignored cancellation") } catch is CancellationError {}
+        for workspace in [false, true] {
+            let batch = Task { @MainActor in
+                let targets = Array(repeating: ids[0], count: 256)
+                if workspace { _ = try await WorkspacePaneEntityQuery().entities(for: targets) }
+                else { _ = try await query.entities(for: targets) }
+            }
+            batch.cancel()
+            do { try await batch.value; XCTFail("Batch query ignored cancellation") } catch is CancellationError {}
+        }
+    }
+
+    @MainActor func testRejectedShortcutCommandKeepsTheOriginalTabAndDoesNotOpenAnApproval() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication(); NSApp.delegate = app
+        let window = try app.createTerminalWindow(headless: true)
+        defer {
+            window.panes.forEach { $0.terminal.shutdown() }; window.window?.close()
+            NSApp.delegate = previous
+        }
+        let first = try XCTUnwrap(window.active)
+        try window.newTab()
+        let second = try XCTUnwrap(window.active)
+        XCTAssertFalse(first === second)
+        let command = RequestCommandIntent()
+        command.terminal = try app.intentEntity(for: first)
+        command.command = "pwd"
+        let cancelled = Task { @MainActor in _ = try await command.perform() }
+        cancelled.cancel()
+        do { try await cancelled.value; XCTFail("Cancelled request was admitted") } catch is CancellationError {}
+        XCTAssertTrue(window.active === second)
+        command.command = "printf one\nprintf two"
+        do { _ = try await command.perform(); XCTFail("Multiline request was admitted") } catch {}
+        XCTAssertTrue(window.active === second)
+        XCTAssertNil(window.window?.attachedSheet)
+        XCTAssertFalse(app.agentRequests.enabled)
+        XCTAssertTrue(app.agentRequests.historyRows().isEmpty)
+    }
+
     @MainActor func testStatusRefreshesCoreDataAndDoesNotTrustAnOldEntity() async throws {
         _ = NSApplication.shared
         let previous = NSApp.delegate
@@ -121,6 +185,7 @@ final class SiriIntentTests: XCTestCase {
             TerminalEntity(id: String($0), name: "Pane \($0)", reportedStatus: String(repeating: "private", count: 1000))
         }
         XCTAssertEqual(TerminalSpeech.list([entities[0]]), "One AkiTTY terminal pane is open: Pane 0.")
+        XCTAssertTrue(TerminalSpeech.list(Array(entities.prefix(4))).hasSuffix("There is one more pane."))
         let spoken = TerminalSpeech.list(entities)
         XCTAssertTrue(spoken.contains("7 open")); XCTAssertTrue(spoken.contains("4 more"))
         XCTAssertFalse(spoken.contains("Pane 3")); XCTAssertFalse(spoken.contains("private"))

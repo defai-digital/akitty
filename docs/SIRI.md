@@ -122,8 +122,9 @@ output and command history are not needed for a discovery report.
 
 Request Command always requires approval of the exact command and target in
 AkiTTY. The command is one line of at most 4,096 UTF-8 bytes, without line
-breaks or invisible control characters. Deny is the default. It uses the same
-command validation, integrated
+breaks or invisible control characters. AkiTTY rejects malformed commands
+before selecting a different tab or revealing a hidden quick terminal.
+Deny is the default. The action uses the same command validation, integrated
 shell readiness check, input lease, one-shot authorization, bounded approval
 lifetime, and event recording as local agent requests. Requests share the
 [per-pane approval queue](AGENT_NATIVE.md#several-agents-at-once) and expire
@@ -158,6 +159,11 @@ a previously returned entity. Full terminal output, environment variables,
 command history, and working-directory fields are not exported or persistently
 indexed by this integration. Program reports remain unverified.
 
+Both pane queries accept at most 256 references per request. They preserve
+selection order and omit expired references or identifiers over 128 UTF-8
+bytes. A name search over 512 UTF-8 bytes returns no matches. A cancelled
+query stops without selecting a pane.
+
 All 14 actions require local device authentication. Both list actions and
 both status actions declare `supportedModes = .background`. Each reads only
 bounded metadata and can answer without bringing AkiTTY forward.
@@ -185,10 +191,13 @@ metadata extractor for the library and app and the phrase training processor.
 The provider lives in the executable target because merging static library
 action metadata does not preserve that library's default App Shortcuts.
 Packaging checks the action list, local authentication, typed inputs and
-outputs, entity queries, execution modes and default shortcuts. It checks
-the Swift type descriptors in the stripped app executable against the
-extracted metadata. Xcode merges the statically linked library's metadata
-once through the static metadata file list.
+outputs, entity properties and queries, execution modes and default shortcuts.
+It requires a text command for Request Command and a folder-only picker for
+Open Folder. It verifies that the stripped executable still contains the
+Swift types and protocol conformances for the actions, both entity types,
+their string and enumeration queries and the default shortcuts provider.
+Xcode merges the statically linked library's metadata once through the
+static metadata file list.
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
 also verifies that phrase training contains actual utterances: without a
@@ -210,7 +219,7 @@ actions, ten default shortcuts, the read-only background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
 
-### Test App Intents across processes
+### Test App Intents in a private app
 
 The optional [Xcode UI test](../macos/Tests/AppIntentsSystem/IntentTests.swift)
 uses [Apple's App Intents Testing framework](https://developer.apple.com/documentation/appintentstesting/testing-your-app-intents-code).
@@ -221,8 +230,16 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | Command | What it checks |
 | --- | --- |
 | `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
-| `scripts/test-app-intents.sh --check-host` | Also runs the host's own checks on its terminal and workspace references. |
-| `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query workspace panes and pass the returned references to both status actions. |
+| `scripts/test-app-intents.sh --check-host` | Calls all 14 actions in the isolated app, without the Xcode UI runner. |
+| `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
+
+The [in-process checks](../macos/Tests/AppIntentsSystem/IntentHostChecks.swift)
+briefly show test windows. They exercise the two attach dialogs, verify
+that old pane references expire, switch tabs, split a selected pane, open a
+temporary folder, reuse the quick terminal and show Agent Overview. The test
+also denies a command and approves a fresh request in a private zsh PTY.
+It verifies a single write to a temporary file, then reclaims input. These
+checks use a separate event directory and leave the agent listener off.
 
 Run the last command on an unlocked test Mac. Xcode may ask you to
 authorize UI Automation locally. A setup timeout or a successful build

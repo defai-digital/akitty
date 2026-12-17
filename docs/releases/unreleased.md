@@ -16,8 +16,8 @@
 - In Shortcuts, choose a workspace to attach, list its panes, check their
   last observed state or bring one forward. These four actions work with
   local and SSH windows. Attaching requires a choice in AkiTTY. The ten
-  default App Shortcuts and the command approval workflow for ordinary
-  terminals are unchanged.
+  default App Shortcuts remain available. Request Command now rejects
+  invalid commands before revealing a hidden terminal or changing tabs.
 - The SDK bounds shell working directories to 4096 characters and rejects
   control and invisible formatting characters. It also bounds status text
   before sanitizing it and rejects invisible formatting characters in actor names.

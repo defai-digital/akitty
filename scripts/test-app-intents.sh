@@ -34,11 +34,9 @@ cleanup() {
 derived=
 trap cleanup EXIT
 mkdir -p build
-derived=$(mktemp -d "$PWD/build/intent-tests.XXXXXXXX")
 app="$root/IntentFixture.app"
 id="com.defai.akitty.tests.host-$(uuidgen | tr '[:upper:]' '[:lower:]')"
 src=macos/Tests/AppIntentsSystem
-cp -R "$src/IntentTests.xcodeproj" "$src/IntentTests.swift" "$root/"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/Metadata.appintents"
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,7 +57,7 @@ swiftc -module-name Akitty -target arm64-apple-macos27.2 -swift-version 5 \
     -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
     -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
     -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    "$src/main.swift" macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
+    "$src/main.swift" "$src/IntentHostChecks.swift" macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
     -o "$app/Contents/MacOS/IntentFixture"
 ditto "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
 # Verify the normal package metadata. Only copy the typed action definitions
@@ -72,9 +70,13 @@ cp "$root/metadata/Resources/Metadata.appintents/extract.actionsdata" "$app/Cont
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 cp "$AKITTY_RUST_LIB_DIR/akitty-workspace" "$root/akitty-workspace"
-runner=(xcodebuild -project "$root/IntentTests.xcodeproj" -scheme IntentTests
-        -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" -parallel-testing-enabled NO)
-"${runner[@]}" build-for-testing
+if [[ $mode != --check-host ]]; then
+    derived=$(mktemp -d "$PWD/build/intent-tests.XXXXXXXX")
+    cp -R "$src/IntentTests.xcodeproj" "$src/IntentTests.swift" "$root/"
+    runner=(xcodebuild -project "$root/IntentTests.xcodeproj" -scheme IntentTests
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" -parallel-testing-enabled NO)
+    "${runner[@]}" build-for-testing
+fi
 if [[ $mode == --build-only ]]; then
     echo 'Built the fixture and system test runner. No App Intents were invoked.'
     exit 0
@@ -89,7 +91,15 @@ for ((n=0; n<250; n++)); do
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
 if [[ $mode == --check-host ]]; then
-    AKITTY_TEST_FIXTURE_ID="$id" "$app/Contents/MacOS/IntentFixture" --check-host
+    cp macos/Sources/AkittyKit/Resources/shell-integration/akitty.zsh "$root/akitty.zsh"
+    cat >"$root/fixture-shell" <<'SHELL'
+#!/bin/sh
+exec /usr/bin/env -i HOME="$HOME" ZDOTDIR="$HOME" SHELL=/bin/zsh PATH=/usr/bin:/bin TERM=xterm-256color \
+    AKITTY_FOLDER_HISTORY=0 /bin/zsh -d -f -i
+SHELL
+    chmod 700 "$root/fixture-shell"
+    env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
+        "$app/Contents/MacOS/IntentFixture" --check-host
 else
     echo 'The system test requires UI Automation authorization on this Mac.'
     "${runner[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60 test-without-building

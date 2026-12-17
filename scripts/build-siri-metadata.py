@@ -23,6 +23,56 @@ BACKGROUND_INTENTS = {
     "ListTerminalsIntent", "GetTerminalStatusIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent",
 }
 BACKGROUND, FOREGROUND_IMMEDIATE = 1, 2
+# Encodings of @Parameter String and IntentFile in the supported SDK.
+STRING_TYPE, FILE_TYPE = 0, 12
+TARGETS = {
+    "RequestCommandIntent": ("terminal", "TerminalEntity", False),
+    "FocusTerminalIntent": ("terminal", "TerminalEntity", False),
+    "GetTerminalStatusIntent": ("terminal", "TerminalEntity", False),
+    "NewTerminalTabIntent": ("terminal", "TerminalEntity", True),
+    "SplitTerminalPaneIntent": ("terminal", "TerminalEntity", True),
+    "FocusWorkspacePaneIntent": ("pane", "WorkspacePaneEntity", False),
+    "GetWorkspacePaneStatusIntent": ("pane", "WorkspacePaneEntity", False),
+}
+VALUE_ACTIONS = {
+    "AttachWorkspaceIntent", "ListTerminalsIntent", "ListWorkspacePanesIntent", "GetTerminalStatusIntent",
+    "GetWorkspacePaneStatusIntent", "NewTerminalIntent", "NewTerminalTabIntent",
+    "OpenFolderInTerminalIntent", "SplitTerminalPaneIntent",
+}
+
+
+def validate_parameters(actions):
+    for name, action in actions.items():
+        expected = {TARGETS[name][0]} if name in TARGETS else set()
+        if name == "RequestCommandIntent":
+            expected.add("command")
+        if name == "OpenFolderInTerminalIntent":
+            expected.add("folder")
+        parameters = action.get("parameters", [])
+        if len(parameters) != len(expected) or {field.get("name") for field in parameters} != expected:
+            raise ValueError(name + " has unexpected or missing parameters")
+        fields = {field["name"]: field for field in parameters}
+        if name in TARGETS:
+            parameter, entity, optional = TARGETS[name]
+            field = fields[parameter]
+            if (field.get("isOptional") is not optional
+                    or field.get("valueType", {}).get("entity", {}).get("wrapper", {}).get("typeName") != entity):
+                raise ValueError(name + " has the wrong " + entity + " target")
+        if "command" in fields:
+            command = fields["command"]
+            if (command.get("isOptional") is not False or
+                    command.get("valueType", {}).get("primitive", {}).get("wrapper", {}).get("typeIdentifier") != STRING_TYPE):
+                raise ValueError(name + " requires a text command")
+        if "folder" in fields:
+            folder = fields["folder"]
+            if (folder.get("isOptional") is not False or
+                    folder.get("valueType", {}).get("intents", {}).get("wrapper", {}).get("typeIdentifier") != FILE_TYPE):
+                raise ValueError(name + " requires an IntentFile")
+            metadata = folder.get("typeSpecificMetadata", [])
+            types = [value for key, value in zip(metadata[::2], metadata[1::2])
+                     if key == "LNValueTypeMetadataKeyFileSupportedTypes"]
+            if types != [{"array": {"elements": [{"string": {"wrapper": "public.folder"}}]}}]:
+                raise ValueError(name + " must restrict selection to public.folder")
 
 
 def validate_metadata(path):
@@ -39,13 +89,20 @@ def validate_metadata(path):
         if not phrases or any("${applicationName}" not in phrase.get("key", "") for phrase in phrases):
             raise ValueError("Each Siri phrase must include the application name")
     entities = data.get("entities", {})
+    if set(entities) != ENTITIES or set(data.get("queries", {})) != {name + "Query" for name in ENTITIES}:
+        raise ValueError("Siri entities and queries must match the AkiTTY allowlist")
     for entity in ENTITIES:
         query = entity + "Query"
         if (data.get("queries", {}).get(query, {}).get("entityType") != entity
                 or entities.get(entity, {}).get("defaultQueryIdentifier", "").split(".")[-1] != query):
             raise ValueError("Siri metadata is missing terminal entities or their queries")
+    properties = entities["TerminalEntity"].get("properties", [])
+    if len(properties) != 4 or {field.get("identifier") for field in properties} != {
+        "name", "reportedStatus", "inputOwnership", "shellReadiness",
+    }:
+        raise ValueError("Unexpected TerminalEntity properties")
     properties = entities["WorkspacePaneEntity"].get("properties", [])
-    if {field.get("identifier") for field in properties} != {"name", "connection", "state"}:
+    if len(properties) != 3 or {field.get("identifier") for field in properties} != {"name", "connection", "state"}:
         raise ValueError("Workspace shortcuts must expose only the name, connection kind and observed state")
     # Every action that opens a window or needs approval must foreground before it runs; only the
     # read-only allowlist runs in the background.
@@ -60,24 +117,13 @@ def validate_metadata(path):
             raise ValueError(name + " must be discoverable and require local device authentication")
     if actions["AttachWorkspaceIntent"].get("parameters"):
         raise ValueError("AttachWorkspaceIntent must require the interactive workspace picker")
-    for name, parameter, entity, optional in [
-        ("RequestCommandIntent", "terminal", "TerminalEntity", False),
-        ("FocusTerminalIntent", "terminal", "TerminalEntity", False),
-        ("GetTerminalStatusIntent", "terminal", "TerminalEntity", False),
-        ("NewTerminalTabIntent", "terminal", "TerminalEntity", True),
-        ("SplitTerminalPaneIntent", "terminal", "TerminalEntity", True),
-        ("FocusWorkspacePaneIntent", "pane", "WorkspacePaneEntity", False),
-        ("GetWorkspacePaneStatusIntent", "pane", "WorkspacePaneEntity", False),
-    ]:
-        matches = [field for field in actions[name].get("parameters", []) if field.get("name") == parameter]
-        if (len(matches) != 1 or matches[0].get("isOptional") is not optional
-                or matches[0].get("valueType", {}).get("entity", {}).get("wrapper", {}).get("typeName") != entity):
-            raise ValueError(name + " has the wrong " + entity + " target")
+    validate_parameters(actions)
     # Check the composition users build in Shortcuts. A string output would
     # still train phrases, but could not be passed to the typed next action.
-    for name in ["AttachWorkspaceIntent", "ListTerminalsIntent", "ListWorkspacePanesIntent", "GetTerminalStatusIntent",
-                 "GetWorkspacePaneStatusIntent", "NewTerminalIntent", "NewTerminalTabIntent",
-                 "OpenFolderInTerminalIntent", "SplitTerminalPaneIntent"]:
+    for name in INTENTS - VALUE_ACTIONS:
+        if actions[name].get("outputType") is not None:
+            raise ValueError(name + " must not export a value")
+    for name in VALUE_ACTIONS:
         output = actions[name].get("outputType", {})
         if name.startswith("List") or name == "AttachWorkspaceIntent":
             output = output.get("array", {}).get("wrapper", {}).get("memberValueType", {})
@@ -98,6 +144,34 @@ def validate_linked_types(data, symbols):
     for name in types:
         if not name or "_$s" + name + "Mn" not in symbols:
             raise ValueError(f"Missing linked App Intents type descriptor for {name}")
+
+
+def validate_conformances(data, descriptors):
+    # A linked type alone cannot serve a system request. Check the conformance
+    # descriptors too, including the two ways Shortcuts can query each entity.
+    def require(module, name, protocol):
+        signature = f"{module}.{name} : AppIntents.{protocol} in {module}"
+        if "protocol conformance descriptor for " + signature not in descriptors:
+            raise ValueError("Missing linked Swift conformance for " + signature)
+
+    require("Akitty", "AkittyShortcuts", "AppShortcutsProvider")
+    for name in data["actions"]:
+        require("AkittyKit", name, "AppIntent")
+    for name in data["entities"]:
+        require("AkittyKit", name, "AppEntity")
+    for name in data["queries"]:
+        require("AkittyKit", name, "EntityStringQuery")
+        require("AkittyKit", name, "EnumerableEntityQuery")
+
+
+def validate_executable(data, binary):
+    symbols = set(tool_output("xcrun", "nm", "-j", str(binary)).splitlines())
+    validate_linked_types(data, symbols)
+    # Let the selected toolchain decode Swift's compressed protocol names.
+    inputs = [symbol for symbol in symbols if "AppIntents" in symbol and symbol.endswith("Mc")]
+    decoded = subprocess.check_output(["xcrun", "swift-demangle", "--compact"],
+                                      text=True, input="\n".join(inputs) + "\n")
+    validate_conformances(data, set(decoded.splitlines()))
 
 
 def tool_output(*args):
@@ -183,7 +257,7 @@ def extract(build_dir, configuration, resources, binary):
             subprocess.run(command, check=True)
             outputs.append(output / "Metadata.appintents/extract.actionsdata")
         data = validate_metadata(outputs[-1])
-        validate_linked_types(data, set(tool_output("xcrun", "nm", "-j", str(binary)).splitlines()))
+        validate_executable(data, binary)
         # Train/validate Siri phrases against the real bundle identity, just as
         # Xcode does for an app target. Failure must stop packaging before signing.
         subprocess.run([

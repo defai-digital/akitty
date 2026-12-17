@@ -143,8 +143,10 @@ build adds four Swift App Intents for local and SSH workspaces.
 In Shortcuts, start with **Attach AkiTTY Workspace** to choose a workspace,
 or **List AkiTTY Workspace Panes** for open windows. Add **Choose from List**, then
 **Focus AkiTTY Workspace Pane** or **Get AkiTTY Workspace Pane Status**.
-All 14 actions require local device authentication.
-[Siri and Shortcuts guide](docs/SIRI.md)
+All 14 actions require local device authentication. **Request Command** works
+only with ordinary terminals and asks you to approve each command.
+[Siri and Shortcuts guide](docs/SIRI.md) ·
+[Test all 14 actions in a private app](docs/SIRI.md#test-app-intents-in-a-private-app)
 
 <a id="macos-pty-throughput"></a>
 

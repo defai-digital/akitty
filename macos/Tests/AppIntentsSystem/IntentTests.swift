@@ -36,14 +36,26 @@ final class IntentTests: XCTestCase {
         let status = try await definitions.intents["GetWorkspacePaneStatusIntent"].makeIntent(pane: pane).run()
         let current: AnyAppEntity = try status.value
         XCTAssertEqual(current.identifier, pane.identifier)
+        let currentName: String = try current.name
+        let currentConnection: String = try current.connection
+        XCTAssertEqual(currentName, name)
+        XCTAssertEqual(currentConnection, connection)
         let ordinary = try await definitions.intents["ListTerminalsIntent"].makeIntent().run()
         let ordinaryPanes: [AnyAppEntity] = try ordinary.value
         XCTAssertEqual(ordinaryPanes.count, 1)
         let terminal = try XCTUnwrap(ordinaryPanes.first)
         try terminals.isInstance(terminal)
         XCTAssertNotEqual(terminal.identifier, pane.identifier)
+        let title: String = try terminal.name
+        XCTAssertFalse(title.isEmpty)
+        let byTitle = try await terminals.entities(matching: title)
+        XCTAssertEqual(byTitle.map(\.identifier), [terminal.identifier])
         let statusResult = try await definitions.intents["GetTerminalStatusIntent"].makeIntent(terminal: terminal).run()
         let result: AnyAppEntity = try statusResult.value
         XCTAssertEqual(result.identifier, terminal.identifier)
+        let resultTitle: String = try result.name
+        let ownership: String = try result.inputOwnership
+        XCTAssertEqual(resultTitle, title)
+        XCTAssertEqual(ownership, "Human-controlled input")
     }
 }

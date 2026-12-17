@@ -34,6 +34,17 @@ class SiriMetadataTests(unittest.TestCase):
                 action["outputType"] = entity
         entities = {name: {"defaultQueryIdentifier": "AkittyKit." + name + "Query", "mangledTypeName": name}
                     for name in metadata.ENTITIES}
+        actions["RequestCommandIntent"]["parameters"].append({
+            "name": "command", "isOptional": False, "valueType": {"primitive": {"wrapper": {"typeIdentifier": 0}}},
+        })
+        actions["OpenFolderInTerminalIntent"]["parameters"] = [{
+            "name": "folder", "isOptional": False, "valueType": {"intents": {"wrapper": {"typeIdentifier": 12}}},
+            "typeSpecificMetadata": ["LNValueTypeMetadataKeyFileSupportedTypes",
+                                     {"array": {"elements": [{"string": {"wrapper": "public.folder"}}]}}],
+        }]
+        entities["TerminalEntity"]["properties"] = [
+            {"identifier": key} for key in ["name", "reportedStatus", "inputOwnership", "shellReadiness"]
+        ]
         entities["WorkspacePaneEntity"]["properties"] = [{"identifier": key} for key in ["name", "connection", "state"]]
         return {
             "actions": actions,
@@ -142,6 +153,63 @@ class SiriMetadataTests(unittest.TestCase):
     def test_unlisted_action_fails_packaging_even_without_a_shortcut(self):
         data = self.fixture(); data["actions"]["UnlistedIntent"] = {"supportedModes": metadata.BACKGROUND}
         with self.assertRaisesRegex(ValueError, "allowlist"):
+            self.validate(data)
+
+    def test_shortcuts_require_linked_swift_protocol_conformances(self):
+        data = self.fixture()
+        descriptors = {"protocol conformance descriptor for Akitty.AkittyShortcuts : AppIntents.AppShortcutsProvider in Akitty"}
+        for category, protocol in [("actions", "AppIntent"), ("entities", "AppEntity"),
+                                   ("queries", "EntityStringQuery"), ("queries", "EnumerableEntityQuery")]:
+            for name in data[category]:
+                descriptors.add(f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.{protocol} in AkittyKit")
+        metadata.validate_conformances(data, descriptors)
+        for missing in descriptors:
+            with self.subTest(missing=missing):
+                with self.assertRaisesRegex(ValueError, "Missing linked Swift conformance"):
+                    metadata.validate_conformances(data, descriptors - {missing})
+
+    def test_no_extra_query_entity_or_ordinary_pane_property_is_exposed(self):
+        for name in ["entities", "queries"]:
+            with self.subTest(name=name):
+                data = self.fixture()
+                data[name]["Extra"] = {}
+                with self.assertRaisesRegex(ValueError, "queries"):
+                    self.validate(data)
+        data = self.fixture()
+        data["entities"]["TerminalEntity"]["properties"].append({"identifier": "command"})
+        with self.assertRaisesRegex(ValueError, "TerminalEntity"):
+            self.validate(data)
+
+    def test_commands_require_text_and_open_folder_requires_a_directory(self):
+        for action in ["RequestCommandIntent", "OpenFolderInTerminalIntent"]:
+            for mutation in ["missing", "optional", "wrong type", "extra"]:
+                with self.subTest(action=action, mutation=mutation):
+                    data = self.fixture()
+                    parameters = data["actions"][action]["parameters"]
+                    if mutation == "missing":
+                        parameters.pop()
+                    elif mutation == "optional":
+                        parameters[-1]["isOptional"] = True
+                    elif mutation == "wrong type":
+                        parameters[-1]["valueType"] = {"primitive": {"wrapper": {"typeIdentifier": 2}}}
+                    else:
+                        parameters.append({"name": "autoApprove"})
+                    with self.assertRaisesRegex(ValueError, action):
+                        self.validate(data)
+        data = self.fixture()
+        fields = data["actions"]["OpenFolderInTerminalIntent"]["parameters"][0]["typeSpecificMetadata"]
+        fields[1]["array"]["elements"].append({"string": {"wrapper": "public.data"}})
+        with self.assertRaisesRegex(ValueError, "public.folder"):
+            self.validate(data)
+
+    def test_no_parameter_or_output_can_be_added_to_an_unrelated_action(self):
+        data = self.fixture()
+        data["actions"]["NewTerminalIntent"]["parameters"] = [{"name": "command"}]
+        with self.assertRaisesRegex(ValueError, "NewTerminalIntent"):
+            self.validate(data)
+        data = self.fixture()
+        data["actions"]["RequestCommandIntent"]["outputType"] = {"primitive": {"wrapper": {"typeIdentifier": 0}}}
+        with self.assertRaisesRegex(ValueError, "RequestCommandIntent"):
             self.validate(data)
 
     def test_phrase_without_application_name_fails_packaging(self):

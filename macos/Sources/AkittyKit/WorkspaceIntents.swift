@@ -29,17 +29,16 @@ public struct WorkspacePaneEntity: AppEntity, Transferable {
 public struct WorkspacePaneEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     public init() {}
     @MainActor public func entities(for identifiers: [String]) async throws -> [WorkspacePaneEntity] {
-        guard identifiers.count <= AkittyApplication.workspaceIntentLimit else {
-            throw AkittyError.core("Choose at most 256 workspace panes at a time.")
-        }
+        try PaneQueryLimits.check(identifiers)
         let app = try AkittyApplication.intentApplication()
-        return identifiers.compactMap { id in
-            guard id.utf8.count <= 128 else { return nil }
-            return try? app.resolveWorkspaceIntent(id).2
+        return try identifiers.compactMap { id in
+            do { return try app.resolveWorkspaceIntent(id).2 }
+            catch AkittyError.core { return nil } // Omit expired references, propagate cancellation.
         }
     }
     @MainActor public func entities(matching string: String) async throws -> [WorkspacePaneEntity] {
-        guard string.utf8.count <= 512 else { return [] }
+        try Task.checkCancellation()
+        guard string.utf8.count <= PaneQueryLimits.searchBytes else { return [] }
         return try AkittyApplication.intentApplication().workspaceEntities().filter { $0.name.localizedStandardContains(string) }
     }
     @MainActor public func suggestedEntities() async throws -> [WorkspacePaneEntity] { try await allEntities() }
@@ -49,8 +48,6 @@ public struct WorkspacePaneEntityQuery: EntityStringQuery, EnumerableEntityQuery
 }
 
 extension AkittyApplication {
-    static let workspaceIntentLimit = 256
-
     func workspaceIntentID(for terminal: TerminalView) -> String {
         // The view's ID expires on detach, even if the same daemon pane
         // reappears. Do not persist a daemon identity or use a name for lookup.
@@ -85,13 +82,15 @@ extension AkittyApplication {
         for window in windows where window.workspace != nil && (selected == nil || selected === window) {
             for pane in window.panes {
                 if let entity = workspaceEntity(for: pane.terminal, in: window) { result.append(entity) }
-                if result.count == Self.workspaceIntentLimit { return result }
+                if result.count == PaneQueryLimits.count { return result }
             }
         }
         return result
     }
 
     func resolveWorkspaceIntent(_ id: String) throws -> (TerminalWindow, TerminalView, WorkspacePaneEntity) {
+        try Task.checkCancellation()
+        guard id.utf8.count <= PaneQueryLimits.idBytes else { throw AkittyError.core("Invalid workspace pane reference.") }
         for window in windows where window.workspace != nil {
             for pane in window.panes where workspaceIntentID(for: pane.terminal) == id {
                 if let entity = workspaceEntity(for: pane.terminal, in: window) { return (window, pane.terminal, entity) }

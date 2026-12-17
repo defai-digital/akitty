@@ -34,19 +34,41 @@ enum TerminalSpeech {
         guard !entities.isEmpty else { return "No AkiTTY terminal panes are open." }
         if entities.count == 1 { return "One AkiTTY terminal pane is open: \(entities[0].name)." }
         let names = entities.prefix(3).map(\.name).joined(separator: ", ")
-        let remainder = entities.count > 3 ? " There are \(entities.count - 3) more panes." : ""
+        let remainder: String
+        switch entities.count {
+        case ...3: remainder = ""
+        case 4: remainder = " There is one more pane."
+        default: remainder = " There are \(entities.count - 3) more panes."
+        }
         return "There are \(entities.count) open AkiTTY terminal panes: \(names).\(remainder)"
+    }
+}
+
+enum PaneQueryLimits {
+    static let count = 256
+    static let idBytes = 128
+    static let searchBytes = 512
+    static func check(_ identifiers: [String]) throws {
+        try Task.checkCancellation()
+        guard identifiers.count <= count else { throw AkittyError.core("Choose at most \(count) panes at a time.") }
     }
 }
 
 public struct TerminalEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     public init() {}
     @MainActor public func entities(for identifiers: [String]) async throws -> [TerminalEntity] {
+        try PaneQueryLimits.check(identifiers)
         let entities = try AkittyApplication.intentApplication().terminalEntities()
-        return identifiers.compactMap { id in entities.first { $0.id == id } }
+        return try identifiers.compactMap { id in
+            try Task.checkCancellation()
+            guard id.utf8.count <= PaneQueryLimits.idBytes else { return nil }
+            return entities.first { $0.id == id }
+        }
     }
     @MainActor public func entities(matching string: String) async throws -> [TerminalEntity] {
-        try AkittyApplication.intentApplication().terminalEntities().filter { $0.name.localizedStandardContains(string) }
+        try Task.checkCancellation()
+        guard string.utf8.count <= PaneQueryLimits.searchBytes else { return [] }
+        return try AkittyApplication.intentApplication().terminalEntities().filter { $0.name.localizedStandardContains(string) }
     }
     @MainActor public func suggestedEntities() async throws -> [TerminalEntity] { try await allEntities() }
     @MainActor public func allEntities() async throws -> [TerminalEntity] {
@@ -56,6 +78,7 @@ public struct TerminalEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 
 extension AkittyApplication {
     static func intentApplication() throws -> AkittyApplication {
+        try Task.checkCancellation()
         guard let app = NSApp?.delegate as? AkittyApplication else {
             throw AkittyError.core("Open the installed AkiTTY app before using this action.")
         }
@@ -64,6 +87,7 @@ extension AkittyApplication {
     func intentID(for terminal: TerminalView) -> String { "\(intentInstance)/\(terminal.session.id)" }
     func terminalEntities() throws -> [TerminalEntity] {
         try windows.flatMap(\.panes).compactMap { pane in
+            try Task.checkCancellation()
             let terminal = pane.terminal
             guard !terminal.isShutdown, terminal.session.workspace == nil else { return nil }
             // Titles and program reports are untrusted. Expose bounded metadata,
@@ -94,6 +118,8 @@ extension AkittyApplication {
                               reportedStatus: status, inputOwnership: ownership, shellReadiness: readiness)
     }
     func resolveIntentTerminal(_ id: String) throws -> (TerminalWindow, TerminalView) {
+        try Task.checkCancellation()
+        guard id.utf8.count <= PaneQueryLimits.idBytes else { throw AkittyError.core("Invalid terminal reference.") }
         for window in windows {
             if let terminal = window.panes.map(\.terminal).first(where: { !$0.isShutdown && $0.session.workspace == nil && intentID(for: $0) == id }) {
                 return (window, terminal)
@@ -302,6 +328,8 @@ public struct RequestCommandIntent: AppIntent {
     @MainActor public func perform() async throws -> some IntentResult & ProvidesDialog {
         try Task.checkCancellation()
         let app = try AkittyApplication.intentApplication()
+        // A malformed shortcut must not switch tabs or expose a hidden quick terminal.
+        try AgentCommandHost.validateCommand(command)
         let (_, view) = try app.resolveIntentTerminal(terminal.id)
         try app.focusIntentTerminal(terminal.id)
         try await app.requestSiriCommand(command, in: view)
