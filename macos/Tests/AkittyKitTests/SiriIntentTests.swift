@@ -1,5 +1,7 @@
 import AppKit
 import AppIntents
+import CoreTransferable
+import UniformTypeIdentifiers
 import XCTest
 @testable import AkittyKit
 
@@ -125,6 +127,16 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertEqual(Set(panes.map(\.summary)).count, 4)
         XCTAssertTrue(TerminalSpeech.list(panes).contains("Window 1, Tab 1, Pane 2"))
         let reference = try XCTUnwrap(panes.first { $0.id == app.intentID(for: split) })
+        let query = TerminalEntityQuery()
+        let byPosition = try await query.entities(matching: " " + reference.paneLocation.lowercased() + "\n")
+        XCTAssertEqual(byPosition.map(\.id), [reference.id])
+        let byIdentifier = try await query.entities(for: [reference.paneLocation, reference.summary])
+        XCTAssertTrue(byIdentifier.isEmpty)
+        XCTAssertThrowsError(try app.resolveIntentTerminal(reference.paneLocation))
+        let incomplete = try await query.entities(matching: "Window 1, Tab 1, Pane")
+        XCTAssertTrue(incomplete.isEmpty)
+        let byOutput = try await query.entities(matching: "PRIVATE_SCROLLBACK")
+        XCTAssertTrue(byOutput.isEmpty)
         let background = try XCTUnwrap(first.tabs.selectedTabViewItem)
         first.moveTab(original, to: 1)
         let status = GetTerminalStatusIntent()
@@ -132,6 +144,10 @@ final class SiriIntentTests: XCTestCase {
         let current = try await status.perform()
         XCTAssertEqual(current.value?.id, reference.id)
         XCTAssertTrue(current.value?.summary.contains("Window 1, Tab 2, Pane 2") == true)
+        let oldPosition = try await query.entities(matching: reference.paneLocation)
+        XCTAssertTrue(oldPosition.isEmpty)
+        let newPosition = try await query.entities(matching: "Window 1, Tab 2, Pane 2")
+        XCTAssertEqual(newPosition.map(\.id), [reference.id])
         XCTAssertTrue(first.tabs.selectedTabViewItem === background)
         let focus = FocusTerminalIntent()
         focus.terminal = reference
@@ -237,8 +253,12 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertEqual(entity.reportedStatus, "Program reports blocked; result not verified")
         XCTAssertEqual(entity.inputOwnership, "Agent-controlled input")
         XCTAssertEqual(entity.shellReadiness, "Shell reports an idle prompt")
-        for privateText in ["PRIVATE_OUTPUT", "private-agent", "/private/siri-test", "Verified success"] {
-            XCTAssertFalse(entity.summary.contains(privateText))
+        let data = try await entity.exported(as: .utf8PlainText)
+        let exported = try await String(importing: data, contentType: .utf8PlainText)
+        XCTAssertEqual(exported, entity.summary)
+        XCTAssertTrue(entity.importedContentTypes().isEmpty)
+        for privateText in [entity.id, "PRIVATE_OUTPUT", "private-agent", "/private/siri-test", "Verified success"] {
+            XCTAssertFalse(exported.contains(privateText))
         }
         // Asking for status must leave the pane's bell and clipboard request for its own poller.
         _ = try terminal.session.call("feed", ["text": "\u{7}\u{1b}]52;c;aGk=\u{7}"])

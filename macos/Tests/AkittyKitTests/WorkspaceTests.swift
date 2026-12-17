@@ -1,5 +1,7 @@
 import AppKit
 import AppIntents
+import CoreTransferable
+import UniformTypeIdentifiers
 import XCTest
 @testable import AkittyKit
 
@@ -518,6 +520,19 @@ final class WorkspaceTests: XCTestCase {
         let listed = try await ListWorkspacePanesIntent().perform()
         let pane = try XCTUnwrap(listed.value?.first)
         XCTAssertEqual(pane.summary, "native · Pane 1 (SSH). Last observed state: Attached.")
+        let data = try await pane.exported(as: .utf8PlainText)
+        let exported = try await String(importing: data, contentType: .utf8PlainText)
+        XCTAssertEqual(exported, pane.summary)
+        XCTAssertTrue(pane.importedContentTypes().isEmpty)
+        let query = WorkspacePaneEntityQuery()
+        let byName = try await query.entities(matching: pane.name)
+        XCTAssertEqual(byName.map(\.id), [pane.id])
+        let byIdentifier = try await query.entities(for: [pane.name, exported])
+        XCTAssertTrue(byIdentifier.isEmpty)
+        for term in ["private.example", "PRIVATE_TITLE", "PRIVATE_TEXT"] {
+            let matches = try await query.entities(matching: term)
+            XCTAssertTrue(matches.isEmpty)
+        }
         XCTAssertFalse(pane.id.contains("private"))
         XCTAssertFalse(pane.id.contains("native"))
         XCTAssertFalse(terminal.session.acceptsLocalAgentRequests)

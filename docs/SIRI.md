@@ -11,7 +11,7 @@ behavior are outside the current qualification scope. Installing a beta SDK or
 upgrading the OS is not part of the macOS 27.2 setup.
 
 AkiTTY 2.7.3 includes ten Swift App Intents with matching default App Shortcuts.
-The current source build exposes 14 actions in Shortcuts, including four
+The current source build packages 14 actions for Shortcuts, including four
 [workspace actions](#use-an-attached-workspace-in-shortcuts). The same ten
 default shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
@@ -44,18 +44,18 @@ That setting controls the local socket interface used by clients such as
 
 ## Default App Shortcuts
 
-| Action | Example Siri phrase | Behavior |
-| --- | --- | --- |
-| New Terminal | “Open a new terminal in AkiTTY” | Creates a window with the configured shell and directory; returns its pane reference. |
-| Open Folder | “Open a folder in AkiTTY” | Asks for an existing folder and opens a window there; returns its pane reference. Never runs a command. |
-| New Tab | “New tab in AkiTTY” | Adds a tab to a chosen ordinary window or the current ordinary window. Creates a window if needed. The tab inherits the focused pane's directory. |
-| Split Pane | “Split the terminal in AkiTTY” | Splits a chosen pane's tab into two panes; a tab holds at most eight. Returns the new pane reference. |
-| Show Quick Terminal | “Show the quick terminal in AkiTTY” | Shows the persistent quick terminal; repeating the request keeps it visible. |
-| Agent Overview | “Show agents in AkiTTY” | Shows reported activity and input ownership across windows and panes. |
-| List Terminals | “List terminals in AkiTTY” | Returns ordinary panes and speaks a brief list of names, including the total count. Runs without bringing AkiTTY forward. |
-| Terminal Status | “Get terminal status in AkiTTY” | Prompts for a pane and reads fresh reported activity, input ownership, and shell readiness. Runs without bringing AkiTTY forward. |
-| Focus Terminal | “Focus a terminal in AkiTTY” | Prompts for a pane and brings its window and tab forward. |
-| Request Command | “Request a command in AkiTTY” | Prompts for a pane and exact command, then opens the native approval sheet. |
+| Default shortcut | Action in the Shortcuts editor | Example Siri phrase | Behavior |
+| --- | --- | --- | --- |
+| New Terminal | New AkiTTY Terminal | “Open a new terminal in AkiTTY” | Opens a window with the configured shell and directory and returns its pane. |
+| Open Folder | Open Folder in AkiTTY | “Open a folder in AkiTTY” | Asks for an existing folder, opens a window there and returns its pane. Never runs a command. |
+| New Tab | New AkiTTY Terminal Tab | “New tab in AkiTTY” | Adds a tab to the chosen or current ordinary window. It inherits the focused pane's directory. With no window, opens one. |
+| Split Pane | Split AkiTTY Terminal Pane | “Split the terminal in AkiTTY” | Adds a pane to the chosen tab and returns the new pane. Each tab holds up to eight. |
+| Show Quick Terminal | Show AkiTTY Quick Terminal | “Show the quick terminal in AkiTTY” | Shows the quick terminal. Repeating the request keeps it visible. |
+| Agent Overview | Show AkiTTY Agent Overview | “Show agents in AkiTTY” | Shows reported activity and input ownership across windows and panes. |
+| List Terminals | List AkiTTY Terminals | “List terminals in AkiTTY” | Returns ordinary panes and speaks the count and up to three names in the background. |
+| Terminal Status | Get AkiTTY Terminal Status | “Get terminal status in AkiTTY” | Reads current reported activity, input ownership and shell readiness in the background. |
+| Focus Terminal | Focus AkiTTY Terminal | “Focus a terminal in AkiTTY” | Brings the selected pane's window and tab forward. |
+| Request Command | Request AkiTTY Command | “Request a command in AkiTTY” | Asks for a pane and exact command, then opens AkiTTY's approval sheet. |
 
 For actions with required parameters, Siri or Shortcuts asks for the missing
 values. Complex shell quoting and punctuation are best entered in Shortcuts
@@ -165,7 +165,9 @@ ownership and shell-reported readiness.
 In the current source build, **Pane Location** helps distinguish terminals
 with the same title. For example, two panes named `zsh` can appear in
 **Window 1, Tab 1, Pane 2** and **Window 1, Tab 2, Pane 1**. List Terminals
-includes the location when speaking a repeated name. The quick terminal has
+includes the location when speaking a repeated name. Search by part of a
+title or the complete location, ignoring capitalization. Check the results
+before selecting a pane, since a program can set its own title. The quick terminal has
 its own label. Ordinary windows are numbered in creation order among those
 still open. Tabs and splits follow the current layout. After moving a tab,
 use Terminal Status to refresh its position. Pass the pane reference to
@@ -178,8 +180,13 @@ indexed by this integration. Program reports remain unverified.
 
 Both pane queries accept at most 256 references per request. They preserve
 selection order and omit expired references or identifiers over 128 UTF-8
-bytes. A name search over 512 UTF-8 bytes returns no matches. A cancelled
+bytes. A search over 512 UTF-8 bytes returns no matches. A cancelled
 query stops without selecting a pane.
+
+Both entity types use [Core Transferable](https://developer.apple.com/documentation/coretransferable/transferable)
+for text export. Tests export a live result as UTF-8 plain text and import
+it as a string, entirely in memory. The string contains the displayed
+summary without a pane identifier. Neither entity accepts a text import.
 
 All 14 actions require local device authentication. Both list actions and
 both status actions declare `supportedModes = .background`. Each reads only
@@ -260,6 +267,13 @@ An older release such as 2.7.3 has ten actions and will fail this source
 comparison even when its own shortcuts work. Use the device checks below
 to verify system discovery and spoken recognition.
 
+If your Xcode includes `sirimetadataanalyzer`, you can also run
+`xcrun sirimetadataanalyzer build/Akitty.app --format json`. Compare
+`summary.actionCount` and `summary.entityCount` with 14 and 2, and
+`metadataDigest` with the SHA-256 of `extract.actionsdata`. The separate
+`toolCount` is zero because this app declares no preview Siri tools.
+The analyzer can exit successfully even when it reports findings.
+
 ### Test App Intents in a private app
 
 The [Xcode UI test](../macos/Tests/AppIntentsSystem/IntentTests.swift)
@@ -292,7 +306,7 @@ reads status without changing tabs, focuses a pane, detaches and uses
 **Attach AkiTTY Workspace** to restore the same shell with a new reference.
 It checks that reattaching leaves SSH review off.
 
-Run the last command on an unlocked test Mac. Xcode may ask you to
+Run `scripts/test-app-intents.sh --run` on an unlocked test Mac. Xcode may ask you to
 authorize UI Automation locally. A setup timeout or a successful build
 alone does not verify cross-process invocation. The normal verification
 gate builds the runner and fixture without requesting that permission.

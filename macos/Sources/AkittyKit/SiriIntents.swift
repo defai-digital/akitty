@@ -73,7 +73,12 @@ public struct TerminalEntityQuery: EntityStringQuery, EnumerableEntityQuery {
     @MainActor public func entities(matching string: String) async throws -> [TerminalEntity] {
         try Task.checkCancellation()
         guard string.utf8.count <= PaneQueryLimits.searchBytes else { return [] }
-        return try AkittyApplication.intentApplication().terminalEntities().filter { $0.name.localizedStandardContains(string) }
+        // Let people search for the displayed position when titles repeat.
+        // Match the whole label so Tab 1 never selects Tab 10 by prefix.
+        let location = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try AkittyApplication.intentApplication().terminalEntities().filter {
+            $0.name.localizedStandardContains(string) || $0.paneLocation.localizedCaseInsensitiveCompare(location) == .orderedSame
+        }
     }
     @MainActor public func suggestedEntities() async throws -> [TerminalEntity] { try await allEntities() }
     @MainActor public func allEntities() async throws -> [TerminalEntity] {

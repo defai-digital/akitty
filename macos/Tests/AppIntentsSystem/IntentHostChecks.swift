@@ -76,6 +76,10 @@ import AppIntents
             throw AkittyError.core("New Terminal returned no entity.")
         }
         let (window, view) = try app.resolveIntentTerminal(terminal.id)
+        let byLocation = try await TerminalEntityQuery().entities(matching: terminal.paneLocation)
+        guard byLocation.map(\.id) == [terminal.id] else {
+            throw AkittyError.core("The pane's displayed location did not resolve to the new terminal.")
+        }
         let status = GetTerminalStatusIntent()
         status.terminal = terminal
         guard try await status.perform().value?.id == terminal.id else {

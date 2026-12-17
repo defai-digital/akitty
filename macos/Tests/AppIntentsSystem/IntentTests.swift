@@ -52,6 +52,8 @@ final class IntentTests: XCTestCase {
         XCTAssertFalse(title.isEmpty)
         let byTitle = try await terminals.entities(matching: title)
         XCTAssertEqual(byTitle.map(\.identifier), [terminal.identifier])
+        let byLocation = try await terminals.entities(matching: location)
+        XCTAssertEqual(byLocation.map(\.identifier), [terminal.identifier])
         let statusResult = try await definitions.intents["GetTerminalStatusIntent"].makeIntent(terminal: terminal).run()
         let result: AnyAppEntity = try statusResult.value
         XCTAssertEqual(result.identifier, terminal.identifier)
