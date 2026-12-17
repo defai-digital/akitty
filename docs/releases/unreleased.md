@@ -27,6 +27,8 @@
   before sanitizing it and rejects invisible formatting characters in actor names.
 - Workspace output wakes the app through a read-only connection on current
   local and SSH helpers. Older helpers continue to use the polling timer.
+- A workspace detects a closed relay stream even if the helper or SSH
+  process has not finished exiting.
 - On macOS, opening many terminals or workspaces at once serializes PTY
   allocation to avoid intermittent failures during startup.
 - The screen alignment pattern resets the scrolling region and moves the

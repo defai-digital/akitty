@@ -166,11 +166,12 @@ final class WorkspaceConnection: @unchecked Sendable {
     private var connectedSocket: FileHandle? {
         state.withLock {
             guard let socket else { return nil }
-            if let process {
-                if process.isRunning { return socket }
+            if let process, !process.isRunning {
                 closeSocketLocked()
                 return nil
             }
+            // A relay can close its streams before the child actually exits.
+            // Check for EOF without consuming an in-flight response.
             var byte: UInt8 = 0
             for _ in 0..<4 {
                 let count = recv(socket.fileDescriptor, &byte, 1, MSG_PEEK | MSG_DONTWAIT)

@@ -25,6 +25,18 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
+    func testTransportRecognizesClosedRelayStreamWhileProcessIsStillAlive() async throws {
+        let helper = FileManager.default.temporaryDirectory.appendingPathComponent("stream-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: helper) }
+        let script = "#!/bin/sh\nexec /bin/sleep 15 </dev/null >/dev/null\n"
+        try Data(script.utf8).write(to: helper, options: .withoutOverwriting)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let connection = try WorkspaceConnection(host: nil, helper: helper)
+        defer { connection.disconnect() }
+        for _ in 0..<100 where connection.isConnected { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(connection.isConnected, "A relay with both ends closed cannot carry a request.")
+    }
+
     @MainActor func newWorkspace(reserveUpdateOffer: Bool = false, layouts: Bool = false,
                                         displayHost: String? = nil) async throws -> (AkittyApplication, URL, [String: String]) {
         _ = NSApplication.shared
