@@ -111,8 +111,9 @@ single-pane polling path.
 
 ### Follow-up qualification and distribution
 
-- Define retention, deletion and access for durable Request History before
-  persisting command records across app launches.
+- Exercise [opt-in request summaries](USER_GUIDE.md#find-a-request-and-check-its-receipt)
+  across app upgrades. Keep the live approval queue and receipt actions local
+  to a single launch.
 - Extend the [private Web package check](../packages/akitty-web/README.md#verify-a-standalone-browser-host)
   beyond Vite to other bundlers and packaged desktop hosts. The existing
   program SDK has its own package and release process.

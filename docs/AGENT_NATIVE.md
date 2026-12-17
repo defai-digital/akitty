@@ -321,8 +321,8 @@ Authenticated requests include `trusted_client` in status, even while queued.
 `busy` can mean another approval is being shown or the queue
 is full. A command rejected with `shell_not_ready` has status `failed`.
 If the reply is lost, use the command's request ID to check `status`.
-The most recent 256 finished requests are kept in memory only and end with the
-app; caller-chosen IDs stay reserved for the whole launch even after their status
+The status API retains the most recent 256 finished requests in memory for
+this launch. Caller-chosen IDs stay reserved for the whole launch even after their status
 is gone. IDs are not secrets: any same-user process can query or reuse a
 guessable ID such as `job-1`, so prefer a random one such as a UUID.
 
@@ -332,6 +332,19 @@ approval and does not create a command record. Pending entries appear oldest
 first. **Show Approval** requires the original request, pane and sheet to
 still be live. It never advances to a replacement. The displayed ID and
 workspace name identify the record without granting authority.
+
+The native window also offers [Save Summaries](USER_GUIDE.md#find-a-request-and-check-its-receipt).
+Saving is off by default and starts with requests that finish after confirmation.
+It retains up to 1,024 completions in `request-summaries.json` in the private
+event directory. A record contains a generation UUID, the request ID,
+time received, target category, request type, decision source, answer and
+outcome. Treat caller-supplied IDs as local data visible to your account.
+The snapshot is separate from event exports and omits command text and
+hashes, paths, host and workspace names, client details, tokens and tickets.
+The file has no IPC, MCP or Shortcuts interface. Deleting it turns saving off.
+A crash can lose the most recent updates. A saving error pauses the archive
+and appears in the history window. The required approval journal continues
+to follow its own rules.
 
 **Initially Unknown** keeps the original dispatches visible even when a
 later check confirms queued input. **Check Receipt** reads the daemon's

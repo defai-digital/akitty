@@ -534,6 +534,8 @@ import XCTest
     func testHistoryChecksOnlyTheOriginalWorkspaceAfterThePostDispatchAuditFails() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }
+        let archive = fixture.service.archive
+        archive.start(); archive.flush(); archive.setSaving(true); archive.flush()
         let terminal = try await fixture.open()
         let instance = try XCTUnwrap(terminal.session.workspaceApproval?.instance)
         let list = try await fixture.list()
@@ -566,6 +568,7 @@ import XCTest
         history.refresh()
         let original = try XCTUnwrap(history.rows.first)
         XCTAssertEqual(original.phase, .unknown)
+        XCTAssertEqual(archive.saved.map(\.outcome), [.unknown])
         XCTAssertTrue(original.canCheck)
         XCTAssertFalse(original.canShow)
         history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
@@ -585,6 +588,7 @@ import XCTest
         history.checkSelected(nil)
         XCTAssertFalse(history.checkButton.isEnabled)
         try await fixture.wait { history.selected?.phase == .receipt }
+        XCTAssertEqual(archive.saved.map(\.outcome), [.receipt])
         XCTAssertFalse(history.checkButton.isEnabled)
         XCTAssertTrue(history.detail.stringValue.contains("Completion is unverified"))
         let status = try await fixture.send(["op": "status", "request_id": "check-1"])

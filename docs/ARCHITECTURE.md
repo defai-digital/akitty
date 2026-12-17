@@ -255,11 +255,20 @@ for the single writer. Reclaim also cancels queued requests in the app.
 A late close or decision cannot revoke or use a newer lease. The daemon retains bounded
 in-memory outcomes to reconcile lost replies. The app records queue
 acceptance separately from untrusted completion reports.
-Agent Request History projects the existing launch-local records into a
-read-only list. Selection uses an internal generation in addition to the
+Agent Request History projects launch-local records into a read-only
+list. Selection uses an internal generation in addition to the
 request ID so eviction and ID reuse cannot redirect a stale action. The
 receipt lookup checks the original pane instance and validates the record and
 control connection again after the asynchronous read.
+
+The optional request archive holds the most recent 1,024 completions in a
+separate snapshot capped at 512 KiB. Its presence records the user's opt-in.
+The recorder's serial queue and writer lock protect the private file.
+The archive coalesces replacements on a worker, flushes at ordinary quit
+and drops unfinished replacements on load. The live record takes precedence
+over its summary until eviction. Later receipts can update an existing
+summary in place. Loading summaries never populates a request queue, IPC
+status record, seen-ID set, approval rule, lease or receipt channel.
 
 Disconnect shuts down the socket and drops the transport's handle. An active
 exchange retains it until the last I/O operation returns. A retained pane

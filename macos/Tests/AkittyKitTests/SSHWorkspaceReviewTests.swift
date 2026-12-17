@@ -260,6 +260,8 @@ extension WorkspaceTests {
     @MainActor func testSSHReviewLostAcknowledgementUsesMatchingReceiptWithoutRepeatingTheAnswer() async throws {
         let (app, helper, env) = try await newWorkspace(layouts: true, displayHost: ReviewLink.host)
         let service = reviewService(app)
+        service.archive.start(); service.archive.flush()
+        service.archive.setSaving(true); service.archive.flush()
         defer { service.stop(); app.windows.forEach { $0.window?.close() } }
         let original = try XCTUnwrap(app.windows.last?.active)
         let target = try XCTUnwrap(original.session.workspace)
@@ -273,6 +275,7 @@ extension WorkspaceTests {
         try await waitForReview { original.sshReview == nil && !service.hasActiveRequest }
         let initial = try XCTUnwrap(service.historyRows().first)
         XCTAssertEqual(initial.phase, .unknown)
+        XCTAssertEqual(service.archive.saved.map(\.outcome), [.unknown])
         XCTAssertFalse(initial.canCheck)
         XCTAssertTrue(initial.detail.contains("SSH"))
         XCTAssertEqual(lost.sent("decide").count, 1)
@@ -301,6 +304,16 @@ extension WorkspaceTests {
         }
         let verified = try XCTUnwrap(service.historyRows().first)
         XCTAssertEqual(verified.phase, .answerSent)
+        service.archive.flush()
+        XCTAssertEqual(service.archive.saved.map(\.outcome), [.answerSent])
+        let saved = try XCTUnwrap(service.archive.saved.first)
+        XCTAssertEqual(saved.target, .ssh)
+        XCTAssertEqual(saved.answer, .allowed)
+        let data = try XCTUnwrap(service.store.readRequestSummaries())
+        let text = String(decoding: data, as: UTF8.self)
+        for privateValue in [ReviewLink.host, ReviewLink.first, ReviewLink.key, ReviewLink.instance, "PRIVATE"] {
+            XCTAssertFalse(text.contains(privateValue))
+        }
         XCTAssertTrue(verified.initiallyUnknown)
         XCTAssertFalse(verified.needsCheck)
         XCTAssertFalse(verified.canCheck)

@@ -90,8 +90,9 @@ shows which CLIs it found and installs the integration for each one.
    or **Completed**, or turn on **Unread Only**.
    **⌥⇧⌘A** jumps to the next pane that needs attention.
    Open [Request History](docs/USER_GUIDE.md#find-a-request-and-check-its-receipt)
-   to return to a specific approval or check a local workspace receipt
-   without sending the command again.
+   to return to an approval or check a workspace receipt without sending
+   the command again. The source build can also keep up to 1,024 read-only
+   summaries across launches when you turn on **Save Summaries**.
 3. **Approve or deny.** Review the exact command and its target pane in the
    native sheet. **Deny** is selected by default. In ordinary panes, an eligible Claude Code or
    Codex Bash prompt can offer **Always Allow** for that agent, exact

@@ -327,6 +327,21 @@ and choose **Show Approval** to bring its existing sheet forward. Only the
 sheet can answer it. The list includes the last 256 finished requests from
 this launch. It omits command text.
 
+To keep a record across launches, choose **Save Summaries…** and confirm.
+Saving starts off. Once enabled, AkiTTY keeps the latest 1,024 completed
+requests on this Mac. Each summary contains the request ID, a unique record
+identifier, the time received, target and request types, decision and outcome.
+Client apps can choose request IDs, so avoid putting private information in
+them. The summary omits commands, paths, hostnames and workspace names.
+
+**Earlier Summaries** shows entries with no detailed record in this launch.
+They have a **Saved** label and a date. You cannot answer old requests or
+check receipts from a saved summary. **Stop Saving and Delete…** removes the
+summary file. This leaves the current launch's detailed requests,
+[event log](AGENT_NATIVE.md#timeline-storage-and-export) and saved Bash
+approvals intact. If saving pauses, restore access and choose **Reload**
+to read the last saved file. Some recent entries may be missing.
+
 **Permission allowed** means AkiTTY approved a request for the agent to run
 its own tool. **Input queued** means the terminal accepted input. Check the terminal
 for the actual result. If the outcome is unknown, do not resend the command.

@@ -20,29 +20,62 @@ struct AgentRequestHistoryRow: Equatable {
     let enqueued: TimeInterval
     let remaining: Int?
     let canShow, canCheck: Bool
+    let archived: Bool
     let detail: String
     var pending: Bool { phase == .queued || phase == .review || phase == .finishing }
     var needsCheck: Bool { phase == .unknown }
     var initiallyUnknown: Bool { needsCheck || phase == .receipt || phase == .answerSent || phase == .withdrawn }
 
-    init(_ record: AgentRequests.RequestRecord, now: TimeInterval, canShow: Bool, canCheck: Bool) {
-        key = record.historyKey
-        received = record.received
-        enqueued = record.enqueued
-        target = (record.workspaceName.map { "Workspace · \($0) · " } ?? "") + "Terminal \(record.paneSession)"
-        kind = record.sshReference != nil ? "SSH permission" : record.decision ? "Permission" : "Command"
+    private static func describe(method: String?, answer: String?) -> String {
         let action: String
-        switch record.approvalDecision {
+        switch answer {
         case "allowed": action = " · Allow"
         case "denied": action = " · Deny"
         default: action = ""
         }
-        switch record.approval {
-        case "human": decision = "Human" + action
-        case "saved_rule": decision = "Saved rule" + action
-        case "trusted": decision = "Trusted client"
-        default: decision = "—"
+        switch method {
+        case "human": return "Human" + action
+        case "saved_rule": return "Saved rule" + action
+        case "trusted": return "Trusted client"
+        default: return "—"
         }
+    }
+
+    init(_ saved: RequestSummary) {
+        key = Key(id: saved.id, generation: saved.generation)
+        received = Date(timeIntervalSince1970: Double(saved.receivedMS) / 1000)
+        archived = true; canShow = false; canCheck = false; remaining = nil; enqueued = 0
+        switch saved.target {
+        case .terminal: target = "Saved · Terminal"
+        case .workspace: target = "Saved · Local workspace"
+        case .ssh: target = "Saved · SSH workspace"
+        }
+        kind = saved.target == .ssh ? "SSH permission" : saved.permission ? "Permission" : "Command"
+        decision = Self.describe(method: saved.method?.rawValue, answer: saved.answer?.rawValue)
+        switch saved.outcome {
+        case .dispatched: phase = .dispatched
+        case .allowed: phase = .allowed
+        case .denied: phase = .denied
+        case .expired: phase = .expired
+        case .cancelled: phase = .cancelled
+        case .failed: phase = .failed
+        case .unknown: phase = .unknown
+        case .receipt: phase = .receipt
+        case .answerSent: phase = .answerSent
+        case .withdrawn: phase = .withdrawn
+        }
+        detail = phase == .unknown ? "Saved summary only. The outcome is unknown. Do not retry."
+            : "Saved summary only. No approval or receipt is available. Execution is unverified."
+    }
+
+    init(_ record: AgentRequests.RequestRecord, now: TimeInterval, canShow: Bool, canCheck: Bool) {
+        key = record.historyKey
+        received = record.received
+        enqueued = record.enqueued
+        archived = false
+        target = (record.workspaceName.map { "Workspace · \($0) · " } ?? "") + "Terminal \(record.paneSession)"
+        kind = record.sshReference != nil ? "SSH permission" : record.decision ? "Permission" : "Command"
+        decision = Self.describe(method: record.approval, answer: record.approvalDecision)
         switch record.state {
         case "queued", "awaiting_approval":
             if record.approval != nil { phase = .finishing }
@@ -99,11 +132,11 @@ struct AgentRequestHistoryRow: Equatable {
                                                       NSTableViewDelegate, NSSearchFieldDelegate {
     typealias Row = AgentRequestHistoryRow
     enum Filter: String, CaseIterable {
-        case all = "All Requests", pending = "Pending", unknown = "Initially Unknown"
+        case all = "All Requests", pending = "Pending", unknown = "Initially Unknown", archived = "Earlier Summaries"
     }
     private static let columns: [(id: String, title: String, width: CGFloat)] = [
         ("phase", "Status", 165), ("remaining", "Time left", 78), ("target", "Original target", 185),
-        ("kind", "Request", 96), ("decision", "Decision", 138), ("time", "Received", 100), ("id", "Request ID", 180)
+        ("kind", "Request", 105), ("decision", "Decision", 138), ("time", "Received", 155), ("id", "Request ID", 180)
     ]
     private let service: AgentRequests
     private var timer: Timer?
@@ -116,6 +149,9 @@ struct AgentRequestHistoryRow: Equatable {
     let search = NSSearchField()
     let showButton = NSButton(title: "Show Approval", target: nil, action: nil)
     let checkButton = NSButton(title: "Check Receipt", target: nil, action: nil)
+    let saveButton = NSButton(title: "Save Summaries…", target: nil, action: nil)
+    let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
+    let retention = NSTextField(labelWithString: "")
     private let summary = NSTextField(labelWithString: "")
     private let identifier = NSTextField(labelWithString: "")
     let detail = NSTextField(wrappingLabelWithString: "")
@@ -124,9 +160,10 @@ struct AgentRequestHistoryRow: Equatable {
 
     init(service: AgentRequests) {
         self.service = service
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1010, height: 395),
+        service.archive.start()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 440),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "Agent Request History"; window.minSize = NSSize(width: 680, height: 295)
+        window.title = "Agent Request History"; window.minSize = NSSize(width: 680, height: 340)
         window.isReleasedWhenClosed = false; window.center()
         super.init(window: window)
         window.delegate = self
@@ -146,7 +183,7 @@ struct AgentRequestHistoryRow: Equatable {
             table.addTableColumn(item)
         }
         table.dataSource = self; table.delegate = self; table.usesAlternatingRowBackgroundColors = true
-        table.setAccessibilityLabel("Command requests and permission decisions this launch")
+        table.setAccessibilityLabel("Command requests and permission decisions")
         table.setAccessibilityHelp("Pending requests appear first. Select a request to see its ID and available actions.")
         let scroll = NSScrollView()
         scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
@@ -162,8 +199,15 @@ struct AgentRequestHistoryRow: Equatable {
         checkButton.setAccessibilityHelp("Ask the original workspace whether it queued input or sent a permission answer. No command is sent.")
         let footer = NSStackView(views: [detail, checkButton, showButton])
         footer.orientation = .horizontal; footer.spacing = 10
+        saveButton.target = self; saveButton.action = #selector(changeSaving(_:))
+        reloadButton.target = self; reloadButton.action = #selector(reloadSummaries(_:))
+        reloadButton.setAccessibilityHelp("Reload the last saved summaries and resume saving if the file is available.")
+        retention.lineBreakMode = .byTruncatingTail
+        retention.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let storage = NSStackView(views: [retention, reloadButton, saveButton])
+        storage.orientation = .horizontal; storage.spacing = 10
         let content = NSView()
-        for view in [header, scroll, identifier, footer] as [NSView] {
+        for view in [header, scroll, identifier, footer, storage] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
             let inset: CGFloat = view === scroll ? 0 : 14
@@ -176,11 +220,13 @@ struct AgentRequestHistoryRow: Equatable {
             identifier.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
             footer.topAnchor.constraint(equalTo: identifier.bottomAnchor, constant: 5),
             footer.heightAnchor.constraint(greaterThanOrEqualToConstant: 34),
-            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)
+            storage.topAnchor.constraint(equalTo: footer.bottomAnchor, constant: 8),
+            storage.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)
         ])
         window.contentView = content; window.initialFirstResponder = table
         filter.nextKeyView = search; search.nextKeyView = table; table.nextKeyView = identifier
-        identifier.nextKeyView = checkButton; checkButton.nextKeyView = showButton; showButton.nextKeyView = filter
+        identifier.nextKeyView = checkButton; checkButton.nextKeyView = showButton
+        showButton.nextKeyView = reloadButton; reloadButton.nextKeyView = saveButton; saveButton.nextKeyView = filter
         refresh()
     }
     required init?(coder: NSCoder) { nil }
@@ -199,14 +245,65 @@ struct AgentRequestHistoryRow: Equatable {
     @objc private func filterChanged(_ sender: Any?) { refresh() }
     func controlTextDidChange(_ notification: Notification) { refresh() }
 
+    @objc func changeSaving(_ sender: Any?) {
+        guard let window, window.attachedSheet == nil else { return }
+        let status = service.archive.status
+        let enabling = status == .off
+        switch status {
+        case .on, .off, .failed: break
+        default: return
+        }
+        let alert = NSAlert()
+        alert.messageText = enabling ? "Save request summaries on this Mac?" : "Stop saving and delete all saved summaries?"
+        alert.informativeText = enabling
+            ? "Keep up to \(RequestArchive.limit) requests that finish after saving starts. The private file includes request IDs, times, target types, decisions and outcomes. IDs can contain text chosen by other apps. Commands, directories, hostnames and approvals to reuse are excluded."
+            : "This removes the summary file. The current launch’s history, event log and saved Bash approvals are separate and will stay in place."
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: enabling ? "Save Summaries" : "Stop Saving and Delete")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            // A write can fail while the delete sheet is open. Both on and failed accept deletion.
+            guard let self, response == .alertSecondButtonReturn else { return }
+            self.service.archive.setSaving(enabling)
+            self.refresh()
+        }
+    }
+    @objc func reloadSummaries(_ sender: Any?) { service.archive.start(retry: true); refresh() }
+    private func updateStorage() {
+        let status = service.archive.status
+        var title = "Save Summaries…"
+        var message: String
+        var enabled = false
+        var warning = false
+        switch status {
+        case .idle, .loading: message = "Checking for saved summaries…"
+        case .enabling, .deleting: message = "Updating saved summaries…"
+        case .off: message = "Saving is off. History is available for this launch only."; enabled = true
+        case .on:
+            message = "Saving on this Mac · \(service.archive.saved.count) of \(RequestArchive.limit) summaries"
+            title = "Stop Saving and Delete…"; enabled = true
+        case .failed(let reason):
+            message = "Saving paused. Some summaries may be missing. \(reason)"
+            title = "Stop Saving and Delete…"; enabled = true; warning = true
+        }
+        if retention.stringValue != message {
+            retention.stringValue = message; retention.toolTip = message
+            retention.textColor = warning ? .systemRed : .secondaryLabelColor
+        }
+        if saveButton.title != title { saveButton.title = title }
+        saveButton.isEnabled = enabled
+        reloadButton.isHidden = !warning
+    }
+
     func refresh() {
+        updateStorage()
         let key = selected?.key
         let all = service.historyRows()
         let scope = Filter(rawValue: filter.titleOfSelectedItem ?? "") ?? .all
         let query = String(search.stringValue.unicodeScalars.prefix(128))
         if search.stringValue != query { search.stringValue = query }
         let next = all.filter { row in
-            (scope == .all || scope == .pending && row.pending || scope == .unknown && row.initiallyUnknown)
+            (scope == .all || scope == .pending && row.pending || scope == .unknown && row.initiallyUnknown
+                || scope == .archived && row.archived)
                 && (query.isEmpty || row.key.id.localizedCaseInsensitiveContains(query) || row.target.localizedCaseInsensitiveContains(query))
         }
         let counts = "\(next.count) shown · \(all.count(where: \.pending)) pending · \(all.count(where: \.needsCheck)) unknown"
@@ -235,7 +332,7 @@ struct AgentRequestHistoryRow: Equatable {
         let row = selected
         showButton.isEnabled = row?.canShow == true
         checkButton.isEnabled = checking == nil && row?.canCheck == true
-        let id = row.map { "Request ID  \($0.key.id)" } ?? "This launch · Up to \(AgentRequests.finishedHistoryLimit) finished requests"
+        let id = row.map { "Request ID  \($0.key.id)" } ?? "This launch · Up to \(AgentRequests.finishedHistoryLimit) detailed results"
         if identifier.stringValue != id { identifier.stringValue = id }
         let message: String
         if let row {
@@ -281,7 +378,7 @@ struct AgentRequestHistoryRow: Equatable {
         case "target": text = row.target
         case "kind": text = row.kind
         case "decision": text = row.decision
-        case "time": text = row.received.formatted(date: .omitted, time: .standard)
+        case "time": text = row.received.formatted(date: row.archived ? .numeric : .omitted, time: .standard)
         default: text = row.key.id
         }
         guard field.stringValue != text else { return }

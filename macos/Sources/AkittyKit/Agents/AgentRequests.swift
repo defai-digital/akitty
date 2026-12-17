@@ -7,6 +7,7 @@ import AgentIPC
     // Only the native approval UI can see SSH panes. Local IPC keeps its own filtered source.
     private let reviewPanes: () -> [TerminalView]
     let store: AgentEventStore
+    let archive: RequestArchive
     private let savedApprovals: SavedAgentApprovals
     private let trustedAgents = TrustedAgents()
     var trustedClients: [TrustedAgents.Client] { trustedAgents.clients }
@@ -122,7 +123,8 @@ import AgentIPC
          approvalDefaults: UserDefaults = .standard) {
         self.source = { source().filter { $0.session.acceptsLocalAgentRequests } }
         reviewPanes = source
-        self.store = store ?? AgentEventStore(); server = LocalRequestServer(path: path)
+        let events = store ?? AgentEventStore()
+        self.store = events; archive = RequestArchive(store: events); server = LocalRequestServer(path: path)
         savedApprovals = SavedAgentApprovals(defaults: approvalDefaults)
     }
     func enrollTrustedClient(name: String) throws -> (client: TrustedAgents.Client, token: String) {
@@ -144,6 +146,7 @@ import AgentIPC
     }
     func startRecording() {
         guard timer == nil else { return }
+        archive.start()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.collectAll() }
         }
@@ -197,6 +200,7 @@ import AgentIPC
         stopped = true
         for terminal in reviewPanes() { terminal.sshReview?.stop() }
         cancelPendingApproval(); try? setEnabled(false); collectAll(drain: true); timer?.invalidate(); timer = nil
+        archive.flush()
     }
     private func cancelPendingApproval(localOnly: Bool = false) {
         for (id, entry) in presented where !localOnly || entry.local { endSheet(id) }
@@ -251,7 +255,7 @@ import AgentIPC
         if let message = record.errorMessage { result["error"] = message }
         return result
     }
-    static func isValidRequestID(_ value: String) -> Bool {
+    nonisolated static func isValidRequestID(_ value: String) -> Bool {
         (1...64).contains(value.utf8.count) && value.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || "._:-".unicodeScalars.contains($0) }
     }
     /// The leading characters of `text` whose JSON-escaped UTF-8 form fits `limit` bytes. JSON escaping
@@ -280,6 +284,7 @@ import AgentIPC
     }
     private func finish(_ id: String, state: String) {
         dequeue(id, state: state)
+        if let record = records[id] { archive.record(record) }
         finishedOrder.append(id)
         while finishedOrder.count > Self.finishedHistoryLimit { records.removeValue(forKey: finishedOrder.removeFirst()) }
     }
@@ -1612,14 +1617,18 @@ import AgentIPC
 }
 
 extension AgentRequests {
-    /// No second log. Finished records disappear with the existing per-launch status history.
+    /// Active records win over their saved summaries. A caller may reuse an ID in a later launch.
     func historyRows() -> [AgentRequestHistoryRow] {
         let now = ProcessInfo.processInfo.systemUptime
         let panes = reviewPanes().filter { !$0.isShutdown }
-        return records.values.map { record in
+        let current = records.values.map { record in
             AgentRequestHistoryRow(record, now: now, canShow: activeSheet(record, panes: panes, now: now) != nil,
                                    canCheck: receiptChannel(record, panes: panes) != nil || sshReceiptChannel(record, panes: panes) != nil)
         }.sorted(by: AgentRequestHistoryRow.ordered)
+        let saved = archive.saved
+        guard !saved.isEmpty else { return current }
+        let visible = Set(current.map { $0.key.generation })
+        return current + saved.reversed().compactMap { visible.contains($0.generation) ? nil : AgentRequestHistoryRow($0) }
     }
 
     private func activeSheet(_ record: RequestRecord, panes: [TerminalView], now: TimeInterval) -> Presented? {
@@ -1642,13 +1651,14 @@ extension AgentRequests {
     private func receiptChannel(_ record: RequestRecord, panes: [TerminalView]) -> WorkspaceApproval? {
         guard !stopped, enabled, !record.decision, record.state == "outcome_unknown",
               let instance = record.workspaceInstance else { return nil }
-        return panes.lazy.compactMap { $0.session.workspaceApproval }.first { $0.instance == instance }
+        return panes.lazy.filter { !$0.isShutdown && $0.session.acceptsLocalAgentRequests }
+            .compactMap { $0.session.workspaceApproval }.first { $0.instance == instance }
     }
 
     private func sshReceiptChannel(_ record: RequestRecord, panes: [TerminalView]) -> SSHWorkspaceReview? {
         guard !stopped, record.state == "outcome_unknown", record.sshReceipt == nil,
               let reference = record.sshReference else { return nil }
-        return panes.lazy.compactMap(\.sshReview).first { $0.matches(reference) }
+        return panes.lazy.filter { !$0.isShutdown }.compactMap(\.sshReview).first { $0.matches(reference) }
     }
 
     /// Reattachment can give a workspace a different pane ID. Match the daemon's instance,
@@ -1661,6 +1671,7 @@ extension AgentRequests {
                   let current = records[key.id], current.historyKey == key,
                   sshReceiptChannel(current, panes: reviewPanes()) === review else { return false }
             records[key.id]?.sshReceipt = receipt
+            if let updated = records[key.id] { archive.record(updated, updateOnly: true) }
             return true
         }
         guard let record = records[key.id], record.historyKey == key,
@@ -1669,6 +1680,7 @@ extension AgentRequests {
               let current = records[key.id], current.historyKey == key,
               receiptChannel(current, panes: source().filter { !$0.isShutdown }) === approval else { return false }
         records[key.id]?.observedWorkspaceReceipt = true
+        if let updated = records[key.id] { archive.record(updated, updateOnly: true) }
         return true
     }
 }

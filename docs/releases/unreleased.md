@@ -1,8 +1,10 @@
 # Unreleased
 
+- Choose **Save Summaries** in Request History to keep up to 1,024
+  completed requests on this Mac across launches. Saving starts off.
+  Summaries omit command text and cannot be used to authorize an action.
 - The private Web terminal now compiles in browser projects without Node
   type definitions. Local packages exclude test files and browser reports.
-
 - Keep up to eight panes across tabs and splits in one local or SSH
   workspace with a matching helper. Reattaching restores the same shells,
   tab order, divider positions and focus. Close the window to detach, or

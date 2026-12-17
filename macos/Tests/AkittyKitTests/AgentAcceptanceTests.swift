@@ -169,6 +169,63 @@ final class AgentAcceptanceTests: XCTestCase {
         XCTAssertFalse(history.refreshTimerActive)
     }
 
+    @MainActor func testSavedSummaryForReusedIDCannotTargetTheNewApproval() async throws {
+        _ = NSApplication.shared
+        let root = try directory()
+        let pane = try readyPane(), terminalWindow = window(for: pane)
+        defer { pane.shutdown(); terminalWindow.close() }
+        let store = AgentEventStore(directory: root.appendingPathComponent("events"))
+        do {
+            let first = AgentRequests(source: { [pane] }, store: store)
+            let history = AgentRequestHistoryController(service: first)
+            defer { history.close(); first.stop() }
+            let window = try XCTUnwrap(history.window)
+            history.showWindow(nil)
+            first.archive.flush(); history.refresh()
+            XCTAssertEqual(first.archive.status, .off)
+            for response in [NSApplication.ModalResponse.alertFirstButtonReturn, .alertSecondButtonReturn] {
+                history.changeSaving(nil)
+                let sheet = try XCTUnwrap(window.attachedSheet)
+                window.endSheet(sheet, returnCode: response)
+                try await waitUntil { window.attachedSheet == nil && first.archive.status == (response == .alertFirstButtonReturn ? .off : .on) }
+            }
+            let task = submit(first, "echo private-one", pane, id: "same-job")
+            try await waitUntil { terminalWindow.attachedSheet != nil }
+            XCTAssertTrue(first.archive.saved.isEmpty)
+            terminalWindow.endSheet(try XCTUnwrap(terminalWindow.attachedSheet), returnCode: .alertSecondButtonReturn)
+            _ = await task.value
+            XCTAssertEqual(first.historyRows().map(\.archived), [false])
+            XCTAssertEqual(first.archive.saved.map(\.outcome), [.denied])
+        }
+        let service = AgentRequests(source: { [pane] }, store: store)
+        let history = AgentRequestHistoryController(service: service)
+        defer { history.close(); service.stop() }
+        service.archive.flush(); history.showWindow(nil)
+        let old = try XCTUnwrap(history.rows.first)
+        XCTAssertTrue(old.archived)
+        XCTAssertNil(service.status(of: old.key.id))
+        XCTAssertEqual(old.decision, "Human · Deny")
+        history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        let task = submit(service, "echo private-two", pane, id: "same-job")
+        try await waitUntil { terminalWindow.attachedSheet != nil }
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["same-job", "same-job"])
+        XCTAssertEqual(history.selected?.key, old.key)
+        XCTAssertFalse(history.showButton.isEnabled || history.checkButton.isEnabled)
+        XCTAssertFalse(service.showApproval(for: old.key))
+        let received = await service.checkWorkspaceReceipt(for: old.key)
+        XCTAssertFalse(received)
+        XCTAssertTrue(service.showApproval(for: history.rows[0].key))
+        history.filter.selectItem(withTitle: "Earlier Summaries")
+        history.refresh()
+        XCTAssertEqual(history.rows, [old])
+        terminalWindow.endSheet(try XCTUnwrap(terminalWindow.attachedSheet), returnCode: .alertSecondButtonReturn)
+        _ = await task.value
+        service.archive.flush()
+        XCTAssertEqual(service.archive.saved.count, 2)
+        XCTAssertFalse(String(decoding: try XCTUnwrap(store.readRequestSummaries()), as: UTF8.self).contains("private-"))
+    }
+
     @MainActor func testEvictingAnAssignedIDDoesNotRetargetHistoryActions() async throws {
         _ = NSApplication.shared
         let root = try directory()
