@@ -526,7 +526,11 @@ normalized (`/C:/…` to `C:/…`); browsers load the module with `fetch`. There
 - **Platforms:** Windows and Linux support is this browser terminal, including on macOS inside AX Code Desktop. The
   native app has no Windows or Linux build. CI type-checks the package and runs Vitest on macOS. Playwright exercises Chromium, Firefox and WebKit on macOS, with Windows/Linux browser jobs also configured.
 - **Scope:** it was migrated from `ax-code-desktop`, which keeps its own copy for now. Neither side syncs automatically.
-- **Distribution:** private source package, never published. Consumers compile its TypeScript.
+- **Distribution:** private source package. Consumers compile its TypeScript or
+  [build a standalone ES module](../packages/akitty-web/README.md#build-a-standalone-browser-module)
+  for a static host. The build preserves the public runtime exports, checks the WASM
+  against the recorded SHA-256 and includes notices, provenance and a file manifest.
+  Neither path publishes to a registry or connects the preview to a shell.
 - **Build:** pinned Rust 1.100.1 compiles the owned WASM; no Zig or upstream terminal checkout.
 - **Ownership:** production frontend and engine implementations are AkiTTY-authored.
   `packages/akitty-web/PROVENANCE.md` records historical test provenance and artifact hashes.

@@ -115,9 +115,10 @@ single-pane polling path.
 - Exercise [opt-in request summaries](USER_GUIDE.md#find-a-request-and-check-its-receipt)
   across app upgrades. Keep the live approval queue and receipt actions local
   to a single launch.
-- Extend the [private Web package check](../packages/akitty-web/README.md#verify-a-standalone-browser-host)
-  beyond Vite to other bundlers and packaged desktop hosts. The existing
-  program SDK has its own package and release process.
+- Qualify packaged desktop hosts using the [private Web package](../packages/akitty-web/README.md#verify-a-standalone-browser-host)
+  or [standalone ES module](../packages/akitty-web/README.md#build-a-standalone-browser-module).
+  Browser tests already cover Vite and plain HTTP. The program SDK has
+  its own package and release process.
 - Expand the external terminal conformance matrix with reproducible reports.
 - Run [lower deployment target builds](COMPATIBILITY.md#macos-deployment-target-checks)
   on macOS 26 and 27.0 hardware. Check installation, updates, App Intents

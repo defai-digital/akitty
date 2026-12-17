@@ -6,7 +6,7 @@ The canonical [verification gate](../scripts/verify.sh) runs the required automa
 
 | Capability | Evidence | Qualification boundary |
 | --- | --- | --- |
-| Private Web package | [Offline consumer in real browsers](../packages/akitty-web/browser/package.spec.ts) | A separate ES2020 + DOM project loads a packed source dependency under a Vite subpath. Both the default and explicit asset URLs must return the pinned WASM and support rendering, screen reads and input. Other bundlers and the embedding application's PTY require separate tests. |
+| Private Web package | [Offline consumer](../packages/akitty-web/browser/package.spec.ts), [static ES module](../packages/akitty-web/browser/standalone.spec.ts) | An ES2020 + DOM project loads the packed TypeScript source under a Vite subpath with default and explicit asset URLs. A plain HTTP host serves the built module in a nested directory. Tests check the pinned WASM, rendering, screen reads and input. The preview also checks export parity, resizing and teardown during loading. Other bundlers and the embedding application's PTY require separate tests. |
 | ANSI/VT screen state, margins, cursor save/restore, alternate screen and query replies | [Shared Native/WASM streams](../crates/akitty-vt/tests/fixtures/streams.json), [native contracts](../crates/akitty-vt/tests/contracts.rs), [WASM checks](../scripts/test-vt-wasm.ts) | Curated fixtures at every byte split and deterministic edit/resize stress. The [external xterm profile](#external-terminal-tests) still reports failures. |
 | Selection, soft wraps, wide cells and retained-row identity | Native screen/terminal tests, [Web selection tests](../packages/akitty-web/lib/selection-manager.test.ts), [real-browser canvas tests](../packages/akitty-web/browser/terminal.spec.ts), [native pointer tests](../macos/Tests/AkittyKitTests/PointerInteractionTests.swift), [accessible selection tests](../macos/Tests/AkittyKitTests/AccessibilityTests.swift) | Native tests cover wide glyphs, repeated drags, selection after scrolling and clearing Copy on resize or screen changes. Double-click selects a word and triple-click a line. With mouse reporting enabled, start a local selection by holding Option in the macOS app or Shift in AkiTTY Web at press. Real PTY and browser tests cover button pairing and modifier changes during a drag. Browser tests also cover held buttons when the alternate screen opens or mouse tracking stops. Font and clipboard coverage is limited to the exercised combinations. |
 | Clipboard shortcuts and multiline paste | [Actual-PTY native paste tests](../macos/Tests/AkittyKitTests/PasteTests.swift), Web terminal/input tests | Native Command-V has priority over enhanced key encoding. Paste confirmation defaults on; Don't ask again persists only after Paste and can be restored in Settings. OSC 52 writes ask until Always allow, which Settings can turn back on. Programs cannot read the clipboard. Existing dialogs block additional terminal pastes. |
@@ -51,12 +51,12 @@ scripts/check-macos-target.sh 27.0
 scripts/check-macos-target.sh 27.2
 ```
 
-On 2026-12-17 UTC at `b63a7a0`, all three targets built on Apple Silicon
+On 2026-12-17 UTC at `4527fd2`, all three targets built on Apple Silicon
 with Xcode 27.3 and macOS 27.2.1. Each produced the requested minimum for
 Akitty, akitty-agent and akitty-workspace. All three emitted the same 14
 actions and identical `extract.actionsdata` bytes (SHA-256
 `a7f158fa417e6463d8c4c10d48115d8fc1a0547320279faabed72d95af57a912`).
-For each target, 65 tests passed and the optional Docker test was skipped.
+For each target, 67 tests passed and the optional Docker test was skipped.
 The [Mac–Linux integration test](../scripts/test-workspace-ssh-mac.sh)
 passed separately with the normal 27.2 target.
 

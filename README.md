@@ -189,8 +189,9 @@ With scrollback off, the two releases performed similarly (+0.38%).
 
 The installable app is macOS only. AkiTTY Web runs the same Rust terminal
 engine, compiled to WebAssembly, in a browser on Windows, Linux, and macOS.
-It is a private source package embedded by AX Code Desktop, whose host starts
-the shell and connects the PTY. [AkiTTY Web](packages/akitty-web/README.md)
+AX Code Desktop embeds the [private source package](packages/akitty-web/README.md).
+You can also [build a standalone browser module](packages/akitty-web/README.md#build-a-standalone-browser-module)
+and try it on a static site. The host supplies the shell and PTY.
 
 <a id="build-and-run"></a>
 

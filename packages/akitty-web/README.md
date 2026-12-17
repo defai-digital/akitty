@@ -40,12 +40,39 @@ behavior, physical IME or every OS/font combination.
 - Source version **0.6.31**. The package version moves independently of the native app.
 - The package is **private** (`"private": true`) and is **not published** to npm or GitHub Packages. Consume it from
   source, for example through a workspace or Git dependency.
-- It exports TypeScript source (`lib/index.ts`) and `akitty-vt.wasm`; there is no prebuilt bundle. The consuming
-  application's build compiles it.
+- It exports TypeScript source (`lib/index.ts`) and `akitty-vt.wasm`. A host can compile the source or use
+  the standalone browser build below.
 - It was first developed in `defai-digital/ax-code-desktop` (`desktop/packages/akitty-web`) and migrated here.
   Desktop's copy is not updated automatically, so the two can diverge until Desktop switches to this one.
 - `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.100.1.
   `wasm-provenance.json` binds the binary hash to its source/build inputs.
+
+## Build a standalone browser module
+
+From this directory with Node 22.18 or newer, run
+
+```sh
+npm ci --ignore-scripts
+npm run build:standalone
+```
+
+The last line names a new folder under `dist/`. To choose a destination,
+use `npm run build:standalone -- preview` with a folder that does not yet
+exist. The builder checks the engine against its recorded digest, keeps
+the runtime exports from `lib/index.ts` and writes a manifest of file hashes.
+It never replaces an existing folder.
+
+Change into the generated folder and run
+`python3 -m http.server 8000 --bind 127.0.0.1`. Open
+[the preview](http://127.0.0.1:8000/) to try keyboard input and resizing.
+It displays the input bytes locally. No shell is connected. Stop the
+server with Control-C.
+
+For a static site, import `esm/akitty.mjs` and keep `akitty-vt.wasm` one
+directory above it. See the included [host example](standalone/README.md).
+The generated files need no bundler, TypeScript compiler or CDN.
+`npm run test:browser -- browser/standalone.spec.ts` checks the built folder
+under a nested URL, including engine loading, resizing and page teardown.
 
 ## Verify a standalone browser host
 

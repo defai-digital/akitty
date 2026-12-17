@@ -4,6 +4,7 @@ target/
 .build/
 node_modules/
 /packages/akitty-sdk/dist/
+/packages/akitty-web/dist/
 /packages/akitty-web/test-results/
 /packages/akitty-web/playwright-report/
 /install.sh
