@@ -140,6 +140,24 @@ those objects after each exchange. The [lifetime test](../macos/Tests/AkittyKitT
 checks release after a change, heartbeat, invalid response, transport
 error or cancellation. The 15-hour data predates that fix.
 
+We repeated the [four-agent test for one hour](qualification/app-intents-muse-1h.json)
+on `7194aee`. The helper, App Intents metadata and Muse Code version matched
+the earlier run. All 361 rounds completed in 3,602.741 seconds. They covered
+722 list calls, 361 ordered queries, 1,444 status calls and 1,444 matching
+outputs. Both runs held 12 host descriptors and 51 daemon descriptors at
+every sample. All four Muse processes exited normally.
+
+We compared the first 13 samples from each run. The host used
+7.34 MiB more resident memory at the end of the repeat than at startup.
+RSS fell during the first hour of the longer run, then rose over the
+remaining 14 hours. The repeat confirms correct responses over an hour.
+It does not settle the question of long-term memory growth.
+
+| AppKit host RSS (KiB) | Start | Highest sample | At one hour |
+| --- | ---: | ---: | ---: |
+| `beece34` | 91,200 | 93,920 | 89,312 |
+| `7194aee` | 90,320 | 97,840 | 97,840 |
+
 To isolate the growth, we instrumented a separate debug host on the same
 Mac. Four hidden shell panes each echoed a unique marker in every round.
 The first 1,800 rounds verified each output. The next 1,800 also called
@@ -270,6 +288,7 @@ docker run --init --rm --network none akitty-workspace-check --permission-soak 9
 scripts/test-workspace-agent-hooks.sh --rounds 321 --interval 180
 scripts/build-app.sh release
 scripts/test-app-intents.sh --check-release --soak-muse 54000 "$(command -v muse)"
+scripts/test-app-intents.sh --check-release --soak-muse 3600 "$(command -v muse)"
 ```
 
 ## Build identities
@@ -282,6 +301,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac short shell cycles and continuous run | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
 | Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
+| Swift App Intents and Muse, 1 hour | `7194aee` | `7194aee` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
 | Linux hourly cycles | `fbb64ec` | `fcd7402` | `7e202cbf832f58c3dd6113975d57dbd182366acda25253d0839fa005cca7f5a1` |
 | Linux continuous run | `46409d1` | `46409d1` | `b17a41acd732a0db1bb725153384fdce4795a62f3b7c0337d402537216277b70` |
 | Mac Vim and Muse | `3d0b429` | `552bfe3` for Vim and the two-cycle run, `4e945f0` for 32 agents | `b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9` |

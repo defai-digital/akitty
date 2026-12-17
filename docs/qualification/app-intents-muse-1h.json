@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "result": "pass",
+  "source": "7194aeea4215c20a95244c7ca85b11dd06a22ac1",
+  "macos": "27.2.1",
+  "architecture": "arm64",
+  "agent": "Muse Code 1.5.0 (1.5.0-R11039.1)",
+  "provider": "echo",
+  "helper_sha256": "48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6",
+  "metadata_sha256": "931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0",
+  "requested_seconds": 3600,
+  "interval_seconds": 10,
+  "daemon_baseline": {"rss_kib": 6080, "descriptors": 6, "threads": 1},
+  "daemon_after": {"rss_kib": 9856, "descriptors": 6, "threads": 2},
+  "elapsed_seconds": 3602.741,
+  "samples": [
+    {
+      "round": 1,
+      "host": {"rss_kib": 90320, "descriptors": 12, "threads": 19},
+      "daemon": {"rss_kib": 9472, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 789248
+    },
+    {
+      "round": 31,
+      "host": {"rss_kib": 86240, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 9744, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 856320
+    },
+    {
+      "round": 61,
+      "host": {"rss_kib": 92944, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 10032, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 897008
+    },
+    {
+      "round": 91,
+      "host": {"rss_kib": 93024, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 10032, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 929760
+    },
+    {
+      "round": 121,
+      "host": {"rss_kib": 93008, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 10032, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 953840
+    },
+    {
+      "round": 151,
+      "host": {"rss_kib": 94784, "descriptors": 12, "threads": 13},
+      "daemon": {"rss_kib": 10032, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 988016
+    },
+    {
+      "round": 181,
+      "host": {"rss_kib": 94688, "descriptors": 12, "threads": 10},
+      "daemon": {"rss_kib": 10000, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1022688
+    },
+    {
+      "round": 211,
+      "host": {"rss_kib": 94736, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 10016, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1041584
+    },
+    {
+      "round": 241,
+      "host": {"rss_kib": 94736, "descriptors": 12, "threads": 12},
+      "daemon": {"rss_kib": 10016, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1072624
+    },
+    {
+      "round": 271,
+      "host": {"rss_kib": 97792, "descriptors": 12, "threads": 10},
+      "daemon": {"rss_kib": 10016, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1087872
+    },
+    {
+      "round": 301,
+      "host": {"rss_kib": 97776, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 10016, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1104176
+    },
+    {
+      "round": 331,
+      "host": {"rss_kib": 97776, "descriptors": 12, "threads": 11},
+      "daemon": {"rss_kib": 10016, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1107472
+    },
+    {
+      "round": 361,
+      "host": {"rss_kib": 97840, "descriptors": 12, "threads": 12},
+      "daemon": {"rss_kib": 10016, "descriptors": 51, "threads": 15},
+      "agents_rss_kib": 1140064
+    }
+  ],
+  "rounds": 361,
+  "status_calls": 1444,
+  "verified_outputs": 1444,
+  "verified_agent_exits": 4,
+  "list_calls": 722,
+  "ordered_queries": 361,
+  "configuration": "release",
+  "modified_source": false
+}

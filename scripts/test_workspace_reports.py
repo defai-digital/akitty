@@ -12,30 +12,46 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 
 class WorkspaceReports(unittest.TestCase):
     def test_optimized_shortcuts_read_the_same_live_panes_throughout_the_run(self):
-        report = DOCS / "qualification/app-intents-muse-15h.json"
+        before = self.check_shortcuts_run(15, "beece34805dfe706f4005c9dbe82adb29ce43544")
+        after = self.check_shortcuts_run(1, "7194aeea4215c20a95244c7ca85b11dd06a22ac1")
+        for field in ("agent", "helper_sha256", "metadata_sha256"):
+            self.assertEqual(before[field], after[field])
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        observed = after["samples"]
+        delta = observed[-1]["host"]["rss_kib"] - observed[0]["host"]["rss_kib"]
+        self.assertIn(f"{delta / 1024:.2f} MiB more resident memory", text)
+        for data in (before, after):
+            first_hour = [s["host"]["rss_kib"] for s in data["samples"][:len(observed)]]
+            row = " | ".join(f"{value:,}" for value in (first_hour[0], max(first_hour), first_hour[-1]))
+            self.assertIn(f"| `{data['source'][:7]}` | {row} |", text)
+
+    def check_shortcuts_run(self, hours, source):
+        report = DOCS / f"qualification/app-intents-muse-{hours}h.json"
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{report.name})", text)
         data = json.loads(report.read_text())
         self.assertEqual((data["configuration"], data["modified_source"], data["result"]), ("release", False, "pass"))
-        self.assertEqual(data["source"], "beece34805dfe706f4005c9dbe82adb29ce43544")
+        self.assertEqual(data["source"], source)
         self.assertIn(data["helper_sha256"], text)
         self.assertEqual((data["architecture"], data["macos"]), ("arm64", "27.2.1"))
         self.assertIn(data["metadata_sha256"], (DOCS / "SIRI.md").read_text())
         self.assertEqual((data["provider"], data["verified_agent_exits"]), ("echo", 4))
-        self.assertEqual((data["requested_seconds"], data["interval_seconds"]), (15 * 3600, 10))
+        self.assertEqual((data["requested_seconds"], data["interval_seconds"]), (hours * 3600, 10))
         self.assertGreaterEqual(data["elapsed_seconds"], data["requested_seconds"])
         rounds = data["requested_seconds"] // data["interval_seconds"] + 1
         self.assertEqual((data["rounds"], data["ordered_queries"], data["list_calls"]), (rounds, rounds, rounds * 2))
         self.assertEqual((data["status_calls"], data["verified_outputs"]), (rounds * 4, rounds * 4))
         self.assertEqual([s["round"] for s in data["samples"]], list(range(1, rounds + 1, 30)))
         self.check_settled(data["daemon_baseline"], data["daemon_after"])
-        for key in ("rounds", "status_calls", "ordered_queries", "verified_outputs", "list_calls"):
+        for key in ("rounds", "status_calls", "ordered_queries", "verified_outputs", "list_calls", "elapsed_seconds"):
             self.assertIn(f'{data[key]:,}', text)
         for sample in data["samples"]:
             self.assertGreater(sample["agents_rss_kib"], 0)
+            self.assertEqual((sample["host"]["descriptors"], sample["daemon"]["descriptors"]), (12, 51))
             for process in ["host", "daemon"]:
                 for key in ["descriptors", "rss_kib", "threads"]:
                     self.assertGreater(sample[process][key], 0)
+        return data
 
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
         directory = DOCS / "qualification"
