@@ -21,6 +21,6 @@
     "crates/akitty-vt/tests/contracts.rs": "13eac6bfd44f255cde67f243c29f0b4f691d5e940ee1a34b23d3686158119cbd",
     "rust-toolchain.toml": "77dc22d16ad4eee400d0f656e5ec71c596daafa0e150111a035c69224958cb64",
     "scripts/build-vt-wasm.sh": "c0c8a5b7f8d245819faae89a9bcb085ede3eff51eb944ad6c3f29f2c8c745665",
-    "scripts/rust-toolchain.sh": "d2540d98d7dc8a33621d03beb4a5220c5b726e3434d3c036b318a18024a58e0b"
+    "scripts/rust-toolchain.sh": "1e62e874b8567223accf700937e0176f3828593171e25d6a24c618e896e2e211"
   }
 }
