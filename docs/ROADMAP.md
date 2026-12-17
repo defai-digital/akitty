@@ -52,12 +52,13 @@ stability claims need stress-test evidence. Work in progress:
   descriptors, threads, and memory settle afterwards.
 - Report unexpected I/O and cleanup errors in the pane's status instead of
   discarding them, and distinguish them from an expected PTY close.
-- Multi-day reliability is not established yet. The
-  [optional qualification runs](../CONTRIBUTING.md#optional-qualification-runs)
-  cover longer PTY soaks and sleep/wake. The workspace soak now records
-  output latency, reattachments and daemon resources. Run it for 24 hours
-  at eight workspaces before expanding to 32 workspaces and 72 hours.
-  Record live agent runs and sleep/wake qualification separately.
+- [Workspace trials](WORKSPACE_QUALIFICATION.md) reached 22 hours on macOS
+  and 22.5 hours on Linux with 32 live shells. A separate run held 32 Muse
+  Code processes for 19 hours using a local echo provider. Repeat the
+  [qualification runs](../CONTRIBUTING.md#optional-qualification-runs)
+  for 24 hours at eight workspaces, then 72 hours at 32 workspaces. Record
+  memory for the app, daemon and agents separately. Keep live provider
+  runs and sleep/wake checks separate.
 
 Acceptance: the same workloads compared before and after, snapshot equivalence
 and protocol behavior preserved, `scripts/verify.sh` passing, and an app smoke check.

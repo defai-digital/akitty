@@ -135,6 +135,12 @@ per workspace and local approvals only.
 [Agent approvals](docs/AGENT_NATIVE.md) ·
 [Workspace test results](docs/WORKSPACE_QUALIFICATION.md)
 
+In separate development tests, 32 shells remained available through
+repeated reattachments for 22 hours on macOS and 22.5 hours on Linux.
+A [19-hour test](docs/WORKSPACE_QUALIFICATION.md#concurrent-agent-sessions)
+ran 32 Muse Code processes with local echo responses. The results include
+memory samples for the agents and the workspace daemon.
+
 ## Siri and Shortcuts
 
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**

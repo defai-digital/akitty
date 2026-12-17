@@ -3,7 +3,11 @@
 These are development runs on 17 December 2026 UTC. The Mac was an Apple
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
-private daemon and used live PTYs.
+private daemon and used live PTYs. Runs overlap in time and use different
+development revisions. The longest continuous shell run lasted 22.5 hours
+and the longest concurrent CLI run lasted 19 hours. No run here qualifies
+a full day, multiple days or a production release.
+
 The [instructions](../CONTRIBUTING.md#optional-qualification-runs) explain
 how to repeat the tests. Each linked JSON file retains all reported samples.
 Run `python3 scripts/test_workspace_reports.py` to cross-check links, helper
@@ -20,6 +24,8 @@ the summary counts.
 | [macOS shell cycles](qualification/workspace-macos-churn.json) | 8 workspaces × 4 panes, 50 cycles on one daemon | 1,600 PTYs created and ended, 62,076 output checks and 2,803 reattachments in 523.65 s |
 | [macOS, 20 hours](qualification/workspace-macos-cycles-20h.json) | 8 workspaces × 4 panes, 20 cycles on one daemon | 640 PTYs created and ended, 1,146,496 output checks and 14,240 reattachments in 72,038.278 s |
 | [Linux, 20 hours](qualification/workspace-linux-cycles-20h.json) | 32 workspaces × 1 pane, 20 cycles on one daemon | 640 PTYs created and ended, 767,328 output checks and 18,560 reattachments in 72,047.64 s |
+| [macOS, 22 hours](qualification/workspace-macos-22h.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 842,699 output checks and 21,056 reattachments in 79,202.789 s |
+| [Linux, 22.5 hours](qualification/workspace-linux-22h30.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 1,290,000 output checks and 8,061 reattachments in 81,001.216 s |
 | [macOS Vim 9.1](qualification/workspace-macos-vim.json) | Vim and a shell in one tab | 1,000 reattachments, 1,000 file checks, 2,000 grid checks and 1,000 shell resize signals |
 | [Linux editors and tmux](qualification/workspace-linux-editors.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell across two tabs | 1,000 reattachments, 2,000 file checks, 4,000 grid checks and 2,000 resize signals across the shell and tmux panes |
 | [Linux editors and tmux, one minute away per round](qualification/workspace-linux-editors-1000.json) | The same versions and layout, detached for 60 s each time | 1,000 reattachments, 2,000 file checks and 4,000 grid checks in 60,022.586 s |
@@ -35,6 +41,16 @@ resident and finished at 34,320 KiB. On Linux it peaked at 35,984 KiB
 and finished at 15,092 KiB. One Linux output check took over one second
 and at most 2.5 seconds. The timing buckets cannot identify its cause.
 These tests used scripted shells on the same Mac with other tests running.
+
+In the continuous tests, each daemon kept 32 original shell processes
+alive through every reattachment. The Mac kept one shell in each of 32
+workspaces. Linux kept four workspaces with eight panes each and checked
+the restored layout on every reattachment. The Mac daemon peaked at
+27,520 KiB resident and finished at 23,936 KiB. The Linux daemon peaked
+at 25,364 KiB and finished at 13,104 KiB. Two Linux output checks took
+over one second and at most 2.5 seconds. Both daemons finished with five
+descriptors and two threads. These runs did not include machine sleep,
+a daemon restart or a network interruption.
 
 In the shorter Mac test the daemon started at 5,984 KiB, peaked at
 45,824 KiB and ended each of cycles 40–50 at 43,904 KiB. All
@@ -202,8 +218,10 @@ approval and one denial. Human reclaim interrupted a Claude Code request
 and detach interrupted a Codex request. After using **Attach AkiTTY
 Workspace** and confirming both dialogs, Codex used its own policy with review
 off. Only the two approved turns wrote a file. Linux checked all seven
-results independently. This test does not exercise system action discovery
-or spoken Siri recognition.
+results independently. We repeated both Mac tests at `85e7c47` after the
+notification memory fix. The Linux report matched the earlier result,
+including the CLI executable digests and all seven turns. These tests
+do not exercise system action discovery or spoken Siri recognition.
 
 The noninteractive clients made their own execution decisions. These
 results cover the pinned versions and settings on loopback. A live model
@@ -245,6 +263,8 @@ harness also checks resize signals during the longer test.
 python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux --rounds 1000 --detached-seconds 60
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 3600 --cycles 20 --interval 2 --reattach-every 20
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 3600 --cycles 20 --interval 3 --reattach-every 40
+python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 79200 --interval 3 --reattach-every 40
+python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 81000 --interval 2 --reattach-every 20
 python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 4 --panes 8 --seconds 68400 --interval 12 --reattach-every 5
 docker run --init --rm --network none akitty-workspace-check --permission-soak 9001 8
 scripts/test-workspace-agent-hooks.sh --rounds 321 --interval 180
@@ -259,10 +279,11 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 
 | Runs | Helper source | Harness | Helper SHA-256 |
 | --- | --- | --- | --- |
-| Mac shell cycles | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
+| Mac short shell cycles and continuous run | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
 | Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
 | Linux hourly cycles | `fbb64ec` | `fcd7402` | `7e202cbf832f58c3dd6113975d57dbd182366acda25253d0839fa005cca7f5a1` |
+| Linux continuous run | `46409d1` | `46409d1` | `b17a41acd732a0db1bb725153384fdce4795a62f3b7c0337d402537216277b70` |
 | Mac Vim and Muse | `3d0b429` | `552bfe3` for Vim and the two-cycle run, `4e945f0` for 32 agents | `b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9` |
 | Linux editors, SSH and permission hooks | `3d0b429` | `552bfe3` for immediate reattachment and `0a539428` for one-minute absences, both with `fcd7402` soak utilities. `3e65c48` for SSH and hooks | `8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790` |
 | Linux hooks, 20 hours | `0b40c33` | `0b40c33` | `9212c858046905f84fe3602e20f26ecb2d251b95ddbe982419411fb264de3a6b` |
