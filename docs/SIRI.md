@@ -273,6 +273,12 @@ also denies a command and approves a fresh request in a private zsh PTY.
 It verifies a single write to a temporary file, then reclaims input. These
 checks use a separate event directory and leave the agent listener off.
 
+With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
+using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,
+reads status without changing tabs, focuses a pane, detaches and uses
+**Attach AkiTTY Workspace** to restore the same shell with a new reference.
+It checks that reattaching leaves SSH review off.
+
 Run the last command on an unlocked test Mac. Xcode may ask you to
 authorize UI Automation locally. A setup timeout or a successful build
 alone does not verify cross-process invocation. The normal verification

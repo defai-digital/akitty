@@ -225,12 +225,19 @@ to standard error. The final JSON report goes to standard output.
 
 On an Apple Silicon development Mac with Docker, run
 `scripts/test-workspace-ssh-mac.sh` from the committed revision. The script
-starts an offline Linux container and connects AppKit to its OpenSSH client
-and server via Docker stdio. The test uses real PTYs, native permission
-sheets with scripted choices and direct Swift App Intent calls. The hook
-events are synthetic. Docker transports the frames for this fixture. A
-separate host is needed for the Mac OpenSSH client, real network loss,
-agent versions and host service configuration.
+starts an offline Linux container. A separate Swift debug build uses the
+Mac's `/usr/bin/ssh`, a temporary configuration and disposable keys. Docker
+stdio connects each client to Linux `sshd` in inetd mode without a network
+listener. Only the fixture build can select this configuration.
+
+The test runs all four workspace App Intents against two remote tabs.
+It checks delayed output without polling the terminal view, a denied and
+an allowed Bash request, reclaim and detach with a pending request, and
+the original shell PID after attaching through the native dialogs. The
+PTYs, SSH connections, hook executables and sheets are real. Test code
+calls the Swift actions, supplies synthetic hook events and chooses the
+sheet responses. Use a separate host for network loss, live agent versions
+and service configuration.
 
 The timing probe includes JSON request overhead and does not measure UI
 latency, GPU behavior, idle power, or long-running stability.

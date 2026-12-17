@@ -131,14 +131,17 @@ import XCTest
     }
 
     /// Drive the real host and workspace dialogs in the test application only.
-    @MainActor private final class Picker {
+    @MainActor final class Picker {
         let decisions: [Bool?]
+        let target: WorkspaceTarget
         var cancelTask: (() -> Void)?
         private(set) var dialogs: [String] = []
         private var timer: Timer?
+        private weak var answered: NSWindow?
 
-        init(_ decisions: [Bool?]) {
+        init(_ decisions: [Bool?], target: WorkspaceTarget = .init(host: nil, name: "build-local")) {
             self.decisions = decisions
+            self.target = target
             let timer = Timer(timeInterval: 0.03, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.answer() }
             }
@@ -148,8 +151,9 @@ import XCTest
         func stop() { timer?.invalidate() }
 
         private func answer() {
-            guard let window = NSApp.modalWindow, let name = window.identifier?.rawValue,
+            guard let window = NSApp.modalWindow, window !== answered, let name = window.identifier?.rawValue,
                   ["workspace-host-dialog", "workspace-picker-dialog"].contains(name) else { return }
+            answered = window
             func find(_ id: String, in view: NSView) -> NSView? {
                 if view.accessibilityIdentifier() == id { return view }
                 for child in view.subviews {
@@ -170,10 +174,11 @@ import XCTest
                     NSApp.abortModal()
                     return
                 }
+                host.stringValue = target.host ?? ""
             } else {
                 let picker = find("workspace-picker", in: content) as? NSPopUpButton
                 XCTAssertEqual(picker?.numberOfItems, 1)
-                XCTAssertTrue(picker?.titleOfSelectedItem?.contains("build-local") == true)
+                XCTAssertTrue(picker?.titleOfSelectedItem?.contains(target.name) == true)
                 XCTAssertNil(find("workspace-local-approval", in: content))
             }
             if let confirm = decisions[index] {

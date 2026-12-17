@@ -128,6 +128,14 @@ final class WorkspaceConnection: @unchecked Sendable {
         if let host {
             command.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
             command.arguments = try WorkspaceTarget.sshArguments(host: host)
+            #if DEBUG && AKITTY_SSH_FIXTURE
+            // Only the isolated XCTest build routes the system SSH client
+            // through Docker. Never consult the developer's SSH settings.
+            guard host == "akittycheck@127.0.0.1", let config = environment?["AKITTY_TEST_SSH_CONFIG"] else {
+                throw AkittyError.core("Missing offline SSH fixture.")
+            }
+            command.arguments?.insert(contentsOf: ["-F", config], at: 0)
+            #endif
         } else {
             let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace")
             guard let binary, FileManager.default.isExecutableFile(atPath: binary.path) else {

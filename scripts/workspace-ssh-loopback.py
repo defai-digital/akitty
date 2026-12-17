@@ -5,9 +5,9 @@ from collections import Counter
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import pwd
+import re
 import shlex
 import socket
 import struct
@@ -352,27 +352,26 @@ def check(root):
 def main():
     if not Path("/.dockerenv").exists() or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}:
         raise SystemExit("Run in the disposable workspace test image with --network none.")
-    marker = Path("/run/akitty-loopback")
-    if sys.argv[1:] == ["--native-relay"]:
-        os.execvp("ssh", ssh_command(Path(marker.read_text())))
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--native-server", action="store_true")
+    modes.add_argument("--native-server", metavar="ED25519_PUBLIC_KEY")
     modes.add_argument("--permission-soak", nargs=2, type=int, metavar=("ROUNDS", "INTERVAL_SECONDS"))
     args = parser.parse_args()
+    if args.native_server is not None and not re.fullmatch(r"[A-Za-z0-9+/]{68}", args.native_server):
+        parser.error("Expected the base64 field of a disposable Ed25519 public key")
     if args.permission_soak:
         rounds, interval = args.permission_soak
         if not 3 <= rounds <= 30_000 or not 1 <= interval <= 10 or (rounds - 1) * interval > 72 * 3600:
             parser.error("Use 3–30000 rounds at 1–10 second intervals for at most 72 hours")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        for name in ["host", "client"]:
+        for name in (["host"] if args.native_server else ["host", "client"]):
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", root / name], check=True)
         (root / "known").write_text("[127.0.0.1]:2222 " + (root / "host.pub").read_text())
         authorized = Path(pwd.getpwnam(USER).pw_dir) / ".ssh" / "authorized_keys"
         authorized.parent.mkdir(mode=0o755)
         with authorized.open("x") as output:
-            output.write((root / "client.pub").read_text())
+            output.write("ssh-ed25519 " + args.native_server + "\n" if args.native_server else (root / "client.pub").read_text())
         config = root / "sshd.conf"
         config.write_text(f"""Port 2222
 ListenAddress 127.0.0.1
@@ -386,14 +385,19 @@ DisableForwarding yes
 PermitTTY no
 PidFile {root}/pid
 """)
+        if args.native_server:
+            # The Mac runs one sshd in inetd mode per connection through
+            # Docker stdio. No listener or port mapping is needed.
+            subprocess.run(["/usr/sbin/sshd", "-t", "-f", config], check=True)
+            Path("/run/akitty-sshd.conf").symlink_to(config)
+            Path("/run/akitty-known").symlink_to(root / "known")
+            time.sleep(900)  # Upper bound for an interrupted test runner.
+            return
         with subprocess.Popen(["/usr/sbin/sshd", "-D", "-f", config]) as server:
             try:
                 soak.wait_for(lambda: (root / "pid").exists() or server.poll() is not None)
                 if server.poll() is not None:
                     raise RuntimeError("Cannot start the loopback SSH server")
-                if args.native_server:
-                    marker.write_text(str(root))
-                    raise SystemExit(server.wait())
                 report = permission_soak(root, *args.permission_soak) if args.permission_soak else check(root)
                 print(json.dumps(report, indent=2))
             finally:
