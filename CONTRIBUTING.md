@@ -72,6 +72,9 @@ real-browser tests, runs Swift and shell/IPC tests, and audits release tooling a
 public files. It installs npm dependencies with `npm ci --ignore-scripts`.
 The Settings accessibility audit runs in a separate XCTest process to isolate
 its SwiftUI hosting and application activation state.
+The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
+This uses the private test app's own windows and a temporary shell to call
+all 14 Swift App Intents. It leaves the installed AkiTTY app alone.
 
 For a shorter development loop, run the commands for the component being changed;
 the complete gate still applies before merging.
@@ -106,7 +109,7 @@ hot paths, sleep/wake handling, or agent integrations.
 | Live MCP clients (contacts model providers) | `AKITTY_MCP_LIVE_CLI=grok,muse swift test --package-path macos --filter MCPIntegrationTests` |
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
-| Swift App Intents | [Run all 14 actions in a private host or use the system UI runner](docs/SIRI.md#test-app-intents-in-a-private-app). |
+| Swift App Intents through macOS | [Use the system UI runner on an authorized Mac](docs/SIRI.md#test-app-intents-in-a-private-app). |
 | Lower macOS targets | [Build a temporary copy and verify its binaries and intents](docs/COMPATIBILITY.md#macos-deployment-target-checks). |
 
 For a continuous workspace soak, build the release helper and run the

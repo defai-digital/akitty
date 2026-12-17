@@ -274,13 +274,16 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | `scripts/test-app-intents.sh --check-host` | Calls all 14 actions in the isolated app, without the Xcode UI runner. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
-The [in-process checks](../macos/Tests/AppIntentsSystem/IntentHostChecks.swift)
+The [macOS CI job](../.github/workflows/verify.yml) runs `--check-host`
+after the normal gate. The
+[in-process checks](../macos/Tests/AppIntentsSystem/IntentHostChecks.swift)
 compare the guide's action titles and example phrases with the extracted
 metadata. They briefly show test windows, exercise the two attach dialogs, verify
 that old pane references expire, switch tabs, split a selected pane, open a
 temporary folder, reuse the quick terminal and show Agent Overview. The test
-also denies a command and approves a fresh request in a private zsh PTY.
-It verifies a single write to a temporary file, then reclaims input. These
+denies a command and cancels a second request during review in a private zsh
+PTY. Both must leave input with the human and the output file absent. The
+test approves a fresh request, verifies one write and reclaims input. These
 checks use a separate event directory and leave the agent listener off.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)

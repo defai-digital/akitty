@@ -149,7 +149,8 @@ import AppIntents
         try await wait("integrated prompt") { try view.session.snapshot()?.shell?.ready == true }
         let proof = root.appendingPathComponent("intent-result")
         app.agentRequests.cooldownInterval = 0
-        for allow in [false, true] {
+        enum Decision { case deny, cancel, allow }
+        for decision in [Decision.deny, .cancel, .allow] {
             let intent = RequestCommandIntent()
             intent.terminal = terminal
             intent.command = "printf x >> '\(proof.path)'"
@@ -161,13 +162,20 @@ import AppIntents
                   !FileManager.default.fileExists(atPath: proof.path) else {
                 throw AkittyError.core("Command approval did not default to denial.")
             }
-            window.endSheet(sheet, returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
-            if !allow {
-                do { try await pending.value; throw AkittyError.core("A denied command succeeded.") }
-                catch let error as AgentRequests.RequestFailure where error.code == "denied" {}
-                try await wait("the denied request to close") { window.attachedSheet == nil }
-                guard !FileManager.default.fileExists(atPath: proof.path) else { throw AkittyError.core("A denied command ran.") }
-            } else {
+            switch decision {
+            case .deny, .cancel:
+                if decision == .cancel { pending.cancel() }
+                else { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
+                do { try await pending.value; throw AkittyError.core("An unapproved command succeeded.") }
+                catch is CancellationError where decision == .cancel {}
+                catch let error as AgentRequests.RequestFailure where decision == .deny && error.code == "denied" {}
+                try await wait("the request to close") { window.attachedSheet == nil && !app.agentRequests.hasActiveRequest }
+                guard !FileManager.default.fileExists(atPath: proof.path),
+                      try view.session.snapshot()?.control?.owner == "human" else {
+                    throw AkittyError.core("An unapproved command ran or changed input ownership.")
+                }
+            case .allow:
+                window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
                 try await pending.value
                 try await wait("the private command result") { (try? Data(contentsOf: proof)) == Data("x".utf8) }
                 guard let control = try view.session.snapshot()?.control, control.agent,
