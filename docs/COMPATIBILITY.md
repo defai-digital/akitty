@@ -72,6 +72,11 @@ handling the unavailability of `IntentModes` and `NSGlassEffectView`.
 
 Native and Web tests cover DEC left and right margins, origin-relative
 cursor reports, rectangular scrolling and wide characters at the edges.
+[Insert Column and Delete Column](https://vt100.net/dec/ek-vt520-rm.pdf#page=191)
+move cells from the cursor through the right margin on every row in the
+scroll region. The cursor must be inside the region. Tests check unchanged
+side panels, default and clipped counts, delayed wrap and removal of split
+wide glyphs. A VT level below four disables these two operations.
 Carriage return behavior varies among xterm versions. In a 20 × 8 VT420
 profile with origin mode off and margins at columns 4 and 11, a return
 from column 5 inside the scrolling region reached column 4 in xterm 398

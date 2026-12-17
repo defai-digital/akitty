@@ -1037,5 +1037,38 @@
     "cursor": [0, 0],
     "history": 0,
     "replies": "\u001b[?67;1$y\u001b[?67;2$y"
+  },
+  {
+    "name": "delete columns inside both sets of margins without moving the cursor",
+    "cols": 8,
+    "rows": 4,
+    "history_limit": 4,
+    "input": "ABCDEFGH\r\nijklmnop\r\nqrstuvwx\r\n12345678\u001b[2;3r\u001b[?69h\u001b[2;7s\u001b[2;4H\u001b[2'~\u001b[6n",
+    "lines": ["ABCDEFGH", "ijkno  p", "qrsvw  x", "12345678"],
+    "cursor": [3, 1],
+    "history": 0,
+    "replies": "\u001b[2;4R"
+  },
+  {
+    "name": "insert columns in the scroll region and preserve both side panels",
+    "cols": 8,
+    "rows": 4,
+    "history_limit": 4,
+    "input": "ABCDEFGH\r\nijklmnop\r\nqrstuvwx\r\n12345678\u001b[2;3r\u001b[?69h\u001b[2;7s\u001b[2;4H\u001b[2'}\u001b[6n",
+    "lines": ["ABCDEFGH", "ijk  lmp", "qrs  tux", "12345678"],
+    "cursor": [3, 1],
+    "history": 0,
+    "replies": "\u001b[2;4R"
+  },
+  {
+    "name": "inserting at the last column preserves delayed wrap",
+    "cols": 5,
+    "rows": 2,
+    "history_limit": 0,
+    "input": "abcde\u001b['}x",
+    "lines": ["abcd ", "x    "],
+    "cursor": [1, 1],
+    "history": 0,
+    "replies": ""
   }
 ]

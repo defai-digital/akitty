@@ -44,7 +44,8 @@
   other character. Forward Delete and Ctrl+H keep their usual behavior.
 - Terminal programs can set left and right scrolling margins. Log output
   inside a rectangular region can now scroll without moving text on either
-  side, including in the Web terminal.
+  side, including in the Web terminal. Programs can also insert or delete
+  whole columns within the scrolling region using DECIC and DECDC.
 - Terminal programs can enable reverse wrapping, save and restore individual
   private switches and query more device states. OSC colors now accept
   three, six, nine and twelve hexadecimal digits using X11 conventions.

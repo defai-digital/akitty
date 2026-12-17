@@ -2040,22 +2040,29 @@ impl Terminal {
             cursor.position.col = cursor.position.col.saturating_sub(1);
             return;
         }
-        if !screen.region.contains(&cursor.position.row) { return; }
-        for index in screen.region.clone() {
-            let row = &mut screen.rows[index];
+        self.shift_columns(columns, 1, !forward);
+    }
+    /// Index at an edge shifts the entire region. DECIC and DECDC shift
+    /// only the part from the cursor through the right margin.
+    fn shift_columns(&mut self, columns: Range<usize>, count: usize, insert: bool) {
+        let screen = self.screen_mut();
+        if !screen.region.contains(&screen.cursor.position.row) { return; }
+        let count = count.min(columns.len());
+        let cut = if insert { columns.end - count } else { columns.start + count };
+        for row in screen.rows.range_mut(screen.region.clone()) {
             row.record_full_write(1);
             row.wrapped = false;
             row.wrap_padding = false;
-            row.cut_wide(first, Color::Background);
+            // Remove split glyphs before any rotation can pair unrelated halves.
+            row.cut_wide(columns.start, Color::Background);
             row.cut_wide(columns.end, Color::Background);
-            if forward {
-                row.cells[columns.clone()].rotate_left(1);
-                row.put_blank(last, Color::Background);
-                if row.cells[first].width() == 0 { row.put_blank(first, Color::Background); }
+            row.cut_wide(cut, Color::Background);
+            if insert {
+                row.cells[columns.clone()].rotate_right(count);
+                row.fill_blank(columns.start..columns.start + count, Color::Background);
             } else {
-                row.cells[columns.clone()].rotate_right(1);
-                row.put_blank(first, Color::Background);
-                if row.cells[last].width() == 2 { row.put_blank(last, Color::Background); }
+                row.cells[columns.clone()].rotate_left(count);
+                row.fill_blank(columns.end - count..columns.end, Color::Background);
             }
         }
     }
@@ -2279,6 +2286,16 @@ impl Terminal {
         if c.prefix.is_none() && c.intermediates == b" " && c.final_byte == b'q' {
             self.modes.cursor_shape = c.value(0, 0).min(6) as u8;
             self.modes.cursor_blink = c.value(0, 0) < 2 || c.value(0, 0) % 2 == 1;
+            return;
+        }
+        if c.prefix.is_none() && c.intermediates == b"'" && matches!(c.final_byte, b'}' | b'~')
+            && self.dec_level.is_none_or(|level| level >= 64)
+            && c.params.len() <= 1 && c.params.iter().all(|p| p.len() == 1)
+        {
+            let columns = self.columns();
+            if columns.contains(&pos.col) {
+                self.shift_columns(pos.col..columns.end, n, c.final_byte == b'}');
+            }
             return;
         }
         let soft_reset = c.prefix.is_none() && c.intermediates == b"!" && c.final_byte == b'p';
@@ -5215,6 +5232,57 @@ mod tests {
                         assert_eq!(row.text(), format!("{}{mid}{mid}{mid}{}",
                                                        char::from(b'A' + i as u8), char::from(b'a' + i as u8)));
                     }
+                    assert!(t.screen().history.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn column_edits_require_the_cursor_inside_the_region_and_a_valid_count() {
+        let mut t = Terminal::new(8, 4, 2).unwrap();
+        feed(&mut t, b"ABCDEFGH\r\nijklmnop\r\nqrstuvwx\r\n12345678\x1b[2;3r\x1b[?69h\x1b[2;7s");
+        let rows = |vt: &Terminal| vt.screen().rows.iter().map(|r| (r.generation, r.text())).collect::<Vec<_>>();
+        let initial = rows(&t);
+        for location in ["1;4", "4;3", "3;8", "2;1"] {
+            feed(&mut t, format!("\x1b[{location}H\x1b['}}\x1b[3'~").as_bytes());
+        }
+        feed(&mut t, b"\x1b[2;4H\x1b[?2'~\x1b[1;1'}\x1b[1:2'~");
+        assert_eq!(rows(&t), initial);
+        feed(&mut t, b"\x1b[0'}");
+        assert_eq!(t.screen().rows[1].text(), "ijk lmnp");
+        feed(&mut t, b"\x1b['~");
+        assert_eq!(t.screen().rows[2].text(), "qrstuv x");
+        feed(&mut t, b"\x1b[65535'~");
+        assert_eq!(t.screen().rows[2].text(), "qrs    x");
+        assert_eq!(t.cursor(), Position { row: 1, col: 3 });
+        assert_eq!(rows(&t)[0], initial[0]);
+        assert_eq!(rows(&t)[3], initial[3]);
+        let before = rows(&t);
+        feed(&mut t, b"\x1b[63;1\"p\x1b['~\x1b[2'}");
+        assert_eq!(rows(&t), before);
+    }
+
+    #[test]
+    fn column_edits_keep_glyph_pairs_and_row_accounting_at_every_cut() {
+        for op in ['}', '~'] {
+            for start in 1..=8 {
+                for n in 1..=9 {
+                    let mut t = Terminal::new(9, 2, 2).unwrap();
+                    feed(&mut t, "\x1b[48;2;1;2;3m界語文字X\r\na界b語c字\x1b[?69h\x1b[1;8s".as_bytes());
+                    feed(&mut t, format!("\x1b[1;{start}H\x1b[{n}'{op}").as_bytes());
+                    for row in &t.screen().rows {
+                        for (i, cell) in row.cells.iter().enumerate() {
+                            match cell.width() {
+                                0 => assert!(i > 0 && row.cells[i - 1].width() == 2),
+                                2 => assert!(i + 1 < row.cells.len() && row.cells[i + 1].width() == 0),
+                                _ if cell.ch == ' ' => assert_eq!(cell.style().bg, Color::Background),
+                                _ => {}
+                            }
+                        }
+                    }
+                    assert_eq!(t.screen().rows[0].cells[8].ch, 'X');
+                    assert_charges_exact(&t, "column edit");
                     assert!(t.screen().history.is_empty());
                 }
             }
