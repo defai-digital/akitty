@@ -16,6 +16,16 @@ if command -v rustup >/dev/null 2>&1 &&
     # Cargo subcommands also resolve tools through PATH. A same-version Homebrew
     # Clippy can otherwise use its own sysroot and miss rustup's WASM libraries.
     export PATH="$(dirname "$RUSTC"):$PATH"
+    # Running the pinned binaries directly bypasses rustup's macOS loader
+    # setup. Its rust-objcopy needs the same toolchain's libLLVM when stripping.
+    if [[ $OSTYPE == darwin* ]]; then
+        akitty_rust_lib="$(dirname "$(dirname "$RUSTC")")/lib"
+        if [[ -f "$akitty_rust_lib/libLLVM.dylib" &&
+              ${DYLD_FALLBACK_LIBRARY_PATH:-} != "$akitty_rust_lib" &&
+              ${DYLD_FALLBACK_LIBRARY_PATH:-} != "$akitty_rust_lib:"* ]]; then
+            export DYLD_FALLBACK_LIBRARY_PATH="$akitty_rust_lib:${DYLD_FALLBACK_LIBRARY_PATH:-$HOME/lib:/usr/local/lib:/usr/lib}"
+        fi
+    fi
 else
     export AKITTY_RUST_DISTRIBUTION=true
     export PATH="$akitty_rust_path"

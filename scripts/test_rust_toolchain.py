@@ -11,6 +11,31 @@ PIN = tomllib.loads((ROOT / 'rust-toolchain.toml').read_text())['toolchain']['ch
 
 
 class ToolchainTests(unittest.TestCase):
+    def test_pinned_macos_tools_find_their_own_llvm_and_preserve_existing_fallbacks(self):
+        with tempfile.TemporaryDirectory(prefix='akitty-toolchain-') as directory:
+            toolchain = Path(directory)
+            (toolchain / 'bin').mkdir()
+            (toolchain / 'lib').mkdir()
+            (toolchain / 'lib/libLLVM.dylib').touch()
+            compiler = toolchain / 'bin/rustc'
+            compiler.write_text(f'#!/bin/bash\necho "rustc {PIN} (test)"\n')
+            compiler.chmod(0o755)
+            script = f'''
+set -eu
+OSTYPE=darwin
+DYLD_FALLBACK_LIBRARY_PATH=/existing
+rustup() {{ echo "$TEST_BIN/${{@: -1}}"; }}
+cargo() {{ echo "cargo {PIN} (test)"; }}
+source scripts/rust-toolchain.sh
+source scripts/rust-toolchain.sh
+echo "$DYLD_FALLBACK_LIBRARY_PATH"
+'''
+            result = subprocess.run(['/bin/bash', '-c', script], cwd=ROOT,
+                                    env=dict(os.environ, TEST_BIN=str(compiler.parent)),
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), str(toolchain / 'lib') + ':/existing')
+
     def test_rustup_binaries_take_precedence_over_same_version_distribution_tools(self):
         with tempfile.TemporaryDirectory(prefix='akitty-toolchain-') as directory:
             root = Path(directory)
