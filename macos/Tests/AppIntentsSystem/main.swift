@@ -54,6 +54,10 @@ import Darwin
                     exit(0)
                 }
                 let checking = CommandLine.arguments.contains("--check-host")
+                if CommandLine.arguments.contains("--interrupt-reviews") {
+                    try IntentHostChecks.configure(root)
+                    try await IntentHostChecks.interruptReviews(app, root: root)
+                }
                 if CommandLine.arguments.contains("--check-relaunch") {
                     try IntentHostChecks.configure(root)
                     try await IntentHostChecks.checkRelaunch(app, root: root)

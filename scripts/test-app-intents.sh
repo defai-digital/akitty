@@ -256,7 +256,7 @@ fi
 SHELL
     # First reopen the private history, then drop a live attachment without
     # running app cleanup and recover it from another process.
-    phases=(--check-host --check-relaunch --interrupt-host --check-recovery)
+    phases=(--check-host --interrupt-reviews --check-relaunch --interrupt-host --check-recovery)
     if [[ -n $previous ]]; then phases=(--interrupt-host --check-recovery); fi
     for phase in "${phases[@]}"; do
         env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
@@ -265,6 +265,13 @@ SHELL
             touch "$root/continue"
         fi
         if [[ -z $previous ]]; then printf x | cmp - "$root/intent-result"; fi
+        if [[ -z $previous && $phase != --check-host ]]; then printf x | cmp - "$root/interrupted-result"; fi
+        if [[ $phase == --interrupt-reviews ]]; then
+            # Model an incomplete replacement beside the last durable file.
+            (umask 077; set -o noclobber; printf '{' >"$root/events/request-summaries.pending")
+        elif [[ $phase == --check-relaunch ]]; then
+            [[ ! -e $root/events/request-summaries.pending ]] || { echo 'Incomplete archive left behind.' >&2; exit 1; }
+        fi
     done
 else
     echo 'The system test requires UI Automation authorization on this Mac.'

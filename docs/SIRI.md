@@ -346,21 +346,28 @@ PTY. Both must leave input with the human and the output file absent. The
 test approves a fresh request, verifies one write and reclaims input.
 
 The first process enables **Save Summaries** in its own temporary event
-directory. The second opens the same directory, checks the three read-only
-outcomes and verifies that old pane references have expired. On a fresh
-shell it requests the same command and denies it at the new approval sheet.
-Clearing saved summaries leaves only that latest denial in memory. The
-script checks the output file for exactly one write after each process
-exits. All test processes use in-memory terminal preferences and leave
-the agent listener off. It also starts a draft in the real shell, checks
+directory. The second opens the same directory, checks the three saved
+outcomes and approves one write to a separate file. It requests the same
+write in another window and exits with the sheet open, without reclaiming
+input or stopping the service. The driver places an incomplete replacement
+beside the intact summary file to simulate an interrupted save.
+
+The third process must discard that partial file and recover exactly four
+read-only summaries. No pending request, lease or old terminal reference
+can carry over. On a fresh shell it requests the first command and denies
+it at a new approval sheet. Clearing saved summaries leaves only that
+latest denial in memory. The driver checks each output file for exactly
+one write after the corresponding approval and after every subsequent
+exit. All test processes use in-memory terminal preferences and leave
+the agent listener off. The third process also starts a draft in the real shell, checks
 that both list and status actions report the edit, verifies that a new
 command request is refused, then completes the original draft and checks
 its exact output.
 
-The third process creates a split and a second tab in a local workspace.
+The fourth process creates a split and a second tab in a local workspace.
 Each of its three shells reports its PID and waits for a signal. The host
 exits without running window cleanup. The driver signals the shells only
-after that process is gone. The fourth process checks the files the
+after that process is gone. The fifth process checks the files the
 shells wrote before it calls **Attach AkiTTY Workspace**. It verifies the
 two tabs, split, selected pane, detached output and fresh references.
 The test sends a new command to each shell and checks that the original
