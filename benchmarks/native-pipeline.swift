@@ -259,7 +259,14 @@ private func require<T>(_ value: T?) throws -> T {
 @MainActor private final class ProbeDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
-            do { try await NativePipelineProbe().run(); NSApp.terminate(nil) }
+            do {
+                #if PROBE_WORKSPACE
+                try await WorkspacePipelineProbe().run()
+                #else
+                try await NativePipelineProbe().run()
+                #endif
+                NSApp.terminate(nil)
+            }
             catch { fputs("Native pipeline probe failed: \(error.localizedDescription)\n", stderr); exit(1) }
         }
     }

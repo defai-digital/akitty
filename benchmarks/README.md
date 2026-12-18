@@ -270,6 +270,59 @@ Use the foreground probe separately to measure presentation and input.
 
 For older data, see the [2.7.1 pooling instructions](https://github.com/defai-digital/akitty/blob/v2.7.2/benchmarks/README.md#pooling-macos-pty-runs).
 
+## Workspace output and input
+
+Use an unlocked Apple Silicon Mac and the pinned build tools. Leave the
+temporary window in focus. Select a screen by its zero-based index in
+`NSScreen.screens`. The default is the primary screen. The window must
+fit within its visible area. Always report the display mode and scale.
+
+```sh
+AKITTY_NATIVE_PROBE_SCREEN=0 bash scripts/benchmark-native.sh --workspace build/grouped.json 100
+AKITTY_NATIVE_PROBE_SCREEN=0 bash scripts/benchmark-native.sh --workspace-single build/single.json 100
+```
+
+Each invocation builds an optimized app, a private daemon and a small C
+program that takes the place of each PTY's shell. It runs two scenes.
+
+1. **Output** uses one visible PTY. A separate FIFO signals the producer
+   without sending keyboard input or asking the terminal to poll. The
+   producer reads the system uptime clock just before formatting and
+   writing a unique marker. Timing starts at that clock reading.
+2. **Input under output** sends a synthetic Return event through the
+   foreground AppKit window. Timing starts at dispatch and includes
+   the round trip through the PTY. Eight unfocused, visible producers
+   each write batches of eight lines and sleep for 8 ms per batch.
+   The grouped run puts the foreground and seven other panes on one
+   workspace connection and the eighth producer on a second one.
+   `--workspace-single` uses nine separate workspaces for this scene.
+
+Both scenes use a fixed arrangement of native terminal views in a
+1,200 × 800 point window, Menlo 13 and 512 lines of scrollback. Timing
+ends at the first positive Metal [presentation timestamp](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)
+for the exact snapshot revision carrying the marker. The benchmark
+checks the producer time against dispatch and observation, enforces one
+outstanding marker and records GPU completion separately. If a measured
+presentation is missing the command fails and retains the raw report
+without percentiles for that scene. The measurements cover the application
+and display pipeline. They exclude physical keyboard and panel response.
+
+Each scene retains three warmups followed by 3–100 measured rows. Use
+`latency_field` to select the timing column, skip only the warmups and
+calculate nearest-rank percentiles. `gap_ms` records the actual time
+between triggers. The target intervals are a repeating schedule. The
+host and daemon CPU percentages each use one logical core as 100% and
+exclude relay processes and producers. RSS readings bracket the measured
+interval. They do not measure peak usage or long-run growth. Inspect the
+notification counters for fallback, dropped work or failed snapshots.
+
+For a paired comparison with 2.7.3, copy the current `benchmark-native.sh`,
+`rust-toolchain.sh`, `native-pipeline.swift`, `native-input-trace.swift`
+and `workspace-*` benchmark sources into their respective locations in
+an isolated 2.7.3 checkout. Run `--workspace-single` on both revisions.
+Alternate the version run first. Compare the same display, grid sizes,
+grouping and sample counts. Keep grouped results separate.
+
 ## Foreground Metal timings
 
 The [2.7.1 foreground comparison](../docs/PERFORMANCE.md#akitty-271-foreground-checks)
