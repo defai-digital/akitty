@@ -1,9 +1,49 @@
 import Foundation
 
+/// A quiet shell can be current indefinitely. Only time a request that
+/// actually left the UI. Reuse one timer across every poll of a live pane.
+@MainActor final class WorkspaceScreenDeadline {
+    private let source = DispatchSource.makeTimerSource(queue: .main)
+    private var due: DispatchTime?
+    private var scheduled = false
+
+    init(expired: @escaping @MainActor () -> Void) {
+        source.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                guard let due = self.due else { self.scheduled = false; return }
+                // Bursts share the first scheduled wake. Only the request
+                // still in flight can become stale, at its own deadline.
+                guard DispatchTime.now() >= due else {
+                    self.source.schedule(deadline: due)
+                    return
+                }
+                self.scheduled = false
+                self.due = nil
+                expired()
+            }
+        }
+        source.activate()
+    }
+
+    func begin() {
+        let deadline = DispatchTime.now() + .seconds(2)
+        due = deadline
+        guard !scheduled else { return }
+        scheduled = true
+        source.schedule(deadline: deadline)
+    }
+
+    func finish() { due = nil }
+
+    deinit { source.cancel() }
+}
+
 /// Presentation state belongs to a particular attachment. A screen can
 /// remain readable after the data channel or a snapshot request failed.
 enum WorkspaceDisplayState: String, Codable {
     case connecting, notifications, polling, stale, exited, failed, disconnected
+    static let delayedInput = "Input may reach the shell late. Check the result before repeating a command."
 
     var label: String {
         switch self {

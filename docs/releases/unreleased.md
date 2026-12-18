@@ -1,5 +1,9 @@
 # Unreleased
 
+- The workspace bar warns when a screen refresh takes about two seconds.
+  Input may reach the shell late. Check the result before repeating a
+  command. While connecting, the pane waits for its first screen before
+  accepting typing, paste or drops.
 - In a split workspace, moving focus to a window control keeps Close,
   Find and pane navigation on the pane named in the bottom bar. Returning
   to an open Find field follows the last pane selected in that tab.

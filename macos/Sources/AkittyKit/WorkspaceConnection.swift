@@ -421,7 +421,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     private var disconnectedError: AkittyError {
         AkittyError.core(isRemote
             ? "SSH workspace disconnected. Verify SSH access and the workspace helper, then attach again."
-            : "Workspace disconnected. Use Workspaces to attach again.")
+            : "Workspace disconnected. Choose Shell → Attach Workspace… to reconnect.")
     }
 
     private static func wait(_ fd: Int32, events: Int16, until deadline: TimeInterval) throws {

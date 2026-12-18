@@ -289,9 +289,17 @@ wakes, a compatible watcher that exhausted its retry can subscribe again
 on the existing attachment. An active watcher gets one fresh retry. The
 retry delay is interruptible and a cancelled watcher cannot restart.
 
-All panes observe the lifetime of the same data connection. A failed
-snapshot marks the view stale until the next successful revision check.
-An unchanged revision also clears the warning. While stale, Agent
+All panes observe the lifetime of the same data connection. Input, IME
+composition, drops and pastes wait for the first screen. Once a live
+screen exists, a failed refresh or a snapshot outstanding for two seconds
+marks it stale. Each workspace pane reuses one main-queue timer. Bursts
+share a scheduled wake that checks the current request's deadline.
+An idle shell has no deadline. This warning leaves the writer and its
+bounded input queue intact and triggers no retry. Late refresh errors
+preserve a confirmed exit or terminal failure.
+
+A successful revision check clears the warning, even when the screen
+is unchanged. While stale, Agent
 Overview hides old program reports and marks input ownership unknown.
 Host queue counts remain live and a connected review channel can still
 reclaim input. Shortcuts and the local pane listing indicate stale data.

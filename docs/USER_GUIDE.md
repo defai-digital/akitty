@@ -177,9 +177,17 @@ focused pane. For example, **2/8** means this workspace holds two of its
 eight possible panes. Choose the pending count to see the panes awaiting
 review in that window. Select **All Panes** in Agent Overview to return
 to the full list.
-**Live updates** means the helper is sending change notifications.
-**Polling** means AkiTTY is checking periodically instead. **Stale screen**
-means the last refresh failed.
+
+Wait for the first screen before typing, pasting or dropping text.
+**Connecting · Input unavailable** means the pane is still waiting for
+that screen. **Live updates** means the helper sends change notifications.
+**Polling** means AkiTTY checks periodically.
+
+**Stale screen · Input may lag** appears if a refresh fails or takes
+about two seconds. A quiet shell alone does not trigger this warning.
+Typing and pastes can reach the shell late. Check the result before
+repeating a command. The warning clears when the helper confirms the
+screen, even if the contents haven't changed.
 
 **Disconnected** leaves the last screen visible. Focus a pane and
 choose **Text…** in the bottom bar to select or copy the last visible

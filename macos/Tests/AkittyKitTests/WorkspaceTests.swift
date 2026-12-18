@@ -205,7 +205,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected, "A relay with both ends closed cannot carry a request.")
     }
 
-    @MainActor func privateWorkspaceHelper() async throws -> (URL, [String: String]) {
+    @MainActor func privateWorkspaceHelper(daemon: Process = Process()) async throws -> (URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
             ?? URL(fileURLWithPath: #filePath)
@@ -221,7 +221,6 @@ final class WorkspaceTests: XCTestCase {
         environment.removeValue(forKey: "ENV")
         environment.removeValue(forKey: "BASH_ENV")
         let testEnv = environment
-        let daemon = Process()
         daemon.executableURL = helper
         daemon.arguments = ["serve"]
         daemon.environment = testEnv
@@ -446,7 +445,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(bar.identity.stringValue.contains("private.example"))
         let current = try XCTUnwrap(owner.active)
         current.applySnapshot(.failure(AkittyError.core("PRIVATE_ERROR")))
-        XCTAssertEqual(bar.status.stringValue, "Stale screen")
+        XCTAssertEqual(bar.status.stringValue, "Stale screen · Input may lag")
         let report = try XCTUnwrap(WorkspaceDiagnostics(window: owner))
         let data = try report.encoded()
         XCTAssertLessThan(data.count, 1024)

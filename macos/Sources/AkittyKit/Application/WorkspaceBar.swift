@@ -113,9 +113,23 @@ import AppKit
         let detail = note.map { ", label: \($0)" } ?? ""
         identity.toolTip = "\(location.stringValue) · \(label) panes" + detail
         identity.setSpokenName("\(location.stringValue) workspace \(target.title), pane \(pane ?? 1), \(count) of \(capacity) panes" + detail)
-        status.stringValue = state == .exited ? exit.map { "Exited (\($0))" } ?? state.label : state.label
+        switch state {
+        case .exited: status.stringValue = exit.map { "Exited (\($0))" } ?? state.label
+        case .connecting: status.stringValue = "Connecting · Input unavailable"
+        case .stale: status.stringValue = "Stale screen · Input may lag"
+        default: status.stringValue = state.label
+        }
         status.textColor = lost || state == .stale || state == .failed ? .labelColor : .secondaryLabelColor
-        status.toolTip = state == .polling ? "Updates use periodic snapshots while notifications are unavailable." : status.stringValue
+        let help: String
+        switch state {
+        case .polling: help = "Updates use periodic snapshots while notifications are unavailable."
+        case .stale: help = WorkspaceDisplayState.delayedInput
+        default: help = status.stringValue
+        }
+        if status.toolTip != help {
+            status.toolTip = help
+            status.setAccessibilityHelp(help)
+        }
         pending.title = "\(waiting) pending"
         pending.isHidden = lost || waiting == 0
         pending.setAccessibilityLabel("Show \(waiting) pending requests for \(target.title) in Agent Overview")

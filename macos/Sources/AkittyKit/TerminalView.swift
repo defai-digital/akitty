@@ -145,6 +145,7 @@ struct RenderReuse: Equatable {
     private var workspaceRequests = 0
     private(set) var workspaceDisconnectReported = false
     private var workspaceSnapshotStale = false
+    private var workspaceScreenDeadline: WorkspaceScreenDeadline?
     private(set) var workspaceCounters = WorkspaceCounters()
     var onWorkspaceStateChange: (() -> Void)?
     var workspaceDisplayState: WorkspaceDisplayState? {
@@ -201,7 +202,11 @@ struct RenderReuse: Equatable {
     private weak var transferSheet: NSWindow?
     private let suppliedPasteboard: NSPasteboard?
     private var transferPasteboard: NSPasteboard { suppliedPasteboard ?? .general }
-    private var acceptsInteraction: Bool { !stopped && !workspaceDisconnectReported }
+    // A workspace needs its first screen before it can accept input.
+    // A successful drop or an active IME composition must honor the same rule.
+    private var acceptsInteraction: Bool {
+        !stopped && !workspaceDisconnectReported && (sessionStorage?.workspace == nil || snapshot != nil)
+    }
     // Drops and clipboard answers can arrive before the next disconnect
     // notification. Check the writer once more before accepting them.
     private var acceptsTransfer: Bool { acceptsInteraction && sessionStorage?.workspaceDisconnected == false }
@@ -318,6 +323,7 @@ struct RenderReuse: Equatable {
             updates.start { [weak self] active in self?.receiveWorkspaceUpdates(active) }
         }
         if let lifetime = session.workspaceWriterLifetime {
+            workspaceScreenDeadline = WorkspaceScreenDeadline { [weak self] in self?.workspacePollDelayed() }
             NotificationCenter.default.addObserver(self, selector: #selector(writerDidEnd), name: WorkspaceConnection.writerEnded, object: lifetime)
             NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(workspaceDidWake),
                                                               name: NSWorkspace.didWakeNotification, object: nil)
@@ -358,6 +364,7 @@ struct RenderReuse: Equatable {
             onWillShutdown?(); onWillShutdown = nil
             stopped = true
             automaticRefresh.invalidate()
+            workspaceScreenDeadline = nil
             timer?.invalidate(); timer = nil
             workspaceUpdates?.cancel(); workspaceUpdates = nil
             usesWorkspaceUpdates = false
@@ -578,9 +585,19 @@ struct RenderReuse: Equatable {
         // The notification is a hint. Only the transport can end a session.
         if !stopped && session.workspaceDisconnected { reportWorkspaceDisconnect() }
     }
+    private func workspacePollDelayed() {
+        guard pollInFlight, !stopped, !workspaceDisconnectReported, !workspaceSnapshotStale,
+              let snapshot, !snapshot.exited, snapshot.error == nil else { return }
+        if session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
+        workspaceSnapshotStale = true
+        publishStatus(WorkspaceDisplayState.delayedInput, kind: .problem)
+        onWorkspaceStateChange?()
+    }
     private func reportWorkspaceDisconnect() {
         guard !stopped, !workspaceDisconnectReported else { return }
         workspaceDisconnectReported = true
+        workspaceSnapshotStale = false
+        workspaceScreenDeadline = nil
         sshReview?.stop()
         onWillShutdown?(); onWillShutdown = nil
         workspaceUpdates?.cancel(); workspaceUpdates = nil
@@ -598,7 +615,7 @@ struct RenderReuse: Equatable {
         if hasMarkedText() { unmarkText() }
         agentAttention = AgentAttention()
         setAgentActivity(nil)
-        publishStatus("Workspace disconnected. The last screen is read-only. Attach again from Workspaces.",
+        publishStatus("Workspace disconnected. The last screen is read-only. Choose Shell → Attach Workspace… to reconnect.",
                       kind: .problem, display: WorkspaceDisplayState.disconnected.label, force: true)
         onWorkspaceStateChange?()
     }
@@ -666,6 +683,9 @@ struct RenderReuse: Equatable {
         // until the raster is handed off, then poll once: the newest frame is never lost.
         if rasterInFlight { pollDeferred = true; return }
         pollInFlight = true
+        if let workspaceScreenDeadline, let snapshot, !workspaceSnapshotStale, !snapshot.exited, snapshot.error == nil {
+            workspaceScreenDeadline.begin()
+        }
         workspaceUpdates?.willSnapshot()
         onNativeFrameEvent?(.snapshotStarted)
         // After a local deselection the core may still consider the same rows
@@ -679,6 +699,7 @@ struct RenderReuse: Equatable {
             if case let .success(.some(next)) = result { store.sync(next.images ?? [], session: session) }
             DispatchQueue.main.async {
                 guard let self else { return }
+                self.workspaceScreenDeadline?.finish()
                 self.pollInFlight = false
                 guard !self.stopped else { return }
                 self.applySnapshot(result)
@@ -789,6 +810,12 @@ struct RenderReuse: Equatable {
             if before != nil {
                 workspaceCounters.snapshotFailures &+= 1
                 if session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
+                guard let snapshot else {
+                    publishStatus(error.localizedDescription, kind: .problem, display: "Waiting for first screen")
+                    return
+                }
+                // A missed refresh cannot undo a confirmed exit or failure.
+                guard !snapshot.exited, snapshot.error == nil else { return }
                 workspaceSnapshotStale = true
                 publishStatus(error.localizedDescription, kind: .problem, display: WorkspaceDisplayState.stale.label)
                 if before != .stale { playErrorSound() }
@@ -1023,7 +1050,7 @@ struct RenderReuse: Equatable {
     }
     /// `report` marks bytes the terminal reports on its own (focus changes, key and modifier releases), not typed input.
     public func send(_ text: String, paste: Bool = false, report: Bool = false) {
-        guard acceptsInteraction, session.workspace == nil || snapshot != nil else { return }
+        guard acceptsInteraction else { return }
         if !report { inputCount &+= 1 }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
@@ -1069,7 +1096,7 @@ struct RenderReuse: Equatable {
         guard !disconnected, workspaceRequests < Self.workspaceRequestLimit else {
             if !disconnected { workspaceCounters.queueRejections &+= 1 }
             completion(.failure(AkittyError.core(disconnected
-                ? "Workspace disconnected. Attach again from the Shell menu."
+                ? "Workspace disconnected. Choose Shell → Attach Workspace… to reconnect."
                 : "Workspace input queue is full.")))
             return
         }
