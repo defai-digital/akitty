@@ -116,7 +116,10 @@ extension WorkspaceTests {
             let wide: [UInt32] = [10] + initial.dropFirst().map { _ in UInt32(1) }
             for (pass, heights) in [initial, Array(initial.reversed()), wide, Array(wide.reversed()), initial].enumerated() {
                 let tab = WorkspaceLayout.Tab(panes: ids, focused: 2, weights: [1], rowWeights: [heights])
-                if pass > 0 { root.apply(tab) }
+                if pass > 0 {
+                    root.apply(tab)
+                    owner.window?.setContentSize(NSSize(width: 875 + pass * 13, height: 530 + pass * 51))
+                }
                 owner.window?.layoutIfNeeded()
                 let available = column.bounds.height - column.dividerThickness * CGFloat(heights.count - 1)
                 XCTAssertGreaterThan(available, 300)
@@ -202,6 +205,57 @@ extension WorkspaceTests {
         XCTAssertTrue(owner.active === third)
         XCTAssertEqual(owner.workspaceLayout()?.ids, [6, 3])
         let session = third.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testWorkspaceResizingPreservesOnePointDividerEditsOnBothAxesBeforeSaving() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let app = AkittyApplication(workspaceClient: client)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let opening = try await client.open(.init(host: nil, name: "grid-resize"), create: true, directory: nil,
+            instance: nil, allowRequests: false, preferences: .init(), starter: .three)
+        let owner = try app.mountWorkspace(opening)
+        let window = try XCTUnwrap(owner.window)
+        try await waitForLayout(owner, count: 3)
+        owner.splitWorkspaceBelow()
+        try await waitForLayout(owner, count: 4)
+        let root = try XCTUnwrap(owner.tabs.selectedTabViewItem?.view as? WorkspaceSplitView)
+        let column = try XCTUnwrap(root.arrangedSubviews.first as? WorkspaceSplitView)
+        let first = try XCTUnwrap(column.arrangedSubviews.first)
+        let tab = WorkspaceLayout.Tab(panes: [1, 4, 2], focused: 4, weights: [7, 3], rowWeights: [[1, 4], [1]])
+        root.apply(tab)
+        window.layoutIfNeeded()
+        let size = try XCTUnwrap(window.contentView).bounds.size
+        let width = column.frame.width, height = first.frame.height
+        root.setPosition(width - 1, ofDividerAt: 0)
+        column.setPosition(height + 1, ofDividerAt: 0)
+        window.layoutIfNeeded()
+        XCTAssertEqual(column.frame.width, width - 1, accuracy: 0.01)
+        XCTAssertEqual(first.frame.height, height + 1, accuracy: 0.01)
+        // The resize precedes the coalesced save, without capture in between.
+        // Width alone must not undo the row edit in the nested split.
+        window.setContentSize(NSSize(width: 789, height: size.height))
+        window.layoutIfNeeded()
+        XCTAssertEqual(first.frame.height, height + 1, accuracy: 0.01)
+        window.setContentSize(NSSize(width: 789, height: 561))
+        window.layoutIfNeeded()
+        let changed = try XCTUnwrap(owner.workspaceLayout()?.tabs.first)
+        XCTAssertNotEqual(changed.weights, tab.weights)
+        XCTAssertNotEqual(changed.rowWeights, tab.rowWeights)
+        for i in 0..<6 {
+            window.setContentSize(NSSize(width: 712 + i * 53, height: 582 + i * 17))
+            window.layoutIfNeeded()
+            owner.selectTab(at: 1)
+            owner.selectTab(at: 0)
+            window.layoutIfNeeded()
+            XCTAssertEqual(owner.workspaceLayout()?.tabs.first, changed)
+        }
+        window.setContentSize(size)
+        window.layoutIfNeeded()
+        XCTAssertEqual(column.frame.width, width - 1, accuracy: 0.01)
+        XCTAssertEqual(first.frame.height, height + 1, accuracy: 0.01)
+        let session = try XCTUnwrap(owner.active?.session)
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
@@ -336,6 +390,7 @@ extension WorkspaceTests {
         restored.window?.layoutIfNeeded()
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 3)
         try checkGrid(try XCTUnwrap(restored.tabs.selectedTabViewItem?.view as? WorkspaceSplitView), setDividers: false)
+        try await checkPtySizesAfterResize(restored, pids: pids)
         for pane in restored.panes {
             let id = try XCTUnwrap(pane.terminal.session.workspacePane?.id)
             let pid = try XCTUnwrap(pids[id])
@@ -344,5 +399,50 @@ extension WorkspaceTests {
         }
         let session = try XCTUnwrap(restored.active?.session)
         _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor private func checkPtySizesAfterResize(_ restored: TerminalWindow, pids: [UInt32: Int]) async throws {
+        // Changing tabs can remove a view from its window before the
+        // coalesced resize runs. Check the kernel's PTY size as well as
+        // the host snapshot after both axes have changed several times.
+        let window = try XCTUnwrap(restored.window)
+        func checkSizes(_ phase: Int, count: Int) async throws -> Set<String> {
+            window.layoutIfNeeded()
+            let selected = try XCTUnwrap(restored.tabs.selectedTabViewItem?.view as? WorkspaceSplitView)
+            XCTAssertEqual(selected.terminalPanes.count, count)
+            var sizes = Set<String>()
+            for pane in selected.terminalPanes {
+                let view = pane.terminal
+                let id = try XCTUnwrap(view.session.workspacePane?.id)
+                let pid = try XCTUnwrap(pids[id])
+                let cols = min(512, max(2, Int((view.bounds.width - 16) / view.cellSize.width)))
+                let rows = min(256, max(1, min(32768 / cols, Int((view.bounds.height - 16) / view.cellSize.height))))
+                _ = try await waitForScreen(view) { $0.cols == cols && $0.rows == rows }
+                view.send("printf '\\n\(phase):%d:' \"$$\"; /bin/stty size\r")
+                let expected = "\(phase):\(pid):\(rows) \(cols)"
+                _ = try await waitForScreen(view) { screen in
+                    screen.cols == cols && screen.rows == rows &&
+                        screen.lines.contains { $0.trimmingCharacters(in: .whitespaces) == expected }
+                }
+                sizes.insert("\(rows) \(cols)")
+            }
+            return sizes
+        }
+        let initialSizes = try await checkSizes(1, count: 4)
+        let savedTab = try XCTUnwrap(restored.workspaceLayout()?.tabs.first)
+        for size in [NSSize(width: 790, height: 530), NSSize(width: 980, height: 610)] {
+            window.setContentSize(size)
+            window.layoutIfNeeded()
+            XCTAssertEqual(restored.workspaceLayout()?.tabs.first, savedTab)
+        }
+        restored.selectTab(at: 1)
+        window.setContentSize(NSSize(width: 1120, height: 750))
+        _ = try await checkSizes(2, count: 1)
+        restored.selectTab(at: 0)
+        let finalSizes = try await checkSizes(3, count: 4)
+        XCTAssertEqual(finalSizes.count, 4)
+        XCTAssertNotEqual(initialSizes, finalSizes)
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 3)
+        XCTAssertEqual(restored.workspaceLayout()?.tabs.first, savedTab)
     }
 }

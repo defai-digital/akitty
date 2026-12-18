@@ -144,14 +144,25 @@ import AppKit
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        // A tab can be sized to zero before AppKit mounts it. Keep the
-        // most recent drag, then restore once, before capturing equal or
-        // collapsed frames from that transient pass as a new user edit.
-        if shares != nil, !restoreWhenSized, !hasRoom(newSize) {
-            _ = proportions(selected: window != nil)
+        // A drag may still be waiting for the coalesced save. Capture
+        // both axes before AppKit rounds them to the new tab size. Each
+        // nested split can also be temporarily sized to zero on its own.
+        if let shares, !restoreWhenSized, newSize != bounds.size, isVertical || !hasRoom(newSize) {
+            if window != nil, shares.panes == ids {
+                _ = proportions(selected: true)
+                for case let column as WorkspaceSplitView in arrangedSubviews {
+                    _ = column.proportions(selected: true)
+                }
+            }
             restoreWhenSized = true
         }
         super.setFrameSize(newSize)
+    }
+
+    override func layout() {
+        super.layout()
+        // Applying dividers inside setFrameSize can reenter the same
+        // split while moving its parent. Resolve columns, then rows.
         if restoreWhenSized && window != nil && hasRoom(bounds.size) { restoreShares() }
     }
 
@@ -181,6 +192,7 @@ import AppKit
         let total = lengths.reduce(0, +)
         let weights = lengths.map { UInt32(max(1, min(1_000_000, ($0 / total * 1_000_000).rounded()))) }
         shares = (ids, weights)
+        appliedLengths = lengths
         return weights
     }
 
@@ -189,7 +201,7 @@ import AppKit
         var heights: [[UInt32]] = []
         for view in arrangedSubviews {
             if let column = view as? WorkspaceSplitView, !column.isVertical,
-               let rows = column.proportions(selected: selected), rows.count > 1 {
+               let rows = column.proportions(selected: selected && !restoreWhenSized), rows.count > 1 {
                 heights.append(rows)
             } else if view is TerminalPane { heights.append([1]) }
             else { return nil }

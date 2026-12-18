@@ -8,6 +8,8 @@
   divider or start typing in Find without losing your selection.
 - Restoring three or more stacked panes keeps the earlier rows at
   their saved heights when AppKit positions a later divider.
+- Resizing a workspace window and switching tabs preserves your
+  divider positions, including adjustments made just before a resize.
 - **Shell → Move Workspace Pane** moves a running pane to a new tab or
   the tab on either side. The shell keeps its output, label and review
   setting. The saved grouping returns when you reattach.

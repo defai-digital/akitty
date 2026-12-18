@@ -386,9 +386,14 @@ Hidden tabs can have zero width or height during layout. Their saved
 shares apply once the split has room. A split records the lengths
 AppKit assigned when applying the shares. If the lengths stay the
 same, a later save reuses the exact weights so pixel rounding on one
-display does not change a layout for another display. A workspace resize
-uses the settled grid on the next main queue turn, so mounting siblings
-does not resize a running PTY to a temporary full-window grid.
+display does not change a layout for another display. Before resizing
+a tab, AkiTTY records any new divider positions on both axes, including
+edits still waiting for a save. After AppKit lays out the new frame,
+it restores the column widths and then each column's row heights. This
+prevents repeated window resizing from shifting the dividers and keeps
+width-only changes from undoing a row edit. PTY resize uses the settled
+grid on the next main queue turn, so mounting siblings does not resize
+a running shell to a temporary full-window grid.
 
 With three or more panes an AppKit divider can redistribute space
 across multiple siblings. During restoration each divider temporarily
