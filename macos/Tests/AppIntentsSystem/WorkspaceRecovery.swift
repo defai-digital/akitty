@@ -98,7 +98,7 @@ import AppKit
                 try await Task.sleep(for: .milliseconds(25))
             }
             guard windows.allSatisfy({ $0.window?.isVisible == false }), !app.agentRequests.enabled,
-                  panes.allSatisfy({ $0.view.workspaceDisplayState == .notifications }) else {
+                  panes.allSatisfy({ !$0.view.session.workspaceDisconnected && $0.view.workspaceDisplayState == .notifications }) else {
                 throw AkittyError.core("Unexpected window, review service or snapshot state during recovery.")
             }
         }

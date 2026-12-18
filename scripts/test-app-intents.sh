@@ -273,3 +273,4 @@ if [[ $config == release ]]; then
 fi
 if [[ -n $soak ]]; then cat "$root/intent-soak.json" >&3; fi
 if [[ -n $interruptions || -n $remount ]]; then cat "$root/recovery.json" >&3; fi
+if [[ -n $remount ]]; then python3 -IB scripts/check-remount.py "$root/recovery.json"; fi

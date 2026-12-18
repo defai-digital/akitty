@@ -67,20 +67,20 @@ private struct WorkspaceSample: Encodable {
     private var ready: Point?
     private var mounted: Point?
     private var updates = WorkspaceCounters()
-    private var groups = 0
+    private var mountedWindows = 0, mountedViews = 0
 
     private init(daemon: Int32) { self.daemon = daemon }
 
     func start() throws { ready = try Point(daemon: daemon) }
 
     func observe(_ owners: [TerminalWindow]) throws {
-        groups = owners.count
         for owner in owners {
             controllers.add(owner)
             if let window = owner.window { windows.add(window) }
             for pane in owner.panes {
                 let view = pane.terminal, counters = view.workspaceCounters
-                guard counters.snapshotReplies > 0, counters.notifications > 0, counters.snapshotFailures == 0,
+                guard !view.session.workspaceDisconnected, view.workspaceDisplayState == .notifications,
+                      counters.snapshotReplies > 0, counters.notifications > 0, counters.snapshotFailures == 0,
                       counters.queueRejections == 0, counters.fallbackTransitions == 0 else {
                     throw AkittyError.core("Unhealthy reattached pane. \(counters)")
                 }
@@ -88,8 +88,10 @@ private struct WorkspaceSample: Encodable {
                 views.add(view)
             }
         }
-        guard controllers.allObjects.count == groups, windows.allObjects.count == groups,
-              views.allObjects.count == groups * 4 else { throw AkittyError.core("Incomplete native attachment.") }
+        mountedWindows = windows.allObjects.count
+        mountedViews = views.allObjects.count
+        guard controllers.allObjects.count == owners.count, mountedWindows == owners.count,
+              mountedViews == owners.count * 4 else { throw AkittyError.core("Incomplete native attachment.") }
         mounted = try Point(daemon: daemon)
     }
 
@@ -102,7 +104,7 @@ private struct WorkspaceSample: Encodable {
             try await Task.sleep(for: .milliseconds(50))
             if controllers.allObjects.isEmpty && windows.allObjects.isEmpty && views.allObjects.isEmpty {
                 return try Record(round: round, ready: ready, mounted: mounted, detached: Point(daemon: daemon), updates: updates,
-                                  released_windows: groups, released_views: groups * 4)
+                                  released_windows: mountedWindows, released_views: mountedViews)
             }
         } while ContinuousClock.now < deadline
         throw AkittyError.core("Detach \(round) retained \(controllers.allObjects.count) controllers, \(windows.allObjects.count) windows and \(views.allObjects.count) panes.")

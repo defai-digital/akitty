@@ -107,7 +107,7 @@ def launch(root, bundle, number, final):
     return round(time.monotonic() - started, 3)
 
 
-def check_sample(record, number, count, hold, previous=None):
+def check_sample(record, number, count, hold, previous=None, clock="uptime"):
     """Reject partial or out-of-order measurements before reporting a run."""
     def positive(value):
         return type(value) in (int, float) and 0 < value < 1e12 and math.isfinite(value)
@@ -127,8 +127,10 @@ def check_sample(record, number, count, hold, previous=None):
         raise RuntimeError("Incomplete native pane updates")
     for phase in ("ready", "mounted", "detached"):
         point = record[phase]
-        if (not isinstance(point, dict) or set(point) != {"uptime", "host", "helper"} or not positive(point["uptime"])
-                or previous and point["uptime"] < previous["uptime"]):
+        if (not isinstance(point, dict) or set(point) != {clock, "host", "helper"}
+                or type(point[clock]) not in (int, float) or not 0 <= point[clock] < 1e12
+                or (clock == "uptime" and point[clock] == 0)
+                or previous and point[clock] < previous[clock]):
             raise RuntimeError("Invalid sample order")
         for name in ("host", "helper"):
             item = point[name]
@@ -138,7 +140,7 @@ def check_sample(record, number, count, hold, previous=None):
                     or previous and item["cpu_seconds"] < previous[name]["cpu_seconds"]):
                 raise RuntimeError(f"Invalid process measurement for {name}")
         previous = point
-    if record["mounted"]["uptime"] - record["ready"]["uptime"] < hold:
+    if record["mounted"][clock] - record["ready"][clock] < hold:
         raise RuntimeError("Active window observation ended early")
 
 

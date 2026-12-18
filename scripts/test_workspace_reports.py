@@ -4,11 +4,13 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import runpy
 from statistics import median
 import unittest
 
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
+analyze_remount = runpy.run_path(str(Path(__file__).with_name("check-remount.py")))["analyze"]
 
 
 class WorkspaceReports(unittest.TestCase):
@@ -99,6 +101,42 @@ class WorkspaceReports(unittest.TestCase):
             self.assertIn(f"{value:.3f} s", text)
         self.assertIn(f"{min(shutdown)*1000:.0f}–{max(shutdown)*1000:.0f} ms", text)
         self.check_settled(data["daemon_before"], data["daemon_after"])
+
+    def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
+        self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
+
+    def check_remount(self, filename, rounds, groups, hold):
+        data = json.loads((DOCS / "qualification" / filename).read_bytes())
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f"(qualification/{filename})", text)
+        self.assertIn(data["source"][:7], text)
+        self.assertRegex(data["source"], r"^c708fca[0-9a-f]{33}$")
+        self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual((data["configuration"], data["modified_source"]), ("release", False))
+        self.assertEqual((data["rounds"], data["workspaces"], data["hold_seconds"]), (rounds, groups, hold))
+        self.assertEqual(data["helper_sha256"], json.loads(
+            (DOCS / "qualification/appkit-recovery-100.json").read_bytes())["helper_sha256"])
+        self.check_settled(data["daemon_before"], data["daemon_after"])
+        self.assertEqual(len(data["end_workspace_seconds"]), groups)
+        self.assertTrue(all(value > 0 for value in data["end_workspace_seconds"]))
+        measured = analyze_remount(data)
+        self.assertEqual((measured["window"], measured["assessment"], measured["flags"]),
+                         (rounds // 10, "within budget", []))
+        self.assertIn(f"{data['elapsed_seconds']:,.3f} s", text)
+        self.assertIn(f"{data['verified_host_mounts']:,} pane mounts", text)
+        for field in ("snapshotReplies", "notifications"):
+            total = sum(row["updates"][field] for row in data["samples"])
+            self.assertIn(f"{total:,}", text)
+        for process in ("host", "helper"):
+            stats = measured[process]
+            for key in ("rss_kib", "threads", "descriptors"):
+                pair = stats[key]
+                self.assertIn(f"{pair['start_median']:g} → {pair['end_median']:g}", text)
+            self.assertIn(f"{stats['rss_kib']['change_percent']:+.3f}%", text)
+            if hold:
+                self.assertIn(f"{stats['active_cpu_percent']:.3f}%", text)
+            else:
+                self.assertNotIn("active_cpu_percent", stats)
 
     def test_reports_are_linked_and_account_for_their_samples(self):
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()

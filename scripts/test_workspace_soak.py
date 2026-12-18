@@ -117,6 +117,40 @@ class WorkspaceSoakTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             check(record, 1, 2, 2, previous=record["detached"])
 
+    def test_remount_resource_assessment_excludes_warm_up_and_gaps(self):
+        analyze = runpy.run_path(str(ROOT / "scripts/check-remount.py"))["analyze"]
+
+        def point(start, cpu, memory=1000, fds=8, threads=17):
+            stats = dict(rss_kib=memory, descriptors=fds, threads=threads, cpu_seconds=cpu)
+            return dict(elapsed_seconds=start, host=stats, helper=stats)
+
+        updates = dict(notifications=4, snapshotReplies=4, timerTicks=0, fallbackTransitions=0,
+                       snapshotFailures=0, queueRejections=0)
+        rows = [dict(round=i+1, released_windows=1, released_views=4, updates=updates,
+                     ready=point(i*5, i+1), mounted=point(i*5+2, i+1.5),
+                     detached=point(i*5+3, i+1.8, memory=8000 if i < 10 else 1000)) for i in range(100)]
+
+        def report(size):
+            return dict(schema=1, result="pass", rounds=size, hold_seconds=2, elapsed_seconds=size*5,
+                        samples=rows[:size], verified_host_mounts=size*4, workspaces=1, panes_per_workspace=4,
+                        verified_shells=4)
+
+        self.assertEqual(analyze(report(99))["assessment"], "short run")
+        baseline = analyze(report(100))
+        self.assertEqual(baseline["host"]["active_cpu_percent"], 25)
+        self.assertEqual(baseline["helper"]["rss_kib"]["peak"], 8000)
+        self.assertEqual(baseline["helper"]["rss_kib"]["start_median"], 1000)
+        for growth, expected in [(0, []), (1, ["host.rss_kib", "host.descriptors", "host.threads"])]:
+            for row in rows[-10:]:
+                point_data = row["detached"]
+                point_data["host"] = dict(point_data["host"], rss_kib=1100+growth, descriptors=9+growth,
+                                          threads=21+growth)
+            self.assertEqual(analyze(report(100))["flags"], expected)
+        for edit in (dict(schema=True), dict(rounds=99), dict(elapsed_seconds=float("inf")),
+                     dict(hold_seconds=3), dict(verified_host_mounts=399)):
+            with self.subTest(edit=edit), self.assertRaises((ValueError, RuntimeError)):
+                analyze(dict(report(100), **edit))
+
     def test_invalid_duration_or_capacity_is_rejected_before_startup(self):
         for options in [
             ["--cycles", "0"], ["--cycles", "101"], ["--cycles", "2", "--seconds", "129601"],

@@ -243,6 +243,19 @@ divided by the elapsed interval, with 100% equal to one logical core.
 Producers and relays are excluded. These hidden windows exercise the
 native view lifecycle without measuring on-screen rendering.
 
+The launcher prints the raw JSON to stdout before running the resource
+check. To repeat the check offline, run
+`python3 -IB scripts/check-remount.py build/remount.json`. It validates
+all rounds and prints peaks for the detached state. Runs with fewer
+than 100 rounds are smoke checks only. For longer runs, let N be the
+round count divided by ten, rounded down. Compare medians for rounds
+N+1 through 2N with the final N rounds. The check exits with an error
+if RSS grows by more than 10%, descriptors by more than one, or threads
+by more than the larger of four and 10%. These are review thresholds.
+They allow for warm-up and AppKit's worker pools. Inspect the full
+series before drawing conclusions about leaks. For nonzero holds the
+check also reports aggregate CPU during the ready-to-mounted intervals.
+
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
 temporary home, an ordinary shell pane and one extra pane per named tool.

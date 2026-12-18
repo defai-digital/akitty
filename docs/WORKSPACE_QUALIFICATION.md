@@ -75,6 +75,30 @@ upgrade check reattached the original single shell and detached output
 from the published 2.7.3 helper. All checks used isolated fixtures. They
 leave the installed application, system Siri and the updater untested.
 
+### Repeated detach in one AppKit process
+
+At `c708fca`, [1,000 rounds in one optimized host](qualification/appkit-remount-1000.json)
+covered 32,000 pane mounts using the same 32 shells in eight workspaces.
+The run took 1,154.693 s. Every round checked focus, selection, geometry,
+live updates, the daemon listing and the release of all native windows,
+controllers and terminal views. The host counted 116,490 notifications
+and 142,880 snapshot replies, with no snapshot failures, queue rejections
+or transitions to polling. Windows were hidden. There was no timed hold
+for measuring steady-state CPU.
+
+The [resource check](../scripts/check-remount.py) compares detached
+medians from rounds 101–200 and 901–1,000. Peaks include warm-up.
+
+| Process | Resident KiB | Change | Peak KiB | Descriptors | Threads |
+| --- | --- | --- | --- | --- | --- |
+| AppKit host | 144848 → 152112 | +5.015% | 152368 | 8 → 8 | 43 → 42.5 |
+| Workspace helper | 25520 → 25616 | +0.376% | 25632 | 295 → 295 | 67 → 67 |
+
+The 32 PTYs were still live at each detached sample. After ending the
+workspaces the helper returned to six descriptors and two threads.
+This was a rapid cycling check. It does not establish memory behavior
+over several days or with a visible renderer.
+
 ## Reattachment and resource recovery
 
 | Test | Load | Observed result |
