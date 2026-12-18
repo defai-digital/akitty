@@ -40,6 +40,46 @@ uses the command at the top of this page with the clean `v2.7.1` sources.
 Its [raw timings](results/native-wasm-v2.7.1-2026-12-16.json) include both
 the feed and the narrow/restore pair.
 
+## Paired workspace throughput
+
+For the [24 pairs from 18 December](../docs/PERFORMANCE.md#workspace-pty-and-headless-checks),
+use separate clean checkouts at `62e5da1` and `0ae4889`. Keep Node
+22.24.0 on PATH and use the latter checkout's `scripts/rust-toolchain.sh`
+for both builds. Its loader setup lets Rust 1.100.1 find the matching
+LLVM library when stripping binaries on macOS. In Bash, set `BASE` and
+`CANDIDATE` to absolute paths to those two checkouts and run
+
+```bash
+set -euo pipefail
+results=$(mktemp -d)
+echo "$results"
+measure_checkout() (
+    cd "$1"
+    test -z "$(git status --porcelain)"
+    source "$CANDIDATE/scripts/rust-toolchain.sh"
+    cargo test --release --locked -p akitty-core --test pty_throughput \
+        -- --ignored --nocapture >"$results/$2.pty" 2>&1
+    bash -ec 'source "$1"; shift; source "$0"' scripts/benchmark.sh \
+        "$CANDIDATE/scripts/rust-toolchain.sh" --samples 30 --rounds 64 \
+        --output "$results/$2.json"
+)
+for ((round=1; round<=24; round++)); do
+    if ((round % 2)); then
+        measure_checkout "$BASE" "$round-base"
+        measure_checkout "$CANDIDATE" "$round-candidate"
+    else
+        measure_checkout "$CANDIDATE" "$round-candidate"
+        measure_checkout "$BASE" "$round-base"
+    fi
+done
+```
+
+Build both versions before timing. Check the PTY logs for all three
+payloads and the JSON for state agreement. Keep the entire series.
+The [sample archive](results/workspace-core-2026-12-18.json) groups
+repeated build and workload metadata once. `python3 scripts/test_workspace_benchmarks.py`
+recomputes the published comparisons from that archive.
+
 ## Broader product measurements
 
 Measure parser throughput, PTY-to-render throughput and physical key-to-paint latency separately. Pin app versions,

@@ -1,4 +1,5 @@
-"""Recompute paired workspace presentation measurements from the checked-in traces."""
+"""Recompute workspace presentation and throughput measurements from the checked-in traces."""
+from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
@@ -15,6 +16,74 @@ def performance_section(title):
 
 
 class WorkspaceBenchmarks(unittest.TestCase):
+    def test_paired_pty_and_headless_workloads(self):
+        path = RESULTS / "workspace-core-2026-12-18.json"
+        data = json.loads(path.read_bytes())
+        text = performance_section("Workspace PTY and headless checks")
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        builds = ["baseline", "candidate"]
+        for name in builds:
+            build = data["builds"][name]
+            self.assertRegex(build["git_commit"], r"^[0-9a-f]{40}$")
+            self.assertIn(build["git_commit"][:7], text)
+            for field in ("source", "native", "wasm", "pty"):
+                self.assertRegex(build[f"{field}_sha256"], r"^[0-9a-f]{64}$")
+        pty = ["ascii", "ansi", "unicode"]
+        workloads = pty + ["long-lines", "alternate-screen", "synchronized-screen"]
+        self.assertEqual(list(data["workloads"]), workloads)
+        self.assertEqual(list(data["pty_bytes"]), pty)
+        self.assertEqual((data["pty_samples"], data["configuration"]["samples"]), (11, 30))
+        self.assertEqual((data["pty_warmup"], data["configuration"]["warmup"]), (3, 3))
+        self.assertEqual(data["percentile_method"], "nearest-rank")
+        runs = data["runs"]
+        self.assertEqual([r["round"] for r in runs], [i // 2 + 1 for i in range(48)])
+        self.assertEqual([r["build"] for r in runs], (builds + builds[::-1]) * 12)
+        previous = None
+        for run in runs:
+            self.assertIs(run["state_agreement"], True)
+            start, headless, end = [datetime.fromisoformat(run[key].replace("Z", "+00:00"))
+                                    for key in ("start_utc", "headless_utc", "end_utc")]
+            self.assertTrue(start <= headless < end + timedelta(seconds=1))
+            if previous:
+                self.assertLessEqual(previous, start)
+            previous = end
+            self.assertEqual(list(run["pty"]), pty)
+            for engine in ("native", "wasm"):
+                self.assertEqual(list(run[engine]), workloads)
+        for engine in ("pty", "native", "wasm"):
+            for workload in pty if engine == "pty" else workloads:
+                for op in (["feed"] if engine == "pty" else ["feed", "resize_pair"]):
+                    with self.subTest(engine=engine, workload=workload, op=op):
+                        self.check_throughput(data, engine, workload, op, text)
+
+    def check_throughput(self, data, engine, workload, op, text):
+        scores = {"baseline": [], "candidate": []}
+        size = (data["pty_bytes"][workload] if engine == "pty"
+                else data["workloads"][workload]["bytes_per_sample"])
+        for run in data["runs"]:
+            series = run[engine][workload]
+            samples = series if engine == "pty" else series[op]
+            self.assertEqual(len(samples), 11 if engine == "pty" else 30)
+            self.assertTrue(all(type(x) is int and x > 0 for x in samples))
+            if engine == "pty":
+                self.assertEqual(samples, sorted(samples))
+            duration = sorted(samples)[math.ceil(len(samples) * 0.5) - 1]
+            scores[run["build"]].append((size / 2**20 if op == "feed" else 1) * 1e9 / duration)
+        a, b = scores["baseline"], scores["candidate"]
+        changes = [100 * (y / x - 1) for x, y in zip(a, b)]
+        ordered = sorted(changes)
+        label = {"pty": "PTY", "native": "Native", "wasm": "WASM"}[engine]
+        name = "resize" if op == "resize_pair" else "feed"
+        row = (f"| {label} {name} | {workload} | {median(a):,.2f} | {median(b):,.2f} | {median(changes):+.2f}%"
+               f" | {ordered[6]:+.2f} to {ordered[17]:+.2f} | {ordered[0]:+.2f} to {ordered[-1]:+.2f}"
+               f" | {sum(value < -5 for value in changes)} |")
+        self.assertIn(row, text)
+        if (engine, workload, op) == ("native", "synchronized-screen", "feed"):
+            self.assertIn(f"{-median(changes[:8]):.2f}% median loss", text)
+            self.assertIn(f"of {-median(changes[8:]):.2f}%", text)
+            for start, label in enumerate(("baseline", "candidate")):
+                self.assertIn(f"−{-median(changes[start::2]):.2f}% {label} first", text)
+
     def test_presentation_samples_and_comparisons(self):
         path = RESULTS / "workspace-macos-2026-12-18.json"
         record = json.loads(path.read_bytes())

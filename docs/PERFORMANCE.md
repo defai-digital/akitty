@@ -9,7 +9,8 @@ Native Mac app and browser rendering need separate measurements.
 
 - [Persistent workspace presentation](#persistent-workspace-presentation)
   measures local output and foreground input with eight busy panes on
-  120 Hz and 30 Hz displays.
+  120 Hz and 30 Hz displays. [Workspace PTY and headless checks](#workspace-pty-and-headless-checks)
+  cover 24 pairs against 2.7.3.
 - [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
   with four other terminals. [Paired release checks](#paired-release-checks)
   measure the effect of upgrading with and without scrollback.
@@ -94,6 +95,73 @@ establish a regression or a general display guarantee.
 
 Run `python3 scripts/test_workspace_benchmarks.py` to verify the sample
 counts, presentation times, CPU ratios and table against the raw values.
+
+## Workspace PTY and headless checks
+
+On 18 December 2026 UTC the same M3 Max compared clean optimized builds
+of 2.7.3 at `62e5da1` and the workspace changes through `0ae4889`.
+[All 24 pairs](../benchmarks/results/workspace-core-2026-12-18.json)
+include the actual order, start and end times, build and workload hashes,
+and 36,144 measured durations in nanoseconds. The first build alternated
+each round. Both versions ran on the same Mac while three unrelated
+endurance checks were running. These measurements predate the later
+changes to shutdown, tab focus and request cancellation.
+
+- [PTY](../crates/akitty-core/tests/pty_throughput.rs) times feeding about
+  8 MiB through a real shell until the session sees a unique title. Every
+  sample checks the last payload marker in a snapshot afterwards. The
+  harness reports eleven sorted samples per run.
+- [Headless](../benchmarks/README.md) measures six workloads in native Rust
+  and WebAssembly in Node 22.24.0. Every run agreed on final state between
+  engines and the six state digests matched across both versions. The
+  runner records 30 samples in collection order per operation. Both test
+  programs discard three warmups per workload.
+
+The first eight pairs showed a **5.02% median loss** for native
+synchronized-screen feed. That prompted 16 more pairs, with a median loss
+of 1.00%. Across all 24 the median loss was 1.68%, including seven losses
+over 5%. The range was wide and the median varied with run order
+(−3.28% baseline first, −0.95% candidate first). No workload's median
+crossed 5% over all pairs. Several headless workloads did slow down by
+1–2%. Keep this workload in future checks. The measurements cannot
+establish production rendering speed or guarantee a maximum regression.
+
+Each run uses nearest-rank P50 duration to calculate feed MiB/s or resize
+pairs/s. Higher is faster. Baseline and candidate columns are medians of
+the 24 run values. The change is the median of 24 paired percentage
+changes. The next two columns give the middle twelve observations
+(7th–18th sorted) and the full range in percent. These are descriptive
+ranges. The last column counts individual pairs more than 5% slower.
+
+| Operation | Workload | Baseline | Candidate | Change | Middle 12 | Range | Losses >5% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PTY feed | ascii | 277.45 | 277.52 | +0.16% | -0.55 to +0.54 | -5.55 to +4.60 | 1 |
+| PTY feed | ansi | 247.63 | 246.99 | -0.25% | -1.21 to +0.43 | -4.39 to +1.64 | 0 |
+| PTY feed | unicode | 261.81 | 262.49 | +0.20% | -0.30 to +1.28 | -3.38 to +7.22 | 0 |
+| Native feed | ascii | 1,060.61 | 1,051.09 | -1.36% | -2.14 to +0.61 | -10.88 to +5.58 | 1 |
+| Native feed | ansi | 576.96 | 564.96 | -1.98% | -3.45 to -0.53 | -5.19 to +1.99 | 1 |
+| Native feed | unicode | 185.51 | 181.68 | -2.08% | -2.73 to -1.09 | -5.80 to +1.54 | 1 |
+| Native feed | long-lines | 860.41 | 859.86 | -0.06% | -0.72 to +0.65 | -3.39 to +3.31 | 0 |
+| Native feed | alternate-screen | 217.37 | 213.43 | -1.63% | -2.17 to -1.15 | -3.19 to +2.73 | 0 |
+| Native feed | synchronized-screen | 1,303.44 | 1,284.47 | -1.68% | -5.97 to +0.38 | -14.62 to +5.77 | 7 |
+| Native resize | ascii | 772.29 | 789.36 | +2.60% | +0.79 to +3.46 | -7.25 to +6.57 | 1 |
+| Native resize | ansi | 742.86 | 758.44 | +2.05% | +1.37 to +2.71 | -1.64 to +3.72 | 0 |
+| Native resize | unicode | 737.58 | 748.33 | +1.85% | +0.65 to +2.73 | -2.66 to +5.37 | 0 |
+| Native resize | long-lines | 785.19 | 794.94 | +1.09% | +0.52 to +2.07 | -3.01 to +4.13 | 0 |
+| Native resize | alternate-screen | 711.30 | 720.93 | +1.34% | +0.46 to +2.25 | -1.97 to +4.24 | 0 |
+| Native resize | synchronized-screen | 21,827.98 | 21,887.87 | +0.97% | -0.64 to +2.61 | -9.15 to +5.13 | 1 |
+| WASM feed | ascii | 592.05 | 589.47 | -0.57% | -1.83 to +0.95 | -2.53 to +5.01 | 0 |
+| WASM feed | ansi | 322.92 | 314.56 | -2.28% | -3.18 to -1.82 | -6.75 to -0.08 | 1 |
+| WASM feed | unicode | 95.31 | 93.60 | -1.59% | -2.15 to -0.58 | -4.30 to +2.09 | 0 |
+| WASM feed | long-lines | 465.35 | 464.24 | -0.29% | -0.49 to +0.14 | -1.30 to +1.74 | 0 |
+| WASM feed | alternate-screen | 140.30 | 137.21 | -2.09% | -2.44 to -1.29 | -3.78 to -0.41 | 0 |
+| WASM feed | synchronized-screen | 769.15 | 768.00 | -0.12% | -1.08 to +1.67 | -2.46 to +5.34 | 0 |
+| WASM resize | ascii | 644.12 | 640.42 | -0.84% | -1.52 to +0.03 | -2.89 to +2.63 | 0 |
+| WASM resize | ansi | 622.59 | 619.33 | -0.43% | -1.21 to +0.09 | -2.59 to +1.24 | 0 |
+| WASM resize | unicode | 604.17 | 604.62 | -0.01% | -0.17 to +0.43 | -2.44 to +1.86 | 0 |
+| WASM resize | long-lines | 649.76 | 634.84 | -2.51% | -3.53 to -1.35 | -5.31 to +2.55 | 1 |
+| WASM resize | alternate-screen | 612.72 | 610.80 | -0.38% | -0.46 to -0.17 | -2.15 to +0.85 | 0 |
+| WASM resize | synchronized-screen | 18,561.48 | 18,590.30 | +0.00% | -0.15 to +0.70 | -2.06 to +5.55 | 0 |
 
 ## First throughput pass
 
