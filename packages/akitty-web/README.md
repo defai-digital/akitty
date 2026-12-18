@@ -43,7 +43,7 @@ every OS/font combination.
 
 ## Status
 
-- Source version **0.6.31**. The package version moves independently of the native app.
+- Source version **0.6.32**. The package version moves independently of the native app.
 - The package is **private** (`"private": true`) and is **not published** to npm or GitHub Packages. Consume it from
   source, for example through a workspace or Git dependency.
 - It exports TypeScript source (`lib/index.ts`) and `akitty-vt.wasm`. A host can compile the source or use
@@ -52,6 +52,61 @@ every OS/font combination.
   Desktop's copy is not updated automatically, so the two can diverge until Desktop switches to this one.
 - `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.100.1.
   `wasm-provenance.json` binds the binary hash to its source/build inputs.
+
+### Changes since 0.6.31
+
+0.6.32 keeps both package exports and WASM ABI 1. Upgrade the bindings and
+WASM together. It adds the standalone browser build, supports browser projects
+without Node type definitions and adds `KeyEncoderOption.BACKARROW_KEY` for
+DEC mode 67. The default Backspace byte is still DEL. The native app's
+version and the separately published program SDK do not select this engine.
+
+### Reproduce a Desktop source import
+
+From the AkiTTY repository root, select a reviewed full commit ID and the
+matching Web version independently of the copy being checked. For example,
+to stage the committed 0.6.32 tree in a new directory, run
+
+```sh
+revision=$(git rev-parse HEAD)
+stage=$(mktemp -d)
+python3 scripts/web-source.py export "$revision" 0.6.32 "$stage/web"
+python3 scripts/web-source.py verify "$revision" 0.6.32 "$stage/web"
+```
+
+This reads local Git objects, checks the WASM digest and records the imported
+files in `SOURCE.json`. It leaves the host untouched. For a release snapshot,
+pass the same `--release-tag vX.Y.Z` to both commands. The tag must resolve
+to the selected commit locally. This does not verify publisher identity.
+
+In Desktop, review the staged changes under ADR-024. Preserve Desktop's
+package scripts, dependency catalog, lockfile and verification hook. Update
+its private package version and record the full upstream tree link and Web
+version in `UPSTREAM.md`. To compare a completed import with the chosen
+commit, run the following from AkiTTY, adding the release tag when applicable.
+
+```sh
+desktop="$PWD/../ax-code-desktop"
+python3 scripts/web-source.py verify-desktop "$revision" 0.6.32 "$desktop/desktop/packages/akitty-web"
+```
+
+This compares the exact imported file set, bytes and manifest. Desktop
+treats WASM as data, so only `scripts/build-wasm.sh` is executable in the
+import. The tool checks the host's package identity and exports, provenance link
+and presence of a nonempty verification hook. It skips installed dependencies
+and never runs that hook. Run the Desktop verification and build separately.
+
+To test a trusted Desktop checkout with its UI dependencies already installed,
+install this package's test dependencies and Playwright browsers, then run
+
+```sh
+AKITTY_DESKTOP_CHECKOUT="$desktop" npm --prefix packages/akitty-web run test:browser -- browser/desktop.spec.ts
+```
+
+This opt-in test builds Desktop's `TerminalViewport` in temporary directories
+against both its existing source copy and the AkiTTY working tree. It checks
+the delivered WASM hash, CJK output, keyboard forwarding, resizing, session
+replacement and teardown. No host shell, PTY or packaged app is started.
 
 ## Build a standalone browser module
 

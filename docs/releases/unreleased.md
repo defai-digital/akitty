@@ -38,6 +38,9 @@
   to get a browser module, matching WASM, manifest and local preview.
   Hosts can check a separate build against a reviewed version and
   manifest digest with `npm run verify:standalone` before loading it.
+  Web 0.6.32 also includes a [repeatable Desktop source check](../../packages/akitty-web/README.md#reproduce-a-desktop-source-import)
+  and a browser test for the host's terminal component. Desktop selects
+  its own version. The Web package remains private.
 - Keep up to eight panes across tabs and splits in one local or SSH
   workspace with a matching helper. Reattaching restores the same shells,
   tab order, divider positions and focus. Reopening a workspace preserves

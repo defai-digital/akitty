@@ -1,0 +1,90 @@
+import { expect, test } from "@playwright/test"
+import { createHash } from "node:crypto"
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createRequire } from "node:module"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import { build, preview } from "vite"
+
+declare global {
+  interface Window {
+    viewportTest: { text(): string, append(): void, replace(): void, unmount(): void }
+  }
+}
+
+// Only import host code when explicitly given a trusted, installed Desktop checkout.
+const checkout = process.env.AKITTY_DESKTOP_CHECKOUT
+const root = fileURLToPath(new URL("../", import.meta.url))
+test.describe("Desktop integration", () => {
+  test.skip(!checkout, "Set AKITTY_DESKTOP_CHECKOUT to a trusted local Desktop repository")
+  for (const variant of ["pinned", "candidate"]) {
+    test("Desktop TerminalViewport with the " + variant + " Web sources", async ({ page }) => {
+      test.setTimeout(90_000)
+      const packages = resolve(checkout!, "desktop/packages")
+      const ui = join(packages, "ui")
+      const host = createRequire(join(ui, "package.json"))
+      const web = variant === "pinned" ? join(packages, "akitty-web") : root
+      const wasm = JSON.parse(readFileSync(join(web, "wasm-provenance.json"), "utf8")).sha256
+      if (variant === "pinned") {
+        expect(wasm).toBe(JSON.parse(readFileSync(join(web, "SOURCE.json"), "utf8")).files["akitty-vt.wasm"])
+      }
+      const directory = mkdtempSync(join(tmpdir(), "akitty-desktop-consumer-"))
+      try {
+        cpSync(join(root, "browser/desktop"), directory, { recursive: true })
+        const config = {
+          root: directory, configFile: false as const, publicDir: false as const, envDir: false as const,
+          logLevel: "error" as const, build: { assetsInlineLimit: 0 },
+          resolve: { alias: [
+            { find: "@", replacement: join(ui, "src") },
+            { find: "react", replacement: dirname(host.resolve("react/package.json")) },
+            { find: "react-dom", replacement: dirname(host.resolve("react-dom/package.json")) },
+            { find: /^@ax-code\/akitty-web$/, replacement: join(web, "lib/index.ts") },
+            { find: "@ax-code/akitty-web", replacement: web },
+          ] },
+        }
+        await build(config)
+        const server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0 } })
+        try {
+          const address = server.httpServer.address()
+          if (!address || typeof address === "string") throw new Error("Missing preview address")
+          const origin = "http://127.0.0.1:" + address.port
+          const errors: string[] = []
+          page.on("pageerror", error => errors.push(error.message))
+          await page.route("**/*", route =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
+          const [response] = await Promise.all([
+            page.waitForResponse(r => new URL(r.url()).pathname.endsWith(".wasm"), { timeout: 10_000 }),
+            page.goto(origin),
+          ])
+          expect(response.status()).toBe(200)
+          expect(createHash("sha256").update(await response.body()).digest("hex")).toBe(wasm)
+          const screen = () => page.evaluate(() => window.viewportTest.text())
+          await expect.poll(screen).toBe("AkiTTY 你好 世界")
+          await expect(page.locator("#root canvas").first()).toBeVisible()
+          await expect(page.locator("#root textarea")).toBeFocused()
+          await page.keyboard.type("q")
+          await expect(page.locator("#keys")).toHaveText("q")
+          const size = page.locator("#size")
+          await expect(size).toHaveText(/^[1-9]\d*×[1-9]\d*$/)
+          const columns = async () => parseInt(await size.innerText(), 10)
+          const initial = await columns()
+          await page.locator("#root").evaluate(node => { node.style.width = "512px" })
+          await expect.poll(columns).toBeLessThan(initial)
+          await page.evaluate(() => window.viewportTest.append())
+          await expect.poll(screen).toBe("AkiTTY 你好 世界\n\nsecond line")
+          await page.evaluate(() => window.viewportTest.replace())
+          await expect.poll(screen).toBe("other pane")
+          await expect(page.locator("#root textarea")).toBeFocused()
+          await page.keyboard.type("z")
+          await expect(page.locator("#keys")).toHaveText("qz")
+          await page.evaluate(() => window.viewportTest.unmount())
+          await expect(page.locator("#root canvas")).toHaveCount(0)
+          await expect(page.locator("#error")).toHaveText("")
+          await expect(page.locator("#keys")).toHaveText("qz")
+          expect(errors).toEqual([])
+        } finally { await server.close() }
+      } finally { rmSync(directory, { recursive: true, force: true }) }
+    })
+  }
+})
