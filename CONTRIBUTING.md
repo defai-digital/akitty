@@ -116,11 +116,27 @@ hot paths, sleep/wake handling, or agent integrations.
 | Headless feed and snapshot timing probe | `cargo test --release --locked -p akitty-core --test hotpath_probe -- --ignored --nocapture` |
 | Manual system sleep/wake | `AKITTY_SLEEP_WAKE_MANUAL=1 swift test --package-path macos --filter AkittyKitTests.SleepWakeTests` |
 | Installed Claude Code, Codex, and AX Code | `AKITTY_LIVE_AGENTS=1 AKITTY_LIVE_AXCODE_MODEL=<model> swift test --package-path macos --filter AgentLiveTests` |
+| Three offline clients and two Mac shells in one local project | `scripts/test-workspace-project.sh` |
 | Live MCP clients (contacts model providers) | `AKITTY_MCP_LIVE_CLI=grok,muse swift test --package-path macos --filter MCPIntegrationTests` |
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
 | Swift App Intents through macOS | [Use the system UI runner on an authorized Mac](docs/SIRI.md#test-app-intents-in-a-private-app). |
 | Lower macOS targets | [Build a temporary copy and verify its binaries and intents](docs/COMPATIBILITY.md#macos-deployment-target-checks). |
+
+The five-pane project check needs a local ARM64 Docker context using a Unix
+socket, with `DOCKER_HOST` unset. The build downloads the test image and
+three pinned Linux CLI archives. The fixture checks the archive digests,
+runs the clients without network access outside the container and creates
+an isolated debug test build. No model account or SSH host is needed.
+
+The test starts a fresh local daemon and five Mac shells. Three run AX Code,
+Claude Code and Codex through Docker with separate homes and a shared Linux
+working directory. The other two run the remount report checker on the Mac
+and release one round of text replies at a time. The second round is held
+until the Mac window detaches. Reopening the same workspace verifies the
+layout, focus and individual responses before the third round can finish.
+Each client invocation uses a fresh prompt. This covers terminal continuity.
+Live providers, conversation resume and permission hooks have separate tests.
 
 For a continuous workspace soak, build the release helper and run the
 following commands. The harness starts a daemon in an isolated socket

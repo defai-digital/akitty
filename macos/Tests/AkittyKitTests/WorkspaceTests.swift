@@ -205,8 +205,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected, "A relay with both ends closed cannot carry a request.")
     }
 
-    @MainActor func newWorkspace(reserveUpdateOffer: Bool = false, layouts: Bool = false,
-                                        displayHost: String? = nil) async throws -> (AkittyApplication, URL, [String: String]) {
+    @MainActor func privateWorkspaceHelper() async throws -> (URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
             ?? URL(fileURLWithPath: #filePath)
@@ -234,6 +233,12 @@ final class WorkspaceTests: XCTestCase {
         for _ in 0..<100 where !FileManager.default.fileExists(atPath: directory + "/session.sock") {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+        return (helper, testEnv)
+    }
+
+    @MainActor func newWorkspace(reserveUpdateOffer: Bool = false, layouts: Bool = false,
+                                        displayHost: String? = nil) async throws -> (AkittyApplication, URL, [String: String]) {
+        let (helper, testEnv) = try await privateWorkspaceHelper()
         let app = AkittyApplication()
         let target = WorkspaceTarget(host: displayHost, name: "native")
         let first = try await Task.detached {

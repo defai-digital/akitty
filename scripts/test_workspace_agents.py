@@ -10,6 +10,59 @@ from unittest.mock import Mock, patch
 spec = importlib.util.spec_from_file_location("clients", Path(__file__).with_name("qualify-workspace-agents.py"))
 clients = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(clients)
+spec = importlib.util.spec_from_file_location("project", Path(__file__).with_name("qualify-workspace-project.py"))
+project = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(project)
+
+
+class ProjectReplies(unittest.TestCase):
+    def test_title_and_main_turns_are_separate_and_main_replies_require_their_own_gate(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)):
+            endpoint = project.CLIENTS["ax-code"]
+            prompt = {"role": "user", "content": "Return plain text for project-ax-code-2."}
+            request = dict(model="title", messages=[prompt])
+            self.assertNotIn(b"OK-", project.answer(endpoint, request))
+            self.assertEqual(list(Path(root).iterdir()), [])
+            request.update(model="text")
+
+            def barrier(path):
+                self.assertEqual(path, Path(root) / "release-2")
+                self.assertTrue((Path(root) / "request-ax-code-2").is_file())
+            with patch.object(project, "wait", side_effect=barrier) as wait:
+                body = project.answer(endpoint, request)
+                wait.assert_called_once()
+                with self.assertRaises(FileExistsError):
+                    project.answer(endpoint, request)
+            frames = [json.loads(row[6:]) for row in body.splitlines() if row.startswith(b"data: {")]
+            self.assertEqual("".join(f["choices"][0]["delta"]["content"] for f in frames), "OK-ax-code-2")
+            self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
+            with self.assertRaises(ValueError):
+                project.answer(project.CLIENTS["claude"], request)
+
+    def test_project_clients_receive_text_even_on_the_first_turn(self):
+        for client in ("claude", "codex"):
+            with self.subTest(client=client), tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)):
+                (Path(root) / "release-1").touch()
+                prompt = {"role": "user", "content": [{"text": f"Return plain text for project-{client}-1."}]}
+                key = "input" if client == "codex" else "messages"
+                data = project.answer(project.CLIENTS[client], {"model": "fixture", key: [prompt]})
+                self.assertIn(f"OK-{client}-1".encode(), data)
+                for unexpected in (b"function_call", b"tool_use", clients.COMMAND.encode()):
+                    self.assertNotIn(unexpected, data)
+
+    def test_client_failure_or_wrong_version_cannot_count_as_a_turn(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)):
+            versions = Path(root) / "versions"
+            versions.write_text('{"codex":{"version":"expected"}}')
+            (Path(root) / "url").write_text("http://127.0.0.1")
+            with patch.object(project, "VERSIONS", versions), patch.object(project, "invoke", return_value=b"old") as run:
+                with self.assertRaisesRegex(RuntimeError, "version"):
+                    project.run("codex")
+                run.assert_called_once()
+            self.assertFalse(list(Path(root).glob("receipt-*")))
+            (Path(root) / "project").mkdir()
+            with self.assertRaisesRegex(RuntimeError, "exit 23"):
+                project.invoke(["/bin/sh", "-c", r"printf '\377'; exit 23"], {}, "client")
 
 
 class AgentTurns(unittest.TestCase):

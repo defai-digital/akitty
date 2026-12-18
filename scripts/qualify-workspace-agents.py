@@ -52,16 +52,16 @@ def install_clients():
     return versions
 
 
-def messages(request):
-    """One Claude Code Bash call, followed by the end of the turn."""
-    finish = any(block.get("type") == "tool_result" for item in request["messages"]
+def messages(request, *, text=None):
+    """Return text directly or model one Claude Code Bash approval turn."""
+    finish = text is not None or any(block.get("type") == "tool_result" for item in request["messages"]
                  for block in item["content"] if isinstance(block, dict))
     message = dict(id="msg_1", type="message", role="assistant", model=request["model"], content=[],
                    stop_reason=None, stop_sequence=None, usage=dict(input_tokens=10, output_tokens=1))
     yield dict(type="message_start", message=message)
     if finish:
         block = dict(type="text", text="")
-        delta = dict(type="text_delta", text="Fixture complete.")
+        delta = dict(type="text_delta", text=text if text is not None else "Fixture complete.")
     else:
         block = dict(type="tool_use", id="toolu_turn1", name="Bash", input={})
         value = json.dumps(dict(command=COMMAND, description=DESCRIPTION))
@@ -74,15 +74,17 @@ def messages(request):
     yield dict(type="message_stop")
 
 
-def responses(request):
-    """Request approval explicitly from Codex in read-only mode."""
-    finish = any(item.get("type") == "function_call_output" for item in request["input"] if isinstance(item, dict))
+def responses(request, *, text=None):
+    """Return text directly or request approval from Codex in read-only mode."""
+    finish = text is not None or any(item.get("type") == "function_call_output" for item in request["input"]
+                                     if isinstance(item, dict))
     response = dict(id="resp_2" if finish else "resp_1", object="response", created_at=int(time.time()),
                     status="in_progress", model=request["model"], output=[])
     yield dict(type="response.created", response=response.copy(), sequence_number=1)
     if finish:
         item = dict(id="msg_2", type="message", role="assistant", status="completed",
-                    content=[dict(type="output_text", text="Fixture complete.", annotations=[])])
+                    content=[dict(type="output_text", text=text if text is not None else "Fixture complete.",
+                                  annotations=[])])
     else:
         args = dict(cmd=COMMAND, sandbox_permissions="require_escalated", justification=DESCRIPTION)
         item = dict(type="function_call", name="exec_command", id="fc_1", call_id="call_1",
