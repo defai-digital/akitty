@@ -252,7 +252,23 @@ class WorkspaceReports(unittest.TestCase):
             with self.subTest(debug=run):
                 self.check_remount(f"appkit-remount-debug-{run}.json", 100, 8, 0, source="97a04be", moves=moves,
                                    helper="80f97a0f4d69ab5e9eb765e12cbd439715545247c8c9d5b1c2da8e3fd6b2ce99",
-                                   debug=True, flags=("helper.rss_kib",))
+                                   debug=True, modified=True, flags=("helper.rss_kib",))
+
+    def test_moving_and_fixed_views_on_the_same_revision_in_both_builds(self):
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        for build, helper in (("release", "8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a"),
+                              ("debug", "3837209953415d9b8617e87d4803981fd7fdb219dac756c3b8fcfa56f284732f")):
+            for run, moves in (("fixed", 0), ("moving", 12000)):
+                with self.subTest(build=build, run=run):
+                    filename = f"appkit-remount-match-{build}-{run}.json"
+                    data = self.check_remount(filename, 1000, 8, 0, source="10647a8", helper=helper, moves=moves,
+                                              debug=build == "debug")
+                    rss = [s["detached"]["helper"]["rss_kib"] for s in data["samples"]]
+                    first, later = median(rss[10:20]), median(rss[90:100])
+                    delta = 100 * (later / first - 1)
+                    self.assertGreater(delta, 10)
+                    self.assertIn(f"| {build.title()} {run} | {first:g} → {later:g} | {delta:+.3f}% | "
+                                  f"{median(rss[450:500]):g} | {median(rss[900:]):g} |", text)
 
     def test_remount_distinguishes_uniform_and_mixed_workspaces_with_identical_totals(self):
         uniform = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
@@ -343,7 +359,7 @@ class WorkspaceReports(unittest.TestCase):
                     analyze_remount(invalid)
 
     def check_remount(self, filename, rounds, groups, hold, *, source="c708fca", helper=None,
-                      moves=0, debug=False, flags=()):
+                      moves=0, debug=False, modified=False, flags=()):
         data = json.loads((DOCS / "qualification" / filename).read_bytes())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{filename})", text)
@@ -351,7 +367,7 @@ class WorkspaceReports(unittest.TestCase):
         self.assertRegex(data["source"], rf"^{source}[0-9a-f]{{33}}$")
         self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
         self.assertEqual(data["configuration"], "debug" if debug else "release")
-        self.assertIs(data["modified_source"], debug)
+        self.assertIs(data["modified_source"], modified)
         self.assertEqual((data["rounds"], data["workspaces"], data["hold_seconds"]), (rounds, groups, hold))
         if helper is None:
             helper = json.loads((DOCS / "qualification/appkit-recovery-100.json").read_bytes())["helper_sha256"]
@@ -372,7 +388,7 @@ class WorkspaceReports(unittest.TestCase):
                                   for key in ("notifications", "snapshotReplies"))
         self.assertIn(f"{notifications:,}", text)
         self.assertIn(f"{replies:,}", text)
-        if source in ("4a1a745", "97a04be"):
+        if source in ("4a1a745", "97a04be", "10647a8"):
             self.assertIn(f"(qualification/{filename}) | {moves:,} | {data['elapsed_seconds']:,.3f} s | "
                           f"{notifications:,} | {replies:,} |", text)
         for process in ("host", "helper"):
@@ -386,6 +402,7 @@ class WorkspaceReports(unittest.TestCase):
                 self.assertIn(f"{stats['active_cpu_percent']:.3f}%", text)
             else:
                 self.assertNotIn("active_cpu_percent", stats)
+        return data
 
     def test_reports_are_linked_and_account_for_their_samples(self):
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()

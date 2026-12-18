@@ -217,6 +217,56 @@ runs as proof of a fix for the debug result. The debug helper SHA-256 was
 | Revised host | 160296 → 167584 | +4.547% | 169184 | 8 → 8 | 60 → 58 |
 | Revised helper | 25928 → 28696 | +10.676% | 28704 | 294 → 294 | 66 → 66 |
 
+### Fixed and moving panes across two build configurations
+
+Four sequential runs from the same clean revision (`10647a8`) each
+completed 1,000 rounds, 32,000 pane mounts and the same original
+32 shell identity checks per round. Both builds used eight groups of
+four panes, with no hold. Every detached sample followed release of
+the native views. Each helper returned to six descriptors and two
+threads after the workspaces ended. The helper SHA-256 values were
+`8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a`
+for release and
+`3837209953415d9b8617e87d4803981fd7fdb219dac756c3b8fcfa56f284732f`
+for debug.
+
+| Workload | Moves | Duration | Notifications | Snapshot replies |
+| --- | ---: | ---: | ---: | ---: |
+| [Release fixed](qualification/appkit-remount-match-release-fixed.json) | 0 | 1,666.220 s | 133,500 | 181,687 |
+| [Release moving](qualification/appkit-remount-match-release-moving.json) | 12,000 | 2,263.430 s | 219,342 | 303,551 |
+| [Debug fixed](qualification/appkit-remount-match-debug-fixed.json) | 0 | 1,636.710 s | 130,550 | 177,675 |
+| [Debug moving](qualification/appkit-remount-match-debug-moving.json) | 12,000 | 2,329.778 s | 217,423 | 308,892 |
+
+Comparing rounds 101–200 with 901–1,000, host RSS increased by
+2.373–5.176% and helper RSS by 0.173–1.549%. Descriptor medians
+were unchanged. These are per-run observations. Concurrent background
+tests and run order limit comparisons between builds.
+
+| Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads |
+| --- | --- | --- | --- | --- | --- |
+| Release fixed host | 141720 → 149056 | +5.176% | 149120 | 8 → 8 | 42 → 40 |
+| Release fixed helper | 25648 → 25760 | +0.437% | 25760 | 294 → 294 | 66 → 66 |
+| Release moving host | 159792 → 163584 | +2.373% | 164272 | 8 → 8 | 62 → 63 |
+| Release moving helper | 25888 → 26192 | +1.174% | 26224 | 294 → 294 | 66 → 66 |
+| Debug fixed host | 149528 → 154584 | +3.381% | 154912 | 8 → 8 | 42 → 40 |
+| Debug fixed helper | 27776 → 27824 | +0.173% | 27840 | 294 → 294 | 66 → 66 |
+| Debug moving host | 168784 → 176976 | +4.854% | 177696 | 8 → 8 | 61 → 60 |
+| Debug moving helper | 28928 → 29376 | +1.549% | 29376 | 294 → 294 | 66 → 66 |
+
+The first hundred rounds tell a different story. Helper RSS increased
+by more than 10% in **all four** runs over the same early windows as
+the original debug finding. The later windows show much smaller changes.
+This pattern occurs in both configurations and with no moves. The
+measurements do not identify an allocation site or establish how
+resident memory changes across multiple days.
+
+| Workload | Helper KiB, rounds 11–20 → 91–100 | Early change | 451–500 | 901–1,000 |
+| --- | ---: | ---: | ---: | ---: |
+| Release fixed | 22112 → 25648 | +15.991% | 25712 | 25760 |
+| Release moving | 23208 → 25776 | +11.065% | 26208 | 26192 |
+| Debug fixed | 24272 → 27776 | +14.436% | 27792 | 27824 |
+| Debug moving | 25888 → 28672 | +10.754% | 29328 | 29376 |
+
 ## Reattachment and resource recovery
 
 | Test | Load | Observed result |
