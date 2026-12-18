@@ -14,6 +14,14 @@ actions; macOS Keyboard Navigation settings may affect standard Tab behavior.
 When a pane disappears, its selection clears and actions are disabled until another
 pane is selected. Status updates preserve existing cell objects.
 
+For a persistent pane on a current helper, use **Shell → Label Workspace
+Pane…**. The text field explains invalid labels and **Save Label** stays
+disabled until the text is valid. The label appears in the tab's accessible
+name, the workspace bar's pane description and the Terminal column of
+Agent Overview. Search by label or by the actual pane number.
+Workspace creation and the search fields in Find, Agent Overview and
+Request History expose their names while the text editor is active.
+
 The **Control (host)** column describes enforced input ownership. **Program reports
 (unverified)** and **Shell directory (unverified)** are information supplied by terminal
 programs. They do not authenticate an agent or prove that work succeeded.

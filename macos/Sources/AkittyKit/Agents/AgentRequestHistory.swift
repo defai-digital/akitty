@@ -225,7 +225,7 @@ struct AgentRequestHistoryRow: Equatable {
             menu.target = self; menu.action = #selector(filterChanged(_:))
         }
         search.placeholderString = "Find request ID or target"
-        search.setAccessibilityLabel("Find request ID or original target")
+        search.setSpokenName("Find request ID or original target")
         search.delegate = self
         summary.textColor = .secondaryLabelColor
         let header = NSStackView(views: [filter, agent, timeRange, search])
@@ -453,7 +453,7 @@ struct AgentRequestHistoryRow: Equatable {
         }
         guard field.stringValue != text else { return }
         field.stringValue = text; field.toolTip = text
-        field.setAccessibilityLabel(column.title + ": " + text)
+        field.setSpokenName(column.title + ": " + text)
         if updating && column.identifier.rawValue != "remaining" {
             NSAccessibility.post(element: field, notification: .valueChanged)
         }

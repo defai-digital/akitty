@@ -367,6 +367,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(bar.identity.stringValue, "native · Pane 1 · 2/8")
         let ordinary = try app.createTerminalWindow(headless: true)
         XCTAssertNil(ordinary.workspaceBar)
+        XCTAssertNil(ordinary.labelTarget)
         XCTAssertNil(WorkspaceDiagnostics(window: ordinary))
         let overview = AgentOverviewController(source: { app.windows }, pending: { id in
             id == first.session.id || id == ordinary.active?.session.id ? (1, 2) : nil
@@ -396,6 +397,8 @@ final class WorkspaceTests: XCTestCase {
         let screen = try await waitForScreen(restored.panes[0].terminal) { Self.pid($0) == pid }
         XCTAssertEqual(Self.pid(screen), pid)
         let restoredHost = try XCTUnwrap(restored.window)
+        let sessions = restored.panes.map(\.terminal.session)
+        for session in sessions { try app.workspacePaneLabels.set("Tests", for: XCTUnwrap(WorkspacePaneLabels.Key(session))) }
         try XCTUnwrap(restored.workspaceBar).end.performClick(nil)
         let confirm = try XCTUnwrap(restoredHost.attachedSheet)
         XCTAssertEqual(confirm.defaultButtonCell?.title, "Cancel")
@@ -405,6 +408,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(app.windows.count, 1)
         XCTAssertTrue(app.windows.first === ordinary)
         XCTAssertFalse(try XCTUnwrap(ordinary.active).isShutdown)
+        XCTAssertTrue(sessions.allSatisfy { app.workspacePaneLabels.label(for: $0) == nil })
         let remaining = try await Task.detached {
             let connection = try WorkspaceConnection(host: nil, helper: helper, environment: env)
             defer { connection.disconnect() }
@@ -454,6 +458,7 @@ final class WorkspaceTests: XCTestCase {
     @MainActor func testStaleWorkspaceSnapshotClearsAfterAConfirmedRefreshAndWakePollsAgain() async throws {
         let (app, _, _) = try await newWorkspace()
         let window = try XCTUnwrap(app.windows.last)
+        XCTAssertNil(window.labelTarget, "A legacy pane has no stable workspace identity")
         defer { window.window?.close() }
         let view = try XCTUnwrap(window.active)
         let screen = try await waitForScreen(view) { _ in true }
@@ -750,6 +755,156 @@ final class WorkspaceTests: XCTestCase {
         let window = try XCTUnwrap(app.windows.last)
         try await waitForLayout(window, count: opening.sessions.count)
         return window
+    }
+
+    func testWorkspacePaneLabelsBoundInputAndSeparateHostsAtCapacity() throws {
+        let id = String(repeating: "f", count: 64)
+        func key(_ number: Int, host: String? = nil) -> WorkspacePaneLabels.Key {
+            .init(host: host, name: "build", workspaceID: id, pane: UInt32(number))
+        }
+        var labels = WorkspacePaneLabels()
+        for invalid in ["first\nsecond", "one\tline", "\u{202e}text", "[tests]", "host · secret",
+                        String(repeating: "x", count: 25), "e" + String(repeating: "\u{301}", count: 48)] {
+            XCTAssertThrowsError(try labels.set(invalid, for: key(1)))
+        }
+        for index in 1...WorkspacePaneLabels.limit {
+            try labels.set("Tests", for: key(index))
+        }
+        XCTAssertThrowsError(try labels.set("Build", for: key(1, host: "remote")))
+        try labels.set(String(repeating: "🧪", count: 24), for: key(1))
+        try labels.set("  " + String(repeating: "🧪", count: 24) + " ", for: key(1))
+        try labels.set(String(repeating: " ", count: 25), for: key(1))
+        XCTAssertThrowsError(try labels.set(String(repeating: " ", count: 513), for: key(1)))
+        try labels.set("Build", for: key(1, host: "remote"))
+        XCTAssertThrowsError(try labels.set("Tests", for: key(1)))
+    }
+
+    @MainActor func testWorkspacePaneLabelRetainsRejectedDraftAndCancelsOnDetach() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true, displayHost: "build")
+        defer { app.windows.forEach { $0.window?.close() } }
+        let owner = try XCTUnwrap(app.windows.first)
+        let host = try XCTUnwrap(owner.window)
+        let target = try XCTUnwrap(owner.workspace)
+        try await waitForLayout(owner, count: 1)
+        let first = try XCTUnwrap(owner.focusedTerminal)
+        owner.editWorkspacePaneLabel()
+        let editor = try XCTUnwrap(owner.paneLabelEditor)
+        let prompt = editor.prompt
+        XCTAssertEqual(prompt.messageText, "Label native @ build · Pane 1")
+        let field = editor.field
+        for _ in 0..<100 where field.currentEditor() == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let input = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        XCTAssertTrue(prompt.window.firstResponder === input)
+        let elements = AgentAccessibilityAuditTests.elements(of: prompt.window)
+        AgentAccessibilityAuditTests.assertEveryControlIsNamed(elements)
+        let spoken = AgentAccessibilityAuditTests.spoken(elements)
+        for text in ["Workspace pane label", "Save Label", "Cancel"] {
+            XCTAssertTrue(spoken.contains(text), "\(text) is readable: \(spoken)")
+        }
+        input.insertText("[reserved]", replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertTrue(editor.hint.stringValue.contains("brackets"))
+        XCTAssertTrue(AgentAccessibilityAuditTests.elements(of: prompt.window).contains {
+            $0.label == "Workspace pane label" && $0.help.contains("brackets")
+        })
+        XCTAssertEqual(editor.save.title, "Save Label")
+        XCTAssertFalse(editor.save.isEnabled)
+        XCTAssertEqual(field.stringValue, "[reserved]")
+        XCTAssertTrue(host.attachedSheet === prompt.window)
+        XCTAssertNil(app.workspacePaneLabels.label(for: first.session))
+        input.insertText("Compiler", replacementRange: NSRange(location: 0, length: input.string.utf16.count))
+        XCTAssertTrue(editor.save.isEnabled)
+        host.endSheet(prompt.window, returnCode: .alertFirstButtonReturn)
+        for _ in 0..<100 where owner.paneLabelEditor != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(app.workspacePaneLabels.label(for: first.session), "Compiler")
+        owner.editWorkspacePaneLabel()
+        let draft = try XCTUnwrap(owner.paneLabelEditor?.field)
+        XCTAssertEqual(draft.stringValue, "Compiler")
+        draft.stringValue = "Lost edit"
+        host.close()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        XCTAssertEqual(restored.tabChips.first?.label, "native @ build · Pane 1 [Compiler]")
+        XCTAssertNil(owner.paneLabelEditor)
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testWorkspacePaneLabelFollowsPaneAcrossDetachWithoutChangingTargets() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let owner = try XCTUnwrap(app.windows.first)
+        let target = try XCTUnwrap(owner.workspace)
+        try await waitForLayout(owner, count: 1)
+        let first = try XCTUnwrap(owner.focusedTerminal)
+        owner.perform(.split)
+        try await waitForLayout(owner, count: 2)
+        let second = try XCTUnwrap(owner.focusedTerminal)
+        XCTAssertFalse(first === second)
+        let original = try XCTUnwrap(second.session.workspaceLabel)
+        let label = "API 測試"
+        func edit(_ controller: TerminalWindow, _ value: String, cancel: Bool = false, move: TerminalView? = nil) async throws {
+            let host = try XCTUnwrap(controller.window)
+            controller.editWorkspacePaneLabel()
+            let field = try XCTUnwrap(controller.paneLabelEditor?.field)
+            let sheet = try XCTUnwrap(host.attachedSheet)
+            XCTAssertNil(controller.labelTarget)
+            field.stringValue = value
+            if let move { controller.focus(move) }
+            host.endSheet(sheet, returnCode: cancel ? .alertSecondButtonReturn : .alertFirstButtonReturn)
+            for _ in 0..<100 where host.attachedSheet != nil { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        try await edit(owner, "wrong pane", move: first)
+        XCTAssertNil(app.workspacePaneLabels.label(for: first.session))
+        XCTAssertNil(app.workspacePaneLabels.label(for: second.session))
+        owner.focus(second)
+        try await edit(owner, "  \(label)  ")
+        XCTAssertEqual(app.workspacePaneLabels.label(for: second.session), label)
+        XCTAssertEqual(owner.tabChips.first?.label, "\(original) [\(label)]")
+        XCTAssertEqual(owner.tabChips.first?.toolTip, "\(original) [\(label)]")
+        XCTAssertTrue(owner.tabChips.first?.accessibilityLabel()?.contains(label) == true)
+        XCTAssertTrue(owner.workspaceBar?.identity.toolTip?.contains(label) == true)
+        let bar = try XCTUnwrap(owner.workspaceBar)
+        XCTAssertTrue(AgentAccessibilityAuditTests.elements(of: bar).contains {
+            $0.label.contains("pane 2") && $0.label.contains(label)
+        })
+        XCTAssertEqual(second.session.workspaceLabel, original)
+        XCTAssertFalse(try XCTUnwrap(owner.window).title.contains(label))
+        XCTAssertFalse(String(decoding: try XCTUnwrap(WorkspaceDiagnostics(window: owner)).encoded(), as: UTF8.self).contains(label))
+        owner.showFind(first)
+        XCTAssertTrue(owner.focusedTerminal === first)
+        XCTAssertTrue(AgentAccessibilityAuditTests.elements(of: try XCTUnwrap(owner.window)).contains {
+            $0.label == "Find in scrollback"
+        })
+        XCTAssertEqual(owner.tabChips.first?.label, first.session.workspaceLabel)
+        XCTAssertNil(owner.tabChips.first?.toolTip)
+        owner.closeFind()
+        owner.focus(first)
+        XCTAssertFalse(try XCTUnwrap(owner.tabChips.first).label.contains(label))
+        owner.focus(second)
+        owner.window?.close()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let live = try XCTUnwrap(restored.focusedTerminal)
+        XCTAssertNotEqual(live.session.id, second.session.id)
+        XCTAssertEqual(restored.tabChips.first?.label, "\(original) [\(label)]")
+        let overview = AgentOverviewController(source: { app.windows }) { _, _ in }
+        defer { overview.close() }
+        overview.search.stringValue = "測試"
+        overview.refresh()
+        XCTAssertEqual(overview.entries.map(\.row.sessionID), [live.session.id])
+        try await edit(restored, "Other", cancel: true)
+        XCTAssertEqual(app.workspacePaneLabels.label(for: live.session), label)
+        try await edit(restored, "  ")
+        XCTAssertNil(app.workspacePaneLabels.label(for: live.session))
+        XCTAssertEqual(restored.tabChips.first?.label, original)
+        overview.refresh()
+        XCTAssertTrue(overview.entries.isEmpty)
+        try await edit(restored, "finished")
+        restored.perform(.closePane)
+        let host = try XCTUnwrap(restored.window)
+        host.endSheet(try XCTUnwrap(host.attachedSheet), returnCode: .alertFirstButtonReturn)
+        try await waitForLayout(restored, count: 1)
+        XCTAssertNil(app.workspacePaneLabels.label(for: live.session))
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     @MainActor func testFailedRestoreReleasesTheWriterIncludingSessionsWithNoView() async throws {

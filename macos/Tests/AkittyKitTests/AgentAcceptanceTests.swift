@@ -121,6 +121,9 @@ final class AgentAcceptanceTests: XCTestCase {
         try await waitUntil { service.pendingCount == 2 }
         history.showWindow(nil)
         XCTAssertTrue(history.refreshTimerActive)
+        XCTAssertTrue(AgentAccessibilityAuditTests.elements(of: try XCTUnwrap(history.window)).contains {
+            $0.label == "Find request ID or original target"
+        })
         XCTAssertEqual(history.rows.map(\.key.id), ["job-1", "job-2"])
         XCTAssertTrue(history.rows.allSatisfy { !$0.canCancel })
         XCTAssertFalse(service.cancelQueued(for: try XCTUnwrap(history.rows.last).key))

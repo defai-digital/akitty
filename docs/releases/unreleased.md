@@ -1,5 +1,9 @@
 # Unreleased
 
+- Use **Shell → Label Workspace Pane…** to name a test runner, server or
+  agent pane and find it in Agent Overview. Labels follow the same pane
+  across detach and reattach until you quit. Reviews keep their original
+  workspace and pane numbers.
 - Use **Choose…** in **New Workspace** to start in a project folder on
   this Mac. SSH uses a separate path field. Switching to SSH clears the
   local approval checkbox.

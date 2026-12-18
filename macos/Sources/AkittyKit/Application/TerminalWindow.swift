@@ -526,6 +526,11 @@ import AppKit
         let remembered = tabFocus.object(forKey: split)
         return tabPanes.first { $0.terminal === remembered } ?? tabPanes.first
     }
+    private func titlePane(in item: NSTabViewItem, focused: TerminalView?) -> TerminalPane? {
+        guard let split = item.view as? NSSplitView else { return nil }
+        return split.arrangedSubviews.lazy.compactMap({ $0 as? TerminalPane }).first(where: { $0.terminal === focused })
+            ?? rememberedPane(in: split)
+    }
     /// Each tab names one pane: the focused one, or the one selecting the tab would focus while focus is in another
     /// tab (`rememberedPane`). Every pane used to rename its tab, so programs in split panes took turns at the
     /// title, several times a second when they animate it. The item keeps the pane's title, including the core's
@@ -535,17 +540,33 @@ import AppKit
         let focused = focusedTerminal
         var changed = false
         for item in tabs.tabViewItems {
-            guard let split = item.view as? NSSplitView,
-                  let named = split.arrangedSubviews.lazy.compactMap({ $0 as? TerminalPane }).first(where: { $0.terminal === focused })
-                    ?? rememberedPane(in: split) else { continue }
+            guard let named = titlePane(in: item, focused: focused) else { continue }
             let title = named.terminal.session.workspaceLabel ?? named.terminal.agentTask?.label ?? named.shownTitle ?? TabTitle.defaultTitle
             if item.label != title { item.label = title; changed = true }
         }
         return changed
     }
+    /// Keep the window title and stored tab name independent of local navigation labels.
+    private func nameChip(_ chip: TabChip, for item: NSTabViewItem) {
+        let title = TabTitle.label(item.label, bell: belled(item))
+        guard workspace != nil, let session = titlePane(in: item, focused: focusedTerminal)?.terminal.session,
+              session.workspaceLabel == item.label,
+              let label = app?.workspacePaneLabels.label(for: session) else {
+            chip.label = title
+            chip.toolTip = nil
+            return
+        }
+        chip.label = "\(title) [\(label)]"
+        chip.toolTip = chip.label
+    }
+    func refreshWorkspaceLabels() {
+        syncTabTitles()
+        refreshTabLabels()
+        refreshWorkspaceBar()
+    }
     /// Shows the items' labels in their chips and the window title, without rebuilding the strip.
     private func refreshTabLabels() {
-        for (chip, item) in zip(tabChips, tabs.tabViewItems) { chip.label = TabTitle.label(item.label, bell: belled(item)) }
+        for (chip, item) in zip(tabChips, tabs.tabViewItems) { nameChip(chip, for: item) }
         refreshWindowTitle()
     }
     private func refreshTabs() {
@@ -563,7 +584,7 @@ import AppKit
         }
         let sole = tabs.numberOfTabViewItems == 1
         for (index, (chip, item)) in zip(tabChips, tabs.tabViewItems).enumerated() {
-            chip.label = TabTitle.label(item.label, bell: belled(item)); chip.isSelected = item === tabs.selectedTabViewItem; chip.activity = activity(of: item)
+            nameChip(chip, for: item); chip.isSelected = item === tabs.selectedTabViewItem; chip.activity = activity(of: item)
             chip.isSole = sole
             chip.shortcut = sole ? "" : shortcut(forTab: index)
             chip.onSelect = { [weak self, weak item] in
@@ -1025,6 +1046,7 @@ import AppKit
         findBar.isHidden = false; findBarHeight.constant = 28; findBarGap.constant = 4
         window?.layoutIfNeeded()
         window?.makeFirstResponder(findBar.field)
+        if workspace != nil { refreshPaneFocus() }
         if wasHidden { findBar.field.currentEditor()?.selectAll(nil) }
     }
     func closeFind() {
@@ -1081,6 +1103,7 @@ import AppKit
     }
     // MARK: - Persistent workspace layout
 
+    var paneLabelEditor: WorkspacePaneLabelEditor?
     var workspaceEditing: Bool { endingWorkspace || workspaceController?.editing == true }
 
     func refreshWorkspaceBar() {
@@ -1092,7 +1115,7 @@ import AppKit
         }
         workspaceBar.update(target: workspace, pane: terminal.session.workspacePane?.id,
                             count: all.count, state: state, exit: terminal.snapshot?.exit_code,
-                            waiting: waiting, editing: workspaceEditing)
+                            waiting: waiting, editing: workspaceEditing, note: app?.workspacePaneLabels.label(for: terminal.session))
     }
 
     var allowsWorkspaceAction: Bool {
@@ -1271,7 +1294,10 @@ import AppKit
             action: terminals.count == 1 ? "End Pane" : "End Panes", destructive: true) { [weak self, weak controller] confirmed in
             guard confirmed, let self, !self.closing, !self.workspaceEditing, let controller else { return }
             controller.edit({ try $0.end(sessions, layout: $1) }) { window, result in
-                for terminal in terminals { window.remove(terminal) }
+                for terminal in terminals {
+                    window.app?.workspacePaneLabels.remove(terminal.session)
+                    window.remove(terminal)
+                }
                 window.applyWorkspaceLayout(result.0)
                 if let warning = result.1 { window.active?.show(AkittyError.core(warning)) }
             }
@@ -1291,6 +1317,7 @@ import AppKit
     func windowWillClose(_ notification: Notification) {
         prepareWorkspaceDetach()
         closing = true; tabChips.forEach { $0.cancelDrag() }; cancelTabDrag()
+        if let sheet = paneLabelEditor?.prompt.window { sheet.sheetParent?.endSheet(sheet, returnCode: .abort) }
         closeConfirmation.cancel(); for pane in panes { pane.terminal.shutdown() }; app?.remove(self)
     }
 }

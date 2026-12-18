@@ -15,7 +15,8 @@ import AppKit
 struct AgentOverviewRow: Equatable {
     let sessionID: UInt64
     let title: String
-    private let workspaceTitle: String?
+    private let workspaceLabel: String?
+    private let paneLabel: String?
     let controller: String
     let agentControlled: Bool
     let programStatus: String?
@@ -38,20 +39,21 @@ struct AgentOverviewRow: Equatable {
 
     enum SSHReview { case connecting, active }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, disconnected: Bool = false, stale: Bool = false, sshReview: SSHReview? = nil) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, paneLabel: String? = nil, disconnected: Bool = false, stale: Bool = false, sshReview: SSHReview? = nil) {
         let pending = disconnected ? nil : pending
         let attention = disconnected || stale ? AgentAttention() : attention
         self.attention = pending == nil ? attention.kind : .approval
         unread = pending != nil || attention.unread
         approvalWait = pending?.oldestWait
         self.taskLabel = taskLabel
+        self.paneLabel = workspace == nil ? nil : paneLabel
         self.sessionID = sessionID
         self.agentSession = disconnected || stale ? "—" : agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
-        workspaceTitle = workspace.map { target in
-            "Workspace · \(target.title)" + (workspacePane.map { " · Pane \($0)" } ?? "")
+        workspaceLabel = workspace.map { target in
+            target.title + (workspacePane.map { " · Pane \($0)" } ?? "")
         }
-        title = workspaceTitle ?? TabTitle.stable(snapshot?.title ?? "")
+        title = workspaceLabel.map { "Workspace · \($0)" } ?? TabTitle.stable(snapshot?.title ?? "")
         agentControlled = !disconnected && !stale && snapshot?.control?.agent == true
         let trustedOwner = workspace == nil ? snapshot?.control?.trustedAgentName : nil
         if disconnected { controller = "—" }
@@ -83,12 +85,15 @@ struct AgentOverviewRow: Equatable {
     }
 
     func matches(_ search: AgentRowSearch) -> Bool {
-        let target = (workspaceTitle.map { $0 + " · " } ?? "") + "Terminal \(sessionID)"
-        return search.matches(target: target, other: terminalLabel, agentSession, state, attention?.rawValue ?? "")
+        // Workspace notes are a single bracketed component with reserved
+        // delimiters. A note like [Pane 1] cannot match the bare Pane 1.
+        let target = workspaceLabel == nil ? "Terminal \(sessionID)" : terminalLabel
+        let tab = paneLabel.map { "\(workspaceLabel ?? "") [\($0)]" } ?? ""
+        return search.matches(target: target, other: terminalLabel, tab, agentSession, state, attention?.rawValue ?? "")
     }
     var terminalLabel: String {
-        let label = workspaceTitle ?? taskLabel ?? title
-        return (label.isEmpty ? "" : label + " · ") + "Terminal \(sessionID)"
+        let label = workspaceLabel == nil ? taskLabel ?? title : title
+        return (paneLabel.map { "[\($0)] · " } ?? "") + (label.isEmpty ? "" : label + " · ") + "Terminal \(sessionID)"
     }
 }
 
@@ -194,7 +199,7 @@ struct AgentOverviewRow: Equatable {
         filter.target = self; filter.action = #selector(filterChanged(_:))
         search.delegate = self
         search.placeholderString = "Find workspace, pane or agent"
-        search.setAccessibilityLabel("Find workspace, terminal, reported agent or state")
+        search.setSpokenName("Find workspace, pane label, terminal, reported agent or state")
         search.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         unreadOnly.target = self; unreadOnly.action = #selector(filterChanged(_:))
@@ -269,7 +274,8 @@ struct AgentOverviewRow: Equatable {
                 let row = AgentOverviewRow(sessionID: id, snapshot: terminal.snapshot, requestsEnabled: requestsEnabled() && terminal.session.acceptsLocalAgentRequests,
                                            pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id),
                                            attention: terminal.agentAttention, taskLabel: terminal.agentTask?.label,
-                                           workspace: terminal.session.workspace, workspacePane: terminal.session.workspacePane?.id, disconnected: terminal.session.workspaceDisconnected,
+                                           workspace: terminal.session.workspace, workspacePane: terminal.session.workspacePane?.id,
+                                           paneLabel: window.app?.workspacePaneLabels.label(for: terminal.session), disconnected: terminal.session.workspaceDisconnected,
                                            stale: terminal.workspaceDisplayState == .stale,
                                            sshReview: terminal.sshReview.map { $0.connected ? .active : .connecting })
                 return Entry(window: window, terminal: terminal, sshReview: terminal.sshReview, row: row)
@@ -417,7 +423,7 @@ struct AgentOverviewRow: Equatable {
         let previous = field.stringValue
         if previous != text { field.stringValue = text; field.toolTip = text }
         let label = Self.columns.first { $0.id == id }?.title ?? id
-        field.setAccessibilityLabel(label + ": " + text)
+        field.setSpokenName(label + ": " + text)
         field.lineBreakMode = .byTruncatingTail
         field.font = id == "control" && item.agentControlled ? .boldSystemFont(ofSize: NSFont.systemFontSize) : .systemFont(ofSize: NSFont.systemFontSize)
         if id == "program" || id == "directory" { field.textColor = .secondaryLabelColor }

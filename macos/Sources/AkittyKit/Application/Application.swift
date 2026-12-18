@@ -30,6 +30,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private(set) var windows: [TerminalWindow] = []
     let intentInstance = UUID().uuidString
     let workspaceClient: WorkspaceClient
+    var workspacePaneLabels = WorkspacePaneLabels()
     private let eventStore: AgentEventStore?
     var choosingWorkspace = false
     public override init() {
@@ -921,6 +922,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         file.addItem(.separator())
         for (title, action) in [("New Workspace…", #selector(newPersistentWorkspace(_:))),
                                 ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
+                                ("Label Workspace Pane…", #selector(labelWorkspacePane(_:))),
                                 ("Review SSH Agent Requests…", #selector(toggleSSHReview(_:))),
                                 ("Export Workspace Diagnostics…", #selector(exportWorkspaceDiagnostics(_:))),
                                 ("Detach Workspace", #selector(detachPersistentWorkspace(_:))),
@@ -979,6 +981,9 @@ extension AkittyApplication: NSMenuItemValidation {
     /// The app menu keeps automatic validation on, so Check for Updates and the rest still validate themselves.
     /// Only the default-terminal item is decided here. Every other item keeps the enabled state its menu already set.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(labelWorkspacePane(_:)) {
+            return (NSApp.keyWindow?.windowController as? TerminalWindow)?.labelTarget != nil
+        }
         if item.action == #selector(toggleSSHReview(_:)) {
             let window = NSApp.keyWindow?.windowController as? TerminalWindow
             let reviewing = window?.active?.sshReview != nil

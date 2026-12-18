@@ -232,12 +232,15 @@ final class AgentOverviewTests: XCTestCase {
         let remote = WorkspaceTarget(host: "compute", name: "project")
         let rows = [
             AgentOverviewRow(sessionID: 1, snapshot: nil, workspace: local, workspacePane: 1),
-            AgentOverviewRow(sessionID: 10, snapshot: nil, workspace: local, workspacePane: 10),
-            AgentOverviewRow(sessionID: 2, snapshot: nil, workspace: remote, workspacePane: 1),
+            AgentOverviewRow(sessionID: 10, snapshot: nil, workspace: local, workspacePane: 10, paneLabel: "Pane 1"),
+            AgentOverviewRow(sessionID: 2, snapshot: nil, workspace: remote, workspacePane: 1, paneLabel: "API tests"),
             AgentOverviewRow(sessionID: 9, snapshot: nil, agentSession: "Terminal 1", taskLabel: "Pane 1"),
         ]
         for (query, ids): (String, [UInt64]) in [("  pane 1 ", [1, 2]), ("PROJECT · Pane 1", [1]),
-                                                  ("compute", [2]), ("Terminal 1", [1]), ("pane 10", [10])] {
+                                                  ("compute", [2]), ("Terminal 1", [1]), ("pane 10", [10]), ("api tests", [2]),
+                                                  (rows[2].terminalLabel, [2]), ("[Pane 1]", [10]),
+                                                  ("Pane 1 [API tests]", [2]), ("project @ compute · Pane 1 [API tests]", [2]),
+                                                  ("[Pane 1] · Workspace · project · Pane 10", [10])] {
             search.stringValue = query
             XCTAssertEqual(rows.filter { $0.matches(AgentRowSearch(search)) }.map(\.sessionID), ids, query)
         }
@@ -257,6 +260,9 @@ final class AgentOverviewTests: XCTestCase {
         }
         defer { overview.close(); terminals.forEach { $0.shutdown() } }
         overview.select(sessionID: a)
+        XCTAssertTrue(AgentAccessibilityAuditTests.elements(of: try XCTUnwrap(overview.window)).contains {
+            $0.label == "Find workspace, pane label, terminal, reported agent or state"
+        })
         overview.search.stringValue = "codex · second"
         overview.refresh()
         XCTAssertEqual(overview.entries.map(\.row.sessionID), [b])

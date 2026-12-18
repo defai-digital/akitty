@@ -274,6 +274,7 @@ extension AkittyApplication {
             DispatchQueue.main.async {
                 do {
                     let warning = try result.get()
+                    self?.workspacePaneLabels.remove(session, entireWorkspace: true)
                     controller?.window?.close()
                     if let warning {
                         let alert = NSAlert()
@@ -292,7 +293,7 @@ extension AkittyApplication {
     private static func workspaceField(_ label: String, identifier: String, width: CGFloat = 320) -> NSTextField {
         let field = NSTextField(string: "")
         field.placeholderString = label
-        field.setAccessibilityLabel(label)
+        field.setSpokenName(label)
         field.setAccessibilityIdentifier(identifier)
         field.widthAnchor.constraint(equalToConstant: width).isActive = true
         return field

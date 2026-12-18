@@ -141,6 +141,20 @@ logs or another agent. Each new shell starts in the original folder,
 even after you change directories in a pane. Opening a pane starts no
 agent and grants no approval.
 
+**Label a pane.** With a current helper, focus the pane and choose
+**Shell → Label Workspace Pane…**. Enter a short label such as **API tests**
+or **Server logs**. The tab shows the focused pane's label in brackets.
+Hover over the tab for the full title or search in **Agent Overview**.
+Searching for **Pane 1** selects the actual pane number. Use **[Pane 1]**
+to find a label with that name. A label never replaces a review target.
+
+Leave the field blank to clear a label. Labels can contain up to 24
+characters (96 UTF-8 bytes) after trimming spaces. The app remembers up
+to 256 labels across local and SSH workspaces until you quit. Detach
+and attach the same pane to see its label again. A replacement workspace
+gets fresh labels even when it reuses the name. Ordinary terminals and
+older helpers without stable workspace identities have no pane labels.
+
 The bottom bar identifies **Local** or **SSH**, the workspace and the
 focused pane. For example, **2/8** means this workspace holds two of its
 eight possible panes. Choose the pending count to see the panes awaiting

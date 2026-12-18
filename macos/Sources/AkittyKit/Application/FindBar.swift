@@ -9,7 +9,7 @@ import AppKit
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         field.placeholderString = "Find in scrollback"; field.delegate = self
-        field.setAccessibilityLabel("Find in scrollback"); field.setAccessibilityIdentifier("find-query")
+        field.setSpokenName("Find in scrollback"); field.setAccessibilityIdentifier("find-query")
         status.font = .systemFont(ofSize: 11); status.textColor = .secondaryLabelColor
         status.setAccessibilityIdentifier("find-status")
         let previous = button("chevron.left", "Find previous", identifier: "find-previous", action: #selector(stepBackward(_:)))

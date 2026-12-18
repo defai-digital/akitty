@@ -867,6 +867,39 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
 
+    func testWorkspacePaneLabelSaveCannotAnswerWaitingSiblingReview() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let first = try await fixture.open(layouts: true)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        let host = try XCTUnwrap(controller.window)
+        fixture.service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
+        let listing = try await fixture.list()
+        let pane = try XCTUnwrap(listing.first?["pane"] as? String)
+        controller.perform(.split)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        let second = try XCTUnwrap(controller.focusedTerminal)
+        controller.editWorkspacePaneLabel()
+        let editor = try XCTUnwrap(controller.paneLabelEditor)
+        editor.field.stringValue = "Server logs"
+        let pending = Task { try await fixture.send(["op": "request", "pane": pane, "request_id": "separate-sheet",
+                                                     "command": "touch wrong"]) }
+        try await fixture.wait { fixture.service.historyRows().first?.canCancel == true }
+        XCTAssertTrue(host.attachedSheet === editor.prompt.window)
+        XCTAssertTrue(controller.focusedTerminal === second)
+        host.endSheet(editor.prompt.window, returnCode: .alertFirstButtonReturn)
+        try await fixture.wait { fixture.service.historyRows().first?.phase == .review && host.attachedSheet != nil }
+        XCTAssertTrue(controller.focusedTerminal === first)
+        XCTAssertNil(controller.labelTarget)
+        XCTAssertNil(fixture.app.workspacePaneLabels.label(for: first.session))
+        XCTAssertEqual(fixture.app.workspacePaneLabels.label(for: second.session), "Server logs")
+        XCTAssertFalse(controller.tabChips[0].label.contains("Server logs"))
+        try await fixture.answer(first, allow: false)
+        let denied = try await pending.value
+        XCTAssertEqual(denied["error_code"] as? String, "denied")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
     func testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }
@@ -1020,9 +1053,14 @@ import XCTest
         }
         let oldID = try XCTUnwrap(first.session.workspacePane?.attachment.workspaceID)
         let oldReview = try XCTUnwrap(first.session.workspaceApproval)
+        let label = "private review note"
+        try fixture.app.workspacePaneLabels.set(label, for: XCTUnwrap(WorkspacePaneLabels.Key(first.session)))
+        XCTAssertEqual(fixture.app.workspacePaneLabels.label(for: first.session), label)
+        XCTAssertTrue(fixture.app.workspaceEntities().allSatisfy { !$0.summary.contains(label) })
         let intents = fixture.app.workspaceEntities().map(\.id)
         XCTAssertEqual(intents.count, 3)
         let rows = try await fixture.list()
+        XCTAssertFalse(String(decoding: try JSONSerialization.data(withJSONObject: rows), as: UTF8.self).contains(label))
         let oldPane = try XCTUnwrap(rows.first { $0["workspace_pane"] as? Int == 1 }?["pane"] as? String)
         func ask(_ pane: String, _ id: String) async throws -> [String: Any] {
             try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
@@ -1041,6 +1079,7 @@ import XCTest
         let queued = Task { try await ask(oldPane, "waiting") }
         try await fixture.wait { fixture.service.pendingCount == 2 }
         let requests = fixture.service.historyRows()
+        XCTAssertFalse(requests.contains { $0.target.contains(label) })
         XCTAssertEqual(requests.map(\.phase), [.review, .queued])
         fixture.daemon.terminate()
         fixture.daemon.waitUntilExit()
@@ -1068,6 +1107,7 @@ import XCTest
         XCTAssertNotEqual(newID, oldID)
         XCTAssertNotEqual(newReview.instance, oldReview.instance)
         XCTAssertEqual(replacement.session.workspacePane?.id, 1)
+        XCTAssertNil(fixture.app.workspacePaneLabels.label(for: replacement.session))
         XCTAssertTrue(fixture.daemon.isRunning)
         replacement.window?.close()
         let client = fixture.app.workspaceClient

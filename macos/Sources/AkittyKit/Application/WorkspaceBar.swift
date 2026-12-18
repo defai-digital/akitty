@@ -100,15 +100,16 @@ import AppKit
     }
 
     func update(target: WorkspaceTarget, pane: UInt32?, count: Int, state: WorkspaceDisplayState,
-                exit: UInt32?, waiting: Int, editing: Bool) {
+                exit: UInt32?, waiting: Int, editing: Bool, note: String? = nil) {
         let lost = state == .disconnected
         location.stringValue = target.host == nil ? "Local" : "SSH"
         location.textColor = target.host == nil ? .secondaryLabelColor : .labelColor
         let capacity = pane == nil ? 1 : WorkspaceLayout.limit
         let label = "\(target.title) · Pane \(pane ?? 1) · \(count)/\(capacity)"
         identity.stringValue = label
-        identity.toolTip = "\(location.stringValue) · \(label) panes"
-        identity.setAccessibilityLabel("\(location.stringValue) workspace \(target.title), pane \(pane ?? 1), \(count) of \(capacity) panes")
+        let detail = note.map { ", label: \($0)" } ?? ""
+        identity.toolTip = "\(location.stringValue) · \(label) panes" + detail
+        identity.setSpokenName("\(location.stringValue) workspace \(target.title), pane \(pane ?? 1), \(count) of \(capacity) panes" + detail)
         status.stringValue = state == .exited ? exit.map { "Exited (\($0))" } ?? state.label : state.label
         status.textColor = lost || state == .stale || state == .failed ? .labelColor : .secondaryLabelColor
         status.toolTip = state == .polling ? "Updates use periodic snapshots while notifications are unavailable." : status.stringValue

@@ -19,6 +19,11 @@ extension WorkspaceTests {
         }
         form.prompt.layout()
         form.prompt.window.layoutIfNeeded()
+        func names() -> [String] {
+            AgentAccessibilityAuditTests.elements(of: form.prompt.window)
+                .filter { $0.role == NSAccessibility.Role.textField.rawValue }.map(\.label)
+        }
+        XCTAssertEqual(names(), ["Workspace name", "SSH host (blank for this Mac)", "Starting folder (optional)"])
         XCTAssertThrowsError(try form.selection())
         form.name.stringValue = "app"
         XCTAssertNil(try form.selection().directory)
@@ -36,6 +41,7 @@ extension WorkspaceTests {
         form.host.stringValue = "dev"
         XCTAssertThrowsError(try form.selection())
         enterHost("tester@dev")
+        XCTAssertEqual(names(), ["Workspace name", "SSH host (blank for this Mac)", "Remote starting directory (optional)"])
         XCTAssertFalse(form.choose.isEnabled)
         XCTAssertFalse(form.approval.isEnabled)
         XCTAssertFalse(try form.selection().allowRequests)

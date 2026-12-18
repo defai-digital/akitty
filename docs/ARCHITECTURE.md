@@ -204,6 +204,13 @@ used for local approval and of the app's temporary Shortcuts references.
 The picker reports the age of the last pane creation or output, regardless
 of attachment. Snapshot reads and layout changes do not reset that age.
 
+The native app keeps up to 256 optional pane labels in memory, keyed by
+host, workspace name, workspace ID and pane number. Labels survive a detach
+within that launch and disappear on confirmed pane or workspace removal.
+Only the tab chip, workspace bar and Agent Overview consume them. The
+window title, session identity, approval dialogs, history, Shortcuts,
+diagnostics and helper protocol remain independent of these labels.
+
 One data connection owns the entire workspace. Requests name an explicit
 pane after layout negotiation. The daemon validates that every live or
 retained pane occurs exactly once, each tab has a focused pane, and the
