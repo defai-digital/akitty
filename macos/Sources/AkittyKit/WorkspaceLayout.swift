@@ -43,6 +43,47 @@ struct WorkspaceLayout: Codable, Equatable, Sendable {
     }
 }
 
+enum WorkspacePaneMove: CaseIterable, Sendable {
+    case newTab, left, right
+
+    var title: String {
+        switch self {
+        case .newTab: "To New Tab"
+        case .left: "To Tab on Left"
+        case .right: "To Tab on Right"
+        }
+    }
+}
+
+extension WorkspaceLayout {
+    func movingSelectedPane(_ move: WorkspacePaneMove) -> WorkspaceLayout? {
+        guard (try? validate()) != nil, let source = tabs.firstIndex(where: { $0.focused == selected }),
+              let slot = tabs[source].panes.firstIndex(of: selected) else { return nil }
+        var next = tabs, panes = tabs[source].panes, weights = tabs[source].weights
+        panes.remove(at: slot); weights.remove(at: slot)
+        // Resolve the destination before removing a possibly empty source tab.
+        switch move {
+        case .newTab:
+            guard !panes.isEmpty else { return nil }
+            next.insert(Tab(panes: [selected], focused: selected, weights: [1]), at: source + 1)
+        case .left, .right:
+            let index = move == .left ? source - 1 : source + 1
+            guard tabs.indices.contains(index) else { return nil }
+            let destination = tabs[index], count = UInt32(destination.panes.count)
+            // Match the helper's split rule. Eight weights of up to 1,000,000 fit in UInt32.
+            let mean = (destination.weights.reduce(0, +) + count / 2) / count
+            next[index] = Tab(panes: destination.panes + [selected], focused: selected, weights: destination.weights + [mean])
+        }
+        if panes.isEmpty { next.remove(at: source) }
+        else {
+            next[source] = Tab(panes: panes, focused: panes[min(slot, panes.count - 1)], weights: panes.count == 1 ? [1] : weights)
+        }
+        let result = WorkspaceLayout(selected: selected, tabs: next)
+        guard (try? result.validate()) != nil, Set(result.ids) == Set(ids) else { return nil }
+        return result
+    }
+}
+
 struct WorkspacePane: Sendable {
     let id: UInt32
     let attachment: WorkspaceAttachment

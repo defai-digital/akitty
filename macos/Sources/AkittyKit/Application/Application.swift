@@ -47,6 +47,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private var eventMenuItem: NSMenuItem?
     private var requestsMenuItem: NSMenuItem?
     private var windowLayoutsMenu: NSMenu?
+    private var workspacePaneMenu: WorkspacePaneMenu?
     var taskOperationInProgress = false
     var taskReview: AgentTaskReviewController?
     private(set) lazy var agentRequests: AgentRequests = {
@@ -961,6 +962,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                                 ("Detach Workspace", #selector(detachPersistentWorkspace(_:))),
                                 ("End Workspace…", #selector(endPersistentWorkspace(_:)))] {
             file.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+            if action == #selector(attachPersistentWorkspace(_:)) {
+                let moves = WorkspacePaneMenu { NSApp.keyWindow?.windowController as? TerminalWindow }
+                workspacePaneMenu = moves; file.delegate = moves; file.addItem(moves.item)
+            }
         }
         file.addItem(.separator())
         let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")

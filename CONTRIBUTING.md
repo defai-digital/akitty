@@ -134,7 +134,10 @@ an isolated debug test build. No model account or SSH host is needed.
 The test starts a fresh local daemon and five Mac shells. Three run AX Code,
 Claude Code and Codex through Docker with separate homes and a shared Linux
 working directory. The other two run the remount report checker on the Mac
-and release one round of text replies at a time. The second round is held
+and release one round of text replies at a time. During the first round,
+the host moves Codex to a new tab and then to each adjacent tab. It checks
+that the terminal references and shell processes stay the same and that
+the new split order survives reattachment. The second round is held
 until the Mac window detaches. Reopening the same workspace verifies the
 layout, focus and individual responses before the third round can finish.
 Each client invocation uses a fresh prompt. This covers terminal continuity.

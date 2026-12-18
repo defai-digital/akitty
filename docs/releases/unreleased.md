@@ -1,5 +1,8 @@
 # Unreleased
 
+- **Shell → Move Workspace Pane** moves a running pane to a new tab or
+  the tab on either side. The shell keeps its output, label and review
+  setting. The saved grouping returns when you reattach.
 - Move a tab left or right from the Window menu or command palette
   without losing your selection in Find. A tab's context menu can
   reorder it in the background. Existing shortcuts stay the same.

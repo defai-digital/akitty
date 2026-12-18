@@ -62,13 +62,18 @@ per-tab focus before detaching with the final, single-pane tab selected.
 The same suite runs five simultaneous instances of the bundled
 `akitty-agent` hook client. The synthetic Claude Code and Codex prompts
 share a command, directory and conversation ID. The tests read the native
-sheet labels and check each caller's actual reply across tab moves,
+sheet labels and check each caller's actual reply across tab and pane moves,
 denial, approval, cancellation, reclaim and detach. A separate test opens
 two workspaces whose first panes both request the same command and checks
 the PID written by the approved shell. These cases do not call a model.
 The [divider tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift)
 compare the actual widths of four restored views to their saved ratios,
 including a leading or trailing pane spanning 70 percent of the row.
+[Pane move tests](../macos/Tests/AkittyKitTests/WorkspacePaneMoveTests.swift)
+check both tabs' proportions at the eight-pane limit, activity callbacks,
+stale menu choices, Find focus and the last saved grouping after a lost
+writer. The menu tests supply a key window to the delegate. Physical
+keyboard navigation and VoiceOver still need manual checks.
 These tests cannot determine what custom shell startup files do.
 
 ## Reading a disconnected workspace

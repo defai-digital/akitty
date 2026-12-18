@@ -380,6 +380,17 @@ display does not change a layout for another display. A workspace resize
 uses the settled grid on the next main queue turn, so mounting siblings
 does not resize a running PTY to a temporary full-window grid.
 
+Moving a pane between tabs uses the same layout save as a divider edit.
+The Shell menu captures the focused view and ordered groups of pane IDs.
+Dispatch rechecks both, the writer, any modal review and any structural edit.
+The main actor moves the existing pane and rebinds its tab callbacks.
+The pane keeps its session, command lease, review channel and Find target.
+A new tab appears immediately after the source. A receiving split appends
+the pane with the nearest mean share. A nonempty source focuses the next
+neighbour, falling back to the previous one. The helper still requires
+the exact set of existing pane IDs. A crash before the save commits can
+leave the previous grouping intact.
+
 A definite refusal of a new pane leaves the current writer in place.
 An invalid creation reply or an unexpected placement ends the attachment.
 The next manual attach reads the daemon's committed layout. The client

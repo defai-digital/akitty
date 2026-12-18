@@ -278,11 +278,7 @@ import AppKit
     private var commandTarget: TerminalView? { editingFind ? searchOwner : active }
     /// The focused pane's profile, even when that is the defaults (nil); the window's own profile only without a pane.
     private var inheritedProfile: UUID? { if let commandTarget { return commandTarget.profileID }; return profile }
-    /// Opens a tab whose first pane uses `profile` (nil: the Settings defaults). A tab chosen from New Tab with Profile
-    /// passes `copyDirectory: false`, so it starts in the profile's (or Settings') folder rather than the focused pane's.
-    /// A restored layout passes its saved folder as `directory`; nil there falls back to this window's folder.
-    func newTab(profile: UUID?, copyDirectory: Bool = true, directory savedDirectory: String?? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
-        guard workspace == nil || workspaceSession != nil else { throw AkittyError.core("Open a separate window for a new terminal.") }
+    private func emptyTab() -> (NSTabViewItem, NSSplitView) {
         let split = workspace == nil ? NSSplitView() : WorkspaceSplitView()
         split.isVertical = true; split.dividerStyle = .thin
         if workspace != nil {
@@ -290,6 +286,14 @@ import AppKit
                 name: NSSplitView.didResizeSubviewsNotification, object: split)
         }
         let item = NSTabViewItem(identifier: UUID()); item.label = TabTitle.defaultTitle; item.view = split
+        return (item, split)
+    }
+    /// Opens a tab whose first pane uses `profile` (nil: the Settings defaults). A tab chosen from New Tab with Profile
+    /// passes `copyDirectory: false`, so it starts in the profile's (or Settings') folder rather than the focused pane's.
+    /// A restored layout passes its saved folder as `directory`; nil there falls back to this window's folder.
+    func newTab(profile: UUID?, copyDirectory: Bool = true, directory savedDirectory: String?? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
+        guard workspace == nil || workspaceSession != nil else { throw AkittyError.core("Open a separate window for a new terminal.") }
+        let (item, split) = emptyTab()
         // Read the focused pane before the new tab becomes selected.
         let directory = savedDirectory ?? (copyDirectory ? directoryForNewTab() : nil)
         // Ordinary tabs already resolved their source pane's folder; a missing one uses the profile defaults.
@@ -1328,7 +1332,7 @@ import AppKit
         return split.shares
     }
 
-    private func applyWorkspaceLayout(_ layout: WorkspaceLayout) {
+    private func applyWorkspaceLayout(_ layout: WorkspaceLayout, focusTerminal: Bool = true) {
         var selected: TerminalView?
         for (item, tab) in zip(tabs.tabViewItems, layout.tabs) {
             guard let split = item.view as? NSSplitView, let focus = split.arrangedSubviews
@@ -1340,7 +1344,7 @@ import AppKit
         if let selected, let split = selected.superview?.superview as? NSSplitView,
            let item = tabs.tabViewItems.first(where: { $0.view === split }) {
             tabs.selectTabViewItem(item)
-            window?.makeFirstResponder(selected)
+            if focusTerminal { window?.makeFirstResponder(selected) }
         }
         applyWorkspaceShares(layout)
         refreshTabs()
@@ -1362,6 +1366,60 @@ import AppKit
 
     @objc private func workspaceSplitResized(_ note: Notification) {
         workspaceController?.changed()
+    }
+
+    private func workspaceMove(_ move: WorkspacePaneMove) -> WorkspaceLayout? {
+        guard workspaceController != nil, allowsTabReorder, !reorderingTabs,
+              !tabChips.contains(where: \.trackingTab),
+              let layout = workspaceLayout(), layout.selected == focusedTerminal?.session.workspacePane?.id,
+              !panes.contains(where: { $0.terminal.session.workspaceDisconnected }) else { return nil }
+        return layout.movingSelectedPane(move)
+    }
+
+    func canMoveWorkspacePane(_ move: WorkspacePaneMove) -> Bool { workspaceMove(move) != nil }
+
+    /// This changes only geometry, just like reordering tabs. Keep the same
+    /// TerminalPane, its original approval binding and the existing writer.
+    @discardableResult func moveWorkspacePane(_ move: WorkspacePaneMove) -> Bool {
+        guard let layout = workspaceMove(move), let item = tabs.selectedTabViewItem,
+              let source = item.view as? WorkspaceSplitView, let pane = rememberedPane(in: source),
+              pane.terminal.session.workspacePane?.id == layout.selected else { return false }
+        let index = tabs.indexOfTabViewItem(item)
+        let destination: NSTabViewItem, split: NSSplitView
+        switch move {
+        case .newTab:
+            (destination, split) = emptyTab()
+        case .left, .right:
+            destination = tabs.tabViewItem(at: index + (move == .left ? -1 : 1))
+            guard let existing = destination.view as? WorkspaceSplitView else { return false }
+            split = existing
+        }
+
+        // Do not let AppKit select a temporary neighbour, take the Find
+        // field's responder or acknowledge an unrelated tab during the move.
+        let keepFind = editingFind
+        reorderingTabs = true
+        if move == .newTab { tabs.insertTabViewItem(destination, at: index + 1) }
+        source.removeArrangedSubview(pane); pane.removeFromSuperview()
+        split.addArrangedSubview(pane); bindPane(pane, in: split)
+        tabs.selectTabViewItem(destination)
+        if source.arrangedSubviews.isEmpty {
+            tabs.removeTabViewItem(item)
+            let id = ObjectIdentifier(source)
+            workingTabs.remove(id); finishedTabs.remove(id); belledTabs.remove(id)
+        }
+        reorderingTabs = false
+        applyWorkspaceLayout(layout, focusTerminal: !keepFind)
+        if !source.arrangedSubviews.isEmpty { refreshActivity(of: source) }
+        refreshActivity(of: split)
+        if window?.isKeyWindow == true { acknowledgeSelectedTab() }
+        if let window {
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: "Moved pane \(layout.selected) to tab \(tabs.indexOfTabViewItem(destination) + 1) of \(tabs.numberOfTabViewItems).",
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue
+            ])
+        }
+        return true
     }
 
     private func addWorkspacePane(split: Bool, source: TerminalView?) {

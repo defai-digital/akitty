@@ -151,6 +151,20 @@ When you add a split, the existing panes keep their relative widths.
 For example, adding a third pane to a 30% and 70% pair leaves that pair
 in the same ratio and gives the new pane about a third of the row.
 
+**Move a running pane.** Focus the pane and choose **Shell → Move
+Workspace Pane**. **To New Tab** takes one pane out of a split and
+opens it in a tab immediately to the right. **To Tab on Left** and
+**To Tab on Right** place the pane at the right edge of the adjacent
+tab. If the source tab becomes empty, it disappears. The remaining
+panes in each tab keep their relative widths.
+
+The same shell, output, label and review setting follow the pane.
+A request waiting in the destination tab may now be visible for review.
+Finish any open sheet before moving a pane. If focus or tab order
+changes while the menu is open, reopen the menu to select a destination.
+Moves stay within the current workspace and are available at the
+eight-pane limit.
+
 **Try a three-pane project.** Use the three-shell layout or start with one
 shell and press **⌘D**, then **⌘T**. Start a coding agent and tests side by side
 and use the other tab for a server. Split that tab once or twice to add

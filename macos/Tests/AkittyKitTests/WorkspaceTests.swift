@@ -408,7 +408,10 @@ final class WorkspaceTests: XCTestCase {
         view.agentAttention.report("waiting", visible: false)
         view.setAgentActivity(.init(agent: "codex", sessionID: "old", state: .waiting))
         let attachment = try XCTUnwrap(view.session.workspacePane?.attachment)
+        XCTAssertTrue(window.canMoveWorkspacePane(.left))
         attachment.disconnect()
+        XCTAssertFalse(window.moveWorkspacePane(.left))
+        XCTAssertEqual(window.workspaceLayout()?.tabs.map(\.panes), [[1], [2]])
         // Only the active tab polls. A hidden tab must not keep stale badges
         // until its next safety timer.
         foreground.poll()
@@ -1378,6 +1381,71 @@ final class WorkspaceTests: XCTestCase {
         let final = try await reopen(helper: helper, env: env, target: target)
         XCTAssertEqual(final.layout, returned)
         let session = try XCTUnwrap(final.sessions.first)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testMovingWorkspacePanePreservesFindFocusAndOriginalProcessesAcrossImmediateDetach() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let owner = try XCTUnwrap(app.windows.last)
+        let host = try XCTUnwrap(owner.window)
+        let target = try XCTUnwrap(owner.workspace)
+        try await waitForLayout(owner, count: 1)
+        for move in WorkspacePaneMove.allCases { XCTAssertFalse(owner.moveWorkspacePane(move)) }
+        for count in 2...4 {
+            owner.perform(count == 4 ? .newTab : .split)
+            XCTAssertFalse(owner.moveWorkspacePane(.newTab))
+            try await waitForLayout(owner, count: count)
+        }
+        let views = owner.panes.map(\.terminal)
+        var pids: [UInt32: Int] = [:]
+        for view in views {
+            view.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
+            let screen = try await waitForScreen(view) { Self.pid($0) != nil }
+            pids[try XCTUnwrap(view.session.workspacePane?.id)] = try XCTUnwrap(Self.pid(screen))
+        }
+        XCTAssertEqual(Set(pids.values).count, 4)
+        let moved = views[1]
+        owner.focus(moved)
+        let split = try XCTUnwrap(owner.tabs.selectedTabViewItem?.view as? NSSplitView)
+        split.setPosition(split.bounds.width * 0.2, ofDividerAt: 0)
+        host.layoutIfNeeded()
+        let initial = try XCTUnwrap(owner.workspaceLayout())
+        let expected = try XCTUnwrap(initial.movingSelectedPane(.newTab))
+        owner.showFind(moved)
+        let editor = try XCTUnwrap(owner.findBar.field.currentEditor())
+        owner.findQuery = "workspace-pid"
+        XCTAssertTrue(owner.moveWorkspacePane(.newTab))
+        XCTAssertEqual(owner.workspaceLayout(), expected)
+        XCTAssertTrue(owner.active === moved)
+        XCTAssertTrue(host.firstResponder === editor)
+        XCTAssertEqual(owner.findQuery, "workspace-pid")
+        owner.closeFind()
+        XCTAssertTrue(host.firstResponder === moved)
+        owner.selectAdjacentTab(-1)
+        XCTAssertTrue(owner.active === views[2])
+        owner.selectAdjacentTab(1)
+        XCTAssertTrue(owner.active === moved)
+        XCTAssertTrue(owner.moveWorkspacePane(.right))
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 3], [4, 2]])
+        XCTAssertTrue(owner.active === moved)
+        XCTAssertFalse(owner.canMoveWorkspacePane(.right))
+        XCTAssertTrue(owner.moveWorkspacePane(.left))
+        let saved = try XCTUnwrap(owner.workspaceLayout())
+        XCTAssertEqual(saved.tabs.map(\.panes), [[1, 3, 2], [4]])
+        XCTAssertEqual(saved.selected, 2)
+        XCTAssertTrue(owner.active === moved)
+        XCTAssertTrue(owner.panes.allSatisfy { pane in views.contains(where: { $0 === pane.terminal }) })
+        // The final move has not yet reached the coalesced save timer.
+        host.close()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        XCTAssertEqual(restored.workspaceLayout(), saved)
+        for view in restored.panes.map(\.terminal) {
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            let screen = try await waitForScreen(view) { Self.pid($0) == pids[id] }
+            XCTAssertEqual(Self.pid(screen), pids[id])
+        }
+        let session = try XCTUnwrap(restored.active?.session)
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
 

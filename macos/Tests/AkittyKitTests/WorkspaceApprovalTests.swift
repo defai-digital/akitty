@@ -1546,6 +1546,7 @@ import XCTest
     func testIdenticalPermissionHooksStayWithTheirFiveShellsAcrossReorderReclaimAndDetach() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }
+        fixture.service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
         let owner = try await fixture.startReviewedProject()
         let host = try XCTUnwrap(owner.window)
         let views = owner.panes.map(\.terminal), service = fixture.service
@@ -1608,6 +1609,8 @@ import XCTest
             XCTAssertEqual(try output(id), Data())
         }
         try checkSheet(5)
+        XCTAssertFalse(owner.moveWorkspacePane(.left))
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [5], [3, 4]])
         try await fixture.answer(views[4], allow: false)
         try await fixture.wait { done(5) && host.attachedSheet == nil }
         XCTAssertEqual(try decision(5), "deny")
@@ -1616,8 +1619,16 @@ import XCTest
         XCTAssertTrue(service.cancelQueued(for: try XCTUnwrap(row(2)?.key)))
         try await fixture.wait { done(2) }
         XCTAssertEqual(try output(2), Data())
-        owner.selectTab(at: 0)
+        // Joining the tab makes the waiting pane visible. Only the original
+        // request may reach its review, never the shell that just moved.
+        let queued = try XCTUnwrap(row(1)?.key)
+        XCTAssertTrue(owner.moveWorkspacePane(.left))
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 2, 5], [3, 4]])
         try await fixture.wait { row(1)?.canShow == true }
+        XCTAssertEqual(row(1)?.key, queued)
+        XCTAssertTrue(owner.active === views[0])
+        XCTAssertEqual(views.map(\.session.id), sessionIDs)
+        XCTAssertEqual(service.pendingCount, 3)
         try checkSheet(1)
         try await fixture.answer(views[0], allow: true)
         try await fixture.wait { done(1) && host.attachedSheet == nil }
@@ -1627,7 +1638,7 @@ import XCTest
 
         // Either sibling can reach the sheet first. Reclaim only that
         // pane. Its neighbor must still get a separate human review.
-        owner.selectTab(at: 2)
+        owner.selectTab(at: 1)
         try await fixture.wait { row(3)?.canShow == true || row(4)?.canShow == true }
         let (first, last) = row(3)?.canShow == true ? (3, 4) : (4, 3)
         try checkSheet(first)
@@ -1646,7 +1657,7 @@ import XCTest
         for id in [2, 3, 4] { XCTAssertEqual(row(id)?.phase, .cancelled) }
         let restored = try await fixture.reopenProjectWithoutReview()
         XCTAssertEqual(restored.active?.session.workspacePane?.attachment.workspaceID, workspaceID)
-        XCTAssertEqual(restored.workspaceLayout()?.ids, [1, 2, 5, 3, 4])
+        XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), [[1, 2, 5], [3, 4]])
         XCTAssertFalse(service.showApproval(for: remaining))
         XCTAssertNil(restored.window?.attachedSheet)
         XCTAssertEqual(service.historyRows().count, 5)

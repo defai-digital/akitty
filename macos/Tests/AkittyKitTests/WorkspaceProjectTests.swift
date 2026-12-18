@@ -249,6 +249,23 @@ extension WorkspaceTests {
             XCTAssertTrue(first.tabChips[1].label.contains("[\(saved)]"))
             checkpoint = ProjectCheckpoint(identity: identity, writer: getpid(), shells: shells)
             try await wait("held-1")
+            // The Codex request is still in flight. Make the test runner the
+            // leftmost split without restarting either of its neighbours.
+            let codex = first.panes[2].terminal, tests = first.panes[3].terminal
+            let references = Set(app.workspaceEntities().map(\.id))
+            first.focus(codex)
+            XCTAssertTrue(first.moveWorkspacePane(.newTab))
+            XCTAssertEqual(first.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [4], [3], [5]])
+            XCTAssertTrue(first.moveWorkspacePane(.right))
+            XCTAssertEqual(first.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [4], [5, 3]])
+            XCTAssertTrue(first.moveWorkspacePane(.left))
+            XCTAssertEqual(first.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [4, 3], [5]])
+            XCTAssertTrue(first.active === codex)
+            XCTAssertEqual(Set(app.workspaceEntities().map(\.id)), references)
+            XCTAssertEqual(app.workspacePaneLabels.label(for: codex.session), temporary)
+            first.focus(tests)
+            XCTAssertTrue(first.tabChips[1].label.contains("[\(saved)]"))
+            try checkpoint.verify(daemon: daemon)
             try release(1)
             try await wait("held-2")
             try await check(first, checkpoint, through: 1)
@@ -273,7 +290,7 @@ extension WorkspaceTests {
                                           workspaceID: identity, allowRequests: false, preferences: .init())
         let restored = try app.showWorkspaceTerminal(group)
         try await waitForLayout(restored, count: 5)
-        XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [3, 4], [5]])
+        XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [4, 3], [5]])
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 4)
         XCTAssertTrue(restored.tabChips[1].label.contains("[\(saved)]"))
         for view in restored.panes.map(\.terminal) {
