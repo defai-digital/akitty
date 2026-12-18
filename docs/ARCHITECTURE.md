@@ -254,6 +254,12 @@ Late callbacks cannot restart polling or turn a lost connection into a
 completed turn. Waking the Mac requests a fresh snapshot of each attached
 pane and never resends input.
 
+Each tab keeps its last measurable divider shares with the ordered pane
+IDs. Hidden tabs can have zero width during layout. In that case their
+saved shares survive until they are visible again. A workspace resize
+uses the settled grid on the next main queue turn, so mounting siblings
+does not resize a running PTY to a temporary full-window grid.
+
 The app discards workspace clipboard escape requests and ignores control claims
 in snapshots outside an authenticated, review-enabled attachment.
 [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)

@@ -137,6 +137,7 @@ struct RenderReuse: Equatable {
     private let imageStore = ImageStore()
     private var lastCellPixels: (Int, Int) = (0, 0)
     private static let workspaceRequestLimit = 64
+    private var workspaceResizeScheduled = false
     private var workspaceResizePending = false
     private var workspaceResizeDeferred = false
     private var workspaceRequests = 0
@@ -412,8 +413,23 @@ struct RenderReuse: Equatable {
     // A new backing scale changes the cell's device-pixel size even when the grid does not change.
     public override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); resizeTerminal(); redraw() }
     private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
-    private func resizeTerminal() {
+    private func resizeTerminal(afterLayout: Bool = false) {
         guard bounds.width > 20, bounds.height > 20, !stopped else { return }
+        if session.workspace != nil {
+            // AppKit mounts a tab at full width before adding its siblings.
+            // Sending that intermediate geometry would reflow the saved
+            // screen and make interactive programs redraw their prompts.
+            guard window != nil, !workspaceDisconnectReported else { return }
+            if !afterLayout {
+                guard !workspaceResizeScheduled else { return }
+                workspaceResizeScheduled = true
+                DispatchQueue.main.async { [weak self] in
+                    self?.workspaceResizeScheduled = false
+                    self?.resizeTerminal(afterLayout: true)
+                }
+                return
+            }
+        }
         let cols = min(512, max(2, Int((bounds.width - 16) / cellSize.width)))
         let rows = min(256, max(1, min(32768 / cols, Int((bounds.height - 16) / cellSize.height))))
         // Programs sizing graphics ask for cell pixels (CSI 16 t); report device pixels.

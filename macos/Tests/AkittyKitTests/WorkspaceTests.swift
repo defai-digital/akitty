@@ -542,6 +542,68 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.session.workspaceDisconnected })
     }
 
+    @MainActor func testHiddenTabKeepsDividerSharesAndFiveShellsStayDistinctAcrossReattach() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let window = try XCTUnwrap(app.windows.last)
+        let target = try XCTUnwrap(window.workspace)
+        try await waitForLayout(window, count: 1)
+        window.perform(.split)
+        try await waitForLayout(window, count: 2)
+        let hidden = try XCTUnwrap(window.tabs.selectedTabViewItem?.view as? NSSplitView)
+        hidden.setPosition(hidden.bounds.width * 0.28, ofDividerAt: 0)
+        window.window?.layoutIfNeeded()
+        window.perform(.newTab)
+        try await waitForLayout(window, count: 3)
+        window.perform(.split)
+        try await waitForLayout(window, count: 4)
+        window.perform(.split)
+        try await waitForLayout(window, count: 5)
+        let active = try XCTUnwrap(window.tabs.selectedTabViewItem?.view as? NSSplitView)
+        active.setPosition(active.bounds.width * 0.19, ofDividerAt: 0)
+        active.setPosition(active.bounds.width * 0.61, ofDividerAt: 1)
+        window.window?.layoutIfNeeded()
+        var pids: [UInt32: Int] = [:]
+        for pane in window.panes {
+            let view = pane.terminal
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            view.send("printf '\\nworkspace-pid=%d\\n%s%s\\n' \"$$\" 分頁 \(id)\r")
+        }
+        for pane in window.panes {
+            let view = pane.terminal
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            let screen = try await waitForScreen(view) { $0.lines.contains(where: { $0.hasPrefix("分頁\(id)") }) }
+            pids[id] = try XCTUnwrap(Self.pid(screen))
+        }
+        XCTAssertEqual(Set(pids.values).count, 5)
+        // An offscreen split may temporarily have no measurable content
+        // while AppKit is changing the window geometry.
+        hidden.frame.size.width = 0
+        for pane in hidden.arrangedSubviews { pane.frame.size.width = 0 }
+        let saved = try XCTUnwrap(window.workspaceLayout())
+        XCTAssertEqual(saved.selected, 5)
+        XCTAssertEqual(Double(saved.tabs[0].weights[0]), 280_000, accuracy: 12_000)
+        XCTAssertEqual(Double(saved.tabs[1].weights[0]), 190_000, accuracy: 12_000)
+        window.window?.close()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
+        restored.selectTab(at: 0)
+        restored.window?.layoutIfNeeded()
+        let layout = try XCTUnwrap(restored.workspaceLayout())
+        XCTAssertEqual(layout.ids, [1, 2, 3, 4, 5])
+        XCTAssertEqual(Double(layout.tabs[0].weights[0]), 280_000, accuracy: 12_000)
+        XCTAssertEqual(Double(layout.tabs[1].weights[0]), 190_000, accuracy: 12_000)
+        for pane in restored.panes {
+            let view = pane.terminal
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            let screen = try await waitForScreen(view) { Self.pid($0) != nil }
+            XCTAssertEqual(Self.pid(screen), pids[id])
+            XCTAssertTrue(screen.lines.contains { $0.hasPrefix("分頁\(id)") }, "Pane \(id) at \(screen.cols) columns: \(screen.text)")
+        }
+        let session = try XCTUnwrap(restored.active).session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
     @MainActor func testTabsSplitsReorderAndDividerPositionsReturnWithOriginalShells() async throws {
         let (app, helper, env) = try await newWorkspace(layouts: true)
         defer { app.windows.forEach { $0.window?.close() } }

@@ -32,6 +32,13 @@ import AppKit
     }
 }
 
+/// A hidden tab can temporarily have no measurable width. Keep the last
+/// meaningful proportions with the split so tab moves preserve them and
+/// closing a tab releases them.
+@MainActor private final class WorkspaceSplitView: NSSplitView {
+    var shares: (panes: [UInt32], weights: [UInt32])?
+}
+
 @MainActor final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
     var quickDismiss: (() -> Void)?
     let tabs = NSTabView()
@@ -241,7 +248,8 @@ import AppKit
     /// A restored layout passes its saved folder as `directory`; nil there falls back to this window's folder.
     func newTab(profile: UUID?, copyDirectory: Bool = true, directory savedDirectory: String?? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
         guard workspace == nil || workspaceSession != nil else { throw AkittyError.core("Open a separate window for a new terminal.") }
-        let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .thin
+        let split = workspace == nil ? NSSplitView() : WorkspaceSplitView()
+        split.isVertical = true; split.dividerStyle = .thin
         if workspace != nil {
             NotificationCenter.default.addObserver(self, selector: #selector(workspaceSplitResized(_:)),
                 name: NSSplitView.didResizeSubviewsNotification, object: split)
@@ -389,10 +397,14 @@ import AppKit
             split.adjustSubviews()
             setShares(Array(repeating: 1, count: split.arrangedSubviews.count), of: split)
         }
-        DispatchQueue.main.async { [weak self, weak split] in
-            guard let split else { return }
-            split.adjustSubviews()
-            self?.setShares(Array(repeating: 1, count: split.arrangedSubviews.count), of: split)
+        // An opening supplies its own shares. Queuing equal widths behind
+        // them would send transient grid sizes to an already running PTY.
+        if workspaceSession?.workspacePane == nil || workspaceController != nil {
+            DispatchQueue.main.async { [weak self, weak split] in
+                guard let split else { return }
+                split.adjustSubviews()
+                self?.setShares(Array(repeating: 1, count: split.arrangedSubviews.count), of: split)
+            }
         }
         window?.makeFirstResponder(pane.terminal)
         return pane
@@ -830,8 +842,18 @@ import AppKit
         }
     }
     func windowDidBecomeKey(_ notification: Notification) { acknowledgeSelectedTab(); layoutTitlebar() }
+    func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
+        guard !reorderingTabs, workspaceController != nil,
+              let split = tabView.selectedTabViewItem?.view as? WorkspaceSplitView else { return }
+        _ = workspaceShares(of: split, selected: true)
+    }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         guard !reorderingTabs else { return }
+        if let split = tabViewItem?.view as? WorkspaceSplitView, let shares = split.shares,
+           shares.panes == workspacePaneIDs(in: split) {
+            split.adjustSubviews()
+            setShares(shares.weights.map(Double.init), of: split)
+        }
         if window?.isKeyWindow == true, let split = tabViewItem?.view as? NSSplitView {
             finishedTabs.remove(ObjectIdentifier(split)); belledTabs.remove(ObjectIdentifier(split))
             clearAgentErrors(in: split)
@@ -1070,20 +1092,38 @@ import AppKit
         }
         applyWorkspaceLayout(layout)
         workspaceController = WorkspaceLayoutController(window: self, attachment: attachment, layout: layout)
-        // New panes queue equal widths during construction. Restore the
-        // daemon's proportions after the content view receives its final size.
-        DispatchQueue.main.async { [weak self] in self?.applyWorkspaceShares(layout) }
     }
 
     private func applyWorkspaceShares(_ layout: WorkspaceLayout) {
         window?.layoutIfNeeded()
         for (item, tab) in zip(tabs.tabViewItems, layout.tabs) {
-            guard let split = item.view as? NSSplitView,
-                  split.arrangedSubviews.compactMap({ ($0 as? TerminalPane)?.terminal.session.workspacePane?.id }) == tab.panes,
+            guard let split = item.view as? WorkspaceSplitView, workspacePaneIDs(in: split) == tab.panes,
                   tab.panes.count > 1 else { continue }
+            split.shares = (tab.panes, tab.weights)
+            guard split.bounds.width > 0 else { continue }
             split.adjustSubviews()
             setShares(tab.weights.map(Double.init), of: split)
         }
+    }
+
+    private func workspacePaneIDs(in split: WorkspaceSplitView) -> [UInt32] {
+        split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.session.workspacePane?.id }
+    }
+
+    private func workspaceShares(of split: WorkspaceSplitView, selected: Bool) -> (panes: [UInt32], weights: [UInt32])? {
+        let ids = workspacePaneIDs(in: split)
+        guard !ids.isEmpty, ids.count == split.arrangedSubviews.count else { return nil }
+        guard ids.count > 1 else { return (ids, [1]) }
+        let views = split.arrangedSubviews.compactMap { $0 as? TerminalPane }
+        let measurable = split.bounds.width > split.dividerThickness * CGFloat(ids.count - 1) &&
+            views.allSatisfy { $0.frame.width.isFinite && $0.frame.width > 0 }
+        if !selected || !measurable, let saved = split.shares, saved.panes == ids { return saved }
+        guard measurable else { return (ids, Array(repeating: 1, count: ids.count)) }
+        let weights = fractions(of: views).map {
+            UInt32(max(1, min(1_000_000, ($0 * 1_000_000).rounded())))
+        }
+        split.shares = (ids, weights)
+        return split.shares
     }
 
     private func applyWorkspaceLayout(_ layout: WorkspaceLayout) {
@@ -1109,16 +1149,11 @@ import AppKit
         var rows: [WorkspaceLayout.Tab] = []
         var selected: UInt32?
         for item in tabs.tabViewItems {
-            guard let split = item.view as? NSSplitView,
-                  let focused = rememberedPane(in: split)?.terminal.session.workspacePane?.id else { return nil }
-            let views = split.arrangedSubviews.compactMap { $0 as? TerminalPane }
-            let ids = views.compactMap { $0.terminal.session.workspacePane?.id }
-            guard !ids.isEmpty, ids.count == views.count else { return nil }
-            let weights = views.count == 1 ? [UInt32(1)] : fractions(of: views).map {
-                UInt32(max(1, min(1_000_000, ($0 * 1_000_000).rounded())))
-            }
+            guard let split = item.view as? WorkspaceSplitView,
+                  let focused = rememberedPane(in: split)?.terminal.session.workspacePane?.id,
+                  let shares = workspaceShares(of: split, selected: item === tabs.selectedTabViewItem) else { return nil }
             if item === tabs.selectedTabViewItem { selected = focused }
-            rows.append(.init(panes: ids, focused: focused, weights: weights))
+            rows.append(.init(panes: shares.panes, focused: focused, weights: shares.weights))
         }
         return selected.map { WorkspaceLayout(selected: $0, tabs: rows) }
     }
