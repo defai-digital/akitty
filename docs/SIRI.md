@@ -349,6 +349,16 @@ denies a command and cancels a second request during review in a private zsh
 PTY. Both must leave input with the human and the output file absent. The
 test approves a fresh request, verifies one write and reclaims input.
 
+The private host also asks the workspace client to create a reviewed
+shell and a five-pane workspace. Both attempts must fail. With
+`--check-host`, the development helper rejects the ad hoc host.
+With `--check-release`, run immediately after `scripts/build-app.sh release`,
+the optimized client rejects the ad hoc helper before requesting a
+workspace. Each check compares window and pane identities, verifies
+the original shell PID and rules out a silent terminal-only fallback.
+Neither host has the signing identity required for a successful local
+workspace review. Verify that path separately with a signed build.
+
 The first process enables **Save Summaries** in its own temporary event
 directory. The second opens the same directory, checks the three saved
 outcomes and approves one write to a separate file. It requests the same

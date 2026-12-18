@@ -295,6 +295,7 @@ SHELL
             echo "Running $phase with ${host##*/}."
         fi
         env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
+            AKITTY_TEST_FIXTURE_CONFIG="$config" \
             "$host/Contents/MacOS/IntentFixture" "$phase"
         if (( archive_upgrade )) && [[ $(archive_daemon_identity) != "$archive_identity" ]]; then
             echo "The old daemon or socket changed during $phase." >&2

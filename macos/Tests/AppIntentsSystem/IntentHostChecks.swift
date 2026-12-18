@@ -70,6 +70,54 @@ import AppIntents
         }
     }
 
+    /// This disposable app never has AkiTTY's Developer ID. A request for
+    /// reviews must fail explicitly, without creating terminal-only shells.
+    private static func checkUnverifiedReview(_ app: AkittyApplication, root: URL,
+                                              workspace: TerminalWindow) async throws {
+        try await waitForLayout(workspace, count: 1)
+        guard let view = workspace.active, !view.session.acceptsLocalAgentRequests else {
+            throw AkittyError.core("Expected one terminal-only workspace.")
+        }
+        let pid = try await shellPID(view, marker: "before-check=", command: "printf '\\nbefore-check=%d!\\n' \"$$\"")
+        var prefs = TerminalPreferences()
+        prefs.shell = "/bin/zsh"; prefs.shellIntegration = true
+        let client = app.workspaceClient
+        let expected: String
+        switch ProcessInfo.processInfo.environment["AKITTY_TEST_FIXTURE_CONFIG"] {
+        case "release": expected = "Cannot verify the local workspace daemon against the bundled helper."
+        case "debug": expected = "Local workspace approval requires the signed AkiTTY app."
+        default: throw AkittyError.core("Missing fixture build configuration.")
+        }
+        let terminals = try app.terminalEntities().map(\.id)
+        let panes = app.workspaceEntities().map(\.id)
+        func checkInventory() async throws {
+            let items = try await client.list(host: nil)
+            guard items.count == 1, let item = items.first, item.name == "intent-test",
+                  item.attached, !item.exited, item.pane_count == 1, item.approval_instance == nil,
+                  app.windows.count == 2, try app.terminalEntities().map(\.id) == terminals,
+                  app.workspaceEntities().map(\.id) == panes, !app.agentRequests.enabled else {
+                throw AkittyError.core("A refused review changed the window or workspace list.")
+            }
+        }
+        try await checkInventory()
+        for starter: WorkspaceStarter? in [nil, .five] {
+            do {
+                _ = try await client.open(WorkspaceTarget(host: nil, name: "review-check"), create: true,
+                                          directory: root.path, instance: nil, allowRequests: true,
+                                          preferences: prefs, starter: starter)
+                throw AkittyError.core("An unverified host opened a workspace with reviews requested.")
+            } catch let error where error.localizedDescription == expected {
+                print("Review refusal for \(starter?.count ?? 1) shell(s): \(error.localizedDescription)")
+            }
+            try await checkInventory()
+        }
+        guard workspace.active === view, !view.session.acceptsLocalAgentRequests,
+              try await shellPID(view, marker: "after-check=", command: "printf '\\nafter-check=%d!\\n' \"$$\"") == pid else {
+            throw AkittyError.core("The original shell or its review setting changed after a refusal.")
+        }
+        try await checkInventory()
+    }
+
     static func run(_ app: AkittyApplication, root: URL, workspace: TerminalWindow,
                     original: WorkspacePaneEntity, initial: TerminalEntity) async throws {
         defer {
@@ -80,6 +128,7 @@ import AppIntents
                 window.window?.close()
             }
         }
+        try await checkUnverifiedReview(app, root: root, workspace: workspace)
         try await reattach(app, workspace: workspace, original: original)
 
         guard let terminal = try await NewTerminalIntent().perform().value,
