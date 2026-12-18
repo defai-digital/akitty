@@ -1,5 +1,7 @@
 # Unreleased
 
+- The SSH relay restores the original blocking mode of shared input and
+  output streams on exit, including after an invalid frame.
 - In New Workspace on this Mac, choose a three- or five-shell layout
   with **Labels** to start with names for agents, tests and logs.
   These names last until you quit unless you choose to keep one.

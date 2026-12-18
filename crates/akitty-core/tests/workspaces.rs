@@ -235,6 +235,35 @@ fn reattached_exited_workspace_can_resize_for_review_without_restarting() {
 }
 
 #[test]
+fn relay_returns_shared_stdio_to_the_callers_original_mode() {
+    use std::os::fd::{AsRawFd, OwnedFd};
+
+    fn nonblocking(socket: &UnixStream) -> bool {
+        // SAFETY: the borrowed socket owns this descriptor throughout F_GETFL.
+        let flags = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_GETFL) };
+        assert!(flags >= 0);
+        flags & libc::O_NONBLOCK != 0
+    }
+    let daemon = Daemon::start();
+    for malformed in [false, true] {
+        let (input, mut writer) = UnixStream::pair().unwrap();
+        let (output, _reader) = UnixStream::pair().unwrap();
+        output.set_nonblocking(malformed).unwrap();
+        if malformed { writer.write_all(&[0; 4]).unwrap(); }
+        drop(writer);
+        let result = Command::new(HELPER)
+            .arg("relay")
+            .env("AKITTY_WORKSPACE_DIR", &daemon.path)
+            .stdin(OwnedFd::from(input.try_clone().unwrap()))
+            .stdout(OwnedFd::from(output.try_clone().unwrap()))
+            .output().unwrap();
+        assert_eq!(result.status.success(), !malformed);
+        assert!(!nonblocking(&input));
+        assert_eq!(nonblocking(&output), malformed);
+    }
+}
+
+#[test]
 fn relay_death_drops_writer_and_thirty_sessions_remain_attachable() {
     let daemon = Daemon::start();
     let mut relay = Command::new(HELPER)

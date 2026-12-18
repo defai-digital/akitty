@@ -7,7 +7,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
@@ -1002,7 +1002,44 @@ fn connect(directory: &Path) -> io::Result<UnixStream> {
     }
 }
 
-/// One absolute deadline covers the full frame on a socket or relay stdio.
+/// F_SETFL also changes descriptors retained by the process that launched
+/// the relay. Undo only our own O_NONBLOCK change on return or early error.
+struct RelayMode<'a> {
+    fd: BorrowedFd<'a>,
+    changed: bool,
+}
+
+impl<'a> RelayMode<'a> {
+    fn acquire(fd: BorrowedFd<'a>) -> io::Result<Self> {
+        let changed = Self::set(fd, true)?;
+        Ok(Self { fd, changed })
+    }
+
+    fn set(fd: BorrowedFd<'_>, enabled: bool) -> io::Result<bool> {
+        let fd = fd.as_raw_fd();
+        // SAFETY: the borrowed descriptor is live and F_GETFL takes no argument.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags < 0 { return Err(io::Error::last_os_error()); }
+        let next = if enabled { flags | libc::O_NONBLOCK } else { flags & !libc::O_NONBLOCK };
+        if flags == next { return Ok(false); }
+        // SAFETY: F_SETFL takes the integer flags of this same live descriptor.
+        if unsafe { libc::fcntl(fd, libc::F_SETFL, next) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(true)
+    }
+}
+
+impl Drop for RelayMode<'_> {
+    fn drop(&mut self) {
+        if self.changed && let Err(error) = Self::set(self.fd, false) {
+            let _ = writeln!(io::stderr(), "workspace relay could not restore stream mode: {error}");
+        }
+    }
+}
+
+/// The first read has its own idle budget. One absolute deadline then
+/// covers the remaining header and payload, including partial transfers.
 /// The caller owns the nonblocking descriptor for the frame's lifetime.
 struct TimedFd {
     fd: RawFd,
@@ -1010,15 +1047,6 @@ struct TimedFd {
 }
 
 impl TimedFd {
-    fn nonblocking(fd: RawFd) -> io::Result<()> {
-        // SAFETY: the relay owns its stdio descriptors for the lifetime of the process.
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
     fn transfer(
         &self,
         events: libc::c_short,
@@ -1096,11 +1124,10 @@ fn relay(directory: &Path) -> io::Result<()> {
     let socket = connect(directory)?;
     socket.set_nonblocking(true)?;
     let socket_fd = socket.as_raw_fd();
-    let input = io::stdin().as_raw_fd();
-    let output = io::stdout().as_raw_fd();
-    TimedFd::nonblocking(input)?;
-    TimedFd::nonblocking(output)?;
-    while let Some(request) = read_frame(input, crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)? {
+    let (stdin, stdout) = (io::stdin(), io::stdout());
+    let input = RelayMode::acquire(stdin.as_fd())?;
+    let output = RelayMode::acquire(stdout.as_fd())?;
+    while let Some(request) = read_frame(input.fd.as_raw_fd(), crate::MAX_REQUEST, CONNECTION_IDLE_TIMEOUT)? {
         write_frame(&mut TimedFd::frame(socket_fd), &request)?;
         let response = read_frame(socket_fd, 1 + MAX_IMAGE, FRAME_TIMEOUT)?.ok_or_else(|| {
             io::Error::new(
@@ -1108,7 +1135,7 @@ fn relay(directory: &Path) -> io::Result<()> {
                 "workspace daemon disconnected",
             )
         })?;
-        write_frame(&mut TimedFd::frame(output), &response)?;
+        write_frame(&mut TimedFd::frame(output.fd.as_raw_fd()), &response)?;
     }
     Ok(())
 }
