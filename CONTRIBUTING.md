@@ -117,6 +117,7 @@ hot paths, sleep/wake handling, or agent integrations.
 | Manual system sleep/wake | `AKITTY_SLEEP_WAKE_MANUAL=1 swift test --package-path macos --filter AkittyKitTests.SleepWakeTests` |
 | Installed Claude Code, Codex, and AX Code | `AKITTY_LIVE_AGENTS=1 AKITTY_LIVE_AXCODE_MODEL=<model> swift test --package-path macos --filter AgentLiveTests` |
 | Three offline clients and two Mac shells in one local project | `scripts/test-workspace-project.sh` |
+| Interrupt the first AppKit host during the same project run | `scripts/test-workspace-project.sh --interrupt` |
 | Live MCP clients (contacts model providers) | `AKITTY_MCP_LIVE_CLI=grok,muse swift test --package-path macos --filter MCPIntegrationTests` |
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
@@ -137,6 +138,14 @@ until the Mac window detaches. Reopening the same workspace verifies the
 layout, focus and individual responses before the third round can finish.
 Each client invocation uses a fresh prompt. This covers terminal continuity.
 Live providers, conversation resume and permission hooks have separate tests.
+
+With `--interrupt` the parent test owns the private daemon. A separate
+XCTest process owns the first window and interrupts itself with SIGKILL
+only after the parent observes all five panes attached and the second
+round held. The parent checks the exit signal, waits for the writer to
+detach and releases the second round. Both modes compare the five shell
+PIDs, parent daemon and process start times before and after reattachment.
+The run needs no access to an installed copy of AkiTTY.
 
 For a continuous workspace soak, build the release helper and run the
 following commands. The harness starts a daemon in an isolated socket
