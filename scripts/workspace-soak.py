@@ -157,6 +157,8 @@ def one_workspace(path, fixture, name, args, stop, ready):
     with ExitStack() as stack:
         data = stack.enter_context(connect(path))
         panes, layout = open_workspace(data, name, fixture, args.panes)
+        if layout is not None:
+            workspace_id = next(item["workspace_id"] for item in rpc(data, "list") if item["name"] == name)
         failure = None
         try:
             if ready is not None:
@@ -193,8 +195,10 @@ def one_workspace(path, fixture, name, args, stop, ready):
                     data = stack.enter_context(connect(path))
                     if layout is None:
                         rpc(data, "attach", name=name)
-                    elif rpc(data, "attach_layout", name=name)["layout"] != layout:
-                        raise RuntimeError("workspace layout changed on reattachment")
+                    else:
+                        restored = rpc(data, "attach_listed", name=name, workspace_id=workspace_id)
+                        if restored["workspace_id"] != workspace_id or restored["layout"] != layout:
+                            raise RuntimeError("workspace identity or layout changed on reattachment")
                     watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
                     attachments += 1
                 stop.wait(args.interval)

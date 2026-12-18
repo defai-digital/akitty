@@ -37,7 +37,7 @@ enum Start {
     Create { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
     Attach { name: String, instance: String },
     CreateLayout { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
-    AttachLayout { name: String, instance: String },
+    AttachLayout { name: String, instance: String, workspace_id: Option<String> },
     Bind { name: String, instance: String, attachment: String, secret: String },
 }
 
@@ -427,8 +427,9 @@ fn open<'a>(
             let launch = Launch { shell: Some(shell), cwd, scrollback: Some(scrollback) };
             create(sessions, name, launch, Some(integration), layouts)?
         }
-        Start::Attach { name, instance } | Start::AttachLayout { name, instance } =>
-            attach(sessions, name, Some(&instance), layouts)?,
+        Start::Attach { name, instance } => attach(sessions, name, Some(&instance), None, false)?,
+        Start::AttachLayout { name, instance, workspace_id } =>
+            attach(sessions, name, Some(&instance), workspace_id.as_deref(), true)?,
         Start::Bind { name, instance, attachment, secret } => {
             let workspace = lookup(sessions, &name, &instance)?;
             let mut state = workspace.state.lock().map_err(|_| STALE)?;
@@ -473,7 +474,7 @@ fn open_reviews(terminal: &mut Attachment<'_>, data: UnixStream, peer: peer::Tok
         controls.push(reviews.open(pane, &workspace)?);
     }
     let response = if terminal.layouts {
-        json!({"layout":terminal.layout()?, "controls":controls})
+        json!({"layout":terminal.layout()?, "workspace_id":terminal.template.id, "controls":controls})
     } else {
         // Existing clients pass the entire response into the strict bind frame.
         let mut record = controls.pop().ok_or(STALE)?;

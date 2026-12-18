@@ -167,6 +167,7 @@ impl Session {
         if scrollback > 20000 { return Err("scrollback exceeds 20000 lines".into()); }
         let size = Size::validate(cols, rows)?;
         let mut initial = Model::new(size, scrollback);
+        if workspace { initial.workspace_activity = Some(Instant::now()); }
         if let Some(text) = restored_text { initial.restore_text(&text)?; }
         // Populate only the model, before the PTY starts. Saved text is never shell input.
         let model = Arc::new(Mutex::new(initial));
@@ -418,6 +419,11 @@ impl Session {
         assert!(worker.is_none(), "use a headless test session");
         *worker = Some(std::thread::spawn(move || Err(error)));
     }
+    pub(crate) fn workspace_status(&self) -> Result<(bool, Option<u64>), String> {
+        let model = self.state()?;
+        Ok((model.exited, model.workspace_activity.map(|at| at.elapsed().as_secs())))
+    }
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn workspace_exited(&self) -> bool {
         self.state().is_ok_and(|model| model.exited)
     }

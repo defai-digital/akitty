@@ -264,6 +264,9 @@ pub const DEFAULT_TITLE: &str = "Akitty";
 
 pub struct Model {
     sent: Option<SentRows>,
+    /// Only the workspace daemon tracks output age. Polls and layout edits
+    /// must not make an idle shell look active in the picker.
+    pub(crate) workspace_activity: Option<Instant>,
     resize_epoch: u64,
     /// OSC 8 targets; stable across partial snapshots so unchanged rows keep valid indices.
     links: Vec<String>,
@@ -414,6 +417,7 @@ impl Model {
     pub fn new(size: Size, scrollback: usize) -> Self {
         Self {
             sent: None,
+            workspace_activity: None,
             resize_epoch: 0,
             links: Vec::new(),
             graphics: Graphics::default(),
@@ -634,6 +638,9 @@ impl Model {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<u8> {
+        if self.workspace_activity.is_some() && !bytes.is_empty() {
+            self.workspace_activity = Some(Instant::now());
+        }
         let mut replies = Vec::new();
         let mut overflowed = false;
         let mut rest = bytes;

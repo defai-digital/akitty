@@ -367,11 +367,22 @@ group has multiple panes. A layout attachment must use pane-specific
 operations even while only one pane exists. A request's nested core `id`
 does not select a workspace pane.
 
+With `workspace_ids: true`, `hello` also reports `pane_limit` (8 per
+workspace) and `pty_limit` (32 per account). Each list entry and layout
+opening includes a public `workspace_id` of 64 lowercase hexadecimal digits.
+It survives closing the first pane and changes on recreation, even under
+the same name. An ID confers no control or approval rights. Use
+`attach_listed` on the terminal channel and compare the returned ID with
+the selected entry. Never fall back to a name-only attach after a mismatch
+or a change of capabilities. Older clients can still use the original
+operations.
+
 | Operation | Request fields | Result |
 | --- | --- | --- |
-| `list` | None | Entries include `pane_count` and `exited`, true only when all shells in the group have exited. |
+| `list` | None | Entries include `pane_count` and `exited`, true only when all shells in the group have exited. Current helpers also report `unavailable` for failed status reads and `idle_seconds` since the most recent pane creation or PTY output, measured on the host's monotonic clock. |
 | `create_layout` | `name`, optional `shell`, `cwd`, `scrollback` | Reserve a name and one PTY, then return `layout`. |
 | `attach_layout` | `name` | Reserve the group's sole writer and return `layout`. |
+| `attach_listed` | `name`, `workspace_id` | Check both under the registry lock before reserving the writer, then return `layout` and `workspace_id`. |
 | `save_layout` | `layout` | Replace validated geometry and focus, returning an empty object. No PTYs change. |
 | `add_pane` | `relative_to` pane number, `placement` of `tab` or `split` | Insert the next tab or append a split and return the new `pane` and `layout`. |
 | `pane_call` | `pane`, `request` | The same bounded terminal operations as `call` on the chosen pane. |
@@ -451,6 +462,8 @@ check every 15 seconds.
 | `audit` | `after` | Read the session's bounded control audit from a sequence cursor. |
 
 For layout-capable local approvals, use `create_layout` or `attach_layout`
+and include the listed `workspace_id` on attach when supported. This is an
+additional match alongside the original required `instance`. Both are checked
 in the version 2 handshake with the corresponding fields above. The
 `approval_instance` in the listing is the instance of the lowest-numbered
 surviving pane. List again after ending that pane. The response contains

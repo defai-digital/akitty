@@ -416,10 +416,17 @@ fn reviews_and_receipts_stay_with_the_original_pane_when_a_sibling_closes() {
     wait(|| (ok(probe.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
     for channel in [&mut left, &mut right] { assert_eq!(channel.0.read(&mut [0]).unwrap(), 0); }
     assert_eq!(probe.rpc(json!({"op":"attach_layout","name":"local"}))["ok"], false);
+    let group = opened["workspace_id"].as_str().unwrap();
+    assert_eq!(probe.rpc(json!({"op":"attach_listed","name":"local","workspace_id":group}))["ok"], false);
+    let wrong = control(&mut daemon.connect(), json!({"op":"attach_layout","name":"local",
+        "instance":first["instance"],"workspace_id":"different"}));
+    assert_eq!(wrong["ok"], false);
     let legacy = control(&mut daemon.connect(), json!({"op":"attach","name":"local","instance":first["instance"]}));
     assert_eq!(legacy["ok"], false);
     let mut data = daemon.connect();
-    let fresh = ok(control(&mut data, json!({"op":"attach_layout","name":"local","instance":first["instance"]})));
+    let fresh = ok(control(&mut data, json!({"op":"attach_layout","name":"local",
+        "instance":first["instance"],"workspace_id":group})));
+    assert_eq!(fresh["workspace_id"], group);
     assert_eq!(fresh["controls"][0]["instance"], first["instance"]);
     assert_eq!(fresh["controls"][1]["instance"], second["instance"]);
     assert_ne!(fresh["controls"][1]["attachment"], second["attachment"]);
@@ -441,6 +448,7 @@ fn reviews_and_receipts_stay_with_the_original_pane_when_a_sibling_closes() {
     drop(data);
     let listed = wait(|| {
         let list = ok(probe.rpc(json!({"op":"list"})));
+        assert_eq!(list[0]["workspace_id"], group);
         (list[0]["attached"] == false).then_some(list)
     });
     assert_eq!(listed[0]["approval_instance"], second["instance"]);

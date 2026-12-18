@@ -39,6 +39,45 @@ fn reattach(daemon: &Daemon) -> (Client, Value) {
 }
 
 #[test]
+fn listed_identity_survives_pane_replacement_but_not_workspace_recreation() {
+    let daemon = Daemon::start();
+    let mut data = layout(&daemon);
+    let mut picker = daemon.connect();
+    let hello = ok(picker.rpc(json!({"op":"hello"})));
+    assert_eq!(hello["workspace_ids"], true);
+    assert_eq!(hello["pane_limit"], 8);
+    assert_eq!(hello["pty_limit"], 32);
+    let listing = ok(picker.rpc(json!({"op":"list"})));
+    let id = &listing[0]["workspace_id"];
+    assert_eq!(id.as_str().unwrap().len(), 64);
+    assert!(listing[0]["idle_seconds"].is_u64());
+    let request = json!({"op":"attach_listed","name":"group","workspace_id":id});
+    data.add(1, "split");
+    ok(data.rpc(json!({"op":"end_panes","panes":[1]})));
+    drop(data);
+    wait(|| (ok(picker.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    assert_eq!(picker.rpc(json!({"op":"attach_listed","name":"group"}))["ok"], false);
+    assert_eq!(picker.rpc(json!({"op":"attach_listed","name":"group","workspace_id":id,"pane":2}))["ok"], false);
+    let restored = ok(picker.rpc(request.clone()));
+    assert_eq!(restored["workspace_id"], *id);
+    assert_eq!(restored["layout"]["selected"], 2);
+    ok(picker.rpc(json!({"op":"end"})));
+    drop(layout(&daemon));
+    let replacement = wait(|| {
+        let list = ok(picker.rpc(json!({"op":"list"})));
+        (list[0]["attached"] == false).then(|| list[0]["workspace_id"].clone())
+    });
+    assert_ne!(replacement, *id);
+    let stale = picker.rpc(request);
+    assert_eq!(stale["ok"], false);
+    assert!(stale["error"].as_str().unwrap().contains("replaced"));
+    assert_eq!(picker.rpc(json!({"op":"end"}))["ok"], false);
+    let current = ok(picker.rpc(json!({"op":"attach_listed","name":"group","workspace_id":replacement})));
+    assert_eq!(current["workspace_id"], replacement);
+    ok(picker.rpc(json!({"op":"end"})));
+}
+
+#[test]
 fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually() {
     let daemon = Daemon::start();
     let mut data = layout(&daemon);

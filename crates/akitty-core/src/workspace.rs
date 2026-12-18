@@ -65,6 +65,7 @@ enum Action {
         launch: Launch,
     },
     AttachLayout { name: String },
+    AttachListed(ListedWorkspace),
     SaveLayout { layout: Layout },
     AddPane { relative_to: u32, placement: Placement },
     EndPanes { panes: Vec<u32> },
@@ -91,6 +92,15 @@ enum Action {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct EndWorkspace {}
+
+// A separate operation keeps older helpers from ignoring an identity field
+// and silently opening a different group with the same name.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListedWorkspace {
+    name: String,
+    workspace_id: String,
+}
 
 struct Pane {
     session: Arc<Session>,
@@ -122,6 +132,7 @@ impl Pane {
 /// Every pane starts from the original, trusted launch settings. The shell's
 /// reported directory and other terminal output cannot alter a new launch.
 struct Template {
+    id: String,
     shell: String,
     cwd: Option<String>,
     scrollback: usize,
@@ -399,6 +410,7 @@ fn create<'a>(
     }
     let _reservation = StartingWorkspace { sessions, name: name.clone() };
     let template = Arc::new(Template {
+        id: random_id()?,
         shell: launch.shell
             .or_else(|| std::env::var("SHELL").ok().filter(|path| !path.is_empty()))
             .unwrap_or_else(|| "/bin/sh".to_owned()),
@@ -419,6 +431,7 @@ fn attach<'a>(
     sessions: &'a Sessions,
     name: String,
     instance: Option<&str>,
+    workspace_id: Option<&str>,
     layouts: bool,
 ) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
@@ -428,6 +441,9 @@ fn attach<'a>(
         .ok_or("Workspace is unavailable. Its daemon may have stopped.")?
         .as_mut()
         .ok_or("Workspace is still starting. Try again shortly.")?;
+    if workspace_id.is_some_and(|id| id != entry.template.id) {
+        return Err("This workspace was replaced. List workspaces again to choose the new one.".into());
+    }
     if entry.instance() != instance {
         return Err("This workspace requires its current local AkiTTY attachment. List workspaces again.".into());
     }
@@ -459,32 +475,52 @@ fn handle_action<'a>(
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
                                 "local_approval": cfg!(target_os = "macos"),
                                 "output_updates": true, "workspace_layouts": true,
+                                "workspace_ids": true, "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
                                 "ssh_permission_protocol": cfg!(target_os = "linux").then_some(3)}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
             let entries = sessions.lock().unwrap().iter().filter_map(|(name, entry)| {
                 let entry = entry.as_ref()?;
                 let models = entry.panes.values().map(|pane| Arc::clone(&pane.session)).collect::<Vec<_>>();
-                Some((name.clone(), entry.attached, models, entry.instance().map(str::to_owned)))
+                Some((name.clone(), entry.template.id.clone(), entry.attached, models, entry.instance().map(str::to_owned)))
             }).collect::<Vec<_>>();
-            let items = entries.into_iter().map(|(name, attached, models, instance)| {
-                json!({"name":name, "attached":attached, "pane_count":models.len(),
-                       "exited":models.iter().all(|session| session.workspace_exited()), "approval_instance":instance})
-            }).collect::<Vec<_>>();
+            let mut items = Vec::with_capacity(entries.len());
+            for (name, workspace_id, attached, models, instance) in entries {
+                let mut exited = true;
+                let mut unavailable = false;
+                let mut idle_seconds = None;
+                for session in &models {
+                    let Ok((finished, age)) = session.workspace_status() else {
+                        // One failed pane must not hide other workspaces.
+                        unavailable = true;
+                        exited = false;
+                        break;
+                    };
+                    exited &= finished;
+                    idle_seconds = idle_seconds.into_iter().chain(age).min();
+                }
+                items.push(json!({"name":name, "workspace_id":workspace_id, "attached":attached,
+                                  "pane_count":models.len(), "idle_seconds":idle_seconds,
+                                  "exited":exited, "unavailable":unavailable, "approval_instance":instance}));
+            }
             json!(items)
         }
-        Action::Create { .. } | Action::Attach { .. } | Action::CreateLayout { .. } | Action::AttachLayout { .. } => {
+        Action::Create { .. } | Action::Attach { .. } | Action::CreateLayout { .. }
+        | Action::AttachLayout { .. } | Action::AttachListed(_) => {
             if attached.is_some() {
                 return Err("Detach before opening another workspace.".into());
             }
-            let layouts = matches!(action, Action::CreateLayout { .. } | Action::AttachLayout { .. });
+            let layouts = matches!(action, Action::CreateLayout { .. } | Action::AttachLayout { .. } | Action::AttachListed(_));
             let owner = match action {
                 Action::Create { name, launch } | Action::CreateLayout { name, launch } =>
                     create(sessions, name, launch, None, layouts)?,
-                Action::Attach { name } | Action::AttachLayout { name } => attach(sessions, name, None, layouts)?,
+                Action::Attach { name } | Action::AttachLayout { name } => attach(sessions, name, None, None, layouts)?,
+                Action::AttachListed(listed) => attach(sessions, listed.name, None, Some(&listed.workspace_id), true)?,
                 _ => unreachable!(),
             };
-            let response = if layouts { json!({"layout":owner.layout()?}) } else { json!({}) };
+            let response = if layouts {
+                json!({"layout":owner.layout()?, "workspace_id":owner.template.id})
+            } else { json!({}) };
             *attached = Some(owner);
             response
         }
@@ -1018,6 +1054,7 @@ mod tests {
 
     fn fixture<'a>(sessions: &'a Sessions, name: &str, session: &Arc<Session>) -> Attachment<'a> {
         let template = Arc::new(Template {
+            id: random_id().unwrap(),
             shell: "/bin/sh".into(), cwd: None, scrollback: 0, integration: None,
         });
         let pane = Pane {
