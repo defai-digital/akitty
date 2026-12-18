@@ -66,6 +66,14 @@ offers a read-only, selectable text field with the last visible rows.
 **Done** closes it. **Copy All** copies the rows. When the 256 KiB limit
 applies the button says **Copy Shown Text**.
 
+**Reattach…** names the original workspace and machine. Its sheets stay
+with the disconnected window so other windows remain usable. Confirm the
+machine before AkiTTY checks for the same workspace. **Cancel** stops a
+pending check. **Attach…** opens the general picker on older sessions
+without an ID. The **Workspace** pop-up has initial focus in the list
+dialog. With multiple entries, choose an available workspace to enable
+**Attach**. The local review checkbox resets when the selection changes.
+
 From **Request History**, select a request in the table. After its ID,
 the actions in keyboard order are **Check Receipt**, **Cancel Request**
 and **Show Approval**. The available actions depend on the current

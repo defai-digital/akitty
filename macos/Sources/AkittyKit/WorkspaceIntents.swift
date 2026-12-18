@@ -120,7 +120,7 @@ public struct AttachWorkspaceIntent: AppIntent {
         try Task.checkCancellation()
         let app = try AkittyApplication.intentApplication()
         NSApp.activate(ignoringOtherApps: true)
-        let window = try await app.chooseWorkspace(fromShortcuts: true)
+        let window = try await app.chooseWorkspace(.shortcuts)
         try Task.checkCancellation()
         let panes = app.workspaceEntities(in: window)
         guard !panes.isEmpty else { throw AkittyError.core("The selected workspace is no longer connected.") }

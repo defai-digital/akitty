@@ -5,6 +5,24 @@ struct WorkspaceCatalog: Sendable {
     let entries: [WorkspaceListing]
     let capacity: String
 
+    /// The caller has confirmed the original host. A name may have been
+    /// reused since the screen froze. Never suggest an unrelated entry.
+    func originalWorkspace(named name: String, id: String) throws -> WorkspaceListing {
+        guard let entry = entries.first(where: { $0.name == name }) else {
+            throw AkittyError.core("The original workspace “\(name)” is no longer listed. The last screen is still available.")
+        }
+        guard let found = entry.workspace_id else {
+            throw AkittyError.core("This helper cannot verify the original workspace. Use Shell → Attach Workspace… to choose by name.")
+        }
+        guard found == id else {
+            throw AkittyError.core("A different workspace now uses the name “\(name)”. The last screen is still available. Use Shell → Attach Workspace… to choose another workspace.")
+        }
+        guard entry.unavailable != true else {
+            throw AkittyError.core("The original workspace “\(name)” is currently unavailable. The last screen is still available.")
+        }
+        return entry
+    }
+
     init(entries: [WorkspaceListing], features: WorkspaceConnection.Features, remote: Bool) throws {
         let identified = features.workspace_ids == true
         let groupLimit = features.pane_limit ?? (features.workspace_layouts == true ? WorkspaceLayout.limit : 1)
@@ -45,6 +63,10 @@ struct WorkspaceClient: Sendable {
         private let lock = NSLock()
         private var connection: WorkspaceConnection?
         private var cancelled = false
+
+        func checkCancellation() throws {
+            if lock.withLock({ cancelled }) { throw CancellationError() }
+        }
 
         func track(_ channel: WorkspaceConnection) throws {
             try lock.withLock {
@@ -105,6 +127,7 @@ struct WorkspaceClient: Sendable {
                                 try Self.validateStartingPath(startingPath)
                                 if host == nil { try Self.checkLocalFolder(startingPath) }
                             }
+                            try pending.checkCancellation()
                             let connection = try WorkspaceConnection(host: host, helper: helper, environment: environment)
                             try pending.track(connection)
                             return try work(connection, pending)

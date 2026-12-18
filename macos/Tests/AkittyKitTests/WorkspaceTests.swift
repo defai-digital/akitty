@@ -6,17 +6,18 @@ import XCTest
 @testable import AkittyKit
 
 final class WorkspaceTests: XCTestCase {
+    private func catalog(_ rows: [[String: Any]], legacy: Bool = false, remote: Bool = false) throws -> WorkspaceCatalog {
+        let hello: [String: Any] = legacy ? ["protocol": 1] : [
+            "protocol": 1, "workspace_layouts": true, "workspace_ids": true, "local_approval": true,
+            "pane_limit": 8, "pty_limit": 32,
+        ]
+        let decoder = JSONDecoder()
+        let features = try decoder.decode(WorkspaceConnection.Features.self, from: JSONSerialization.data(withJSONObject: hello))
+        let entries = try decoder.decode([WorkspaceListing].self, from: JSONSerialization.data(withJSONObject: rows))
+        return try WorkspaceCatalog(entries: entries, features: features, remote: remote)
+    }
+
     func testPickerValidatesIdentityCapacityAndActivityWithoutGuessingLegacyState() throws {
-        func catalog(_ rows: [[String: Any]], legacy: Bool = false, remote: Bool = false) throws -> WorkspaceCatalog {
-            let hello: [String: Any] = legacy ? ["protocol": 1] : [
-                "protocol": 1, "workspace_layouts": true, "workspace_ids": true, "local_approval": true,
-                "pane_limit": 8, "pty_limit": 32,
-            ]
-            let decoder = JSONDecoder()
-            let features = try decoder.decode(WorkspaceConnection.Features.self, from: JSONSerialization.data(withJSONObject: hello))
-            let entries = try decoder.decode([WorkspaceListing].self, from: JSONSerialization.data(withJSONObject: rows))
-            return try WorkspaceCatalog(entries: entries, features: features, remote: remote)
-        }
         let old: [String: Any] = ["name": "old", "attached": false, "exited": false]
         let legacy = try catalog([old], legacy: true)
         XCTAssertEqual(legacy.entries.first?.pickerTitle, "old · 1 pane · Detached")
@@ -24,6 +25,12 @@ final class WorkspaceTests: XCTestCase {
         let row: [String: Any] = ["name": "work", "attached": true, "exited": true, "pane_count": 3,
                                   "workspace_id": String(repeating: "a", count: 64), "idle_seconds": 121]
         let current = try catalog([row])
+        let id = String(repeating: "a", count: 64)
+        XCTAssertEqual(try current.originalWorkspace(named: "work", id: id).workspace_id, id)
+        XCTAssertThrowsError(try current.originalWorkspace(named: "work", id: String(repeating: "b", count: 64)))
+        XCTAssertThrowsError(try current.originalWorkspace(named: "elsewhere", id: id))
+        XCTAssertThrowsError(try catalog([]).originalWorkspace(named: "work", id: id))
+        XCTAssertThrowsError(try legacy.originalWorkspace(named: "old", id: id))
         XCTAssertEqual(current.entries.first?.pickerTitle, "work · 3 panes · Exited · Attached · Activity 2m ago")
         XCTAssertTrue(current.capacity.contains("3 of 32"))
         var other = row
@@ -33,6 +40,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertThrowsError(try catalog([row], legacy: true))
         other["unavailable"] = true
         XCTAssertEqual(try catalog([other]).entries.first?.pickerTitle, "other · 3 panes · Unavailable")
+        XCTAssertThrowsError(try catalog([other]).originalWorkspace(named: "other", id: id))
         for (key, value) in [("workspace_id", "wrong" as Any), ("approval_instance", "wrong"), ("pane_count", 9),
                              ("pane_count", 0), ("idle_seconds", -1), ("name", "wrong\nname")] {
             var invalid = row
@@ -48,6 +56,87 @@ final class WorkspaceTests: XCTestCase {
             item["pane_count"] = 8
             return item
         }))
+    }
+
+    @MainActor func testPickerRequiresAChoiceAndNeverCarriesAnOptInBetweenEntries() throws {
+        typealias Form = AkittyApplication.WorkspaceAttachmentForm
+        func row(_ name: String, id: String, review: Bool = true, unavailable: Bool = false) -> [String: Any] {
+            var data: [String: Any] = ["name": name, "attached": false, "exited": false, "unavailable": unavailable,
+                                       "pane_count": 1, "workspace_id": String(repeating: id, count: 64)]
+            if review { data["approval_instance"] = String(repeating: id, count: 64) }
+            return data
+        }
+        let first = row("first", id: "1")
+        let second = row("second", id: "2")
+        let plain = row("plain", id: "3", review: false)
+        let offline = row("offline", id: "4", unavailable: true)
+        let catalog = try catalog([offline, first, second, plain])
+        let form = try Form(catalog, host: nil, source: .menu())
+        let picker = form.picker
+        XCTAssertTrue(form.prompt.window.initialFirstResponder === picker)
+        XCTAssertEqual(picker.numberOfItems, 5)
+        XCTAssertFalse(try XCTUnwrap(picker.item(at: 0)).isEnabled)
+        XCTAssertFalse(try XCTUnwrap(picker.item(at: 1)).isEnabled)
+        let submit = try XCTUnwrap(form.prompt.buttons.first)
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertFalse(form.approval.isEnabled)
+        XCTAssertThrowsError(try form.selection())
+        func choose(_ tag: Int) {
+            XCTAssertTrue(picker.selectItem(withTag: tag))
+            XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+        }
+        choose(1)
+        XCTAssertTrue(submit.isEnabled)
+        XCTAssertTrue(form.approval.isEnabled)
+        form.approval.performClick(nil)
+        XCTAssertTrue(try form.selection().1)
+        choose(2)
+        XCTAssertEqual(form.approval.state, .off)
+        XCTAssertEqual(try form.selection().0.name, "second")
+        XCTAssertFalse(try form.selection().1)
+        form.approval.performClick(nil)
+        // An unacknowledged change in the control must also fail closed.
+        XCTAssertTrue(picker.selectItem(withTag: 1))
+        XCTAssertThrowsError(try form.selection())
+        choose(3)
+        XCTAssertFalse(form.approval.isEnabled)
+        XCTAssertFalse(try form.selection().1)
+        form.approval.state = .on
+        XCTAssertThrowsError(try form.selection())
+        choose(1)
+        XCTAssertEqual(form.approval.state, .off)
+        XCTAssertFalse(try form.selection().1)
+        let shortcut = try Form(self.catalog([first]), host: nil, source: .shortcuts)
+        XCTAssertEqual(try shortcut.selection().0.name, "first")
+        XCTAssertNil(shortcut.approval.superview)
+        shortcut.approval.state = .on
+        XCTAssertThrowsError(try shortcut.selection())
+        XCTAssertThrowsError(try Form(self.catalog([offline]), host: nil, source: .menu()))
+        XCTAssertThrowsError(try Form(self.catalog([]), host: "build-box", source: .menu())) {
+            XCTAssertTrue($0.localizedDescription.contains("build-box"))
+        }
+    }
+
+    @MainActor func testPickerKeepsThirtyTwoSimilarNamesAndDisplaysTheSelectedTarget() throws {
+        let prefix = String(repeating: "a", count: 62)
+        let rows: [[String: Any]] = (0..<32).map { index in
+            ["name": prefix + String(format: "%02d", index), "attached": false, "exited": false,
+             "pane_count": 1, "workspace_id": String(format: "%064d", index)]
+        }
+        let host = String(repeating: "u", count: 64) + "@" + String(repeating: "h", count: 253)
+        let form = try AkittyApplication.WorkspaceAttachmentForm(catalog(rows, remote: true), host: host, source: .menu())
+        XCTAssertTrue(form.prompt.messageText.contains(host))
+        XCTAssertNil(form.approval.superview)
+        let picker = form.picker
+        XCTAssertEqual(picker.numberOfItems, 33)
+        for i in 0..<32 {
+            XCTAssertTrue(picker.selectItem(withTag: i))
+            XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+            let entry = try form.selection().0
+            XCTAssertEqual(entry.name, rows[i]["name"] as? String)
+            XCTAssertEqual(picker.toolTip, entry.pickerTitle)
+            XCTAssertEqual(picker.selectedItem?.toolTip, entry.pickerTitle)
+        }
     }
 
     @MainActor func testStalePickerCannotOpenAReplacementOrCreateAReviewWorkspace() async throws {
@@ -288,6 +377,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(bar.end.isHidden)
         XCTAssertFalse(bar.end.isEnabled)
         XCTAssertFalse(bar.attach.isHidden)
+        XCTAssertEqual(bar.attach.title, "Reattach…")
         XCTAssertTrue(bar.lastScreen.isEnabled)
         XCTAssertFalse(bar.lastScreen.isHidden)
         window.confirmWorkspaceEnd()
@@ -349,6 +439,8 @@ final class WorkspaceTests: XCTestCase {
                 XCTAssertNotNil(control.accessibilityLabel())
             }
             XCTAssertEqual(strip.location.stringValue, "SSH")
+            XCTAssertEqual(strip.location.accessibilityIdentifier(), "workspace-connection-kind")
+            XCTAssertEqual(strip.identity.accessibilityIdentifier(), "workspace-location")
             XCTAssertGreaterThan(strip.location.bounds.width, 10)
             XCTAssertGreaterThan(strip.identity.bounds.width, 300)
             XCTAssertEqual(strip.frame.height, wide ? 32 : 52)

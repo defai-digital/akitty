@@ -245,10 +245,17 @@ extension WorkspaceTests {
         let listings = try await client.list(host: target.host)
         XCTAssertTrue(listings.contains { $0.workspace_id == identity && !$0.attached && $0.pane_count == 2 })
         XCTAssertEqual(pane.snapshot?.lines, frozen.lines)
-        window.close()
-        let opening = try await client.open(target, create: false, directory: nil, instance: nil, workspaceID: identity,
-                                            allowRequests: false, preferences: TerminalPreferences())
-        let restored = try app.showWorkspaceTerminal(opening)
+        let picker = WorkspaceApprovalTests.Picker([true, true], target: target, mode: .reattach(localReview: nil), in: window)
+        defer { picker.stop() }
+        XCTAssertEqual(bar.attach.title, "Reattach…")
+        bar.attach.performClick(nil)
+        try await waitForSSH("targeted SSH reattachment") {
+            !app.choosingWorkspace && app.windows.contains { $0.workspace == target && $0 !== owner }
+        }
+        XCTAssertEqual(picker.dialogs, ["workspace-reconnect-dialog", "workspace-picker-dialog"])
+        let restored = try XCTUnwrap(app.windows.first { $0.workspace == target && $0 !== owner })
+        XCTAssertFalse(app.windows.contains { $0 === owner })
+        XCTAssertEqual(restored.active?.session.workspacePane?.attachment.workspaceID, identity)
         try await waitForLayout(restored, count: 2)
         XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.sshReview == nil })
         let live = try XCTUnwrap(restored.active)

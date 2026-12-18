@@ -206,13 +206,21 @@ rows. A notice explains when the text exceeds the 256 KiB limit.
 Opening the sheet leaves the clipboard unchanged.
 
 The disconnected view accepts no input, pastes or drops. **Close**
-discards the old view. Choose **Attach…** to select a live workspace
-again and read the scrollback the helper retained while you were away.
+discards the old view. To return to the same shells, choose **Reattach…**.
+Check the name and machine, choose **Check Workspace**, then review the
+current status and choose **Reattach**. AkiTTY keeps the old screen if
+you cancel, the check fails or another workspace now uses the same name.
+While waiting for the machine you can choose **Cancel** in the bottom bar.
+If the original helper supplied no workspace ID, **Attach…** opens the
+general picker instead.
 
 **Attach Workspace…** shows the selected machine, listed pane count,
 attachment state and whether every shell exited. Current helpers also show
 the account limit and the approximate time since the last pane opened or
-produced output. A quiet shell can still be working. A listed workspace
+produced output. A quiet shell can still be working. When the list contains
+several workspaces, choose one to enable **Attach**. Unavailable entries
+are dimmed. To choose a different workspace from the one on a disconnected
+screen, use **Shell → Attach Workspace…**. A listed workspace
 that was ended and recreated under the same name requires a fresh choice.
 Older helpers identify terminal-only workspaces by name. Check the name
 and host before attaching.
@@ -220,7 +228,7 @@ and host before attaching.
 | What you want to keep | What to do |
 | --- | --- |
 | All shells and jobs | Choose **Detach**, close the window or quit AkiTTY. Closing the last pane or the only tab also detaches the workspace. |
-| The same layout after a disconnect | Choose **Shell → Attach Workspace…** and select the machine and workspace. The app restores tab order, split widths and focus. Only one client can attach at a time. |
+| The same layout after a disconnect | Choose **Reattach…** on the last screen or **Shell → Attach Workspace…** from any window. The app restores tab order, split widths and focus. Only one client can attach at a time. |
 | Only the other panes | Use **⌘W** on a pane or close a tab. If other panes remain, review the pane numbers and confirm **End Pane** or **End Panes**. This stops the selected shells and removes their output. Cancel keeps them. |
 | Output from a shell that exited | Reattach and resize the pane to review it. The shell stays stopped. |
 | Nothing in that workspace | Choose **End…** or **Shell → End Workspace…**. Check the host, name and number of shells in the confirmation. Ending removes the workspace and its output. AkiTTY shows a warning if cleanup needs more time. |
@@ -267,9 +275,11 @@ The option is off by default.
 5. Choose **Edit → Reclaim Terminal Control** to type again. Reclaiming or
    closing the window cancels pending reviews. A job already running continues.
 
-On **Attach Workspace…**, select a workspace marked **local approvals**.
+On **Attach Workspace…** or **Reattach…**, look for **local approvals**.
 Select the checkbox again to receive requests, or leave it off to use only
-the terminal. That choice applies to all panes in this attachment, including
+the terminal. Choosing a different workspace clears the checkbox. Returning
+to a window that is already attached keeps its existing setting.
+That choice applies to all panes in this attachment, including
 new splits and tabs. Each pane has its own input lease and approval. The
 visible pane number is stable, but reattachment changes the opaque request
 target. List panes again before requesting a command. If a receipt was lost, inspect the terminal and

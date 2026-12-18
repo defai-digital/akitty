@@ -1430,6 +1430,7 @@ import AppKit
         return false
     }
     func windowWillClose(_ notification: Notification) {
+        workspaceBar?.cancelAttach()
         prepareWorkspaceDetach()
         closing = true; tabChips.forEach { $0.cancelDrag() }; cancelTabDrag()
         if let sheet = paneLabelEditor?.prompt.window { sheet.sheetParent?.endSheet(sheet, returnCode: .abort) }

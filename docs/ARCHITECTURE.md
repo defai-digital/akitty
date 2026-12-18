@@ -204,6 +204,16 @@ used for local approval and of the app's temporary Shortcuts references.
 The picker reports the age of the last pane creation or output, regardless
 of attachment. Snapshot reads and layout changes do not reset that age.
 
+From a disconnected window, the host confirms the original machine
+before listing and filters to the original name and ID. The helper checks
+the ID again at attachment. A legacy session without that ID uses the
+general picker. An identified session never falls back to matching a name
+alone. The picker clears local review on every selection change and checks
+the current selection against the row it enabled. Shortcuts never offer
+review. Only a successful mount or a matching live window retires the
+corresponding last-screen copies. Showing a live window preserves its
+existing review setting. Closing the source cancels an outstanding check.
+
 The native app keeps up to 256 optional pane labels in memory, keyed by
 host, workspace name, workspace ID and pane number. Labels survive a detach
 within that launch and disappear on confirmed pane or workspace removal.

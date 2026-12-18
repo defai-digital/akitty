@@ -12,6 +12,7 @@ import AppKit
     let attach = NSButton(title: "Attach…", target: nil, action: nil)
     let lastScreen = NSButton(title: "Text…", target: nil, action: nil)
     private weak var owner: TerminalWindow?
+    private var attachTask: Task<Void, Never>?
     private var wide: [NSLayoutConstraint] = []
     private var narrow: [NSLayoutConstraint] = []
     private var compact = false
@@ -61,6 +62,7 @@ import AppKit
         identity.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         status.setContentHuggingPriority(.init(100), for: .horizontal)
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        location.setAccessibilityIdentifier("workspace-connection-kind")
         identity.setAccessibilityIdentifier("workspace-location")
         status.setAccessibilityIdentifier("workspace-update-state")
         for (button, action, label) in [
@@ -140,8 +142,18 @@ import AppKit
         end.setAccessibilityLabel("End workspace \(target.title)")
         end.isHidden = lost
         attach.isHidden = !lost
+        if lost {
+            let identified = owner?.focusedTerminal?.session.workspacePane?.attachment.workspaceID != nil
+            let checking = attachTask != nil
+            attach.title = checking ? "Cancel" : identified ? "Reattach…" : "Attach…"
+            attach.toolTip = checking ? "Cancel the connection attempt." : identified
+                ? "Check for the original workspace before reattaching."
+                : "Choose a workspace. This helper did not provide a stable identity."
+            attach.setAccessibilityLabel(checking ? "Cancel attachment to \(target.title)" : identified
+                ? "Reattach to the original workspace \(target.title)" : "Choose a workspace to attach")
+        }
         lastScreen.isHidden = !lost
-        lastScreen.isEnabled = lost && !editing && hasScreen
+        lastScreen.isEnabled = lost && !editing && hasScreen && attachTask == nil
         lastScreen.toolTip = hasScreen ? "View and copy the last visible rows." : "No screen was received before disconnecting."
         lastScreen.setAccessibilityLabel("View last screen of \(target.title), pane \(pane ?? 1), as text")
         detach.isEnabled = !editing
@@ -162,8 +174,32 @@ import AppKit
         WorkspaceLastScreen.present(in: window, target: target, pane: view.session.workspacePane?.id ?? 1, lines: screen.lines)
     }
     @objc private func attachWorkspace() {
-        guard let owner, owner.allowsWorkspaceAction, let target = owner.workspace,
+        if attachTask != nil { cancelAttach(); return }
+        guard let owner, let app = owner.app, owner.allowsWorkspaceAction, let target = owner.workspace, let window = owner.window,
               owner.focusedTerminal?.session.workspaceDisconnected == true else { return }
-        owner.app?.showWorkspacePicker(suggestedHost: target.host ?? "")
+        let source: AkittyApplication.WorkspacePickerSource
+        if let id = owner.focusedTerminal?.session.workspacePane?.attachment.workspaceID {
+            source = .reattach(target, id: id)
+        } else {
+            source = .menu(suggestedHost: target.host ?? "")
+        }
+        attachTask = Task { [weak self, weak owner] in
+            let failure: Error?
+            do {
+                _ = try await app.chooseWorkspace(source, in: window)
+                failure = nil
+            } catch is CancellationError { failure = nil }
+            catch { failure = error }
+            self?.attachTask = nil
+            guard let owner, app.windows.contains(where: { $0 === owner }) else { return }
+            // Reset the controls even if another dialog opened during a slow lookup.
+            owner.refreshWorkspaceBar()
+            guard let failure, !Task.isCancelled, app.allowsTabTransfer, let window = owner.window else { return }
+            let alert = NSAlert(error: failure)
+            alert.window.identifier = NSUserInterfaceItemIdentifier("workspace-reattach-error")
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        }
+        owner.refreshWorkspaceBar()
     }
+    func cancelAttach() { attachTask?.cancel() }
 }

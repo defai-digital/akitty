@@ -80,8 +80,14 @@ and program clipboard prompts. A separate real shell
 waits for a disconnect, writes a numbered sequence longer than the grid
 and signals completion before the host reconnects. The test verifies the
 unchanged prior screen and reads each page from the restored PTY in order.
+The [local attachment tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
+drive both dialogs, check the original shell PID and fresh review setting
+across a five-pane reconnect, cancel a stalled listing and keep the last
+screen when a workspace name is reused. [Picker tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift)
+cover unavailable entries, 32 similar names and changing the choice after
+checking local review.
 The [Mac-to-Linux SSH fixture](../macos/Tests/AkittyKitTests/WorkspaceLinuxTests.swift)
-also verifies the SSH label, both panes losing their writer, the original
+also verifies the SSH label, both panes losing their writer, **Reattach…**, the original
 shell and workspace identity, paged history and reviews staying off on
 reattachment. Both tests keep the daemon alive. Neither restores history
 after daemon loss.

@@ -38,6 +38,10 @@
 - The workspace picker shows attached, detached and exited states. With
   a current helper it also shows recent activity and account capacity,
   and asks you to choose again if a workspace was replaced under the same name.
+- Use **Reattach…** on a disconnected screen to check the original
+  machine and workspace. Cancelling or finding a replacement keeps the old
+  screen. The general picker requires a choice when several workspaces are
+  listed and clears the local review checkbox when you change the selection.
 - A disconnected workspace keeps the last screen visible and clears live
   activity and approval badges, including those on hidden tabs. Waking the
   Mac checks the current screen again without resending input and can

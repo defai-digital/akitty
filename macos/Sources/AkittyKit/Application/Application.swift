@@ -988,6 +988,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
 extension AkittyApplication: NSMenuItemValidation {
     /// The app menu keeps automatic validation on, so Check for Updates and the rest still validate themselves.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(attachPersistentWorkspace(_:)) || item.action == #selector(newPersistentWorkspace(_:)) {
+            return allowsTabTransfer && !choosingWorkspace && NSApp.modalWindow == nil
+        }
         if item.action == #selector(command(_:)), let id = item.representedObject as? String,
            let command = NativeCommand(rawValue: id), command.tabMove != nil {
             return (NSApp.keyWindow?.windowController as? TerminalWindow)?.canMoveSelectedTab(command) == true
