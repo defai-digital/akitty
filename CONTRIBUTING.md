@@ -121,9 +121,16 @@ hot paths, sleep/wake handling, or agent integrations.
 | Upgrade an earlier multi-pane development host with opt-in review history | `scripts/test-app-intents.sh --check-archive-upgrade` |
 | Live MCP clients (contacts model providers) | `AKITTY_MCP_LIVE_CLI=grok,muse swift test --package-path macos --filter MCPIntegrationTests` |
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
+| Installed Kitty graphics clients | `cargo test --locked --test real_tools -- --ignored --test-threads=1 --nocapture` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |
 | Swift App Intents through macOS | [Use the system UI runner on an authorized Mac](docs/SIRI.md#test-app-intents-in-a-private-app). |
 | Lower macOS targets | [Build a temporary copy and verify its binaries and intents](docs/COMPATIBILITY.md#macos-deployment-target-checks). |
+
+The graphics checks exercise `kitten icat`, `chafa`, `timg` and `viu`.
+Read the per-client output for skipped tools. To select a trusted `kitten`
+outside the standard installation paths, set `AKITTY_TEST_KITTEN` to
+the absolute path of the executable. The other clients keep using
+their normal locations.
 
 The five-pane project check needs a local ARM64 Docker context using a Unix
 socket, with `DOCKER_HOST` unset. The build downloads the test image and
