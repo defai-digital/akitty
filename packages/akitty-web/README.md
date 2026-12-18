@@ -29,6 +29,12 @@ What stays with the host:
 
 - The shell. This package does not spawn a PTY. AX Code Desktop, or another host, starts the process on that
   operating system and writes its output with `term.write()`. Keystrokes leave through `term.onData()`.
+- The PTY size. Send the initial `term.cols` and `term.rows` to each new session,
+  even when replacing one session with another in the same view. Subscribe to
+  `term.onResize(({ cols, rows }) => …)` for subsequent changes and dispose the
+  subscription on teardown. `FitAddon.fit()` can defer a second resize for up
+  to 50 ms plus event loop scheduling. Sampling the grid only when `fit()`
+  returns can leave the shell wrapping lines at the previous width.
 - There is no AkiTTY installer or `.exe` for Windows or Linux. People on those systems use AX Code Desktop,
   which embeds this terminal.
 
@@ -106,8 +112,30 @@ AKITTY_DESKTOP_CHECKOUT="$desktop" npm --prefix packages/akitty-web run test:bro
 This opt-in test builds Desktop's `TerminalViewport` in temporary directories
 against both its existing source copy and the AkiTTY working tree. The Chromium
 project also compiles both packages with Desktop's TypeScript. The browser checks
-the delivered WASM hash, CJK output, keyboard forwarding, resizing, session
-replacement and teardown. No host shell, PTY or packaged app is started.
+the delivered WASM hash, CJK output, keyboard forwarding, a settled resize,
+alternate screen transitions, session replacement and teardown.
+
+On macOS, a second check uses Desktop's installed Electron, ASAR and Vite
+dependencies. Run from the AkiTTY root with both the pinned AkiTTY release
+tag and the candidate commit available locally.
+
+```sh
+AKITTY_DESKTOP_CHECKOUT="$desktop" node packages/akitty-web/scripts/test-desktop-electron.mjs
+```
+
+This command runs code from the selected Desktop checkout. It compares
+Desktop's verified source pin with a fresh export of the AkiTTY **HEAD**
+commit. It records the host revision, local modification flags, source
+digests and runtime versions. Each variant runs in a hidden Electron window
+from a temporary `app.asar` through Desktop's static resource handler.
+The test checks the drawn text, keyboard events, two rapid resizes,
+alternate screen, replacement session and teardown. Missing WASM and
+an unsupported ABI must both produce a visible initialization error.
+The [trial results](../../docs/COMPATIBILITY.md#ax-code-desktop-web-trial)
+describe a host resize issue that affects both versions.
+
+Neither test starts Desktop's full application, a shell or a PTY. The
+Electron test uses a disposable profile with no preload or API bridge.
 
 ## Build a standalone browser module
 

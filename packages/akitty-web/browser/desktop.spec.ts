@@ -1,16 +1,21 @@
 import { expect, test } from "@playwright/test"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build, preview } from "vite"
+import { desktopConsumer } from "./desktop-consumer.mjs"
 
 declare global {
   interface Window {
-    viewportTest: { text(): string, append(): void, replace(): void, unmount(): void }
+    viewportTest: {
+      text(normal?: boolean): string, buffer(): string, dimensions(): string, append(): void,
+      errors(): string[], trustedKeys(): number,
+      alternate(): void, resume(): void, replace(): void, unmount(): void,
+    }
   }
 }
 
@@ -23,8 +28,6 @@ test.describe("Desktop integration", () => {
     test("Desktop TerminalViewport with the " + variant + " Web sources", async ({ page, browserName }) => {
       test.setTimeout(90_000)
       const packages = resolve(checkout!, "desktop/packages")
-      const ui = join(packages, "ui")
-      const host = createRequire(join(ui, "package.json"))
       const web = variant === "pinned" ? join(packages, "akitty-web") : root
       if (browserName === "chromium") {
         // Vite strips types. Also compile with the host's TypeScript version
@@ -39,18 +42,7 @@ test.describe("Desktop integration", () => {
       }
       const directory = mkdtempSync(join(tmpdir(), "akitty-desktop-consumer-"))
       try {
-        cpSync(join(root, "browser/desktop"), directory, { recursive: true })
-        const config = {
-          root: directory, configFile: false as const, publicDir: false as const, envDir: false as const,
-          logLevel: "error" as const, build: { assetsInlineLimit: 0 },
-          resolve: { alias: [
-            { find: "@", replacement: join(ui, "src") },
-            { find: "react", replacement: dirname(host.resolve("react/package.json")) },
-            { find: "react-dom", replacement: dirname(host.resolve("react-dom/package.json")) },
-            { find: /^@ax-code\/akitty-web$/, replacement: join(web, "lib/index.ts") },
-            { find: "@ax-code/akitty-web", replacement: web },
-          ] },
-        }
+        const config = desktopConsumer(directory, packages, web)
         await build(config)
         const server = await preview({ ...config, preview: { host: "127.0.0.1", port: 0 } })
         try {
@@ -77,19 +69,36 @@ test.describe("Desktop integration", () => {
           await expect(size).toHaveText(/^[1-9]\d*×[1-9]\d*$/)
           const columns = async () => parseInt(await size.innerText(), 10)
           const initial = await columns()
+          // The generic browser test covers a settled resize. The separate
+          // Electron test also changes width again during a pending fit.
+          await page.waitForTimeout(150)
           await page.locator("#root").evaluate(node => { node.style.width = "512px" })
           await expect.poll(columns).toBeLessThan(initial)
+          await expect.poll(() => page.evaluate(() => window.viewportTest.dimensions() ===
+            document.getElementById("size")!.textContent)).toBe(true)
           await page.evaluate(() => window.viewportTest.append())
           await expect.poll(screen).toBe("AkiTTY 你好 世界\n\nsecond line")
+          await page.evaluate(() => window.viewportTest.alternate())
+          await expect.poll(screen).toBe("alternate")
+          expect(await page.evaluate(() => window.viewportTest.buffer())).toBe("alternate")
+          expect(await page.evaluate(() => window.viewportTest.text(true))).toBe("AkiTTY 你好 世界\n\nsecond line")
+          await page.evaluate(() => window.viewportTest.resume())
+          await expect.poll(screen).toBe("AkiTTY 你好 世界\n\nsecond line\n\nrestored ✓")
+          expect(await page.evaluate(() => window.viewportTest.buffer())).toBe("normal")
           await page.evaluate(() => window.viewportTest.replace())
           await expect.poll(screen).toBe("other pane")
+          await expect(size).toHaveText(await page.evaluate(() => window.viewportTest.dimensions()))
           await expect(page.locator("#root textarea")).toBeFocused()
           await page.keyboard.type("z")
           await expect(page.locator("#keys")).toHaveText("qz")
           await page.evaluate(() => window.viewportTest.unmount())
-          await expect(page.locator("#root canvas")).toHaveCount(0)
+          await expect(page.locator("#root canvas, #root textarea")).toHaveCount(0)
+          const sent = await page.evaluate(() => window.viewportTest.trustedKeys())
+          await page.keyboard.press("x")
+          expect(await page.evaluate(() => window.viewportTest.trustedKeys())).toBe(sent + 1)
           await expect(page.locator("#error")).toHaveText("")
           await expect(page.locator("#keys")).toHaveText("qz")
+          expect(await page.evaluate(() => window.viewportTest.errors())).toEqual([])
           expect(errors).toEqual([])
         } finally { await server.close() }
       } finally { rmSync(directory, { recursive: true, force: true }) }

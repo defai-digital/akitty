@@ -116,8 +116,23 @@ was also exercised in a disposable Desktop checkout. Its verification
 hook accepted the new manifest. The Web tests passed 729 cases with two
 skips, and the UI type check and all ten mocked viewport tests passed.
 A separate Vite 7.3.7 build of the real component ran in the three browsers.
-This trial did not update Desktop's tracked dependency, package Electron,
-use a host PTY or authorize registry publication.
+
+The separate [Electron check](../packages/akitty-web/scripts/test-desktop-electron.mjs)
+used Desktop at `ab1a73df7ba4205c8688fc89192a82abc4d165d1`, Vite 7.3.7,
+ASAR 3.4.1 and Electron 45.2.3 on the same Mac. Two quick width changes
+from 780 to 660 to 512 pixels exposed a stale host size in both Web versions.
+The terminal settled at 55 × 22, while the last host callback still said
+71 × 22. The earlier browser check used a single settled resize.
+
+In an isolated Desktop checkout, subscribing to the terminal's final
+`onResize` event while retaining the initial size report fixed the mismatch.
+Both Web versions then passed all three cases per version. The ready case
+checked canvas pixels, keyboard input, the rapid resize, primary and alternate
+screens, session replacement and teardown. The other cases checked missing
+WASM and an unsupported ABI under the host's packaged content policy.
+These runs used a temporary renderer archive and the real host component.
+They did not exercise a host PTY or the complete Desktop app, change
+Desktop's tracked Web dependency or authorize registry publication.
 
 ## macOS deployment target checks
 

@@ -3,6 +3,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { vi } from 'vitest';
+import { FitAddon } from './addons/fit';
 import { AkittyEngine } from './engine';
 import { Terminal } from './terminal';
 import { createIsolatedTerminal } from './test-helpers';
@@ -111,6 +113,39 @@ describe('terminal lifecycle hygiene', () => {
     term.resize(100, 30);
     expect(term.cols).toBe(100);
     term.dispose();
+  });
+
+  test('a host subscribed to onResize gets the final grid after rapid fits', async () => {
+    const term = await createIsolatedTerminal({ cols: 8, rows: 2 });
+    const fit = new FitAddon();
+    let width = 780;
+    Object.defineProperty(container, 'clientWidth', { get: () => width });
+    Object.defineProperty(container, 'clientHeight', { value: 380 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      term.loadAddon(fit);
+      term.open(container);
+      const sizes: Array<{ cols: number; rows: number }> = [];
+      term.onResize(size => sizes.push(size));
+      const initial = fit.proposeDimensions()!;
+      fit.fit();
+      width = 660;
+      fit.fit();
+      width = 512;
+      fit.fit();
+      const final = fit.proposeDimensions()!;
+      expect(final.cols).toBeLessThan(initial.cols);
+      expect(sizes).toEqual([initial]);
+      expect(term.cols).toBe(initial.cols);
+      vi.advanceTimersByTime(50);
+      expect(sizes).toEqual([initial, final]);
+      expect({ cols: term.cols, rows: term.rows }).toEqual(final);
+      vi.advanceTimersByTime(500);
+      expect(sizes).toHaveLength(2);
+    } finally {
+      term.dispose();
+      vi.useRealTimers();
+    }
   });
 
   test('a resize during scrollback reflow only reports the final grid once', async () => {
