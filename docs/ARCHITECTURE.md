@@ -204,6 +204,17 @@ used for local approval and of the app's temporary Shortcuts references.
 The picker reports the age of the last pane creation or output, regardless
 of attachment. Snapshot reads and layout changes do not reset that age.
 
+Agent Overview counts the panes in open windows. Its refresh timer never
+lists detached workspaces. The explicit **Local Workspaces…** action opens
+a separate connection to the existing local daemon. The app checks peer
+ownership and verifies the running helper against the bundled build or the
+distribution identity. This channel accepts only version 1 `hello` and `list`.
+It cannot open sibling channels, start a daemon or contact an SSH host.
+Selecting **Attach** uses the normal attachment and review checks and
+preserves the last host preference. **Show Window** rechecks the window,
+name and workspace ID before focusing it. If the window changed or closed,
+the user must choose again.
+
 From a disconnected window, the host confirms the original machine
 before listing and filters to the original name and ID. The helper checks
 the ID again at attachment. A legacy session without that ID uses the

@@ -54,13 +54,15 @@ struct WorkspaceListing: Decodable, Sendable {
     let idle_seconds: UInt64?
     let unavailable: Bool?
 
-    var pickerTitle: String {
+    var pickerTitle: String { pickerTitle(attachedLabel: "Attached") }
+
+    func pickerTitle(attachedLabel: String) -> String {
         let count = pane_count ?? 1
         var parts = [name, count == 1 ? "1 pane" : "\(count) panes"]
         if unavailable == true { parts.append("Unavailable") }
         else {
             if exited { parts.append("Exited") }
-            parts.append(attached ? "Attached" : "Detached")
+            parts.append(attached ? attachedLabel : "Detached")
         }
         if let seconds = idle_seconds, unavailable != true {
             let age: String
@@ -98,7 +100,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     private let process: Process?
     let sshHost: String?
     private var isRemote: Bool { sshHost != nil }
-    private enum Transport { case relay, reviewed, updates }
+    private enum Transport { case relay, reviewed, updates, catalog }
     private let transport: Transport
     private let localRelay: (path: String, helper: URL)?
     let openSibling: @Sendable () throws -> WorkspaceConnection
@@ -195,13 +197,38 @@ final class WorkspaceConnection: @unchecked Sendable {
         func disconnect() { connection.disconnect() }
     }
 
-    private init(updates: FileHandle) {
-        transport = .updates
+    /// Listing from Overview must never start a replacement daemon. Verify
+    /// the running helper before sending even the first read-only request.
+    static func existingLocalCatalog(helper: URL?, environment: [String: String]?) throws -> WorkspaceConnection {
+        guard let path = localSocketPath(environment: environment ?? ProcessInfo.processInfo.environment),
+              let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace") else {
+            throw AkittyError.core("Cannot locate the local workspace helper. Use the bundled AkiTTY app.")
+        }
+        var info = stat()
+        if lstat(path, &info) != 0, errno == ENOENT {
+            throw AkittyError.core("No workspaces found on this Mac. Choose Shell → New Workspace… to start one.")
+        }
+        let stream: FileHandle
+        do { stream = try LocalSocket.workspaceChannel(path: path) }
+        catch { throw AkittyError.core("Cannot reach the workspace daemon on this Mac. If it stopped, its shells are no longer available.") }
+        let fd = stream.fileDescriptor
+        // A locally packaged build can also list its own exact helper,
+        // as for notifications. It cannot use this channel for approvals.
+        if (try? verifyDaemon(fd, helper: binary)) != true {
+            guard let (task, bundled) = codePair(fd, helper: binary), (try? sameBuild(task, bundled)) == true else {
+                throw AkittyError.core("Cannot verify the running helper for this list. Use Shell → Attach Workspace… to check an older helper.")
+            }
+        }
+        return WorkspaceConnection(readOnly: stream, transport: .catalog)
+    }
+
+    private init(readOnly: FileHandle, transport: Transport) {
+        self.transport = transport
         process = nil
         localRelay = nil
         sshHost = nil
-        socket = updates
-        openSibling = { throw AkittyError.core("A notification connection cannot open another channel.") }
+        socket = readOnly
+        openSibling = { throw AkittyError.core("A read-only workspace connection cannot open another channel.") }
     }
 
     func openUpdateChannel() throws -> UpdateChannel {
@@ -211,7 +238,7 @@ final class WorkspaceConnection: @unchecked Sendable {
         if let localRelay, let stream = try? LocalSocket.workspaceChannel(path: localRelay.path),
            let (task, bundled) = Self.codePair(stream.fileDescriptor, helper: localRelay.helper),
            (try? Self.sameBuild(task, bundled)) == true {
-            return UpdateChannel(connection: WorkspaceConnection(updates: stream))
+            return UpdateChannel(connection: WorkspaceConnection(readOnly: stream, transport: .updates))
         }
         return UpdateChannel(connection: try openSibling())
     }
@@ -382,6 +409,11 @@ final class WorkspaceConnection: @unchecked Sendable {
 
     private func exchange(_ request: [String: Any], limit: Int = snapshotLimit, version: Int = 1) throws -> Data {
         guard !Thread.isMainThread else { throw AkittyError.core("Workspace transport requires an asynchronous request.") }
+        if transport == .catalog {
+            guard version == 1, request.count == 1, let op = request["op"] as? String, op == "hello" || op == "list" else {
+                throw AkittyError.core("This connection can only list local workspaces.")
+            }
+        }
         if transport == .updates {
             guard version == 1, let op = request["op"] as? String, op == "subscribe_updates" || op == "wait_update" else {
                 throw AkittyError.core("Only workspace change notifications are available on this channel.")

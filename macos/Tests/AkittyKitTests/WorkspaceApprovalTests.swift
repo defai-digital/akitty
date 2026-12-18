@@ -182,7 +182,7 @@ import XCTest
 
     /// Drive the real host and workspace dialogs in the test application only.
     @MainActor final class Picker {
-        enum Mode { case shortcut, menu(prefill: String), reattach(localReview: Bool?) }
+        enum Mode { case shortcut, menu(prefill: String), reattach(localReview: Bool?), overview(show: Bool, review: Bool = false) }
         let decisions: [Bool?]
         let target: WorkspaceTarget
         private let mode: Mode
@@ -235,7 +235,7 @@ import XCTest
             }
             if name == "workspace-reconnect-dialog" {
                 switch mode {
-                case .shortcut, .menu: XCTFail("A general picker must ask for the host")
+                case .shortcut, .menu, .overview: XCTFail("Unexpected original workspace prompt")
                 case .reattach: break
                 }
                 func labels(_ view: NSView) -> [String] {
@@ -248,6 +248,7 @@ import XCTest
                 XCTAssertEqual(window.defaultButtonCell?.title, "Check Workspace")
             } else if name == "workspace-host-dialog" {
                 if case .reattach = mode { XCTFail("The original host must be fixed") }
+                if case .overview = mode { XCTFail("The overview action must never ask for a host") }
                 guard let host = find("workspace-host", in: content) as? NSTextField else {
                     XCTFail("Missing workspace host field")
                     finish(.abort)
@@ -265,6 +266,16 @@ import XCTest
                 switch mode {
                 case .shortcut: XCTAssertNil(box)
                 case .menu: XCTAssertEqual(box?.state, .off)
+                case .overview(let show, let review):
+                    XCTAssertEqual(window.defaultButtonCell?.title, show ? "Show Window" : "Attach")
+                    if show {
+                        XCTAssertNil(box)
+                        XCTAssertTrue(picker?.titleOfSelectedItem?.contains("Open in this app") == true)
+                        XCTAssertFalse(picker?.titleOfSelectedItem?.contains("local approvals") == true)
+                    } else {
+                        XCTAssertEqual(box?.state, .off)
+                        if review { box?.state = .on }
+                    }
                 case .reattach(let review):
                     XCTAssertEqual(window.defaultButtonCell?.title, "Reattach")
                     if let review {
@@ -279,6 +290,187 @@ import XCTest
                 cancelTask?()
             }
         }
+    }
+
+    func testOverviewFindsTheOriginalFivePanesAfterRelaunchWithoutRestoringReview() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let owner = try await fixture.startReviewedProject()
+        let old = try XCTUnwrap(owner.active)
+        let id = try XCTUnwrap(old.session.workspacePane?.attachment.workspaceID)
+        let order = owner.panes.map { $0.terminal.session.workspacePane?.id }
+        old.send("echo $$ > overview-before\r")
+        let before = fixture.root.appendingPathComponent("overview-before")
+        try await fixture.wait { (try? Data(contentsOf: before).isEmpty) == false }
+        owner.window?.close()
+        try await fixture.wait { fixture.app.windows.isEmpty && old.isShutdown }
+
+        let client = fixture.app.workspaceClient
+        let app = AkittyApplication(workspaceClient: client)
+        app.workspaceDefaults = fixture.defaults
+        app.workspaceDefaults.set("prior-ssh", forKey: "lastWorkspaceHost")
+        defer { app.agentOverview?.close(); app.windows.forEach { $0.window?.close() } }
+        app.showAgentOverview(nil)
+        let overview = try XCTUnwrap(app.agentOverview), parent = try XCTUnwrap(overview.window)
+        let button = overview.localWorkspacesButton
+        overview.search.stringValue = "nothing matches"
+        overview.refresh()
+        XCTAssertTrue(overview.entries.isEmpty)
+        XCTAssertFalse(app.choosingWorkspace)
+        XCTAssertEqual(button.title, "Local Workspaces…")
+        for confirm in [false, true] {
+            let picker = Picker([confirm], mode: .overview(show: false), in: parent)
+            defer { picker.stop() }
+            button.performClick(nil)
+            try await fixture.wait { picker.dialogs.count == 1 && !app.choosingWorkspace && button.title != "Cancel" }
+            XCTAssertEqual(picker.dialogs, ["workspace-picker-dialog"])
+            XCTAssertEqual(app.workspaceDefaults.string(forKey: "lastWorkspaceHost"), "prior-ssh")
+            XCTAssertEqual(app.windows.count, confirm ? 1 : 0)
+            XCTAssertEqual(overview.search.stringValue, "nothing matches")
+        }
+        let current = try XCTUnwrap(app.windows.first)
+        let active = try XCTUnwrap(current.active)
+        XCTAssertEqual(active.session.workspacePane?.attachment.workspaceID, id)
+        XCTAssertEqual(current.panes.map { $0.terminal.session.workspacePane?.id }, order)
+        XCTAssertEqual(current.panes.count, 5)
+        XCTAssertTrue(current.panes.allSatisfy { !$0.terminal.session.acceptsLocalAgentRequests })
+        XCTAssertTrue(overview.openPaneCount.stringValue.contains("0 of 5 open panes"))
+        // A fresh attachment must see its first screen before it accepts input.
+        try await fixture.wait { active.snapshot?.shell?.ready == true }
+        active.send("echo $$ > overview-after\r")
+        let after = fixture.root.appendingPathComponent("overview-after")
+        try await fixture.wait { (try? Data(contentsOf: after).isEmpty) == false }
+        XCTAssertEqual(try Data(contentsOf: before), try Data(contentsOf: after))
+        let picker = Picker([true], mode: .overview(show: true), in: parent)
+        defer { picker.stop() }
+        button.performClick(nil)
+        try await fixture.wait { picker.dialogs.count == 1 && !app.choosingWorkspace && button.title != "Cancel" }
+        XCTAssertTrue(app.windows.first === current)
+        XCTAssertEqual(app.windows.count, 1)
+        XCTAssertTrue(current.panes.allSatisfy { !$0.terminal.session.acceptsLocalAgentRequests })
+        XCTAssertEqual(app.workspaceDefaults.string(forKey: "lastWorkspaceHost"), "prior-ssh")
+    }
+
+    func testOverviewListingNeverStartsAHelperOrAcceptsInputOnTheCatalogChannel() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let empty = fixture.root.appendingPathComponent("absent")
+        let client = WorkspaceClient(helper: fixture.helper, environment: ["AKITTY_WORKSPACE_DIR": empty.path])
+        for host: String? in [nil, "lab"] {
+            do { _ = try await client.catalog(host: host, existingLocalOnly: true); XCTFail("Unexpected local catalog") }
+            catch { XCTAssertTrue(error.localizedDescription.contains(host == nil ? "No workspaces" : "cannot use SSH")) }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: empty.path))
+        let target = try await fixture.open(layouts: true)
+        let helper = fixture.helper, environment = fixture.environment
+        try await Task.detached {
+            let catalog = try WorkspaceConnection.existingLocalCatalog(helper: helper, environment: environment)
+            XCTAssertThrowsError(try catalog.openSibling())
+            XCTAssertThrowsError(try catalog.openUpdateChannel())
+            XCTAssertThrowsError(try catalog.localRequest(["op": "hello"]))
+            for request in [["op": "attach"], ["op": "list", "name": "other"], ["op": "subscribe_updates"]] {
+                XCTAssertThrowsError(try catalog.payload(request))
+            }
+            _ = try catalog.features()
+            let list = try JSONDecoder().decode([WorkspaceListing].self, from: catalog.payload(["op": "list"]))
+            XCTAssertEqual(list.count, 1)
+            XCTAssertTrue(try XCTUnwrap(list.first).attached)
+        }.value
+        XCTAssertTrue(target.session.acceptsLocalAgentRequests)
+    }
+
+    func testOverviewExplicitReviewOptInCreatesNewBindingsAndShowPreservesThem() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let app = fixture.app, old = try await fixture.open(layouts: true)
+        let approval = try XCTUnwrap(old.session.workspaceApproval)
+        old.window?.close()
+        try await fixture.wait { app.windows.isEmpty && !approval.connected }
+        app.showAgentOverview(nil)
+        let overview = try XCTUnwrap(app.agentOverview)
+        defer { overview.close() }
+        let parent = try XCTUnwrap(overview.window)
+        var active: TerminalView?
+        for show in [false, true] {
+            let picker = Picker([true], mode: .overview(show: show, review: !show), in: parent)
+            defer { picker.stop() }
+            overview.localWorkspacesButton.performClick(nil)
+            try await fixture.wait { picker.dialogs.count == 1 && !app.choosingWorkspace }
+            XCTAssertEqual(app.windows.count, 1)
+            let pane = try XCTUnwrap(app.windows.first?.active)
+            let current = try XCTUnwrap(pane.session.workspaceApproval)
+            XCTAssertEqual(current.instance, approval.instance)
+            XCTAssertNotEqual(current.attachment, approval.attachment)
+            XCTAssertTrue(pane.session.acceptsLocalAgentRequests)
+            if let active { XCTAssertTrue(active === pane) }
+            active = pane
+        }
+    }
+
+    func testOverviewCancelAndCloseInterruptAStalledCatalogWithoutDetachingTheLiveWindow() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let app = fixture.app, live = try await fixture.open(layouts: true)
+        app.showAgentOverview(nil)
+        let overview = try XCTUnwrap(app.agentOverview), parent = try XCTUnwrap(overview.window)
+        defer { overview.close() }
+        let button = overview.localWorkspacesButton
+        let daemon = fixture.daemon
+        guard daemon.suspend() else { throw AkittyError.core("Could not pause the private daemon") }
+        defer { _ = daemon.resume() }
+        for close in [false, true] {
+            button.performClick(nil)
+            try await fixture.wait { app.choosingWorkspace && button.title == "Cancel" }
+            try await Task.sleep(for: .milliseconds(80))
+            XCTAssertNil(parent.attachedSheet)
+            let started = ContinuousClock.now
+            if close { parent.close() } else { button.performClick(nil) }
+            try await fixture.wait { !app.choosingWorkspace && button.title == "Local Workspaces…" }
+            XCTAssertLessThan(started.duration(to: .now), .seconds(2))
+            XCTAssertNil(parent.attachedSheet)
+            XCTAssertTrue(app.windows.first?.active === live)
+            XCTAssertTrue(live.session.acceptsLocalAgentRequests)
+        }
+    }
+
+    func testOverviewClosingPickerNeverReattachesAndShowingAClosedWindowNeedsANewChoice() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let app = fixture.app, live = try await fixture.open(layouts: true)
+        app.showAgentOverview(nil)
+        let overview = try XCTUnwrap(app.agentOverview), parent = try XCTUnwrap(overview.window)
+        defer { overview.close() }
+        let button = overview.localWorkspacesButton
+        for controllerClose in [true, false] {
+            app.showAgentOverview(nil)
+            let picker = Picker([nil], mode: .overview(show: true), in: parent)
+            defer { picker.stop() }
+            button.performClick(nil)
+            try await fixture.wait { picker.dialogs == ["workspace-picker-dialog"] }
+            let sheet = try XCTUnwrap(parent.attachedSheet)
+            if controllerClose { overview.close() } else { parent.close() }
+            try await fixture.wait {
+                !app.choosingWorkspace && !parent.isVisible && parent.attachedSheet == nil && !sheet.isVisible
+            }
+            XCTAssertTrue(app.windows.first?.active === live)
+            XCTAssertTrue(live.session.acceptsLocalAgentRequests)
+        }
+        app.showAgentOverview(nil)
+        let picker = Picker([nil], mode: .overview(show: true), in: parent)
+        defer { picker.stop() }
+        button.performClick(nil)
+        try await fixture.wait { picker.dialogs == ["workspace-picker-dialog"] }
+        let sheet = try XCTUnwrap(parent.attachedSheet)
+        live.window?.close()
+        try await fixture.wait { app.windows.isEmpty }
+        parent.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        try await fixture.wait {
+            !app.choosingWorkspace && parent.attachedSheet?.identifier?.rawValue == "overview-local-workspaces-error"
+        }
+        parent.endSheet(try XCTUnwrap(parent.attachedSheet), returnCode: .alertFirstButtonReturn)
+        let state = try await app.workspaceClient.list(host: nil)
+        XCTAssertFalse(try XCTUnwrap(state.first).attached)
+        XCTAssertTrue(app.windows.isEmpty)
     }
 
     func testReattachBarKeepsOnlyTheOriginalWorkspaceAndRequiresFreshReviewOptIn() async throws {

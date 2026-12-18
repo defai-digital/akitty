@@ -162,8 +162,13 @@ extension AkittyApplication {
     enum WorkspacePickerSource {
         case menu(suggestedHost: String? = nil)
         case shortcuts
+        case localOverview
         case reattach(WorkspaceTarget, id: String)
 
+        var fromOverview: Bool {
+            if case .localOverview = self { return true }
+            return false
+        }
         var fromShortcuts: Bool {
             if case .shortcuts = self { return true }
             return false
@@ -182,6 +187,8 @@ extension AkittyApplication {
         let host: String?
         let prompt = NSAlert()
         switch source {
+        case .localOverview:
+            host = nil
         case .reattach(let target, let id):
             guard WorkspaceTarget.validID(id) else { throw AkittyError.core("The original workspace identity is unavailable.") }
             prompt.messageText = "Check for the original workspace “\(target.name)”?"
@@ -207,18 +214,30 @@ extension AkittyApplication {
             try await confirmWorkspaceDialog(prompt, in: parent)
             host = hostField.stringValue.isEmpty ? nil : hostField.stringValue
         }
-        let catalog = try await workspaceClient.catalog(host: host)
+        let catalog = try await workspaceClient.catalog(host: host, existingLocalOnly: source.fromOverview)
         try Task.checkCancellation()
         guard allowsTabTransfer else { throw CancellationError() }
         guard NSApp.modalWindow == nil else {
             throw AkittyError.core("The workspace list arrived while another dialog was open. Finish that dialog and try again.")
         }
-        let form = try WorkspaceAttachmentForm(catalog, host: host, source: source)
+        let form = try WorkspaceAttachmentForm(catalog, host: host, source: source, windows: windows)
         try await confirmWorkspaceDialog(form.prompt, in: parent)
         let (entry, allowRequests) = try form.selection()
+        if let owner = form.existingWindow {
+            // "Show Window" must never turn into a new attachment if the
+            // selected window went away while the sheet was open.
+            guard allowsTabTransfer, windows.contains(where: { $0 === owner }), !owner.workspaceEditing,
+                  WorkspaceAttachmentForm.matches(owner, entry) else {
+                throw AkittyError.core("That window changed. List local workspaces again.")
+            }
+            owner.showWindow(nil)
+            owner.window?.makeKeyAndOrderFront(nil)
+            return owner
+        }
         return try await openWorkspace(WorkspaceTarget(host: host, name: entry.name),
                                        instance: host == nil ? entry.approval_instance : nil, workspaceID: entry.workspace_id,
-                                       allowRequests: allowRequests, rememberHost: !source.fromShortcuts && !form.reattaching)
+                                       allowRequests: allowRequests,
+                                       rememberHost: !source.fromShortcuts && !form.reattaching && !source.fromOverview)
     }
 
     private func confirmWorkspaceDialog(_ prompt: NSAlert, in parent: NSWindow?) async throws {
@@ -257,8 +276,20 @@ extension AkittyApplication {
         private let entries: [WorkspaceListing]
         private let offersReview: Bool
         private var selectedIndex: Int?
+        private let localOverview: Bool
+        private let openWindows: [Int: TerminalWindow]
+        private let detail = NSTextField(wrappingLabelWithString: "")
+        var existingWindow: TerminalWindow? { selectedIndex.flatMap { openWindows[$0] } }
 
-        init(_ catalog: WorkspaceCatalog, host: String?, source: WorkspacePickerSource) throws {
+        static func matches(_ window: TerminalWindow, _ entry: WorkspaceListing) -> Bool {
+            guard let id = entry.workspace_id, window.workspace == WorkspaceTarget(host: nil, name: entry.name),
+                  let session = window.active?.session, !session.workspaceDisconnected else { return false }
+            return session.workspacePane?.attachment.workspaceID == id
+        }
+
+        init(_ catalog: WorkspaceCatalog, host: String?, source: WorkspacePickerSource, windows: [TerminalWindow] = []) throws {
+            localOverview = source.fromOverview
+            guard !localOverview || host == nil else { throw AkittyError.core("The local workspace list cannot use SSH.") }
             if case .reattach(let target, let id) = source {
                 guard target.host == host else { throw AkittyError.core("The workspace host changed.") }
                 entries = [try catalog.originalWorkspace(named: target.name, id: id)]
@@ -274,8 +305,16 @@ extension AkittyApplication {
                 entries = catalog.entries
                 reattaching = false
             }
-            offersReview = host == nil && !source.fromShortcuts && entries.contains {
-                $0.unavailable != true && $0.approval_instance != nil
+            var live: [Int: TerminalWindow] = [:]
+            if localOverview {
+                for (index, entry) in entries.enumerated() {
+                    live[index] = windows.first { Self.matches($0, entry) }
+                }
+            }
+            openWindows = live
+            offersReview = host == nil && !source.fromShortcuts && entries.enumerated().contains { index, entry in
+                entry.unavailable != true && entry.approval_instance != nil &&
+                    (!source.fromOverview || !entry.attached && live[index] == nil)
             }
             super.init()
             prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-picker-dialog")
@@ -290,8 +329,10 @@ extension AkittyApplication {
                 picker.lastItem?.isEnabled = false
             }
             for (index, entry) in entries.enumerated() {
-                let local = host == nil && entry.approval_instance != nil ? " · local approvals" : ""
-                picker.addItem(withTitle: entry.pickerTitle + local)
+                let reviewable = host == nil && entry.unavailable != true && entry.approval_instance != nil && mayAttach(index)
+                let attached = openWindows[index] == nil ? "Attached elsewhere" : "Open in this app"
+                let title = localOverview ? entry.pickerTitle(attachedLabel: attached) : entry.pickerTitle
+                picker.addItem(withTitle: title + (reviewable ? " · local approvals" : ""))
                 picker.lastItem?.toolTip = picker.lastItem?.title
                 picker.lastItem?.tag = index
                 picker.lastItem?.isEnabled = entry.unavailable != true
@@ -299,7 +340,22 @@ extension AkittyApplication {
             picker.selectItem(at: 0)
             picker.target = self
             picker.action = #selector(selectionChanged)
-            if source.fromShortcuts {
+            if localOverview {
+                detail.setAccessibilityIdentifier("workspace-selection-status")
+                detail.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+                detail.widthAnchor.constraint(equalToConstant: 460).isActive = true
+                detail.lineBreakMode = .byCharWrapping
+                // An alert fixes the accessory size before the first selection.
+                let bounds = NSRect(x: 0, y: 0, width: 460, height: 500)
+                let height = entries.indices.reduce(CGFloat(40)) { height, index in
+                    detail.stringValue = explanation(for: index)
+                    return max(height, detail.cell?.cellSize(forBounds: bounds).height ?? 0)
+                }
+                detail.heightAnchor.constraint(equalToConstant: ceil(height)).isActive = true
+                picker.widthAnchor.constraint(equalToConstant: 460).isActive = true
+                AkittyApplication.workspaceFields(offersReview ? [picker, detail, approval] : [picker, detail], in: prompt)
+                if offersReview { prompt.informativeText = "Changing the selection clears the review checkbox." }
+            } else if source.fromShortcuts {
                 prompt.informativeText = "New attachments have agent requests turned off."
                 prompt.accessoryView = picker
             } else if offersReview {
@@ -307,7 +363,7 @@ extension AkittyApplication {
                 picker.widthAnchor.constraint(equalToConstant: 460).isActive = true
                 AkittyApplication.workspaceFields([picker, approval], in: prompt)
             } else { prompt.accessoryView = picker }
-            let current = "Showing an already attached window keeps its current setting."
+            let current = localOverview ? "" : "Showing an already attached window keeps its current setting."
             prompt.informativeText = [catalog.capacity, prompt.informativeText, current].filter { !$0.isEmpty }.joined(separator: "\n\n")
             prompt.window.initialFirstResponder = picker
             prompt.addButton(withTitle: reattaching ? "Reattach" : "Attach")
@@ -321,14 +377,37 @@ extension AkittyApplication {
             return item.tag
         }
 
+        private func mayAttach(_ index: Int) -> Bool {
+            !localOverview || (!entries[index].attached && openWindows[index] == nil)
+        }
+
+        private func explanation(for index: Int) -> String {
+            let entry = entries[index]
+            let text: String
+            if openWindows[index] != nil { text = "Showing this window keeps its current review setting." }
+            else if entry.attached { text = "Already attached. Detach the other client and list local workspaces again." }
+            else if entry.exited { text = "All shells exited. Attach to read their output." }
+            else { text = "Attach to view this workspace on this Mac." }
+            return entry.pickerTitle + "\n" + text
+        }
+
         @objc private func selectionChanged() {
             // A checkbox chosen for one workspace cannot follow the popup to another.
             selectedIndex = currentIndex
             picker.toolTip = picker.titleOfSelectedItem
             picker.setAccessibilityHelp(picker.toolTip)
             approval.state = .off
-            approval.isEnabled = offersReview && selectedIndex.flatMap { entries[$0].approval_instance } != nil
+            approval.isEnabled = offersReview && selectedIndex.map { mayAttach($0) && entries[$0].approval_instance != nil } == true
             prompt.buttons.first?.isEnabled = selectedIndex != nil
+            guard localOverview else { return }
+            prompt.buttons.first?.title = existingWindow == nil ? "Attach" : "Show Window"
+            guard let index = selectedIndex else {
+                detail.stringValue = "Choose a workspace. Unavailable workspaces cannot be attached."
+                return
+            }
+            prompt.buttons.first?.isEnabled = mayAttach(index) || existingWindow != nil
+            detail.stringValue = explanation(for: index)
+            picker.setAccessibilityHelp(detail.stringValue)
         }
 
         func selection() throws -> (WorkspaceListing, Bool) {
@@ -336,7 +415,10 @@ extension AkittyApplication {
                 throw AkittyError.core("Choose an available workspace before attaching.")
             }
             let entry = entries[index]
-            guard approval.state == .off || (offersReview && approval.state == .on && entry.approval_instance != nil) else {
+            guard mayAttach(index) || existingWindow != nil else {
+                throw AkittyError.core("This workspace is already attached. List local workspaces again.")
+            }
+            guard approval.state == .off || (offersReview && mayAttach(index) && approval.state == .on && entry.approval_instance != nil) else {
                 throw AkittyError.core("This selection cannot receive local agent requests.")
             }
             return (entry, approval.state == .on)

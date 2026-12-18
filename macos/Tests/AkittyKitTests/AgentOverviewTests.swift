@@ -343,6 +343,92 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertNotNil(try terminal.panes[0].terminal.session.snapshot())
     }
 
+    @MainActor func testLocalWorkspaceLookupIsExplicitAndCancellableEvenWhenNoPanesMatch() async throws {
+        _ = NSApplication.shared
+        let window = try TerminalWindow(app: AkittyApplication(), headless: true)
+        defer { window.panes.forEach { $0.terminal.shutdown() }; window.window?.close() }
+        var starts: [NSWindow] = [], cancellations = 0
+        let overview = AgentOverviewController(source: { [window] }, localWorkspaces: { parent in
+            starts.append(parent)
+            do { try await Task.sleep(for: .seconds(5)) }
+            catch is CancellationError { cancellations += 1; throw CancellationError() }
+            XCTFail("The lookup should have been cancelled")
+        }) { _, _ in XCTFail("No overview row was selected") }
+        defer { overview.close() }
+        let host = try XCTUnwrap(overview.window)
+        let button = overview.localWorkspacesButton
+        func wait(_ predicate: () -> Bool) async throws {
+            for _ in 0..<200 {
+                if predicate() { return }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            throw AkittyError.core("Timed out waiting for the local workspace action.")
+        }
+        overview.showWindow(nil)
+        overview.search.stringValue = "nothing-matches-this"
+        overview.refresh()
+        XCTAssertTrue(overview.entries.isEmpty)
+        XCTAssertTrue(overview.openPaneCount.stringValue.contains("0 of 1 open pane."))
+        XCTAssertTrue(starts.isEmpty)
+        XCTAssertTrue(overview.historyButton.nextKeyView === button)
+        XCTAssertTrue(button.nextKeyView === overview.table)
+        XCTAssertFalse(button.isHiddenOrHasHiddenAncestor)
+        for step in 1...3 {
+            XCTAssertEqual(button.title, "Local Workspaces…")
+            button.performClick(nil)
+            try await wait { starts.count == step && button.title == "Cancel" }
+            XCTAssertTrue(starts.last === host)
+            switch step {
+            case 1: button.performClick(nil)
+            case 2:
+                let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: host.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                    isARepeat: false, keyCode: 53))
+                XCTAssertTrue(host.performKeyEquivalent(with: escape))
+            default:
+                host.performClose(nil)
+                XCTAssertFalse(overview.refreshTimerActive)
+            }
+            try await wait { cancellations == step && button.title == "Local Workspaces…" }
+            if step == 3 { overview.showWindow(nil) }
+            XCTAssertTrue(overview.refreshTimerActive)
+            XCTAssertEqual(overview.search.stringValue, "nothing-matches-this")
+            XCTAssertTrue(overview.entries.isEmpty)
+            XCTAssertEqual(button.keyEquivalent, "")
+        }
+    }
+
+    @MainActor func testOverviewPreservesAnUnrelatedSheetWhenTheWorkspaceListArrives() async throws {
+        _ = NSApplication.shared
+        let unrelated = NSAlert()
+        unrelated.messageText = "An unrelated choice"
+        var attempts = 0
+        let overview = AgentOverviewController(source: { [] }, localWorkspaces: { parent in
+            attempts += 1
+            if attempts == 1 {
+                unrelated.beginSheetModal(for: parent, completionHandler: nil)
+                throw AkittyError.core("Another dialog was open.")
+            }
+            throw CancellationError()
+        }) { _, _ in XCTFail("No terminal selected") }
+        defer { overview.close() }
+        overview.showWindow(nil)
+        let host = try XCTUnwrap(overview.window)
+        let button = overview.localWorkspacesButton
+        button.performClick(nil)
+        for _ in 0..<100 where button.title == "Cancel" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(attempts, 1)
+        XCTAssertTrue(host.attachedSheet === unrelated.window)
+        XCTAssertTrue(overview.openPaneCount.stringValue.contains("Finish the other dialog"))
+        host.endSheet(unrelated.window)
+        for _ in 0..<100 where host.attachedSheet != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(host.attachedSheet)
+        button.performClick(nil)
+        for _ in 0..<100 where button.title == "Cancel" { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(attempts, 2)
+        XCTAssertTrue(overview.openPaneCount.stringValue.contains("0 of 0 open panes"))
+    }
+
     @MainActor func testOverviewListsEveryPaneShowsAndReclaims() async throws {
         _ = NSApplication.shared
         let controller = try TerminalWindow(app: AkittyApplication(), headless: true)

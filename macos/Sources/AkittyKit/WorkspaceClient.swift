@@ -112,7 +112,7 @@ struct WorkspaceClient: Sendable {
         guard access(path, X_OK) == 0 else { throw StartingFolderError.permission }
     }
 
-    private func exchange<T: Sendable>(host: String?, startingPath: String? = nil,
+    private func exchange<T: Sendable>(host: String?, startingPath: String? = nil, existingLocalOnly: Bool = false,
                                        _ work: @escaping @Sendable (WorkspaceConnection, Pending) throws -> T) async throws -> T {
         let pending = Pending()
         return try await withTaskCancellationHandler {
@@ -128,7 +128,9 @@ struct WorkspaceClient: Sendable {
                                 if host == nil { try Self.checkLocalFolder(startingPath) }
                             }
                             try pending.checkCancellation()
-                            let connection = try WorkspaceConnection(host: host, helper: helper, environment: environment)
+                            let connection = try existingLocalOnly
+                                ? WorkspaceConnection.existingLocalCatalog(helper: helper, environment: environment)
+                                : WorkspaceConnection(host: host, helper: helper, environment: environment)
                             try pending.track(connection)
                             return try work(connection, pending)
                         })
@@ -149,8 +151,9 @@ struct WorkspaceClient: Sendable {
         try await catalog(host: host).entries
     }
 
-    func catalog(host: String?) async throws -> WorkspaceCatalog {
-        try await exchange(host: host) { connection, _ in
+    func catalog(host: String?, existingLocalOnly: Bool = false) async throws -> WorkspaceCatalog {
+        guard host == nil || !existingLocalOnly else { throw AkittyError.core("The local workspace list cannot use SSH.") }
+        return try await exchange(host: host, existingLocalOnly: existingLocalOnly) { connection, _ in
             let features = try connection.features()
             let entries = try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"], limit: 32_768))
             return try WorkspaceCatalog(entries: entries, features: features, remote: host != nil)

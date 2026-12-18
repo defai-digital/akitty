@@ -97,8 +97,9 @@ struct AgentOverviewRow: Equatable {
     }
 }
 
-/// Lists every terminal pane with who controls it and what its programs report, and offers the human actions that
-/// already exist: show the pane and reclaim control. It never approves, executes, or sends input.
+/// Lists open panes with who controls them and what their programs report.
+/// Only the separate Local Workspaces action queries the daemon. Showing
+/// Overview never attaches a workspace, approves a request or sends input.
 @MainActor final class AgentOverviewController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate, NSSearchFieldDelegate {
     struct Entry {
         weak var window: TerminalWindow?
@@ -122,6 +123,9 @@ struct AgentOverviewRow: Equatable {
     private let canResume: (TerminalView) -> Bool
     private let review: (AgentTask) -> Void
     private let history: () -> Void
+    private let localWorkspaces: (@MainActor (NSWindow) async throws -> Void)?
+    private var workspaceTask: Task<Void, Never>?
+    private var workspaceNotice: String?
     private let onShow: (TerminalWindow, TerminalView) -> Void
     private(set) var entries: [Entry] = []
     let table: NSTableView = AgentOverviewTable()
@@ -135,6 +139,8 @@ struct AgentOverviewRow: Equatable {
     private let unreadOnly = NSButton(checkboxWithTitle: "Unread Only", target: nil, action: nil)
     private let nextButton = NSButton(title: "Next Needing Attention", target: nil, action: nil)
     let historyButton = NSButton(title: "Request History…", target: nil, action: nil)
+    let openPaneCount = NSTextField(labelWithString: "")
+    let localWorkspacesButton = NSButton(title: "Local Workspaces…", target: nil, action: nil)
     private enum Filter: String, CaseIterable {
         case all = "All Panes", needsInput = "Needs Input", failed = "Failed", completed = "Completed"
         case pending = "Workspace Pending"
@@ -164,6 +170,7 @@ struct AgentOverviewRow: Equatable {
          resume: @escaping (TerminalView) throws -> Void = { _ in },
          review: @escaping (AgentTask) -> Void = { _ in },
          history: @escaping () -> Void = {},
+         localWorkspaces: (@MainActor (NSWindow) async throws -> Void)? = nil,
          onShow: @escaping (TerminalWindow, TerminalView) -> Void) {
         self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending
         self.hasPresentedApproval = hasPresentedApproval; self.agentSession = agentSession
@@ -171,6 +178,7 @@ struct AgentOverviewRow: Equatable {
         self.canResume = canResume
         self.review = review
         self.history = history
+        self.localWorkspaces = localWorkspaces
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1360, height: 340), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Agent Overview"; window.minSize = NSSize(width: 520, height: 200); window.center()
         window.isReleasedWhenClosed = false
@@ -186,7 +194,7 @@ struct AgentOverviewRow: Equatable {
         table.setAccessibilityLabel("Terminal panes and their controllers")
         table.setAccessibilityHelp("Select a terminal with the arrow keys. Show Terminal focuses it and its approval request, if one is waiting. Reclaim Control returns input to you without stopping its running process.")
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
-        let note = NSTextField(wrappingLabelWithString: "Local workspaces require individual approval. Trusted clients apply only to ordinary panes. Program reports and shell directories are unverified.")
+        let note = NSTextField(wrappingLabelWithString: "Local workspace review is optional. Approve each request individually. Trusted clients apply only to ordinary panes. Program reports and shell directories are unverified.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         showButton.target = self; showButton.action = #selector(showSelected(_:))
         reclaimButton.target = self; reclaimButton.action = #selector(reclaimSelected(_:))
@@ -206,18 +214,31 @@ struct AgentOverviewRow: Equatable {
         nextButton.target = self; nextButton.action = #selector(showNextNeedingAttention(_:))
         nextButton.setAccessibilityHelp("Cycle through the visible results. Use the global shortcut to visit all panes.")
         historyButton.target = self; historyButton.action = #selector(showHistory(_:))
-        historyButton.setAccessibilityHelp("Inspect pending requests, decisions and input receipts for this launch.")
+        historyButton.setAccessibilityHelp("Inspect pending requests, decisions, input receipts and any saved summaries.")
+        localWorkspacesButton.target = self
+        localWorkspacesButton.action = #selector(listLocalWorkspaces)
+        localWorkspacesButton.setAccessibilityIdentifier("overview-local-workspaces")
+        openPaneCount.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        openPaneCount.textColor = .secondaryLabelColor
+        openPaneCount.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let workspaces = NSStackView(views: [openPaneCount, localWorkspacesButton])
+        workspaces.orientation = .horizontal; workspaces.spacing = 8
+        workspaces.isHidden = localWorkspaces == nil
+        updateWorkspaceButton()
         let filters = NSStackView(views: [filter, unreadOnly, search, nextButton, historyButton]); filters.orientation = .horizontal; filters.spacing = 8
         window.minSize.width = max(window.minSize.width, filters.fittingSize.width + 24)
         let buttons = NSStackView(views: [note, showButton, reclaimButton, resumeButton, reviewButton]); buttons.orientation = .horizontal; buttons.spacing = 8
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let content = NSView()
-        for view in [filters, scroll, buttons] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
+        let header = NSStackView(views: [filters, workspaces])
+        header.orientation = .vertical; header.alignment = .width; header.spacing = 6
+        if localWorkspaces != nil { window.minSize.height += workspaces.fittingSize.height + header.spacing }
+        for view in [header, scroll, buttons] as [NSView] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
         NSLayoutConstraint.activate([
-            filters.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
-            filters.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            filters.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            scroll.topAnchor.constraint(equalTo: filters.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            header.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            header.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            header.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -8),
             buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12), buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             buttons.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)
@@ -226,12 +247,15 @@ struct AgentOverviewRow: Equatable {
         window.initialFirstResponder = table
         table.nextKeyView = showButton; showButton.nextKeyView = reclaimButton; reclaimButton.nextKeyView = resumeButton; resumeButton.nextKeyView = reviewButton
         reviewButton.nextKeyView = filter; filter.nextKeyView = unreadOnly; unreadOnly.nextKeyView = search; search.nextKeyView = nextButton
-        nextButton.nextKeyView = historyButton; historyButton.nextKeyView = table
+        nextButton.nextKeyView = historyButton
+        historyButton.nextKeyView = localWorkspaces == nil ? table : localWorkspacesButton
+        localWorkspacesButton.nextKeyView = table
         refresh()
     }
     required init?(coder: NSCoder) { nil }
 
     override func showWindow(_ sender: Any?) {
+        if window?.isVisible != true { workspaceNotice = nil }
         super.showWindow(sender)
         refresh()
         window?.makeFirstResponder(table)
@@ -242,10 +266,58 @@ struct AgentOverviewRow: Equatable {
             }
         }
     }
-    override func close() { timer?.invalidate(); timer = nil; super.close() }
+    override func close() { cancelWorkspaceLookup(); timer?.invalidate(); timer = nil; super.close() }
     func windowWillClose(_ notification: Notification) {
+        cancelWorkspaceLookup()
         timer?.invalidate(); timer = nil
         if filter.titleOfSelectedItem == Filter.pending.rawValue { filter.selectItem(at: 0); clearPendingWindow() }
+    }
+
+    private func cancelWorkspaceLookup() {
+        guard let workspaceTask, !workspaceTask.isCancelled else { return }
+        workspaceTask.cancel()
+        updateWorkspaceButton()
+    }
+
+    private func updateWorkspaceButton() {
+        let busy = workspaceTask != nil
+        let cancelling = workspaceTask?.isCancelled == true
+        localWorkspacesButton.isEnabled = !cancelling
+        localWorkspacesButton.title = cancelling ? "Cancelling…" : busy ? "Cancel" : "Local Workspaces…"
+        localWorkspacesButton.keyEquivalent = busy && !cancelling && search.currentEditor() == nil ? "\u{1b}" : ""
+        localWorkspacesButton.keyEquivalentModifierMask = []
+        localWorkspacesButton.setAccessibilityHelp(busy ? "Cancel the local workspace lookup or attachment." :
+            "Choose an existing workspace on this Mac. For SSH, use Attach Workspace in the Shell menu.")
+    }
+
+    @objc private func listLocalWorkspaces() {
+        if workspaceTask != nil { cancelWorkspaceLookup(); return }
+        guard let localWorkspaces, let window, window.isVisible, window.attachedSheet == nil, NSApp.modalWindow == nil else { return }
+        workspaceNotice = nil
+        workspaceTask = Task { [weak self] in
+            defer {
+                self?.workspaceTask = nil
+                self?.updateWorkspaceButton()
+            }
+            do {
+                try Task.checkCancellation()
+                try await localWorkspaces(window)
+            } catch is CancellationError {
+                if !Task.isCancelled, window.isKeyWindow, self?.search.currentEditor() == nil,
+                   let button = self?.localWorkspacesButton { window.makeFirstResponder(button) }
+            } catch {
+                guard !Task.isCancelled, window.isVisible else { return }
+                if window.attachedSheet != nil || NSApp.modalWindow != nil {
+                    self?.workspaceNotice = "Finish the other dialog, then choose Local Workspaces again."
+                } else {
+                    let alert = NSAlert(error: error)
+                    alert.window.identifier = NSUserInterfaceItemIdentifier("overview-local-workspaces-error")
+                    alert.beginSheetModal(for: window, completionHandler: nil)
+                }
+            }
+            self?.refresh()
+        }
+        updateWorkspaceButton()
     }
 
     func filterPending(in owner: TerminalWindow) {
@@ -291,6 +363,8 @@ struct AgentOverviewRow: Equatable {
             (scope != .pending || pendingWindow != nil && entry.window === pendingWindow) && scope.includes(entry.row)
                 && (unreadOnly.state != .on || entry.row.unread) && entry.row.matches(query)
         }
+        let count = workspaceNotice ?? "Showing \(next.count) of \(all.count) open \(all.count == 1 ? "pane" : "panes"). Detached workspaces are separate."
+        if openPaneCount.stringValue != count { openPaneCount.stringValue = count }
         nextButton.isEnabled = next.contains { Self.attentionPriority($0.row) != nil }
         if next.map(\.row.sessionID) != entries.map(\.row.sessionID) {
             entries = next
@@ -298,7 +372,8 @@ struct AgentOverviewRow: Equatable {
             table.deselectAll(nil)
             if let selected, let index = entries.firstIndex(where: { $0.row.sessionID == selected }) {
                 table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-            } else if selected != nil, window?.isKeyWindow == true, search.currentEditor() == nil {
+            } else if selected != nil, window?.isKeyWindow == true, search.currentEditor() == nil,
+                      window?.firstResponder !== localWorkspacesButton {
                 window?.makeFirstResponder(table)
                 NSAccessibility.post(element: table, notification: .focusedUIElementChanged)
             }
@@ -342,6 +417,8 @@ struct AgentOverviewRow: Equatable {
         if filter.titleOfSelectedItem != Filter.pending.rawValue { clearPendingWindow() }
         refresh()
     }
+    func controlTextDidBeginEditing(_ notification: Notification) { localWorkspacesButton.keyEquivalent = "" }
+    func controlTextDidEndEditing(_ notification: Notification) { updateWorkspaceButton() }
     func controlTextDidChange(_ notification: Notification) { refresh() }
     @objc private func showHistory(_ sender: Any?) { history() }
 

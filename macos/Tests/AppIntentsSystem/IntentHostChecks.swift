@@ -436,12 +436,52 @@ import AppIntents
         guard window.active === view, !view.session.acceptsLocalAgentRequests else {
             throw AkittyError.core("Unexpected workspace focus or permissions.")
         }
-        let session = view.session
-        _ = try await Task.detached { try session.endWorkspace() }.value
+        try await waitForLayout(window, count: 1)
+        let pid = try await shellPID(view, marker: "before-list=", command: "printf '\\nbefore-list=%d!\\n' \"$$\"")
         window.window?.close()
+        let recovered = try await findLocalWorkspace(app, previous: pane.id)
+        guard let current = recovered.active, !current.session.acceptsLocalAgentRequests,
+              try await shellPID(current, marker: "after-list=", command: "printf '\\nafter-list=%d!\\n' \"$$\"") == pid else {
+            throw AkittyError.core("Local Workspaces changed the original shell or enabled review.")
+        }
+        let session = current.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+        recovered.window?.close()
         guard app.workspaceEntities().isEmpty, try app.terminalEntities().count == 1 else {
             throw AkittyError.core("Ending a workspace changed the ordinary terminal list.")
         }
+    }
+
+    /// Only the private fixture selects a row. No App Intent invokes this
+    /// action or supplies a destination for it.
+    private static func findLocalWorkspace(_ app: AkittyApplication, previous: String) async throws -> TerminalWindow {
+        for _ in 0..<200 {
+            let list = try await app.workspaceClient.catalog(host: nil, existingLocalOnly: true)
+            if list.entries.first?.attached == false { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        app.showAgentOverview(nil)
+        guard let overview = app.agentOverview, let parent = overview.window, !app.choosingWorkspace,
+              app.workspaceEntities().isEmpty else { throw AkittyError.core("Opening Overview attached a workspace.") }
+        defer { overview.close() }
+        overview.localWorkspacesButton.performClick(nil)
+        try await wait("the local workspace list") { parent.attachedSheet != nil }
+        guard let sheet = parent.attachedSheet, sheet.identifier?.rawValue == "workspace-picker-dialog",
+              let content = sheet.contentView, sheet.defaultButtonCell?.title == "Attach",
+              let popup = Picker.find("workspace-picker", content) as? NSPopUpButton, popup.numberOfItems == 1,
+              popup.titleOfSelectedItem?.hasPrefix("intent-test · 1 pane · Detached") == true,
+              Picker.find("workspace-local-approval", content) == nil else {
+            throw AkittyError.core("Expected one detached local workspace with review off.")
+        }
+        parent.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        try await wait("the reattached local shell") { !app.choosingWorkspace && app.workspaceEntities().count == 1 }
+        guard let pane = app.workspaceEntities().first, pane.id != previous, !app.agentRequests.enabled,
+              try await WorkspacePaneEntityQuery().entities(for: [previous]).isEmpty else {
+            throw AkittyError.core("Local Workspaces reused an old pane reference or started the request service.")
+        }
+        let window = try app.resolveWorkspaceIntent(pane.id).0
+        try await waitForLayout(window, count: 1)
+        return window
     }
 
     private struct InterruptedPane: Codable {
@@ -633,26 +673,26 @@ import AppIntents
         var step = 0
         var failure = ""
         private weak var responded: NSWindow?
+        static func find(_ id: String, _ view: NSView) -> NSView? {
+            if view.accessibilityIdentifier() == id { return view }
+            for child in view.subviews {
+                if let result = find(id, child) { return result }
+            }
+            return nil
+        }
         func respond() {
             // stopModal can return before AppKit has finished closing the panel.
             guard let modal = NSApp.modalWindow, modal !== responded, let content = modal.contentView else { return }
             responded = modal
-            func find(_ id: String, _ view: NSView) -> NSView? {
-                if view.accessibilityIdentifier() == id { return view }
-                for child in view.subviews {
-                    if let result = find(id, child) { return result }
-                }
-                return nil
-            }
             switch (step, modal.identifier?.rawValue) {
             case (0, "workspace-host-dialog"):
-                guard (find("workspace-host", content) as? NSTextField)?.stringValue == "" else {
+                guard (Self.find("workspace-host", content) as? NSTextField)?.stringValue == "" else {
                     failure = "Expected an empty host field."; NSApp.abortModal(); return
                 }
             case (1, "workspace-picker-dialog"):
-                guard let picker = find("workspace-picker", content) as? NSPopUpButton, picker.numberOfItems == 1,
+                guard let picker = Self.find("workspace-picker", content) as? NSPopUpButton, picker.numberOfItems == 1,
                       picker.titleOfSelectedItem?.contains("intent-test") == true,
-                      find("workspace-local-approval", content) == nil else {
+                      Self.find("workspace-local-approval", content) == nil else {
                     failure = "Unexpected workspace picker contents."; NSApp.abortModal(); return
                 }
             default: failure = "Unexpected modal window."; NSApp.abortModal(); return

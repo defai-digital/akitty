@@ -139,6 +139,50 @@ final class WorkspaceTests: XCTestCase {
         }
     }
 
+    @MainActor func testOverviewPickerExplainsBusyAndExitedRowsWithoutOfferingTheWrongAction() throws {
+        let busy: [String: Any] = ["name": "busy", "attached": true, "exited": false,
+            "pane_count": 1, "workspace_id": String(repeating: "a", count: 64),
+            "approval_instance": String(repeating: "b", count: 64)]
+        let exited: [String: Any] = ["name": "done", "attached": false, "exited": true,
+            "pane_count": 2, "workspace_id": String(repeating: "c", count: 64)]
+        let catalog = try catalog([busy, exited])
+        let form = try AkittyApplication.WorkspaceAttachmentForm(catalog, host: nil, source: .localOverview)
+        XCTAssertThrowsError(try AkittyApplication.WorkspaceAttachmentForm(catalog, host: "lab", source: .localOverview))
+        let button = try XCTUnwrap(form.prompt.buttons.first)
+        XCTAssertNil(form.approval.superview)
+        XCTAssertFalse(button.isEnabled)
+        let picker = form.picker
+        XCTAssertTrue(picker.selectItem(withTag: 0))
+        XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+        XCTAssertTrue(picker.titleOfSelectedItem?.contains("Attached elsewhere") == true)
+        XCTAssertFalse(picker.titleOfSelectedItem?.contains("local approvals") == true)
+        XCTAssertTrue(picker.accessibilityHelp()?.contains("Already attached") == true)
+        XCTAssertFalse(button.isEnabled)
+        XCTAssertThrowsError(try form.selection())
+        XCTAssertTrue(picker.selectItem(withTag: 1))
+        XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
+        XCTAssertTrue(picker.accessibilityHelp()?.contains("All shells exited") == true)
+        XCTAssertEqual(button.title, "Attach")
+        XCTAssertTrue(button.isEnabled)
+        XCTAssertEqual(try form.selection().0.name, "done")
+        XCTAssertFalse(try form.selection().1)
+    }
+
+    @MainActor func testOverviewShowsTheFullWorkspaceNameAndActionForTheLongestEntry() throws {
+        let name = String(repeating: "W", count: 64)
+        let row: [String: Any] = ["name": name, "attached": true, "exited": true, "pane_count": 8,
+            "workspace_id": String(repeating: "a", count: 64), "idle_seconds": UInt64.max]
+        let form = try AkittyApplication.WorkspaceAttachmentForm(catalog([row]), host: nil, source: .localOverview)
+        let stack = try XCTUnwrap(form.prompt.accessoryView as? NSStackView)
+        let detail = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSTextField }.first)
+        stack.layoutSubtreeIfNeeded()
+        XCTAssertTrue(detail.stringValue.contains(name))
+        XCTAssertTrue(detail.stringValue.contains("Already attached"))
+        XCTAssertFalse(form.prompt.informativeText.contains("keeps its current setting"))
+        let size = try XCTUnwrap(detail.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: detail.bounds.width, height: 500))
+        XCTAssertLessThanOrEqual(size.height, detail.bounds.height)
+    }
+
     @MainActor func testStalePickerCannotOpenAReplacementOrCreateAReviewWorkspace() async throws {
         let (app, helper, environment) = try await newWorkspace(layouts: true)
         defer { app.windows.forEach { $0.window?.close() } }

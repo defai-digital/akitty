@@ -45,7 +45,8 @@ window_groups=(
     'AkittyKitTests[.]Agent'
     'AkittyKitTests[.](Akitty|CalmChrome|SiriIntent)Tests/'
     'AkittyKitTests[.](Tab|Window)'
-    'AkittyKitTests[.]Workspace'
+    'AkittyKitTests[.]WorkspaceApprovalTests/'
+    'AkittyKitTests[.]Workspace(?!ApprovalTests/)'
 )
 settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
 saved_approval_test='AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared$'
@@ -63,6 +64,7 @@ strict_tests=(
     'AgentEventStoreTests/testRestartAcceptsRequestsWhileOldHandlerIsStillSuspended$'
     'WorkspaceApprovalTests/testReclaimAndServiceStopCancelPendingAndQueuedCommands$'
     'WorkspaceApprovalTests/testAttachIntentInterruptsAStalledListAndAttach$'
+    'WorkspaceApprovalTests/testOverviewCancelAndCloseInterruptAStalledCatalogWithoutDetachingTheLiveWindow$'
     'WorkspaceApprovalTests/testDaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName$'
     'WorkspaceApprovalTests/testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput$'
     'WorkspaceApprovalTests/testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest$'

@@ -341,7 +341,10 @@ after the normal gate and `--check-release` after packaging. The
 compare the guide's action titles and example phrases with the extracted
 metadata. They briefly show test windows, exercise the two attach dialogs, verify
 that old pane references expire, switch tabs, split a selected pane, open a
-temporary folder, reuse the quick terminal and show Agent Overview. The test
+temporary folder, reuse the quick terminal and show Agent Overview. The
+fixture also detaches the workspace again, selects it through Overview's
+local picker and checks the shell PID, fresh pane reference and disabled
+review. This is a separate user action outside Shortcuts. The test
 denies a command and cancels a second request during review in a private zsh
 PTY. Both must leave input with the human and the output file absent. The
 test approves a fresh request, verifies one write and reclaims input.

@@ -254,7 +254,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                                                    canResume: { [weak self] terminal in self?.agentRequests.canResume(terminal) == true },
                                                    resume: { [weak self] terminal in try self?.agentRequests.resume(in: terminal) },
                                                    review: { [weak self] task in self?.showTaskReview(task) },
-                                                   history: { [weak self] in self?.showRequestHistory(nil) }) { [weak self] window, terminal in
+                                                   history: { [weak self] in self?.showRequestHistory(nil) },
+                                                   localWorkspaces: { [weak self] parent in
+                                                       guard let self else { throw CancellationError() }
+                                                       _ = try await self.chooseWorkspace(.localOverview, in: parent)
+                                                   }) { [weak self] window, terminal in
             // A hidden quick terminal is shown through its controller so its hide and focus restore keep working.
             if window === self?.quickTerminal.terminalWindow, window.window?.isVisible != true {
                 do { try self?.quickTerminal.toggle() } catch { NSAlert(error: error).runModal() }

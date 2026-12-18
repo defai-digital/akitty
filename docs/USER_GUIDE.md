@@ -228,6 +228,18 @@ While waiting for the machine you can choose **Cancel** in the bottom bar.
 If the original helper supplied no workspace ID, **Attach…** opens the
 general picker instead.
 
+To find local work after quitting AkiTTY, press **⌥⌘A** and choose
+**Local Workspaces…** in Agent Overview. The table counts only open panes.
+This button checks the existing daemon on this Mac, even if your last
+workspace used SSH or your filter shows no rows. Choose **Cancel** to stop
+waiting. For an SSH workspace, use **Shell → Attach Workspace…**.
+
+Choose **Attach** for a detached workspace. Review starts off unless you
+select the local review checkbox. Choose **Show Window** to return to a
+workspace already open here with its current review setting. For **Attached
+elsewhere**, detach the other client first and list workspaces again.
+If the selected window closes, choose again to make a new attachment.
+
 **Attach Workspace…** shows the selected machine, listed pane count,
 attachment state and whether every shell exited. Current helpers also show
 the account limit and the approximate time since the last pane opened or

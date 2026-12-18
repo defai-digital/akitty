@@ -85,6 +85,10 @@
   tab order, divider positions and focus. Reopening a workspace preserves
   the original split proportions across displays. Close the window to detach, or
   confirm which panes to end. Local approvals stay separate for each shell.
+- Find a detached workspace with **⌥⌘A → Local Workspaces…**. Agent Overview
+  checks this Mac only when asked. It distinguishes windows already open
+  here from workspaces attached elsewhere. New attachments start with
+  review off unless you explicitly enable it.
 - Ending a group of panes now stops the selected shells concurrently.
   A final message from a shell's hangup handler no longer delays cleanup
   on the tested Mac.
