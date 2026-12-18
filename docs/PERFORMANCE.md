@@ -408,6 +408,36 @@ Each size has 12 pairs, with 30 seconds per phase.
 | 32 | idle | 4.106 → 0.559 (-86.1%) | -89.9% to -74.6% | 91.28 → 93.86 (+2.8%) | 271.25 → 275.38 (+1.5%) |
 | 32 | active | 9.233 → 6.545 (-23.1%) | -49.4% to +32.8% | 135.35 → 137.24 (+1.5%) | 316.18 → 319.60 (+1.0%) |
 
+### Longer background intervals with fixed layouts
+
+The [pane movement build](../benchmarks/results/workspace-background-longer-2026-12-18.json)
+at `97a04be` kept its layouts fixed and labels off. Both probes used a
+continuous clock and checked sample spacing from the start of the idle
+period. Each of 12 pairs per size used 100 seconds per phase. All 36
+pairs used less application CPU during active output, with changes as
+small as −0.1% for 32 panes.
+
+| Panes | Phase | CPU (% of one core) | CPU change range | Footprint (MiB) | RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | idle | 0.136 → 0.028 (-78.4%) | -83.9% to -43.1% | 19.85 → 20.27 (+1.9%) | 72.94 → 74.17 (+1.9%) |
+| 1 | active | 0.233 → 0.177 (-28.1%) | -40.5% to -7.0% | 21.13 → 21.53 (+1.9%) | 74.83 → 76.23 (+1.9%) |
+| 8 | idle | 0.799 → 0.130 (-84.3%) | -85.3% to -75.1% | 36.29 → 37.21 (+2.5%) | 117.91 → 120.09 (+1.9%) |
+| 8 | active | 1.705 → 1.380 (-21.8%) | -31.0% to -0.9% | 47.76 → 48.57 (+2.1%) | 130.05 → 132.81 (+2.0%) |
+| 32 | idle | 3.436 → 0.493 (-85.7%) | -89.7% to -82.9% | 90.77 → 94.07 (+3.6%) | 270.88 → 275.88 (+1.8%) |
+| 32 | active | 7.126 → 5.587 (-23.5%) | -35.4% to -0.1% | 133.87 → 136.23 (+2.1%) | 315.17 → 319.10 (+1.4%) |
+
+To check whether application totals mask a larger daemon increase, the
+next table isolates daemon RSS during active output. The full interval
+uses samples 0 through 100. The last two columns compare the builds
+within each half using the same paired method. No pair increased daemon
+RSS by over 10% across the full interval.
+
+| Panes | Daemon RSS (MiB) | Change | Range | Over 10% | Seconds 1–50 | Seconds 51–100 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 9.02 → 9.05 | +0.4% | -0.2% to +1.6% | 0/12 | +0.4% | +0.4% |
+| 8 | 20.55 → 20.45 | -0.6% | -2.9% to +2.0% | 0/12 | -0.0% | -0.6% |
+| 32 | 56.10 → 56.66 | +0.8% | -1.3% to +1.7% | 0/12 | +1.0% | +0.8% |
+
 ### Interrupted attempts and limits
 
 Two attempts with the same `6bd4a64` probe stopped during an eight-pane

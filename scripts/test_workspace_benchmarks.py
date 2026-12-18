@@ -161,6 +161,7 @@ class PairedWorkspaceReports(unittest.TestCase):
             ("background-interrupted", "6bd4a64", 12, 30, 3),
             ("background-repeat", "6bd4a64", 12, 30, 9),
             ("background", "4dda207", 12, 30, None),
+            ("background-longer", "97a04be", 12, 100, None),
         ]
         for name, revision, rounds, seconds, stop in archives:
             path = RESULTS / f"workspace-{name}-2026-12-18.json"
@@ -188,6 +189,8 @@ class PairedWorkspaceReports(unittest.TestCase):
             if stop or name == "relays":
                 continue
             for panes, phases in summary.items():
+                if seconds == 100:
+                    self.check_daemon_rss(data, panes, text)
                 for phase, fields in phases.items():
                     cells = [str(panes), phase]
                     for field, digits in (("cpu_percent", 3), ("footprint_mib", 2), ("rss_mib", 2)):
@@ -198,6 +201,22 @@ class PairedWorkspaceReports(unittest.TestCase):
                         if field == "cpu_percent":
                             cells.append(" to ".join(f"{n:+.1f}%" for n in metric["range_percent"]))
                     self.assertIn("| " + " | ".join(cells) + " |", text)
+
+    def check_daemon_rss(self, data, panes, text):
+        column = data["sample_columns"].index("daemon.rss_bytes")
+        pairs = [p for p in data["pairs"] if p["panes"] == panes]
+
+        def changes(span):
+            def rss(role):
+                return [median(row[column] / 2**20 for row in p[role]["report"]["active"][span]) for p in pairs]
+            before, after = rss("baseline"), rss("candidate")
+            return median(before), median(after), [100 * (b / a - 1) for a, b in zip(before, after)]
+
+        start, end, deltas = changes(slice(None))
+        halves = [median(changes(slice(i, i + 50))[2]) for i in (1, 51)]
+        self.assertIn(f"| {panes} | {start:.2f} → {end:.2f} | {median(deltas):+.1f}% | "
+                      f"{min(deltas):+.1f}% to {max(deltas):+.1f}% | {sum(x > 10 for x in deltas)}/{len(deltas)} | "
+                      f"{halves[0]:+.1f}% | {halves[1]:+.1f}% |", text)
 
     def test_changes_use_each_pair_and_never_skip_a_zero_baseline(self):
         data = paired_fixture()

@@ -27,9 +27,9 @@ tests verify execution separately with files written by private shells.
 
 | Check | Available evidence | Remaining work |
 | --- | --- | --- |
-| Q1. Two workspaces and eight active panes | [Native reattachment](#repeated-detach-in-one-appkit-process), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Repeat ordinary typing, scrolling, focus and layout changes with visible windows on a low-memory Mac. |
+| Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Repeat ordinary typing, scrolling, focus and layout changes with visible windows on a low-memory Mac. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
-| Q3. 1,000 detach and attach cycles | [Fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) with the original 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
+| Q3. 1,000 detach and attach cycles | [Eight original shells](#two-workspaces-with-eight-active-panes) and [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) with 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
 | Q4. 100 SSH interruptions | [OpenSSH reconnects](#reattachment-and-resource-recovery) use the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
@@ -172,6 +172,16 @@ helper. Separate checks passed all 14 in-process actions, attached to
 the released 2.7.3 helper and preserved three shells and read-only
 summaries across a [development upgrade](SIRI.md#test-app-intents-in-a-private-app).
 
+The [repeat at `e034fb3`](qualification/appkit-recovery-100-e034fb3.json)
+used the same packaged helper. All 32 original shells survived another
+100 interruptions in 167.221 s. The 101 host lifetimes ranged from
+1.368 s to 2.078 s with a median of 1.461 s. Shutdown took 24–27 ms.
+Separate debug and optimized checks each exercised all 14 actions.
+Both private hosts refused to create a reviewed one- or five-shell
+workspace without a verified signing identity. The original ordinary
+shell remained usable. The optimized upgrade test also recovered a
+running v2.7.3 shell and its detached output.
+
 ### Repeated detach in one AppKit process
 
 At `c708fca`, [1,000 rounds in one optimized host](qualification/appkit-remount-1000.json)
@@ -297,6 +307,30 @@ resident memory changes across multiple days.
 | Release moving | 23208 → 25776 | +11.065% | 26208 | 26192 |
 | Debug fixed | 24272 → 27776 | +14.436% | 27792 | 27824 |
 | Debug moving | 25888 → 28672 | +10.754% | 29328 | 29376 |
+
+### Two workspaces with eight active panes
+
+At `ed62246`, the release build ran `--check-release --check-starters
+1000 2 2` with a three-pane workspace and a five-pane workspace. For
+each of 1,000 rounds the AppKit host restored both layouts, kept them
+attached for two seconds of output and released both windows. All
+8,000 pane mounts matched the eight original shells. This test uses
+offscreen windows and synthetic output. It cannot measure the feel of
+typing, scrolling or switching focus in a visible project.
+
+| Workload | Moves | Duration | Notifications | Snapshot replies |
+| --- | ---: | ---: | ---: | ---: |
+| [Two projects](qualification/appkit-remount-project-pair.json) | 0 | 3,497.758 s | 107,123 | 112,742 |
+
+The table compares post-detach medians in rounds 101–200 and 901–1,000.
+Active CPU measures the attached intervals between ready and mounted
+samples, with one logical core at 100%. After ending both workspaces
+the daemon returned to six descriptors and two threads.
+
+| Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads | Active CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two projects host | 98280 → 106976 | +8.848% | 107200 | 8 → 8 | 17 → 17 | 2.525% |
+| Two projects helper | 12592 → 12672 | +0.635% | 12672 | 78 → 78 | 18 → 18 | 0.464% |
 
 ## Reattachment and resource recovery
 
@@ -662,3 +696,4 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac packaged helper cycles and repeated host interruptions | `e74733e` | `e74733e` | `46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633` |
 | Mac repeated host interruptions after reconnect changes | `19f1522` | `19f1522` | `ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684` |
 | Mac repeated host interruptions after frame I/O changes | `ed62246` | `ed62246` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |
+| Mac host interruptions with the signing refusal checks | `e034fb3` | `e034fb3` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |

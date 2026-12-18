@@ -210,6 +210,7 @@ class WorkspaceReports(unittest.TestCase):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
         self.check_recovery("19f1522", "appkit-recovery-100-19f1522.json")
         self.check_recovery("ed62246", "appkit-recovery-100-ed62246.json")
+        self.check_recovery("e034fb3", "appkit-recovery-100-e034fb3.json")
 
     def check_recovery(self, source, filename):
         report = DOCS / "qualification" / filename
@@ -242,6 +243,13 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
+
+    def test_two_projects_keep_the_same_eight_shells_across_detach(self):
+        data = self.check_remount(
+            "appkit-remount-project-pair.json", 1000, 2, 2, source="ed62246", schema=2,
+            helper="384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd")
+        self.assertEqual(data["starter_pane_counts"], [3, 5])
+        self.assertEqual(data["verified_host_mounts"], 8000)
 
     def test_repeated_pane_moves_preserve_the_debug_growth_findings(self):
         for run, moves in (("fixed", 0), ("moving", 12000)):
@@ -359,7 +367,7 @@ class WorkspaceReports(unittest.TestCase):
                     analyze_remount(invalid)
 
     def check_remount(self, filename, rounds, groups, hold, *, source="c708fca", helper=None,
-                      moves=0, debug=False, modified=False, flags=()):
+                      moves=0, schema=None, debug=False, modified=False, flags=()):
         data = json.loads((DOCS / "qualification" / filename).read_bytes())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{filename})", text)
@@ -374,7 +382,7 @@ class WorkspaceReports(unittest.TestCase):
         else:
             self.assertIn(helper, text)
         self.assertEqual(data["helper_sha256"], helper)
-        self.assertEqual(data["schema"], 3 if moves else 1)
+        self.assertEqual(data["schema"], schema if schema is not None else (3 if moves else 1))
         self.check_settled(data["daemon_before"], data["daemon_after"])
         self.assertEqual(len(data["end_workspace_seconds"]), groups)
         self.assertTrue(all(value > 0 for value in data["end_workspace_seconds"]))
@@ -388,7 +396,7 @@ class WorkspaceReports(unittest.TestCase):
                                   for key in ("notifications", "snapshotReplies"))
         self.assertIn(f"{notifications:,}", text)
         self.assertIn(f"{replies:,}", text)
-        if source in ("4a1a745", "97a04be", "10647a8"):
+        if source in ("4a1a745", "97a04be", "10647a8") or schema is not None:
             self.assertIn(f"(qualification/{filename}) | {moves:,} | {data['elapsed_seconds']:,.3f} s | "
                           f"{notifications:,} | {replies:,} |", text)
         for process in ("host", "helper"):
