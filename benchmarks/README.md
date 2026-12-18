@@ -413,14 +413,33 @@ experiment.
 AKITTY_NATIVE_PROBE_SAVE_APP=/tmp/base.app bash scripts/benchmark-native.sh --workspace-hidden 32 1 build/base.json 7
 AKITTY_NATIVE_PROBE_SAVE_APP=/tmp/current.app bash scripts/benchmark-native.sh --workspace-hidden 32 1 build/current.json 7
 python3 scripts/pair-workspace-resources.py /tmp/base.app /tmp/current.app build/background-pairs --rounds 12 --seconds 30
+python3 scripts/report-workspace-resources.py build/background-pairs/paired.json
 ```
 
 The runner measures one pane per workspace at 1, 8 and 32 panes, reversing
 both build order and workload order every round. It retains each raw report
 and log, checks workload and executable digests, and saves completed pairs
-in `paired.json`. Compare the two builds within each pair before taking
+in `paired.json`. Before starting, it writes the planned number of rounds,
+workload sizes and seconds per phase. A truncated run cannot pass as
+a shorter run, even if it stopped between two complete rounds. A failed
+second measurement preserves the first report under
+`interruption.preceding`. Logs stay in the local run directory.
+
+Compare the two builds within each pair before taking
 the median of the relative changes. Report absolute CPU levels as well,
 especially for small idle values. Run eight-pane groups separately.
+
+The reporter checks timestamps, alternating order, client and executable
+identities, notification mode and every interval of every pane. It expects
+complete rounds. Each metric includes both absolute medians and the median
+and range of the within-pair percentage changes. With a zero baseline the
+relative statistics are null. The same command reads the compact
+[background measurements](../docs/PERFORMANCE.md#hidden-workspace-cpu-and-memory).
+The archive lists every sample field in order in `sample_columns`.
+For interrupted runs, `--include-interrupted` shows the failure and
+summarizes complete pairs only. Keep each attempt separate. Check the
+declared plan against the original command for older raw files that lack
+one. The reporter cannot infer missing whole rounds in those files.
 
 ## Foreground Metal timings
 

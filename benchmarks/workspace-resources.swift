@@ -64,20 +64,34 @@ import Darwin
                          seconds: Int, active: Bool) async throws -> [[String: Any]] {
         var rows: [[String: Any]] = []
         var last = views.map { $0.snapshot?.revision ?? 0 }
-        let start = ProcessInfo.processInfo.systemUptime
+        let start = ContinuousClock.now
         // N intervals need N+1 cumulative endpoints, including time zero.
         for i in 0...seconds {
-            let delay = start + Double(i) - ProcessInfo.processInfo.systemUptime
-            if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
-            let elapsed = ProcessInfo.processInfo.systemUptime - start
-            guard abs(elapsed - Double(i)) <= 0.5, views.allSatisfy({
-                $0.isHidden && $0.window?.isVisible == false && !$0.pollsAtDisplayRate &&
-                    !$0.session.workspaceDisconnected && $0.snapshot?.exited == false
-            }) else { throw AkittyError.core("background measurement lost a pane or missed its sampling interval") }
+            if i > 0 { try await Task.sleep(until: start + .seconds(i), clock: .continuous) }
+            let span = start.duration(to: .now).components
+            let elapsed = Double(span.seconds) + Double(span.attoseconds) * 1e-18
+            func failure(_ reason: String, pane: Int? = nil) -> AkittyError {
+                let phase = active ? "active" : "idle"
+                let location = pane.map { ", pane \($0 + 1)" } ?? ""
+                return .core("\(phase) sample \(i) at \(String(format: "%.3f", elapsed)) s\(location): \(reason)")
+            }
+            guard abs(elapsed - Double(i)) <= 0.5 else { throw failure("missed sampling interval by over 0.5 s") }
+            for (index, view) in views.enumerated() {
+                guard view.isHidden else { throw failure("pane is visible", pane: index) }
+                guard let window = view.window else { throw failure("missing window", pane: index) }
+                guard !window.isVisible else { throw failure("window is visible", pane: index) }
+                guard !view.pollsAtDisplayRate else { throw failure("display timer running", pane: index) }
+                guard !view.session.workspaceDisconnected else { throw failure("disconnected", pane: index) }
+                guard let snapshot = view.snapshot else { throw failure("missing snapshot", pane: index) }
+                guard !snapshot.exited else { throw failure("client exited", pane: index) }
+            }
             let current = views.map { $0.snapshot?.revision ?? 0 }
             let advancing = zip(last, current).count { $0 < $1 }
-            guard !active || i == 0 || advancing == views.count else {
-                throw AkittyError.core("not every background pane received fresh output")
+            if !active || i == 0, let index = current.indices.first(where: { current[$0] != last[$0] }) {
+                throw failure("unexpected output", pane: index)
+            }
+            if active, i > 0, advancing != views.count {
+                throw failure("no fresh output", pane: current.indices.first { current[$0] <= last[$0] })
             }
             rows.append(["seconds": elapsed, "advancing": advancing, "snapshots": snapshots, "host": try totals([getpid()]),
                          "daemon": try totals([daemon]), "relays": try totals(relays), "producers": try totals(producers)])

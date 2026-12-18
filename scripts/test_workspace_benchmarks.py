@@ -1,15 +1,21 @@
 """Recompute workspace presentation, throughput and resource measurements."""
-from datetime import datetime, timedelta
+from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
+import io
 import json
 import math
 from pathlib import Path
 import runpy
 from statistics import median
+import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "benchmarks/results"
 validate_report = runpy.run_path(str(ROOT / "scripts/check-workspace-resources.py"))["validate_report"]
+reporter = runpy.run_path(str(ROOT / "scripts/report-workspace-resources.py"))
+compare = reporter["compare"]
 
 
 def performance_section(title):
@@ -70,6 +76,182 @@ class WorkspaceResources(unittest.TestCase):
                     target[leaf] = value
                 with self.assertRaises(ValueError):
                     validate_report(report)
+
+
+def paired_fixture():
+    pairs, clock = [], datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for index in range(2):
+        order = ["baseline", "candidate"] if index == 0 else ["candidate", "baseline"]
+        item = dict(pair=index + 1, panes=8, order=order)
+        for role in order:
+            report = resource_fixture()
+            report.update(panes_per_workspace=1, relays=8)
+            if role == "candidate":
+                report.update(helper_sha256="4" * 64, probe_sha256="5" * 64)
+            percent = ((25, 100) if role == "baseline" else (50, 150))[index]
+            for i, sample in enumerate(report["active"]):
+                sample["host"]["cpu_seconds"] = i * percent / 100
+                sample["daemon"]["cpu_seconds"] = sample["relays"]["cpu_seconds"] = 0
+            start = clock
+            clock += timedelta(seconds=16)
+            item[role] = dict(start=start.isoformat(), end=clock.isoformat(), report=report)
+        pairs.append(item)
+    return dict(schema=1, pairs=pairs)
+
+
+class PairedWorkspaceReports(unittest.TestCase):
+    def test_background_archives_keep_the_measured_workload_and_published_numbers(self):
+        text = performance_section("Hidden workspace CPU and memory")
+        archives = [
+            ("relays", "03f810e", 4, 20, None),
+            ("direct", "441a9fa", 12, 30, None),
+            ("background-interrupted", "6bd4a64", 12, 30, 3),
+            ("background-repeat", "6bd4a64", 12, 30, 9),
+            ("background", "4dda207", 12, 30, None),
+        ]
+        for name, revision, rounds, seconds, stop in archives:
+            path = RESULTS / f"workspace-{name}-2026-12-18.json"
+            data = json.loads(path.read_bytes())
+            self.assertIn(f"(../benchmarks/results/{path.name})", text)
+            self.assertRegex(data["baseline"], "^62e5da1[0-9a-f]{33}$")
+            self.assertRegex(data["candidate"], f"^{revision}[0-9a-f]{{33}}$")
+            self.assertIn(revision, text)
+            self.assertEqual(data["plan"], dict(sizes=[1, 8, 32], rounds=rounds, seconds=seconds))
+            self.assertEqual(data["sample_columns"], reporter["columns"](1 if name == "relays" else 2))
+            if stop:
+                failed = data["interruption"]
+                self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, 8, "baseline"))
+                self.assertEqual(len(data["pairs"]), (stop - 1) * 3 + 1)
+                with self.assertRaisesRegex(ValueError, "Interrupted trial"):
+                    compare(data)
+            summary = compare(data, allow_interrupted=bool(stop))
+            for pair in data["pairs"]:
+                before, after = (pair[key]["report"] for key in ("baseline", "candidate"))
+                panes = pair["panes"]
+                self.assertEqual((before["grid"], before["relays"], before["notification_streams"]), ([98, 20], panes, 0))
+                self.assertEqual(after["notification_streams"], panes)
+                self.assertEqual(after["relays"], panes * (2 if name == "relays" else 1))
+                self.assertNotEqual(before["probe_sha256"], after["probe_sha256"])
+            if stop or name == "relays":
+                continue
+            for panes, phases in summary.items():
+                for phase, fields in phases.items():
+                    cells = [str(panes), phase]
+                    for field, digits in (("cpu_percent", 3), ("footprint_mib", 2), ("rss_mib", 2)):
+                        metric = fields[field]
+                        self.assertEqual(metric["pairs"], rounds)
+                        cells.append(f'{metric["baseline"]:.{digits}f} → {metric["candidate"]:.{digits}f} '
+                                     f'({metric["median_change_percent"]:+.1f}%)')
+                        if field == "cpu_percent":
+                            cells.append(" to ".join(f"{n:+.1f}%" for n in metric["range_percent"]))
+                    self.assertIn("| " + " | ".join(cells) + " |", text)
+
+    def test_changes_use_each_pair_and_never_skip_a_zero_baseline(self):
+        data = paired_fixture()
+        active = compare(data)[8]["active"]["cpu_percent"]
+        self.assertEqual(active, dict(pairs=2, baseline=62.5, candidate=100,
+                                      median_change_percent=75, range_percent=[50, 100]))
+        for sample in data["pairs"][0]["baseline"]["report"]["active"]:
+            sample["host"]["cpu_seconds"] = 0
+        active = compare(data)[8]["active"]["cpu_percent"]
+        self.assertEqual(active, dict(pairs=2, baseline=50, candidate=100,
+                                      median_change_percent=None, range_percent=None))
+
+    def test_reject_changes_to_processes_timing_identity_order_and_workload(self):
+        for change in [
+            lambda d: d.update(order=["baseline", "candidate"]), lambda d: d.pop("baseline"),
+            lambda d: d.update(pair=1), lambda d: d.update(panes=1),
+            lambda d: d["candidate"].update(start="2026-01-01T00:00:31+00:00"),
+            lambda d: d["candidate"].update(start="2026-01-01T00:00:33+00:00"),
+            lambda d: d["candidate"].update(start="2026-01-01T01:00:32+01:00"),
+            lambda d: d["candidate"]["report"].pop("producer_sha256"),
+            lambda d: d["candidate"]["report"].update(helper_sha256="6" * 64),
+            lambda d: d["candidate"]["report"].update(notification_streams=0, direct_notifications=0),
+            lambda d: d["candidate"]["report"].update(grid=[100, 20]),
+            lambda d: d["baseline"]["report"].update(panes_per_workspace=8, relays=1),
+        ]:
+            data = paired_fixture()
+            change(data["pairs"][-1])
+            with self.subTest(line=change.__code__.co_firstlineno), self.assertRaises(ValueError):
+                compare(data)
+
+    def test_reject_mislabelled_and_incomplete_compact_rows(self):
+        keys = reporter["columns"](2)
+        with self.assertRaises(ValueError):
+            compare(dict(paired_fixture(), sample_columns=keys[::-1]))
+        with self.assertRaises(ValueError):
+            reporter["unpack"]([1] * (len(keys) - 1), keys)
+
+    def test_interrupted_checkpoint_at_a_round_boundary_cannot_pass_as_complete(self):
+        run = runpy.run_path(str(ROOT / "scripts/pair-workspace-resources.py"))["run"]
+        pair = paired_fixture()["pairs"][0]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            left, right, out = (root / name for name in ("left", "right", "measurements"))
+            left.mkdir()
+            right.mkdir()
+            def trial(app, panes, seconds, output):
+                if output.name.startswith("2-"):
+                    raise RuntimeError("stopped at the start of round two")
+                return pair["baseline" if app == left else "candidate"]
+            with patch.dict(run.__globals__, trial=trial), redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "stopped"):
+                run(left, right, out, 2, 3, [8])
+            data = json.loads((out / "paired.json").read_bytes())
+            self.assertEqual(data["plan"], dict(rounds=2, seconds=3, sizes=[8]))
+            self.assertEqual(data["pairs"], [pair])
+            self.assertEqual(data["interruption"]["role"], "candidate")
+            self.assertNotIn("preceding", data["interruption"])
+            # A hard kill may only leave the preceding checkpoint.
+            checkpoint = dict(data)
+            del checkpoint["interruption"]
+            with self.assertRaisesRegex(ValueError, "Expected 2 complete pairs"):
+                compare(checkpoint)
+            with self.assertRaisesRegex(ValueError, "Interrupted trial"):
+                compare(data)
+            self.assertEqual(compare(data, allow_interrupted=True)[8]["idle"]["cpu_percent"]["pairs"], 1)
+            for key, wrong in (("pair", 1), ("panes", 32), ("role", "baseline"), ("reason", ""),
+                               ("start", pair["baseline"]["end"])):
+                invalid = dict(data, interruption={**data["interruption"], key: wrong})
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    compare(invalid, allow_interrupted=True)
+
+    def test_half_of_a_pair_is_preserved_but_never_included_in_the_results(self):
+        run = runpy.run_path(str(ROOT / "scripts/pair-workspace-resources.py"))["run"]
+        data = paired_fixture()
+        for stop in range(4):
+            with self.subTest(stop=stop), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                a, b, out = root / "a", root / "b", root / "data"
+                a.mkdir()
+                b.mkdir()
+                reports = [p[r] for p in data["pairs"] for r in p["order"]]
+                def trial(*_):
+                    if len(reports) == 4 - stop:
+                        raise KeyboardInterrupt()
+                    return reports.pop(0)
+                with patch.dict(run.__globals__, trial=trial), redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+                    run(a, b, out, 2, 3, [8])
+                saved = json.loads((out / "paired.json").read_bytes())
+                with self.assertRaisesRegex(ValueError, "Interrupted trial"):
+                    compare(saved)
+                complete = compare(saved, allow_interrupted=True)
+                self.assertEqual(complete, compare(dict(schema=1, pairs=data["pairs"][:1])) if stop >= 2 else {})
+                failure = saved["interruption"]
+                self.assertEqual(failure["role"], ["baseline", "candidate", "candidate", "baseline"][stop])
+                self.assertEqual("preceding" in failure, bool(stop % 2))
+                if stop % 2:
+                    failure["preceding"]["report"]["idle"][0]["advancing"] = 8
+                    with self.assertRaises(ValueError):
+                        compare(saved, allow_interrupted=True)
+
+    def test_workload_and_all_rounds_must_match_the_original_plan(self):
+        plan = dict(rounds=2, seconds=3, sizes=[8])
+        data = dict(paired_fixture(), plan=plan)
+        self.assertEqual(compare(data), compare(paired_fixture()))
+        for change in (dict(rounds=True), dict(rounds=1), dict(rounds=3), dict(seconds=4),
+                       dict(sizes=[8, 32]), dict(sizes=[8.0]), dict(sizes=[])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                compare(dict(data, plan={**plan, **change}), allow_interrupted=True)
 
 
 class WorkspaceBenchmarks(unittest.TestCase):

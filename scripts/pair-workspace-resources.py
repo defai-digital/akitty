@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import runpy
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -41,6 +42,7 @@ def trial(app, panes, seconds, output):
             if daemon.poll() is not None:
                 raise RuntimeError("The daemon exited during the measurement")
         finally:
+            pending = sys.exc_info()[1]
             if daemon.poll() is None:
                 daemon.terminate()
                 try:
@@ -48,7 +50,9 @@ def trial(app, panes, seconds, output):
                 except subprocess.TimeoutExpired:
                     daemon.kill()
                     daemon.wait()
-                    raise
+                    print("The test daemon did not stop within eight seconds.", file=log)
+                    if pending is None:
+                        raise
     if output.stat().st_size > 512 * 1024:
         raise ValueError("Oversized report")
     report = json.loads(output.read_bytes())
@@ -69,24 +73,44 @@ def run(baseline, candidate, output, rounds, seconds, sizes):
     bundles = dict(baseline=baseline, candidate=candidate)
     identities = {}
     pairs = []
+    # A stop after a complete round must not look like a shorter successful run.
+    plan = dict(rounds=rounds, seconds=seconds, sizes=list(sizes))
+
+    def checkpoint(interruption=None):
+        temporary = output / "paired.tmp"
+        data = dict(schema=1, plan=plan, pairs=pairs)
+        if interruption is not None:
+            data["interruption"] = interruption
+        temporary.write_text(json.dumps(data, allow_nan=False))
+        temporary.replace(output / "paired.json")
+
+    checkpoint()
     for index in range(1, rounds + 1):
         order = list(bundles) if index % 2 else list(reversed(bundles))
         for panes in (sizes if index % 2 else reversed(sizes)):
             item = dict(pair=index, panes=panes, order=order)
             for role in order:
                 saved = output / f"{index}-{panes}-{role}.json"
-                print(stamp(), saved.name, flush=True)
-                item[role] = trial(bundles[role], panes, seconds, saved)
-                report = item[role]["report"]
-                for key in ("os", "grid", "producer_sha256", "helper_sha256", "probe_sha256"):
-                    label = (role if key in ("helper_sha256", "probe_sha256") else "shared", key)
-                    if identities.setdefault(label, report[key]) != report[key]:
-                        raise ValueError(f"Cannot compare samples with changing {key}")
+                start = stamp()
+                print(start, saved.name, flush=True)
+                try:
+                    item[role] = trial(bundles[role], panes, seconds, saved)
+                    report = item[role]["report"]
+                    for key in ("os", "grid", "producer_sha256", "helper_sha256", "probe_sha256"):
+                        label = (role if key in ("helper_sha256", "probe_sha256") else "shared", key)
+                        if identities.setdefault(label, report[key]) != report[key]:
+                            raise ValueError(f"Cannot compare samples with changing {key}")
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+                    # Keep the completed half for inspection but never count it
+                    # as a pair. Leave local command paths in the log directory.
+                    failure = dict(pair=index, panes=panes, role=role, start=start,
+                                   reason=f"{type(error).__name__} during {saved.stem}. Check the trial log.")
+                    if role == order[1]:
+                        failure["preceding"] = item[order[0]]
+                    checkpoint(failure)
+                    raise
             pairs.append(item)
-            # An interruption leaves all individual results and only complete pairs.
-            temporary = output / "paired.tmp"
-            temporary.write_text(json.dumps(dict(schema=1, pairs=pairs)))
-            temporary.replace(output / "paired.json")
+            checkpoint()
 
 
 if __name__ == "__main__":

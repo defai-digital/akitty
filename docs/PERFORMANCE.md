@@ -11,6 +11,8 @@ Native Mac app and browser rendering need separate measurements.
   measures local output and foreground input with eight busy panes on
   120 Hz and 30 Hz displays. [Workspace PTY and headless checks](#workspace-pty-and-headless-checks)
   cover 24 pairs against 2.7.3.
+- [Hidden workspace CPU and memory](#hidden-workspace-cpu-and-memory)
+  compares background updates at 1, 8 and 32 panes.
 - [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
   with four other terminals. [Paired release checks](#paired-release-checks)
   measure the effect of upgrading with and without scrollback.
@@ -95,6 +97,89 @@ establish a regression or a general display guarantee.
 
 Run `python3 scripts/test_workspace_benchmarks.py` to verify the sample
 counts, presentation times, CPU ratios and table against the raw values.
+
+## Hidden workspace CPU and memory
+
+These local AppKit measurements compare v2.7.3 (`62e5da1`) and development
+builds on an Apple M3 Max with 128 GiB of memory, macOS 27.2.1, Xcode 27.3,
+Swift 6.4.4 and Rust 1.100.1. The
+[background probe](../benchmarks/README.md#hidden-workspace-resources)
+uses one PTY per workspace so both versions can run the same workload.
+Every pane has a hidden 98 × 20 grid, Menlo 13 and 512 lines of history.
+After an idle interval, each synthetic PTY client writes 80 colored rows
+per second. The active interval starts after ten seconds of warmup.
+There is no agent inference or visible GPU presentation in these results.
+
+The application totals include the native host, daemon and relay processes.
+CPU is a percentage of one logical core. Memory columns show MiB and
+take the median of the process sums sampled once per second. Summed RSS
+can count shared pages multiple times. Schema 2 also records the synthetic
+clients' costs separately. Their resource use is excluded from the tables.
+
+**How to read the tables.** The two absolute values in each cell are
+medians across trials, baseline first. Changes in parentheses are medians
+of the percentage changes within matched pairs. They can differ from
+dividing the displayed medians. The CPU range gives the smallest and
+largest paired changes. Both build and pane-count order alternate.
+
+### Background updates with tab status and pane labels
+
+[All 36 pairs](../benchmarks/results/workspace-background-2026-12-18.json)
+compare `4dda207` with the baseline. Each size has 12 pairs, with 30
+seconds per phase. Label storage was off. Both probes include more specific
+diagnostics for failed sample checks.
+
+| Panes | Phase | CPU (% of one core) | CPU change range | Footprint (MiB) | RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | idle | 0.127 → 0.033 (-74.9%) | -79.6% to -69.7% | 20.07 → 20.41 (+1.5%) | 72.99 → 74.03 (+1.6%) |
+| 1 | active | 0.241 → 0.174 (-26.9%) | -41.1% to +5.8% | 21.30 → 21.42 (+1.4%) | 74.66 → 74.63 (+1.5%) |
+| 8 | idle | 0.912 → 0.138 (-84.8%) | -87.9% to -81.3% | 36.60 → 37.54 (+2.5%) | 118.08 → 120.18 (+1.7%) |
+| 8 | active | 1.781 → 1.434 (-23.2%) | -45.1% to -9.9% | 48.18 → 48.71 (+1.4%) | 130.35 → 132.12 (+1.3%) |
+| 32 | idle | 3.552 → 0.503 (-84.8%) | -88.4% to -75.2% | 91.42 → 94.23 (+3.1%) | 271.31 → 275.73 (+1.6%) |
+| 32 | active | 7.837 → 6.369 (-21.4%) | -33.2% to +2.7% | 135.03 → 137.02 (+1.5%) | 315.92 → 319.48 (+1.2%) |
+
+### Removing the extra notification process
+
+The [exploratory build](../benchmarks/results/workspace-relays-2026-12-18.json)
+at `03f810e` used two relay processes per pane, one for data and one for
+output notifications. At 32 active panes, the paired medians increased
+by 60.9% for CPU, 44.2% for physical footprint and 62.0% for summed RSS.
+That first attempt used four pairs per size, 20 seconds per phase and
+schema 1. The baseline toolchain failed to strip debug symbols. Use these
+figures only to understand why the implementation changed.
+
+In the [first direct subscription run](../benchmarks/results/workspace-direct-2026-12-18.json)
+at `441a9fa`, the host received local updates directly and retained one
+data relay per workspace. Both builds used matching toolchain scripts.
+Each size has 12 pairs, with 30 seconds per phase.
+
+| Panes | Phase | CPU (% of one core) | CPU change range | Footprint (MiB) | RSS (MiB) |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | idle | 0.177 → 0.041 (-77.9%) | -86.0% to +39.9% | 20.39 → 20.50 (+0.9%) | 73.04 → 74.10 (+1.4%) |
+| 1 | active | 0.292 → 0.222 (-31.9%) | -63.2% to +16.6% | 21.69 → 21.83 (+0.8%) | 74.91 → 75.91 (+1.4%) |
+| 8 | idle | 1.095 → 0.184 (-84.0%) | -87.1% to -80.8% | 36.65 → 37.52 (+2.4%) | 118.35 → 120.03 (+1.5%) |
+| 8 | active | 2.333 → 1.587 (-25.5%) | -51.3% to +45.8% | 48.55 → 48.95 (+1.5%) | 130.62 → 132.41 (+1.4%) |
+| 32 | idle | 4.106 → 0.559 (-86.1%) | -89.9% to -74.6% | 91.28 → 93.86 (+2.8%) | 271.25 → 275.38 (+1.5%) |
+| 32 | active | 9.233 → 6.545 (-23.1%) | -49.4% to +32.8% | 135.35 → 137.24 (+1.5%) | 316.18 → 319.60 (+1.0%) |
+
+### Interrupted attempts and limits
+
+Two attempts with the same `6bd4a64` probe stopped during an eight-pane
+v2.7.3 baseline trial. The [first attempt](../benchmarks/results/workspace-background-interrupted-2026-12-18.json)
+completed seven pairs. The [repeat](../benchmarks/results/workspace-background-repeat-2026-12-18.json)
+completed 25 pairs. The older error message covered both pane state and
+sampling cadence. It cannot identify which check failed. Both archives
+preserve all returned measurements and the first failure separately.
+Neither contributes to the completed runs above.
+
+Run `python3 scripts/report-workspace-resources.py` with an archive path
+to recompute the statistics. Add `--include-interrupted` to inspect an
+incomplete attempt. The archives preserve each one-second observation,
+time, workload and executable digest. Some other qualification jobs were
+running on this Mac, and individual CPU deltas vary substantially. These
+short samples cannot establish 24–72 hour growth, energy use or behavior
+on lower-memory hardware. For longer lifecycle tests see
+[workspace qualification](WORKSPACE_QUALIFICATION.md).
 
 ## Workspace PTY and headless checks
 
