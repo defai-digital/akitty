@@ -216,8 +216,8 @@ impl Binding {
                 return Ok(());
             }
             let timer = TimedFd::new(stream.as_raw_fd(), remaining);
-            match timer.transfer(libc::POLLIN, || 0) {
-                Ok(_) => return Ok(()),
+            match timer.wait_ready(libc::POLLIN) {
+                Ok(()) => return Ok(()),
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => continue,
                 Err(error) => return Err(error),
             }

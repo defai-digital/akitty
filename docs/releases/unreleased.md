@@ -1,5 +1,7 @@
 # Unreleased
 
+- Busy workspaces spend less time checking the connection before
+  exchanging updates. Notification frequency and frame limits stay the same.
 - The SSH relay restores the original blocking mode of shared input and
   output streams on exit, including after an invalid frame.
 - In New Workspace on this Mac, choose a three- or five-shell layout

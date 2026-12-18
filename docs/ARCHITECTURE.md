@@ -322,6 +322,14 @@ empty object or an object with a `cleanup_warning` string. The app closes
 the workspace window and shows the warning if the daemon reported a
 cleanup problem. The child reaper still owns any deferred cleanup.
 
+An idle connection waits for the start of the next length prefix. The
+first read takes up to four bytes, leaving any partial prefix and payload
+on one separate transfer deadline. Nonblocking sockets and relay streams
+wait for readiness again only when a transfer would block. Replies up to
+256 bytes include the prefix in the same write buffer. A larger payload
+uses its own buffer. Short writes advance through the same frame without
+resending a request.
+
 Current helpers can notify the app of terminal changes over a separate
 read-only connection per pane. The data connection issues a single-use offer
 scoped to the pane. For a terminal-only workspace on this Mac the app can

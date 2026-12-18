@@ -126,10 +126,11 @@ mod tests {
     fn live_socket_guest_must_match_the_specific_signing_requirement() {
         let path = format!("/tmp/akitty-peer-{}", super::super::random_id().unwrap());
         let listener = UnixListener::bind(&path).unwrap();
+        listener.set_nonblocking(true).unwrap();
         let mut child =
             Command::new("/usr/bin/nc").args(["-U", "-w", "5", &path]).stdin(Stdio::piped()).spawn().unwrap();
         let peer = TimedFd::new(listener.as_raw_fd(), std::time::Duration::from_secs(5))
-            .transfer(libc::POLLIN, || 0)
+            .wait_ready(libc::POLLIN)
             .and_then(|_| listener.accept());
         std::fs::remove_file(path).unwrap();
         let (socket, _) = peer.unwrap();

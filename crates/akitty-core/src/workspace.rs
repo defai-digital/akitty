@@ -744,16 +744,13 @@ fn read_frame(
 ) -> io::Result<Option<Vec<u8>>> {
     let mut size = [0; 4];
     let mut idle = TimedFd::new(fd, first_byte_timeout);
-    loop {
-        match idle.read(&mut size[..1]) {
-            Ok(0) => return Ok(None),
-            Ok(_) => break,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        }
-    }
+    idle.wait_ready(libc::POLLIN)?;
+    // Take as much of the length as is already available. Only the first
+    // read uses the idle deadline, even if the header arrives in pieces.
+    let received = idle.read(&mut size)?;
+    if received == 0 { return Ok(None); }
     let mut reader = TimedFd::frame(fd);
-    reader.read_exact(&mut size[1..])?;
+    reader.read_exact(&mut size[received..])?;
     let size = u32::from_be_bytes(size) as usize;
     if size == 0 || size > limit {
         return Err(io::Error::new(
@@ -767,8 +764,18 @@ fn read_frame(
 }
 
 fn write_frame(writer: &mut impl Write, data: &[u8]) -> io::Result<()> {
-    writer.write_all(&(data.len() as u32).to_be_bytes())?;
-    writer.write_all(data)?;
+    // Keep short acknowledgements and hints in one write. Large screen
+    // updates still go straight from the response buffer to the transport.
+    let size = (data.len() as u32).to_be_bytes();
+    if data.len() <= 256 {
+        let mut frame = [0u8; 4 + 256];
+        frame[..4].copy_from_slice(&size);
+        frame[4..4 + data.len()].copy_from_slice(data);
+        writer.write_all(&frame[..4 + data.len()])?;
+    } else {
+        writer.write_all(&size)?;
+        writer.write_all(data)?;
+    }
     writer.flush()
 }
 
@@ -1047,40 +1054,64 @@ struct TimedFd {
 }
 
 impl TimedFd {
-    fn transfer(
-        &self,
-        events: libc::c_short,
-        operation: impl Fn() -> libc::ssize_t,
-    ) -> io::Result<usize> {
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline.checked_duration_since(Instant::now()).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::TimedOut, "workspace relay timed out")
+        })
+    }
+
+    fn wait_ready(&self, events: libc::c_short) -> io::Result<()> {
         loop {
-            let remaining = self
-                .deadline
-                .checked_duration_since(Instant::now())
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::TimedOut, "workspace relay timed out")
-                })?;
+            let remaining = self.remaining()?;
             let mut fd = libc::pollfd {
                 fd: self.fd,
                 events,
                 revents: 0,
             };
+            let millis = remaining.as_millis().clamp(1, libc::c_int::MAX as u128);
             // SAFETY: fd is live writable storage for one pollfd.
-            let ready =
-                unsafe { libc::poll(&mut fd, 1, remaining.as_millis().max(1) as libc::c_int) };
+            let ready = unsafe { libc::poll(&mut fd, 1, millis as libc::c_int) };
             if ready == 0 {
                 continue;
             }
             if ready > 0 {
-                let count = operation();
-                if count >= 0 {
-                    return Ok(count as usize);
+                if fd.revents & libc::POLLNVAL != 0 {
+                    return Err(io::Error::from_raw_os_error(libc::EBADF));
                 }
+                // Read even on hangup to drain the last bytes or observe EOF.
+                if fd.revents & events != 0 || (events == libc::POLLIN && fd.revents & libc::POLLHUP != 0) {
+                    return Ok(());
+                }
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "workspace stream unavailable"));
             }
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted
                 && error.kind() != io::ErrorKind::WouldBlock
             {
                 return Err(error);
+            }
+        }
+    }
+
+    fn transfer(
+        &self,
+        events: libc::c_short,
+        operation: impl Fn() -> libc::ssize_t,
+    ) -> io::Result<usize> {
+        // The stream or relay sets O_NONBLOCK before the first frame. A
+        // payload usually follows its length immediately. Only wait if the
+        // transfer stalls, checking the same deadline even on short I/O.
+        loop {
+            self.remaining()?;
+            let count = operation();
+            if count >= 0 {
+                return Ok(count as usize);
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => self.wait_ready(events)?,
+                _ => return Err(error),
             }
         }
     }
@@ -1375,6 +1406,101 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[test]
+    fn short_headers_and_payloads_are_errors_but_clean_eof_is_not() {
+        let bytes = [0, 0, 0, 2, b'x'];
+        for end in 0..=bytes.len() {
+            let (reader, mut writer) = UnixStream::pair().unwrap();
+            reader.set_nonblocking(true).unwrap();
+            writer.write_all(&bytes[..end]).unwrap();
+            drop(writer);
+            let result = read_frame(reader.as_raw_fd(), 8, Duration::from_secs(1));
+            if end == 0 {
+                assert_eq!(result.unwrap(), None);
+            } else {
+                assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof, "{end} bytes");
+            }
+        }
+    }
+
+    #[test]
+    fn consecutive_frames_remain_separate_and_invalid_lengths_stop_at_the_header() {
+        for n in [0u32, 5, u32::MAX] {
+            let (reader, mut writer) = UnixStream::pair().unwrap();
+            reader.set_nonblocking(true).unwrap();
+            write_frame(&mut writer, b"one").unwrap();
+            write_frame(&mut writer, b"two!").unwrap();
+            writer.write_all(&n.to_be_bytes()).unwrap();
+            drop(writer);
+            let next = || read_frame(reader.as_raw_fd(), 4, Duration::from_secs(1));
+            assert_eq!(next().unwrap(), Some(b"one".to_vec()));
+            assert_eq!(next().unwrap(), Some(b"two!".to_vec()));
+            assert_eq!(next().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn write_frame_handles_interruptions_and_short_writes_on_both_sides_of_the_cutoff() {
+        #[derive(Default)]
+        struct Sink { bytes: Vec<u8>, interrupted: bool, flushes: usize }
+        impl Write for Sink {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if !self.interrupted && !self.bytes.is_empty() {
+                    self.interrupted = true;
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let n = bytes.len().min(3);
+                self.bytes.extend_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushes += 1;
+                Ok(())
+            }
+        }
+        for n in [1usize, 255, 256, 257, 4096] {
+            let payload = vec![b'x'; n];
+            let mut sink = Sink::default();
+            write_frame(&mut sink, &payload).unwrap();
+            assert!(sink.interrupted);
+            assert_eq!(sink.flushes, 1);
+            assert_eq!(sink.bytes[..4], (n as u32).to_be_bytes());
+            assert_eq!(sink.bytes[4..], payload);
+        }
+    }
+
+    #[test]
+    fn full_socket_and_idle_readiness_obey_absolute_deadlines() {
+        let (reader, mut writer) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        writer.set_nonblocking(true).unwrap();
+        let timeout = Duration::from_millis(20);
+        let idle = TimedFd::new(reader.as_raw_fd(), timeout);
+        assert_eq!(idle.wait_ready(libc::POLLIN).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        writer.write_all(b"q").unwrap();
+        // Fill the kernel buffer before starting the clock. Capacity varies
+        // across OS versions and an idle writer normally succeeds at once.
+        let chunk = [0; 8192];
+        let limit = Instant::now() + Duration::from_secs(2);
+        loop {
+            assert!(Instant::now() < limit, "socket never filled");
+            match writer.write_all(&chunk) {
+                Ok(()) => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("socket fill failed: {error}"),
+            }
+        }
+        let mut output = TimedFd::new(writer.as_raw_fd(), timeout);
+        assert_eq!(output.write_all(&chunk).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(Instant::now() >= output.deadline);
+        let mut byte = [0];
+        // Available data must not restart the already expired read deadline.
+        let mut expired = idle;
+        assert_eq!(expired.read(&mut byte).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(TimedFd::frame(reader.as_raw_fd()).read(&mut byte).unwrap(), 1);
+        assert_eq!(byte, [b'q']);
     }
 
     #[test]
