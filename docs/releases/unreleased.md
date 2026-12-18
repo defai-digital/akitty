@@ -35,6 +35,8 @@
 - Ending a group of panes now stops the selected shells concurrently.
   A final message from a shell's hangup handler no longer delays cleanup
   on the tested Mac.
+- Switching to a restored workspace tab focuses the pane you last used
+  there, even if a different pane was created last.
 - Review individual Claude Code and Codex Bash permission requests in an
   SSH pane with a matching Linux helper. Enable it for each pane after
   connecting. Both agents can start a separate Linux session for the hook.

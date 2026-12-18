@@ -785,6 +785,10 @@ final class WorkspaceTests: XCTestCase {
         let hidden = try XCTUnwrap(window.tabs.selectedTabViewItem?.view as? NSSplitView)
         hidden.setPosition(hidden.bounds.width * 0.28, ofDividerAt: 0)
         window.window?.layoutIfNeeded()
+        // The last responder used to construct this tab was its right
+        // pane. The saved target for subsequent keystrokes is the left.
+        window.focusAdjacentPane(-1)
+        XCTAssertEqual(window.active?.session.workspacePane?.id, 1)
         window.perform(.newTab)
         try await waitForLayout(window, count: 3)
         window.perform(.split)
@@ -814,6 +818,7 @@ final class WorkspaceTests: XCTestCase {
         for pane in hidden.arrangedSubviews { pane.frame.size.width = 0 }
         let saved = try XCTUnwrap(window.workspaceLayout())
         XCTAssertEqual(saved.selected, 5)
+        XCTAssertEqual(saved.tabs[0].focused, 1)
         XCTAssertEqual(Double(saved.tabs[0].weights[0]), 280_000, accuracy: 12_000)
         XCTAssertEqual(Double(saved.tabs[1].weights[0]), 190_000, accuracy: 12_000)
         window.window?.close()
@@ -821,10 +826,14 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
         restored.selectTab(at: 0)
         restored.window?.layoutIfNeeded()
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 1)
         let layout = try XCTUnwrap(restored.workspaceLayout())
+        XCTAssertEqual(layout.selected, 1)
         XCTAssertEqual(layout.ids, [1, 2, 3, 4, 5])
         XCTAssertEqual(Double(layout.tabs[0].weights[0]), 280_000, accuracy: 12_000)
         XCTAssertEqual(Double(layout.tabs[1].weights[0]), 190_000, accuracy: 12_000)
+        restored.selectTab(at: 1)
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
         for pane in restored.panes {
             let view = pane.terminal
             let id = try XCTUnwrap(view.session.workspacePane?.id)

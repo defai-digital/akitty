@@ -866,10 +866,16 @@ import AppKit
     func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
         guard !reorderingTabs, workspaceController != nil,
               let split = tabView.selectedTabViewItem?.view as? WorkspaceSplitView else { return }
+        if let current = window?.firstResponder as? TerminalView, current.superview?.superview === split {
+            tabFocus.setObject(current, forKey: split)
+        }
         _ = workspaceShares(of: split, selected: true)
     }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         guard !reorderingTabs else { return }
+        // Refreshing the tab strip records the current responder. AppKit
+        // can temporarily point at the last pane created during restore.
+        let restored = (tabViewItem?.view as? WorkspaceSplitView).flatMap(rememberedPane(in:))
         if let split = tabViewItem?.view as? WorkspaceSplitView, let shares = split.shares,
            shares.panes == workspacePaneIDs(in: split) {
             split.adjustSubviews()
@@ -880,7 +886,7 @@ import AppKit
             clearAgentErrors(in: split)
         }
         refreshTabs()
-        if let pane = (tabViewItem?.view as? NSSplitView).flatMap(rememberedPane(in:)) {
+        if let pane = restored ?? (tabViewItem?.view as? NSSplitView).flatMap(rememberedPane(in:)) {
             window?.makeFirstResponder(pane.terminal)
         }
         // Settle the new tab's dimming at once, so its panes do not fade in after the switch.
