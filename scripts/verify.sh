@@ -100,6 +100,7 @@ python3 scripts/test_workspace_reports.py
 python3 -B scripts/test_web_source.py
 python3 scripts/test_workspace_benchmarks.py
 python3 scripts/test_workspace_counter.py
+python3 scripts/test_workspace_diagnostics.py
 python3 scripts/test_workspace_agents.py
 bash scripts/test_install.sh
 python3 scripts/check_public.py

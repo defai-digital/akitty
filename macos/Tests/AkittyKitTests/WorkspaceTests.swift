@@ -634,6 +634,25 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(remaining.isEmpty)
     }
 
+    func checkExport(_ data: Data, active: Int, matches: Bool) async throws {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts/check-workspace-diagnostics.py")
+        let report = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        try data.write(to: report, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: report) }
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        check.arguments = ["-IB", script.path, report.path, "--expect-active", String(active)]
+        check.standardInput = FileHandle.nullDevice; check.standardOutput = FileHandle.nullDevice
+        try check.run()
+        defer { if check.isRunning { check.terminate() } }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while check.isRunning && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        guard !check.isRunning else { return XCTFail("The offline report check timed out") }
+        XCTAssertEqual(check.terminationReason, .exit)
+        XCTAssertEqual(check.terminationStatus, matches ? 0 : 1)
+    }
+
     @MainActor func testDiagnosticsContainOnlyAnonymousAggregateStateEvenWithUntrustedOutput() async throws {
         let (app, _, _) = try await newWorkspace(layouts: true, displayHost: "private.example")
         defer { app.windows.forEach { $0.window?.close() } }
@@ -670,6 +689,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(report.totals.snapshotReplies, current.workspaceCounters.snapshotReplies + first.workspaceCounters.snapshotReplies)
         let totals = try XCTUnwrap(body["totals"] as? [String: Any])
         XCTAssertEqual(Set(totals.keys), ["notifications", "fallbackTransitions", "timerTicks", "snapshotReplies", "snapshotFailures", "queueRejections"])
+        try await checkExport(data, active: 2, matches: false)
     }
 
     @MainActor func testStaleWorkspaceSnapshotClearsAfterAConfirmedRefreshAndWakePollsAgain() async throws {

@@ -154,6 +154,7 @@ extension WorkspaceTests {
                 XCTAssertFalse(sessions.contains { $0.workspaceLabel?.contains("[") == true })
                 let diagnostics = try XCTUnwrap(WorkspaceDiagnostics(window: owner)).encoded()
                 XCTAssertFalse(String(decoding: diagnostics, as: UTF8.self).contains("Logs"))
+                try await checkExport(diagnostics, active: starter.count, matches: true)
                 var copy = WorkspacePaneLabels()
                 let last = try XCTUnwrap(sessions.last)
                 try copy.set("Custom", for: XCTUnwrap(WorkspacePaneLabels.Key(last)))

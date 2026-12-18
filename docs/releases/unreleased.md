@@ -85,6 +85,8 @@
   workspace bar. **Detach** keeps shells running. **End…** requires a
   separate confirmation in that window. **Shell → Export Workspace
   Diagnostics…** saves aggregate counts without workspace names or output.
+  The [offline check in the source repository](../USER_GUIDE.md#check-a-local-project-after-reattaching)
+  can compare the report with the pane count you expect after reattaching.
 - Local workspace requests for an unselected tab wait without taking focus
   or input. Select the tab or use **Show Terminal** in Agent Overview to
   review a request before it expires. In Request History, **Cancel Request**

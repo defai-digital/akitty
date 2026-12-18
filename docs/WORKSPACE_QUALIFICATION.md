@@ -27,7 +27,7 @@ tests verify execution separately with files written by private shells.
 
 | Check | Available evidence | Remaining work |
 | --- | --- | --- |
-| Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Repeat ordinary typing, scrolling, focus and layout changes with visible windows on a low-memory Mac. |
+| Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
 | Q3. 1,000 detach and attach cycles | [Eight original shells](#two-workspaces-with-eight-active-panes) and [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) with 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
 | Q4. 100 SSH interruptions | [OpenSSH reconnects](#reattachment-and-resource-recovery) use the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |

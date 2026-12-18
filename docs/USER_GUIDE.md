@@ -198,7 +198,8 @@ shell and press **⌘D**, then **⌘T**. Start a coding agent and tests side by 
 and use the other tab for a server. Split that tab once or twice to add
 logs or another agent. Each new shell starts in the original folder,
 even after you change directories in a pane. Opening a pane starts no
-agent and grants no approval.
+agent and grants no approval. You can [check a new layout after
+reattaching](#check-a-local-project-after-reattaching) before starting work.
 
 **Label a pane.** With a current helper, focus the pane and choose
 **Shell → Label Workspace Pane…**. Enter a short label such as **API tests**
@@ -318,6 +319,47 @@ AkiTTY 2.7.3 and older helpers support a single pane per workspace. The
 current app can still attach to these helpers. For multiple panes, update
 both ends and let the updated helper start after you have finished using
 the old daemon. An older app cannot attach to a multi-pane workspace.
+
+### Check a local project after reattaching
+
+Use the current source build on this Mac. No agent or SSH host is required.
+
+1. Choose **Shell → New Workspace…** and enter a new test name. Leave
+   SSH blank and request review off. Select **3 shells in 2 tabs** or
+   **5 shells in 3 tabs** and choose **Create**. Check the counts,
+   adjust a divider and select one pane. In bash or zsh, run
+   `printf 'Shell %s\n' "$$"` and note its process number.
+2. Run `sleep 20 && printf 'Finished in shell %s\n' "$$"` in that pane
+   and choose **Detach** before it finishes. Wait 25 seconds. Press
+   **⌥⌘A**, choose **Local Workspaces…** and attach the same workspace.
+3. Check the tabs, divider, selected pane and completion line. If the
+   screen is stale or disconnected, check the connection before sending
+   input. In the same pane, run the first command again. The shell number
+   should be the same before detaching, in the completion line and now.
+4. To check the pane states, choose **Shell → Export Workspace Diagnostics…**
+   after the screens appear. This example assumes you saved the file in
+   Downloads. From the root of this repository, use Python 3 and replace
+   the quoted path with your saved file's path. For the five-shell layout
+   change `3` to `5`.
+
+```sh
+python3 -IB scripts/check-workspace-diagnostics.py "$HOME/Downloads/akitty-workspace-diagnostics.json" --expect-active 3
+printf 'Exit code %s\n' "$?"
+```
+
+The [offline check](../scripts/check-workspace-diagnostics.py) reads only
+the report. With `--expect-active`, exit code 0 means the exported pane
+count matched and **every pane** showed live updates or polling. Code 1
+means the count or states differed. Code 2 indicates a problem with the
+arguments, file access or format. You need a regular JSON file, up to
+4 KiB. The checker rejects symbolic links. Without the option, a valid report returns 0
+even for a disconnected workspace. Earlier failures remain in the counts.
+The file cannot establish current connectivity, which processes survived,
+latency or approval status.
+
+When finished, choose **End…** and confirm the test workspace's name
+and shell count. For further checks see the [keyboard and VoiceOver
+guide](ACCESSIBILITY.md) and [measured limits](WORKSPACE_QUALIFICATION.md#workspace-release-checks).
 
 ### Review requests in a local workspace
 
