@@ -249,7 +249,10 @@ review connections never wait for this acknowledgement.
 Detach or end revokes the offer and shuts down the notification connection. A 15-second
 data poll is a backstop on an active subscription. Older helpers, or a
 failed notification connection, use the existing 250 ms timer. The app
-tries once to restore a subscription that had been active.
+tries once to restore a subscription that had been active. After a Mac
+wakes, a compatible watcher that exhausted its retry can subscribe again
+on the existing attachment. An active watcher gets one fresh retry. The
+retry delay is interruptible and a cancelled watcher cannot restart.
 
 All panes observe the lifetime of the same data connection. A failed
 snapshot marks the view stale until the next successful revision check.

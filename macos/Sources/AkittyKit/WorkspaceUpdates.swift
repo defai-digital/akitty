@@ -7,7 +7,10 @@ final class WorkspaceUpdates: @unchecked Sendable {
     private let data: WorkspaceConnection
     private let lock = NSCondition()
     private let pending = DispatchSource.makeUserDataOrSource(queue: .main)
+    private var started = false
     private var stopped = false
+    private var parked = false
+    private var retryAvailable = true
     private var active = false
     private var awaitingSnapshot = false
     private var watcher: WorkspaceConnection?
@@ -16,24 +19,55 @@ final class WorkspaceUpdates: @unchecked Sendable {
         self.pane = pane
         name = workspaceName
         self.data = data
+        // A view may be discarded before start. Even an unused dispatch
+        // source must be active before its last reference can be released.
+        pending.activate()
     }
 
     func start(_ receive: @escaping @MainActor (Bool) -> Void) {
+        guard lock.withLock({
+            guard !started, !stopped else { return false }
+            started = true
+            return true
+        }) else { return }
         pending.setEventHandler { [weak self] in
-            guard let self else { return }
-            let active = lock.withLock { self.active }
+            guard let self, let active = lock.withLock({ self.stopped ? nil : self.active }) else { return }
             MainActor.assumeIsolated { receive(active) }
         }
-        pending.activate()
         DispatchQueue.global(qos: .utility).async { [self] in
-            guard let hello = try? JSONDecoder().decode(Hello.self, from: data.payload(["op": "hello"])),
+            guard !lock.withLock({ stopped }),
+                  let hello = try? JSONDecoder().decode(Hello.self, from: data.payload(["op": "hello"])),
                   hello.output_updates == true else { return }
-            if receiveUpdates() && !lock.withLock({ stopped }) {
-                // One reconnect after a working watcher drops. Keep the data
-                // connection polling during the retry and after any failure.
-                Thread.sleep(forTimeInterval: 0.25)
-                _ = receiveUpdates()
+            watch()
+        }
+    }
+
+    /// A wake replenishes one retry on a working watcher, or unparks a
+    /// compatible watcher that already fell back to polling. Never restart
+    /// the writer, retry a failed hello or duplicate a running subscription.
+    func resumeAfterWake() {
+        let resume = lock.withLock {
+            guard !stopped else { return false }
+            retryAvailable = true
+            guard parked else { return false }
+            parked = false
+            return true
+        }
+        if resume { DispatchQueue.global(qos: .utility).async { [self] in watch() } }
+    }
+
+    private func watch() {
+        while true {
+            let subscribed = receiveUpdates()
+            let retry = lock.withLock {
+                guard !stopped else { return false }
+                guard subscribed, retryAvailable else { parked = true; return false }
+                retryAvailable = false
+                let deadline = Date(timeIntervalSinceNow: 0.25)
+                while !stopped && lock.wait(until: deadline) {}
+                return !stopped
             }
+            if !retry { return }
         }
     }
 

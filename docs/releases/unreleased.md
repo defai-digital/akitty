@@ -5,7 +5,8 @@
   and asks you to choose again if a workspace was replaced under the same name.
 - A disconnected workspace keeps the last screen visible and clears live
   activity and approval badges, including those on hidden tabs. Waking the
-  Mac checks the current screen again without resending input.
+  Mac checks the current screen again without resending input and can
+  restore live updates after repeated notification connection failures.
 - Check the focused pane, capacity, pending requests and update mode in the
   workspace bar. **Detach** keeps shells running. **End…** requires a
   separate confirmation in that window. **Shell → Export Workspace

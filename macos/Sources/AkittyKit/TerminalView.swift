@@ -558,6 +558,7 @@ struct RenderReuse: Equatable {
     }
     @objc private func workspaceDidWake(_ note: Notification) {
         guard !stopped, !workspaceDisconnectReported else { return }
+        workspaceUpdates?.resumeAfterWake()
         poll()
         if paneVisible { redraw() }
     }
