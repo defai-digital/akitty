@@ -6,9 +6,17 @@ public enum NativeCommand: String, CaseIterable, Codable {
     case fontIncrease = "font-increase", fontDecrease = "font-decrease", fontReset = "font-reset"
     case agentOverview = "agent-overview"
     case nextTab = "next-tab", previousTab = "previous-tab", nextPane = "next-pane", previousPane = "previous-pane"
+    case moveTabLeft = "move-tab-left", moveTabRight = "move-tab-right"
     case restartTerminal = "restart-terminal", quickTerminal = "quick-terminal", settings, soundSettings = "sound-settings", saveLayout = "save-layout"
     case reclaimControl = "reclaim-control", resumeAgent = "resume-agent", agentIntegrations = "agent-integrations"
     case agentTimeline = "agent-timeline", checkUpdates = "check-updates", toggleFullScreen = "toggle-full-screen"
+    var tabMove: Int? {
+        switch self {
+        case .moveTabLeft: return -1
+        case .moveTabRight: return 1
+        default: return nil
+        }
+    }
     public var title: String {
         switch self {
         case .newWindow: return "New Window"
@@ -27,6 +35,8 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .agentOverview: return "Agent Overview"
         case .nextTab: return "Show Next Tab"
         case .previousTab: return "Show Previous Tab"
+        case .moveTabLeft: return "Move Tab Left"
+        case .moveTabRight: return "Move Tab Right"
         case .nextPane: return "Focus Next Pane"
         case .previousPane: return "Focus Previous Pane"
         case .restartTerminal: return "Restart Terminal"
@@ -59,6 +69,8 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .agentOverview: return "person.2.badge.gearshape"
         case .nextTab: return "chevron.right.square"
         case .previousTab: return "chevron.left.square"
+        case .moveTabLeft: return "arrow.left"
+        case .moveTabRight: return "arrow.right"
         case .nextPane: return "arrow.right.square"
         case .previousPane: return "arrow.left.square"
         case .restartTerminal: return "arrow.clockwise"

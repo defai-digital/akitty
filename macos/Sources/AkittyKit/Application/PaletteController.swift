@@ -51,12 +51,15 @@ final class PalettePanel: NSPanel {
     let emptyState = NSTextField(labelWithString: "No matching commands")
     private(set) var entries: [CommandDescriptor] = []
     private let execute: (NativeCommand) -> Void
+    private let available: (NativeCommand) -> Bool
     private weak var parentWindow: NSWindow?
     private var sheetObserver: NSObjectProtocol?
     private var tableHeight: NSLayoutConstraint!
     private var dismissed = false
-    init(commands: CommandProvider? = nil, execute: @escaping (NativeCommand) -> Void) {
+    init(commands: CommandProvider? = nil, available: @escaping (NativeCommand) -> Bool = { _ in true },
+         execute: @escaping (NativeCommand) -> Void) {
         self.commands = commands ?? CommandProvider()
+        self.available = available
         self.execute = execute
         let panel = PalettePanel(contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 360), styleMask: [.borderless, .fullSizeContentView], backing: .buffered, defer: false)
         panel.title = "Command Palette"
@@ -140,7 +143,7 @@ final class PalettePanel: NSPanel {
 
     func controlTextDidChange(_ obj: Notification) { refresh() }
     func refresh() {
-        entries = commands.search(searchField.stringValue)
+        entries = commands.search(searchField.stringValue).filter { available($0.id) }
         warning.stringValue = commands.warning ?? ""; warning.isHidden = commands.warning == nil
         emptyState.isHidden = !entries.isEmpty
         table.reloadData()
@@ -174,7 +177,7 @@ final class PalettePanel: NSPanel {
         guard isPresented, entries.indices.contains(table.selectedRow) else { return }
         let id = entries[table.selectedRow].id
         dismiss(restoreFocus: true)
-        execute(id)
+        if available(id) { execute(id) }
     }
     override func cancelOperation(_ sender: Any?) { dismiss(restoreFocus: true) }
     /// `restoreFocus` returns the keyboard to the terminal window; a click on another window keeps it there.

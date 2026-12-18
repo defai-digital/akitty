@@ -204,6 +204,7 @@ extension WorkspaceTests {
         for _ in 0..<100 where !owner.panes.allSatisfy({ $0.terminal.workspaceDisconnectReported }) {
             try await Task.sleep(for: .milliseconds(20))
         }
+        XCTAssertFalse(owner.canMoveSelectedTab(.moveTabLeft) || owner.canMoveSelectedTab(.moveTabRight))
         for tab in owner.tabChips {
             XCTAssertEqual(tab.workspaceSummary?.mark, .disconnected)
             XCTAssertEqual(tab.activity, .none)

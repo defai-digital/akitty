@@ -1,5 +1,8 @@
 # Unreleased
 
+- Move a tab left or right from the Window menu or command palette
+  without losing your selection in Find. A tab's context menu can
+  reorder it in the background. Existing shortcuts stay the same.
 - Workspace tabs show pending review counts, stale screens, errors,
   exits and disconnects. Hover over a tab for pane numbers. A delayed
   pane no longer hides its neighbor's activity, and an exited shell

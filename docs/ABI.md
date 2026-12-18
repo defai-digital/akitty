@@ -83,6 +83,8 @@ Earlier contiguous matches and fewer skips in sparse matches rank higher.
 The searchable text includes the title, command ID, and keywords. Equal scores
 retain declaration order. An empty query returns the complete catalog. The host
 must validate the closed command IDs before dispatching an action.
+The catalog includes `move-tab-left` and `move-tab-right` with empty default
+shortcuts. The host checks which moves are available for the selected tab.
 
 Dimensions are 2–512 columns and 1–256 rows, with at most 32,768 visible cells.
 The registry holds at most 64 sessions. Scrollback defaults to 5,000 lines and

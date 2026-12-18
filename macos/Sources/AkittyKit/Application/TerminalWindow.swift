@@ -643,17 +643,20 @@ import AppKit
     func moveTab(_ item: NSTabViewItem, to index: Int) {
         let from = tabs.indexOfTabViewItem(item)
         guard from != NSNotFound, from != index, tabs.tabViewItems.indices.contains(index) else { return }
-        let selected = tabs.selectedTabViewItem === item
-        let focused = selected ? window?.firstResponder : nil
         reorderingTabs = true
-        tabs.removeTabViewItem(item); tabs.insertTabViewItem(item, at: index)
-        reorderingTabs = false
-        if selected {
-            tabs.selectTabViewItem(item)
-            if let pane = (item.view as? NSSplitView)?.arrangedSubviews.compactMap({ $0 as? TerminalPane }).first {
-                window?.makeFirstResponder(focused ?? pane.terminal)
+        if tabs.selectedTabViewItem === item {
+            // Removing the selected item makes AppKit select a neighbor.
+            // That can end a Find edit and disturb the focused split. Move
+            // only the intervening background tabs around the live view.
+            let step = from < index ? 1 : -1
+            for slot in stride(from: from, to: index, by: step) {
+                let adjacent = tabs.tabViewItem(at: slot + step)
+                tabs.removeTabViewItem(adjacent); tabs.insertTabViewItem(adjacent, at: slot)
             }
+        } else {
+            tabs.removeTabViewItem(item); tabs.insertTabViewItem(item, at: index)
         }
+        reorderingTabs = false
         refreshTabs()
     }
     var allowsTabTransfer: Bool {
@@ -661,7 +664,32 @@ import AppKit
     }
     /// Reordering inside this window needs no application coordinator, so the quick terminal can reorder too.
     private var allowsTabReorder: Bool {
-        !closing && !workspaceEditing && window?.attachedSheet == nil && NSApp.modalWindow == nil && app?.allowsTabTransfer != false
+        !closing && !workspaceEditing && window != nil && window?.attachedSheet == nil && NSApp.modalWindow == nil
+            && app?.allowsTabTransfer != false && (workspace == nil || focusedTerminal?.session.workspaceDisconnected == false)
+    }
+    // Mouse tracking can be in progress even before the drag crosses its
+    // threshold. Reorder commands must never compete with drop or Escape.
+    private func destination(for item: NSTabViewItem, command: NativeCommand) -> Int? {
+        guard let step = command.tabMove, allowsTabReorder, !reorderingTabs,
+              !tabChips.contains(where: \.trackingTab) else { return nil }
+        let index = tabs.indexOfTabViewItem(item)
+        guard index != NSNotFound, tabs.tabViewItems.indices.contains(index + step) else { return nil }
+        return index + step
+    }
+    func canMoveSelectedTab(_ command: NativeCommand) -> Bool {
+        guard let item = tabs.selectedTabViewItem else { return false }
+        return destination(for: item, command: command) != nil
+    }
+    private func moveTab(_ item: NSTabViewItem, using command: NativeCommand) {
+        guard let index = destination(for: item, command: command) else { return }
+        let from = tabs.indexOfTabViewItem(item)
+        moveTab(item, to: index)
+        if let window {
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: "Moved tab \(from + 1) to position \(index + 1) of \(tabs.numberOfTabViewItems).",
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue
+            ])
+        }
     }
     func canTransferTab(_ item: NSTabViewItem) -> Bool {
         allowsTabTransfer && tabs.indexOfTabViewItem(item) != NSNotFound && (item.view as? NSSplitView)?.arrangedSubviews.isEmpty == false
@@ -746,14 +774,20 @@ import AppKit
             destination.showWindow(nil); destination.window?.makeKeyAndOrderFront(nil)
         }
     }
-    private func cancelTabDrag() {
+    func windowWillBeginSheet(_ notification: Notification) {
+        // Selection may have opened a review for the dragged tab. Keep
+        // that tab in place and let the sheet receive Escape and mouse-up.
+        cancelTabDrag(restore: false)
+        tabChips.forEach { $0.cancelDrag() }
+    }
+    private func cancelTabDrag(restore: Bool = true) {
         let item = draggedTab, selection = dragOriginalSelection, index = dragOriginalIndex
         dragPreview?.orderOut(nil); dragPreview = nil
         draggedTab = nil; dragOriginalSelection = nil
-        if let item { restoreTabDrag(item, index: index, selection: selection) }
+        if restore, let item { restoreTabDrag(item, index: index, selection: selection) }
     }
     private func restoreTabDrag(_ item: NSTabViewItem, index: Int, selection: NSTabViewItem?) {
-        guard !closing else { return }
+        guard allowsTabReorder else { return }
         if tabs.indexOfTabViewItem(item) != NSNotFound { moveTab(item, to: max(0, min(index, tabs.numberOfTabViewItems - 1))) }
         if let selection, tabs.indexOfTabViewItem(selection) != NSNotFound { tabs.selectTabViewItem(selection) }
     }
@@ -979,6 +1013,8 @@ import AppKit
             case .agentOverview: app?.showAgentOverview(nil)
             case .nextTab: selectAdjacentTab(1)
             case .previousTab: selectAdjacentTab(-1)
+            case .moveTabLeft, .moveTabRight:
+                if let item = tabs.selectedTabViewItem { moveTab(item, using: command) }
             case .nextPane: focusAdjacentPane(1, from: terminal)
             case .previousPane: focusAdjacentPane(-1, from: terminal)
             case .restartTerminal: if let terminal { restart(terminal) }
@@ -993,8 +1029,12 @@ import AppKit
     func showPalette() {
         guard let window, window.attachedSheet == nil else { return }
         if palette?.isPresented == true { palette?.dismiss(restoreFocus: true); return }
-        let target = commandTarget
-        palette = PaletteController { [weak self, weak target] command in self?.perform(command, target: target) }
+        let target = commandTarget, selected = tabs.selectedTabViewItem
+        palette = PaletteController(available: { [weak self, weak selected] command in
+            guard command.tabMove != nil else { return true }
+            guard let self, let selected, self.tabs.selectedTabViewItem === selected else { return false }
+            return self.canMoveSelectedTab(command)
+        }) { [weak self, weak target] command in self?.perform(command, target: target) }
         palette?.present(over: window)
     }
     var paletteController: PaletteController? { palette }
@@ -1028,6 +1068,12 @@ import AppKit
             menu.addItem(entry)
         }
         menu.autoenablesItems = false
+        for command in [NativeCommand.moveTabLeft, .moveTabRight] {
+            let entry = TabMenuItem(title: command.title, action: #selector(reorderTabFromMenu(_:)), keyEquivalent: "")
+            entry.tabs = [item]; entry.target = self; entry.representedObject = command.rawValue
+            entry.isEnabled = destination(for: item, command: command) != nil
+            menu.addItem(entry)
+        }
         let detach = TabMenuItem(title: "Move Tab to New Window", action: #selector(moveTabToNewWindowFromMenu(_:)), keyEquivalent: ""); detach.target = self
         detach.tabs = [item]; detach.isEnabled = canTransferTab(item)
         menu.addItem(detach); menu.addItem(.separator())
@@ -1035,6 +1081,11 @@ import AppKit
         add("Close Other Tabs", all.filter { $0 !== item })
         add("Close Tabs to the Right", index == NSNotFound ? [] : Array(all.dropFirst(index + 1)))
         return menu
+    }
+    @objc private func reorderTabFromMenu(_ sender: TabMenuItem) {
+        guard let item = sender.tabs.first, let id = sender.representedObject as? String,
+              let command = NativeCommand(rawValue: id) else { return }
+        moveTab(item, using: command)
     }
     @objc private func moveTabToNewWindowFromMenu(_ sender: TabMenuItem) {
         guard let item = sender.tabs.first, canTransferTab(item) else { return }

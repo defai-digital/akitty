@@ -371,6 +371,11 @@ final class CalmChromeTests: XCTestCase {
         XCTAssertFalse(menu.performKeyEquivalent(with: try key(arrow(NSRightArrowFunctionKey), arrow(NSRightArrowFunctionKey), [.option, .function, .numericPad], code: 124)))
         let window = try XCTUnwrap(menu.items.compactMap(\.submenu).first { $0.title == "Window" })
         XCTAssertNotNil(window.items.first { $0.title == NativeCommand.nextPane.title })
+        for command in [NativeCommand.moveTabLeft, .moveTabRight] {
+            let item = try XCTUnwrap(window.item(withTitle: command.title))
+            XCTAssertEqual(item.representedObject as? String, command.rawValue)
+            XCTAssertEqual(item.keyEquivalent, "")
+        }
         XCTAssertEqual(window.items.first { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }?.keyEquivalentModifierMask, [.control, .command])
     }
 

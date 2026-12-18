@@ -81,6 +81,12 @@ accessible name and defaults to off. **Quick Start** names its agent picker
 
 ## Pane status and focus
 
+Press **⇧⌘P** and search for `move tab` to move the selected tab by
+one position. The palette lists the directions available at that position.
+The Window menu and each tab's context menu offer the same commands.
+AkiTTY sends an accessibility announcement with the old and new positions
+and the number of tabs. A background tab can move without receiving focus.
+
 Navigating back to a split tab restores its last focused pane. The tab's
 accessible label follows that pane's displayed title. Moving a tab to another
 window keeps its remembered pane, including when the moved tab was in the

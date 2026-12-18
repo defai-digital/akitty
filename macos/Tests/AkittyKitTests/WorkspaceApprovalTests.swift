@@ -1225,6 +1225,16 @@ import XCTest
         XCTAssertTrue(controller.tabChips[0].toolTip?.contains("Pane 1, 2 pending reviews") == true)
         XCTAssertFalse(controller.tabChips[0].toolTip?.contains("touch wrong") == true)
         XCTAssertNil(controller.tabChips[1].workspaceSummary)
+        let background = controller.tabs.tabViewItems[0]
+        let menu = controller.tabMenu(for: background)
+        let move = try XCTUnwrap(menu.item(withTitle: "Move Tab Right"))
+        menu.performActionForItem(at: menu.index(of: move))
+        XCTAssertTrue(controller.tabs.tabViewItems[1] === background)
+        XCTAssertTrue(controller.active === selected)
+        XCTAssertNil(first.window)
+        XCTAssertEqual(controller.refreshWorkspaceSummaries(requests: service), 2)
+        XCTAssertEqual(controller.tabChips[1].workspaceSummary?.mark, .pending(2))
+        XCTAssertNil(controller.tabChips[0].workspaceSummary)
         let history = AgentRequestHistoryController(service: service)
         defer { history.close() }
         history.refresh()
@@ -1244,8 +1254,8 @@ import XCTest
         XCTAssertEqual(service.pendingCount, 1)
         XCTAssertEqual(service.status(of: "keep-first")?["queue_position"] as? Int, 0)
         XCTAssertEqual(controller.refreshWorkspaceSummaries(requests: service), 1)
-        XCTAssertEqual(controller.tabChips[0].workspaceSummary?.mark, .pending(1))
-        XCTAssertNil(controller.tabChips[1].workspaceSummary)
+        XCTAssertEqual(controller.tabChips[1].workspaceSummary?.mark, .pending(1))
+        XCTAssertNil(controller.tabChips[0].workspaceSummary)
         XCTAssertTrue(controller.active === selected)
         XCTAssertNil(selected.window?.attachedSheet)
         first.poll()
@@ -1261,8 +1271,9 @@ import XCTest
         // The cached row must be powerless once the request is presented.
         history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         XCTAssertTrue(history.cancelButton.isEnabled)
-        controller.selectTab(at: 0)
+        controller.selectTab(at: 1)
         try await fixture.wait { first.window?.attachedSheet != nil }
+        XCTAssertFalse(controller.canMoveSelectedTab(.moveTabLeft))
         history.cancelSelected(nil)
         XCTAssertEqual(history.selected?.phase, .review)
         XCTAssertFalse(history.cancelButton.isEnabled)

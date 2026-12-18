@@ -731,7 +731,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         case .agentTimeline: showAgentTimeline(nil)
         case .checkUpdates: updates.checkForUpdates(nil)
         case .newTab, .split, .closePane, .copy, .paste, .find, .findNext, .findPrevious, .fontIncrease, .fontDecrease,
-             .fontReset, .nextTab, .previousTab, .nextPane, .previousPane, .restartTerminal, .reclaimControl, .resumeAgent,
+             .fontReset, .nextTab, .previousTab, .moveTabLeft, .moveTabRight, .nextPane, .previousPane,
+             .restartTerminal, .reclaimControl, .resumeAgent,
              .toggleFullScreen:
             return false
         }
@@ -973,6 +974,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         window.addItem(.separator())
         // ⇧⌘[ and ⇧⌘] arrive as "{" and "}"; matching the typed character also works where they need no Shift.
         add(.previousTab, key: "{", to: window); add(.nextTab, key: "}", to: window)
+        add(.moveTabLeft, key: "", to: window); add(.moveTabRight, key: "", to: window)
         add(.previousPane, key: Self.arrowKey(NSLeftArrowFunctionKey), modifiers: [.command, .option], to: window)
         add(.nextPane, key: Self.arrowKey(NSRightArrowFunctionKey), modifiers: [.command, .option], to: window)
         window.addItem(.separator())
@@ -985,8 +987,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
 
 extension AkittyApplication: NSMenuItemValidation {
     /// The app menu keeps automatic validation on, so Check for Updates and the rest still validate themselves.
-    /// Only the default-terminal item is decided here. Every other item keeps the enabled state its menu already set.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(command(_:)), let id = item.representedObject as? String,
+           let command = NativeCommand(rawValue: id), command.tabMove != nil {
+            return (NSApp.keyWindow?.windowController as? TerminalWindow)?.canMoveSelectedTab(command) == true
+        }
         if item.action == #selector(labelWorkspacePane(_:)) {
             return (NSApp.keyWindow?.windowController as? TerminalWindow)?.labelTarget != nil
         }

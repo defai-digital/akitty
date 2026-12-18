@@ -30,6 +30,8 @@ const COMMANDS: &[Command] = &[
     Command { id: "agent-overview", title: "Agent Overview", shortcut: "⌥⌘A", keywords: &["agents", "control", "reclaim", "sessions"] },
     Command { id: "next-tab", title: "Show Next Tab", shortcut: "⇧⌘]", keywords: &["tab", "switch", "right"] },
     Command { id: "previous-tab", title: "Show Previous Tab", shortcut: "⇧⌘[", keywords: &["tab", "switch", "left"] },
+    Command { id: "move-tab-left", title: "Move Tab Left", shortcut: "", keywords: &["tab", "reorder", "earlier"] },
+    Command { id: "move-tab-right", title: "Move Tab Right", shortcut: "", keywords: &["tab", "reorder", "later"] },
     Command { id: "next-pane", title: "Focus Next Pane", shortcut: "⌥⌘→", keywords: &["split", "pane", "switch", "right"] },
     Command { id: "previous-pane", title: "Focus Previous Pane", shortcut: "⌥⌘←", keywords: &["split", "pane", "switch", "left"] },
     Command { id: "restart-terminal", title: "Restart Terminal", shortcut: "⇧⌘R", keywords: &["reset", "relaunch", "shell"] },
@@ -109,7 +111,7 @@ mod tests {
     fn empty_query_returns_the_complete_catalog_in_declaration_order() {
         let result = search("").unwrap();
         assert_eq!(result["version"], 1);
-        assert_eq!(result["commands"].as_array().unwrap().len(), 29);
+        assert_eq!(result["commands"].as_array().unwrap().len(), 31);
         assert_eq!(ids("").first().map(String::as_str), Some("new-window"));
         assert_eq!(result["commands"][7]["shortcut"], "⌘G");
         assert_eq!(result["commands"][8]["shortcut"], "⌘⇧G");
@@ -132,6 +134,8 @@ mod tests {
             assert_eq!(ids(query).first().map(String::as_str), Some("sound-settings"), "{query}");
         }
         assert_eq!(ids("next pane").first().map(String::as_str), Some("next-pane"));
+        assert_eq!(ids("reorder"), ["move-tab-left", "move-tab-right"]);
+        assert_eq!(ids("move tab right")[0], "move-tab-right");
         assert_eq!(ids("quick").first().map(String::as_str), Some("quick-terminal"));
     }
 

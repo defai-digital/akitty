@@ -244,6 +244,7 @@ enum TabTitle {
     /// Called after the chip turns down keyboard focus, so the window can give it back to a terminal.
     var onRefuseFocus: (() -> Void)?
     private var dragStart: NSPoint?, dragging = false
+    var trackingTab: Bool { dragStart != nil }
     private var dragKeyMonitor: Any?
     private var dragDeactivateObserver: NSObjectProtocol?
     private weak var dragWindow: NSWindow?
@@ -368,7 +369,13 @@ enum TabTitle {
     override func mouseDown(with event: NSEvent) {
         // The only tab stands in for the window title, so a double-click on it does what a title bar's would.
         if isSole, event.clickCount == 2, let window { endDrag(); TitlebarStrip.performDoubleClick(on: window); return }
-        endDrag(); dragWindow = window; dragStart = window?.convertPoint(toScreen: event.locationInWindow); onSelect?()
+        endDrag(); dragWindow = window; dragStart = window?.convertPoint(toScreen: event.locationInWindow)
+        // AppKit can deliver mouse-up to another app even before we
+        // cross the drag threshold. Release tracking on deactivation.
+        dragDeactivateObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancelDrag() }
+        }
+        onSelect?()
     }
     override func mouseDragged(with event: NSEvent) {
         guard let start = dragStart, let window = dragWindow else { return }
@@ -379,9 +386,6 @@ enum TabTitle {
             dragKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard event.keyCode == 53 else { return event }
                 self?.cancelDrag(); return nil
-            }
-            dragDeactivateObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancelDrag() }
             }
         }
         dragging = true

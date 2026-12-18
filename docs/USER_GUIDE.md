@@ -539,6 +539,13 @@ conversation from its own pane.
 | Agent Overview | ⌥⌘A |
 | Next agent needing attention | ⌥⇧⌘A |
 
+To reorder the selected tab, press **⇧⌘P**, type `move tab`, and choose
+**Move Tab Left** or **Move Tab Right**. The same commands appear in
+**Window**. To move a background tab without switching to it, use that
+tab's context menu. Each move goes one position and stops at the edge.
+The current split keeps focus and the Find field keeps its selection.
+Reattaching a persistent workspace restores the saved order.
+
 The command palette (**⇧⌘P**) floats over the window. It lists window, tab,
 pane, agent and app commands with their shortcuts; Return or a click runs one,
 and Escape closes it. It searches command names and keywords. For example, type

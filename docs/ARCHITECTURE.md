@@ -641,7 +641,15 @@ reported status closes an ordinary pane and any empty tab or window. An
 exited workspace stays open until it is ended. Failed startup
 remains visible.
 
-Within the source window, reordering is confined to the title-bar row.
+The Window menu, palette and tab context menu support one-position moves.
+The context menu retains its tab item across chip reuse. The palette only
+moves the item selected when it opened. At dispatch the window checks
+membership, available space, tracking state, sheets, edits and connection.
+To move a selected tab, the window shifts the intervening background items
+around it. Removing the selected item would change AppKit's first responder
+and end editing in the Find field.
+
+Within the source window, dragging to reorder is confined to the title-bar row.
 Dragging beyond the row shows a tear-off preview. Releasing over the desktop
 or the source terminal detaches the tab, except that the only tab in a window
 stays put when dropped on its own terminal. Dropping anywhere along

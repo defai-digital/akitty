@@ -201,6 +201,111 @@ final class TabTransferTests: XCTestCase {
         XCTAssertTrue(source.window?.firstResponder === focused, "reordering a tab must not redirect typing to the first split")
     }
 
+    @MainActor func testMoveCommandsAtEdgesDuringMouseTrackingAndUnderSheets() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        let window = try XCTUnwrap(source.window)
+        XCTAssertFalse(source.canMoveSelectedTab(.moveTabLeft) || source.canMoveSelectedTab(.moveTabRight))
+        try source.newTab()
+        let original = source.tabs.tabViewItems
+        source.perform(.moveTabRight)
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+        let start = try chipPoint(source.tabChips[0])
+        window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
+        XCTAssertTrue(source.tabs.selectedTabViewItem === original[0])
+        XCTAssertFalse(source.canMoveSelectedTab(.moveTabRight))
+        source.perform(.moveTabRight)
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+        window.sendEvent(try mouse(.leftMouseUp, in: window, at: start))
+        XCTAssertTrue(source.canMoveSelectedTab(.moveTabRight))
+        let menu = source.tabMenu(for: original[1])
+        let index = menu.indexOfItem(withTitle: NativeCommand.moveTabLeft.title)
+        XCTAssertTrue(try XCTUnwrap(menu.item(at: index)).isEnabled)
+        let alert = NSAlert()
+        alert.beginSheetModal(for: window) { _ in }
+        defer { window.endSheet(alert.window) }
+        XCTAssertFalse(source.canMoveSelectedTab(.moveTabRight))
+        source.perform(.moveTabRight)
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+        menu.performActionForItem(at: index)
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+    }
+
+    @MainActor func testMoveTabCommandsPreserveFindEditingFocusedSplitAndSession() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab()
+        let focused = try source.splitPane(containing: source.selectedPane)
+        let original = source.tabs.tabViewItems, session = focused.session.id
+        source.window?.makeFirstResponder(focused)
+        source.showFind(focused)
+        source.findQuery = "needle"
+        let editor = try XCTUnwrap(source.findBar.field.currentEditor())
+        editor.selectedRange = NSRange(location: 1, length: 2)
+        source.perform(.moveTabLeft)
+        XCTAssertEqual(source.tabs.tabViewItems, original.reversed())
+        XCTAssertTrue(source.tabs.selectedTabViewItem === original[1])
+        XCTAssertTrue(source.window?.firstResponder === editor)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 1, length: 2))
+        XCTAssertTrue(source.focusedTerminal === focused)
+        source.perform(.moveTabLeft)
+        XCTAssertEqual(source.tabs.tabViewItems, original.reversed())
+        source.perform(.moveTabRight)
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+        XCTAssertTrue(source.window?.firstResponder === editor)
+        XCTAssertEqual(source.findQuery, "needle")
+        let chip = source.tabChips[1], window = try XCTUnwrap(source.window)
+        let start = try chipPoint(chip), end = try chipPoint(source.tabChips[0])
+        window.sendEvent(try mouse(.leftMouseDown, in: window, at: start))
+        window.sendEvent(try mouse(.leftMouseDragged, in: window, at: end))
+        XCTAssertEqual(source.tabs.tabViewItems, original.reversed())
+        XCTAssertTrue(window.firstResponder === editor)
+        chip.cancelDrag()
+        XCTAssertEqual(source.tabs.tabViewItems, original)
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.selectedRange, NSRange(location: 1, length: 2))
+        source.closeFind()
+        XCTAssertTrue(source.window?.firstResponder === focused)
+        XCTAssertEqual(focused.session.id, session)
+        XCTAssertFalse(focused.isShutdown)
+    }
+
+    @MainActor func testPaletteMovesOnlyItsOriginalSelectionAndMenuTracksTheBackgroundTab() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab(); try source.newTab()
+        let original = source.tabs.tabViewItems
+        let selected = try XCTUnwrap(source.active)
+        let menu = source.tabMenu(for: original[0])
+        XCTAssertFalse(try XCTUnwrap(menu.item(withTitle: "Move Tab Left")).isEnabled)
+        let right = try XCTUnwrap(menu.item(withTitle: "Move Tab Right"))
+        XCTAssertTrue(right.isEnabled)
+        menu.performActionForItem(at: menu.index(of: right))
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[0], original[2]])
+        XCTAssertTrue(source.active === selected)
+        source.showPalette()
+        let palette = try XCTUnwrap(source.paletteController)
+        palette.searchField.stringValue = "reorder"; palette.refresh()
+        XCTAssertEqual(palette.entries.map(\.id), [.moveTabLeft])
+        palette.runSelected()
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[2], original[0]])
+        XCTAssertTrue(source.active === selected)
+        // The original chip now names another tab. A late menu callback
+        // still addresses the original item, which is already at the edge.
+        menu.performActionForItem(at: menu.index(of: right))
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[2], original[0]])
+        source.showPalette()
+        let stale = try XCTUnwrap(source.paletteController)
+        stale.searchField.stringValue = "move tab left"; stale.refresh()
+        XCTAssertEqual(stale.entries.first?.id, .moveTabLeft)
+        source.selectTab(at: 2)
+        stale.runSelected()
+        XCTAssertEqual(source.tabs.tabViewItems, [original[1], original[2], original[0]])
+    }
+
     @MainActor func testLastTabMovesWithoutShuttingDownOrChangingSessionIdentity() throws {
         _ = NSApplication.shared
         let app = AkittyApplication(); defer { cleanUp(app) }
@@ -431,6 +536,63 @@ final class TabTransferTests: XCTestCase {
         XCTAssertEqual(terminal.session.id, id)
         XCTAssertFalse(terminal.isShutdown)
         XCTAssertFalse(app.windows.contains { $0 === source })
+    }
+
+    @MainActor func testControlClickOpensBackgroundTabMenuWithoutChangingSelection() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab()
+        let chip = source.tabChips[0], window = try XCTUnwrap(source.window)
+        let item = source.tabs.selectedTabViewItem
+        let start = try chipPoint(chip)
+        let context = try XCTUnwrap(chip.contextMenu)
+        var enabled = false
+        chip.contextMenu = {
+            enabled = context().item(withTitle: "Move Tab Right")?.isEnabled == true
+            return NSMenu()
+        }
+        let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: window.convertPoint(fromScreen: start),
+            modifierFlags: .control, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        window.sendEvent(down)
+        XCTAssertTrue(enabled)
+        XCTAssertTrue(source.tabs.selectedTabViewItem === item)
+        XCTAssertFalse(chip.trackingTab)
+    }
+
+    @MainActor func testDeactivationWhilePressingATabLeavesMoveCommandsAvailable() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab()
+        let chip = source.tabChips[0], window = try XCTUnwrap(source.window)
+        let start = try chipPoint(chip)
+        chip.mouseDown(with: try mouse(.leftMouseDown, in: window, at: start))
+        XCTAssertTrue(chip.trackingTab)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertFalse(chip.trackingTab)
+        XCTAssertTrue(source.canMoveSelectedTab(.moveTabRight))
+    }
+
+    @MainActor func testSheetDuringDragKeepsItsTabAndConsumesLateRelease() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true)
+        try source.newTab()
+        let chip = source.tabChips[0], window = try XCTUnwrap(source.window)
+        let original = source.tabs.tabViewItems
+        let start = try chipPoint(chip), end = NSPoint(x: window.frame.maxX - 1, y: start.y)
+        chip.mouseDown(with: try mouse(.leftMouseDown, in: window, at: start))
+        chip.mouseDragged(with: try mouse(.leftMouseDragged, in: window, at: end))
+        XCTAssertEqual(source.tabs.tabViewItems, original.reversed())
+        let alert = NSAlert()
+        alert.beginSheetModal(for: window) { _ in }
+        defer { window.endSheet(alert.window) }
+        XCTAssertFalse(chip.trackingTab)
+        chip.mouseUp(with: try mouse(.leftMouseUp, in: window, at: start))
+        XCTAssertEqual(source.tabs.tabViewItems, original.reversed())
+        XCTAssertTrue(source.tabs.selectedTabViewItem === original[0])
+        XCTAssertTrue(window.attachedSheet === alert.window)
     }
 
     @MainActor func testDeactivationCancelsVerticalDragWithoutCreatingAWindow() throws {
