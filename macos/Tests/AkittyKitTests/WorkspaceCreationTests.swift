@@ -11,6 +11,12 @@ extension WorkspaceTests {
             form.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: form.host))
             form.prompt.window.layoutIfNeeded()
         }
+        func checkVisible(_ control: NSView) throws {
+            let stack = try XCTUnwrap(form.prompt.accessoryView)
+            XCTAssertFalse(control.isHiddenOrHasHiddenAncestor)
+            XCTAssertTrue(control.isDescendant(of: stack))
+            XCTAssertTrue(stack.bounds.insetBy(dx: -1, dy: -1).contains(control.convert(control.bounds, to: stack)))
+        }
         form.prompt.layout()
         form.prompt.window.layoutIfNeeded()
         XCTAssertThrowsError(try form.selection())
@@ -19,7 +25,8 @@ extension WorkspaceTests {
         XCTAssertFalse(try form.selection().allowRequests)
         XCTAssertTrue(form.choose.isEnabled)
         XCTAssertEqual(form.choose.accessibilityIdentifier(), "workspace-choose-folder")
-        XCTAssertNotNil(form.choose.window)
+        try checkVisible(form.choose)
+        try checkVisible(form.folder)
         XCTAssertGreaterThanOrEqual(form.choose.frame.width, form.choose.fittingSize.width)
         XCTAssertTrue(form.remoteFolder.isHidden)
         form.folder.stringValue = "/tmp/專案 ⭐️"
@@ -36,7 +43,8 @@ extension WorkspaceTests {
         form.remoteFolder.stringValue = "/srv/remote checkout"
         XCTAssertEqual(try form.selection().directory, "/srv/remote checkout")
         XCTAssertFalse(form.remoteFolder.isHidden)
-        XCTAssertNotNil(form.remoteFolder.window)
+        try checkVisible(form.remoteFolder)
+        XCTAssertTrue(form.choose.window == nil || form.choose.isHiddenOrHasHiddenAncestor)
         enterHost("-invalid")
         XCTAssertThrowsError(try form.selection())
         enterHost("")
@@ -44,8 +52,47 @@ extension WorkspaceTests {
         XCTAssertTrue(form.approval.isEnabled)
         XCTAssertFalse(try form.selection().allowRequests)
         XCTAssertEqual(try form.selection().directory, "/tmp/專案 ⭐️")
-        XCTAssertNotNil(form.choose.window)
+        try checkVisible(form.choose)
+        try checkVisible(form.folder)
         XCTAssertTrue(form.remoteFolder.isHidden)
+    }
+
+    @MainActor func testFailedFolderCheckKeepsTheDraftAndWaitsForAnotherChoice() async throws {
+        _ = NSApplication.shared
+        // Even a missing executable must not obscure a preflight error.
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = AkittyApplication(workspaceClient: WorkspaceClient(helper: missing))
+        let form = AkittyApplication.WorkspaceCreationForm()
+        form.name.stringValue = "mac-draft"
+        form.folder.stringValue = missing.path
+        form.approval.state = .on
+        var visits = 0
+        let timer = Timer(timeInterval: 0.04, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard let window = NSApp.modalWindow else { return }
+                guard window === form.prompt.window else {
+                    XCTFail("Validation should return to the creation dialog")
+                    NSApp.abortModal()
+                    return
+                }
+                visits += 1
+                if visits == 1 {
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                } else {
+                    XCTAssertTrue(form.prompt.informativeText.contains("unavailable"))
+                    XCTAssertEqual(form.name.stringValue, "mac-draft")
+                    XCTAssertEqual(form.folder.stringValue, missing.path)
+                    XCTAssertEqual(form.approval.state, .on)
+                    NSApp.stopModal(withCode: .alertSecondButtonReturn)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        await app.createWorkspace(using: form)
+        XCTAssertEqual(visits, 2)
+        XCTAssertFalse(app.choosingWorkspace)
+        XCTAssertTrue(app.windows.isEmpty)
     }
 
     func testStartingDirectoriesRequireBoundedAbsolutePathsOnBothHosts() {
@@ -95,6 +142,7 @@ extension WorkspaceTests {
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: project.path)
             defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: project.path) }
             try await refuse(alias, "permission")
+            try await refuse(marker, "permission")
         }
         let entries = try await client.list(host: nil)
         XCTAssertEqual(entries.map(\.name), ["native"])

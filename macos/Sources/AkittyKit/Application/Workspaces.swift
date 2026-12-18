@@ -2,6 +2,7 @@ import AppKit
 
 extension AkittyApplication {
     @MainActor final class WorkspaceCreationForm: NSObject, NSTextFieldDelegate {
+        typealias Selection = (target: WorkspaceTarget, directory: String?, allowRequests: Bool)
         let prompt = NSAlert()
         let name = AkittyApplication.workspaceField("Workspace name", identifier: "workspace-name")
         let host = AkittyApplication.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
@@ -45,17 +46,19 @@ extension AkittyApplication {
         }
 
         @objc private func chooseFolder() {
-            guard host.stringValue.isEmpty else { return }
+            guard host.stringValue.isEmpty, prompt.window.attachedSheet == nil else { return }
             let panel = NSOpenPanel()
             panel.title = "Choose Starting Folder"
             panel.canChooseDirectories = true
             panel.canChooseFiles = false
             panel.allowsMultipleSelection = false
-            guard panel.runModal() == .OK, let url = panel.url, url.isFileURL, host.stringValue.isEmpty else { return }
-            folder.stringValue = url.path
+            panel.beginSheetModal(for: prompt.window) { [weak self] result in
+                guard let self, result == .OK, let url = panel.url, url.isFileURL, self.host.stringValue.isEmpty else { return }
+                self.folder.stringValue = url.path
+            }
         }
 
-        func selection() throws -> (target: WorkspaceTarget, directory: String?, allowRequests: Bool) {
+        func selection() throws -> Selection {
             let machine = host.stringValue.isEmpty ? nil : host.stringValue
             guard WorkspaceTarget.validName(name.stringValue) else {
                 throw AkittyError.core("Use 1–64 letters, digits, dots, hyphens, or underscores, starting with a letter or digit.")
@@ -75,19 +78,28 @@ extension AkittyApplication {
     }
 
     @objc func newPersistentWorkspace(_ sender: Any?) {
-        let form = WorkspaceCreationForm()
-        while form.prompt.runModal() == .alertFirstButtonReturn {
+        Task { await createWorkspace(using: WorkspaceCreationForm()) }
+    }
+
+    func createWorkspace(using form: WorkspaceCreationForm) async {
+        guard !choosingWorkspace, NSApp.modalWindow == nil else { return }
+        choosingWorkspace = true
+        defer { choosingWorkspace = false }
+        while allowsTabTransfer, !Task.isCancelled, form.prompt.runModal() == .alertFirstButtonReturn {
+            let choice: WorkspaceCreationForm.Selection
+            do { choice = try form.selection() }
+            catch { form.prompt.informativeText = error.localizedDescription; continue }
             do {
-                let choice = try form.selection()
-                Task {
-                    do {
-                        _ = try await openWorkspace(choice.target, create: true, directory: choice.directory,
-                                                    allowRequests: choice.allowRequests)
-                    } catch is CancellationError { return }
-                    catch { presentWorkspaceError(error) }
-                }
+                _ = try await openWorkspace(choice.target, create: true, directory: choice.directory,
+                                            allowRequests: choice.allowRequests)
                 return
-            } catch { presentWorkspaceError(error) }
+            } catch let issue as WorkspaceClient.StartingFolderError {
+                // Only preflight failures are known to precede any helper
+                // request. Preserve the values and require a fresh Create.
+                form.prompt.informativeText = issue.localizedDescription
+                form.prompt.window.initialFirstResponder = form.folder
+            } catch is CancellationError { return }
+            catch { presentWorkspaceError(error); return }
         }
     }
 

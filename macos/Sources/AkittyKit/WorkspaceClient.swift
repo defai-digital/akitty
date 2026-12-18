@@ -70,13 +70,24 @@ struct WorkspaceClient: Sendable {
         }
     }
 
-    private static func checkLocalFolder(_ path: String) throws {
-        var directory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else {
-            throw AkittyError.core("The starting folder is unavailable. Check the path and any connected drives.")
+    enum StartingFolderError: LocalizedError {
+        case unavailable, file, permission
+        var errorDescription: String? {
+            switch self {
+            case .unavailable: return "The starting folder is unavailable. Check the path and any connected drives."
+            case .file: return "The selected item is a file. Choose a starting folder."
+            case .permission: return "You don't have permission to enter the starting folder."
+            }
         }
-        guard directory.boolValue else { throw AkittyError.core("The selected item is a file. Choose a starting folder.") }
-        guard access(path, X_OK) == 0 else { throw AkittyError.core("You don't have permission to enter the starting folder.") }
+    }
+
+    private static func checkLocalFolder(_ path: String) throws {
+        var info = stat()
+        guard stat(path, &info) == 0 else {
+            throw errno == EACCES || errno == EPERM ? StartingFolderError.permission : .unavailable
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else { throw StartingFolderError.file }
+        guard access(path, X_OK) == 0 else { throw StartingFolderError.permission }
     }
 
     private func exchange<T: Sendable>(host: String?, startingPath: String? = nil,
