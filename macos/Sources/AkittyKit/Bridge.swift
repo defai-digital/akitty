@@ -34,7 +34,9 @@ public enum CoreBridge {
             throw AkittyError.core("Invalid core response schema")
         }
         guard ok else { throw AkittyError.core(envelope["error"] as? String ?? "Unknown core failure") }
-        guard let payload = envelope["data"] else { throw AkittyError.core("Missing response data") }
+        guard let payload = envelope["data"], payload is [String: Any] || payload is [Any] else {
+            throw AkittyError.core("Invalid response data")
+        }
         return try JSONSerialization.data(withJSONObject: payload)
     }
 }

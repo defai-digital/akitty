@@ -293,6 +293,12 @@ final class WorkspaceConnection: @unchecked Sendable {
         try CoreBridge.payload(exchange(request, limit: limit))
     }
 
+    /// Keep the envelope so the writer can distinguish a definite refusal
+    /// from an unreadable response to a potentially committed creation.
+    func addPaneReply(relativeTo source: UInt32, split: Bool, limit: Int) throws -> Data {
+        try exchange(["op": "add_pane", "relative_to": source, "placement": split ? "split" : "tab"], limit: limit)
+    }
+
     func coreRequest(_ request: [String: Any], pane: UInt32? = nil) throws -> Data {
         if let pane { return try exchange(["op": "pane_call", "pane": pane, "request": request]) }
         return try exchange(["op": "call", "request": request])

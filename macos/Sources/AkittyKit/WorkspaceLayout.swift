@@ -57,6 +57,12 @@ final class WorkspaceAttachment: @unchecked Sendable {
         let controls: [WorkspaceApproval.Opened]?
         let cleanup_warning: String?
     }
+    private struct Creation: Decodable {
+        let version: Int
+        let ok: Bool
+        let error: String?
+        let data: Response?
+    }
     private let target: WorkspaceTarget
     private let data: WorkspaceConnection
     private let local: Bool
@@ -139,19 +145,31 @@ final class WorkspaceAttachment: @unchecked Sendable {
     }
 
     func add(relativeTo source: UInt32, split: Bool, layout: WorkspaceLayout) throws -> TerminalSession {
+        var groups = layout.tabs.map(\.panes)
+        guard let tab = groups.firstIndex(where: { $0.contains(source) }) else {
+            throw AkittyError.core("Choose an existing workspace pane.")
+        }
         try save(layout)
-        let payload = try data.payload(["op": "add_pane", "relative_to": source,
-                                        "placement": split ? "split" : "tab"], limit: Self.limit)
+        let raw = try data.addPaneReply(relativeTo: source, split: split, limit: Self.limit)
+        let reply = try? JSONDecoder().decode(Creation.self, from: raw)
+        // Capacity or launch failures leave the original writer usable.
+        if let reply, reply.version == 1, !reply.ok, reply.data == nil, let reason = reply.error {
+            throw AkittyError.core(reason)
+        }
         do {
-            let response = try Self.decode(payload)
-            guard let id = response.pane, !layout.ids.contains(id), response.layout.selected == id,
-                  Set(response.layout.ids) == Set(layout.ids).union([id]) else {
+            guard let reply, reply.version == 1, reply.ok, reply.error == nil, let response = reply.data,
+                  let id = response.pane, response.layout.selected == id else {
+                throw AkittyError.core("Cannot verify whether the pane opened. Attach again to check.")
+            }
+            try response.layout.validate()
+            if split { groups[tab].append(id) } else { groups.insert([id], at: tab + 1) }
+            guard response.layout.tabs.map(\.panes) == groups else {
                 throw AkittyError.core("The workspace changed while opening a pane. Attach again.")
             }
             return try install(ids: [id], controls: response.controls)[0]
         } catch {
-            // Creation was acknowledged. Never repeat it after an invalid reply
-            // or failed control bind. A fresh attach recovers the live layout.
+            // Never repeat a creation after an ambiguous reply or failed
+            // control bind. A fresh attachment recovers the live layout.
             data.disconnect()
             throw error
         }

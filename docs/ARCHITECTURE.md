@@ -260,6 +260,11 @@ saved shares survive until they are visible again. A workspace resize
 uses the settled grid on the next main queue turn, so mounting siblings
 does not resize a running PTY to a temporary full-window grid.
 
+A definite refusal of a new pane leaves the current writer in place.
+An invalid creation reply or an unexpected placement ends the attachment.
+The next manual attach reads the daemon's committed layout. The client
+never repeats the request to find out whether the first one succeeded.
+
 The app discards workspace clipboard escape requests and ignores control claims
 in snapshots outside an authenticated, review-enabled attachment.
 [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)

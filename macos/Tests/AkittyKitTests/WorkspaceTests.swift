@@ -147,6 +147,51 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
+    func testPaneCreationKeepsWriterOnlyAfterAValidRefusalOrMatchingLayout() async throws {
+        let helper = FileManager.default.temporaryDirectory.appendingPathComponent("layout-reply-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: helper) }
+        // Return a complete frame on a still-live transport. The exchange
+        // layer cannot tell whether the daemon committed a pane.
+        let script = #"""
+        #!/usr/bin/env python3
+        import json, os, sys
+        stream = sys.stdin.buffer
+        while header := stream.read(4):
+            request = json.loads(stream.read(int.from_bytes(header, 'big')))
+            data = b'{"version":1,"ok":true,"data":{}}'
+            if request["op"] == "add_pane":
+                data = os.environ["REPLY"].encode()
+            sys.stdout.buffer.write(len(data).to_bytes(4, 'big') + data)
+            sys.stdout.buffer.flush()
+        """#
+        try Data(script.utf8).write(to: helper, options: .withoutOverwriting)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let initial = Data(#"{"layout":{"tabs":[{"panes":[1],"focused":1,"weights":[1]}],"selected":1}}"#.utf8)
+        let valid = #"{"version":1,"ok":true,"data":{"pane":2,"layout":{"tabs":[{"panes":[1,2],"focused":2,"weights":[1,1]}],"selected":2}}}"#
+        let refusal = #"{"version":1,"ok":false,"error":"Workspace limit reached."}"#
+        for reply in [valid, refusal, "{", "{}", #"{"version":1,"ok":true}"#, #"{"version":1,"ok":true,"data":0}"#,
+                      #"{"version":1,"ok":false}"#, valid.replacingOccurrences(of: "[1,2]", with: "[2,1]")] {
+            var env = ProcessInfo.processInfo.environment
+            env["REPLY"] = reply
+            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: env)
+            defer { connection.disconnect() }
+            let opening = try WorkspaceAttachment.open(.init(host: nil, name: "layout"), data: connection, response: initial)
+            let writer = try XCTUnwrap(opening.sessions.first?.workspacePane?.attachment)
+            let layout = try XCTUnwrap(opening.layout)
+            do {
+                let pane = try await Task.detached { try writer.add(relativeTo: 1, split: true, layout: layout) }.value
+                XCTAssertEqual(reply, valid)
+                XCTAssertEqual(pane.workspacePane?.id, 2)
+            } catch {
+                XCTAssertNotEqual(reply, valid)
+                if reply == refusal { XCTAssertEqual(error.localizedDescription, "Workspace limit reached.") }
+            }
+            XCTAssertEqual(connection.isConnected, reply == valid || reply == refusal, reply)
+            opening.discard()
+        }
+        XCTAssertThrowsError(try CoreBridge.payload(Data(#"{"version":1,"ok":true,"data":0}"#.utf8)))
+    }
+
     func testTransportRecognizesClosedRelayStreamWhileProcessIsStillAlive() async throws {
         let helper = FileManager.default.temporaryDirectory.appendingPathComponent("stream-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: helper) }
