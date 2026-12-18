@@ -45,7 +45,9 @@ The [creation tests](../macos/Tests/AkittyKitTests/WorkspaceStarterTests.swift)
 operate the actual dialog and check distinct process IDs, project directory,
 focus and reattachment for both local starter layouts. A relay fixture
 counts requests when helpers are older, over their advertised limits,
-silent after receiving a create or returning the wrong layout.
+silent after receiving a create or returning the wrong layout. Cancelling
+after a relay records the request still presents recovery instructions
+and sends no second request.
 The [daemon tests](../crates/akitty-core/src/workspace.rs) inject a launch
 failure at each position. [Local review tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
 check five distinct control channels, cancellation and a terminal-only

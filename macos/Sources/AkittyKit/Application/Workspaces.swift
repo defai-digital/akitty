@@ -128,7 +128,9 @@ extension AkittyApplication {
                 form.correct(issue, in: form.folder)
             } catch let issue as WorkspaceClient.UnsupportedStarter {
                 form.correct(issue, in: issue == .review ? form.approval : form.layout)
-            } catch let issue as WorkspaceAttachment.StarterInterrupted {
+            } catch let issue as WorkspaceAttachment.StarterFailure {
+                guard allowsTabTransfer else { return }
+                if case .refused = issue { presentWorkspaceError(issue); return }
                 let alert = NSAlert(error: issue)
                 alert.window.identifier = NSUserInterfaceItemIdentifier("workspace-creation-interrupted")
                 alert.runModal()
@@ -254,6 +256,9 @@ extension AkittyApplication {
                                                      allowRequests: allowRequests, preferences: .load(), starter: starter)
         guard allowsTabTransfer, !Task.isCancelled else {
             opening.discard()
+            if starter != nil, allowsTabTransfer {
+                throw WorkspaceAttachment.StarterFailure.unmounted("Opening the window was cancelled.")
+            }
             throw CancellationError()
         }
         // A replacement may have reused the name. Preserve the old view so
@@ -262,7 +267,9 @@ extension AkittyApplication {
             $0.workspace == target && $0.active?.session.workspaceDisconnected == true &&
                 $0.active?.session.workspacePane?.attachment.workspaceID == workspaceID && !create && workspaceID != nil
         }
-        let controller = try showWorkspaceTerminal(opening)
+        let controller: TerminalWindow
+        do { controller = try showWorkspaceTerminal(opening) }
+        catch where starter != nil { throw WorkspaceAttachment.StarterFailure.unmounted(error.localizedDescription) }
         stale.forEach { $0.window?.close() }
         if rememberHost { UserDefaults.standard.set(target.host, forKey: "lastWorkspaceHost") }
         return controller

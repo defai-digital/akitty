@@ -126,7 +126,7 @@ extension WorkspaceTests {
         let helper = root.appendingPathComponent("relay"), log = root.appendingPathComponent("operations")
         let source = #"""
         #!/usr/bin/env python3
-        import json, os, struct, sys
+        import json, os, struct, sys, time
         mode = os.environ["SCENARIO"]
         while header := sys.stdin.buffer.read(4):
             request = json.loads(sys.stdin.buffer.read(struct.unpack(">I", header)[0]))
@@ -139,6 +139,9 @@ extension WorkspaceTests {
                             pty_limit=4 if mode == "account" else 64 if mode == "newer" else 32)
                 if mode != "old":
                     data["workspace_starters"] = True
+            elif mode == "stall":
+                time.sleep(5)
+                break
             elif mode == "lost":
                 break
             elif mode == "refused":
@@ -154,19 +157,32 @@ extension WorkspaceTests {
         try source.write(to: helper, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         let target = WorkspaceTarget(host: nil, name: "project")
-        for scenario in ["old", "small", "account", "newer", "review", "refused", "lost", "wrong-layout", "attach", "ssh"] {
+        for scenario in ["old", "small", "account", "newer", "review", "refused", "lost", "stall", "wrong-layout", "attach", "ssh"] {
             try Data().write(to: log)
             var env = ProcessInfo.processInfo.environment
             env["LOG"] = log.path; env["SCENARIO"] = scenario
             let client = WorkspaceClient(helper: helper, environment: env)
-            if ["old", "review", "lost", "wrong-layout"].contains(scenario) {
+            if ["old", "review", "lost", "stall", "wrong-layout"].contains(scenario) {
                 let form = AkittyApplication.WorkspaceCreationForm()
                 form.name.stringValue = target.name
                 form.folder.stringValue = "/tmp"
                 form.layout.selectItem(at: 2)
                 let app = AkittyApplication(workspaceClient: client)
                 let expected: ExpectedDialog = scenario == "old" ? .layout : scenario == "review" ? .review : .interrupted
-                await submit(form, to: app, then: expected)
+                if scenario == "stall" {
+                    // Cancel only after the relay has received the complete
+                    // create. A generic cancellation would hide an unknown outcome.
+                    let task = Task { @MainActor in await submit(form, to: app, then: expected) }
+                    for _ in 0..<200 {
+                        if try String(contentsOf: log, encoding: .utf8).contains("create_starter five\n") { break }
+                        try await Task.sleep(for: .milliseconds(10))
+                    }
+                    XCTAssertTrue(try String(contentsOf: log, encoding: .utf8).contains("create_starter five\n"))
+                    task.cancel()
+                    await task.value
+                } else {
+                    await submit(form, to: app, then: expected)
+                }
                 XCTAssertTrue(app.windows.isEmpty)
             } else {
                 let remote = WorkspaceTarget(host: "test.invalid", name: "project")

@@ -111,6 +111,10 @@ struct WorkspaceClient: Sendable {
                         })
                     }
                 }
+            } catch let failure as WorkspaceAttachment.StarterFailure {
+                // After sending a create, cancellation cannot undo the work
+                // or turn a definite refusal into an unknown outcome.
+                throw failure
             } catch {
                 try Task.checkCancellation()
                 throw error

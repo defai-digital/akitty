@@ -124,11 +124,22 @@ final class WorkspaceAttachment: @unchecked Sendable {
         }
     }
 
-    struct StarterInterrupted: LocalizedError {
-        let cause: String
-        var errorDescription: String? { "Could not confirm the new workspace." }
+    enum StarterFailure: LocalizedError {
+        case refused(String), interrupted(String), unmounted(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .refused(let reason): return reason
+            case .interrupted: return "Could not confirm the new workspace."
+            case .unmounted: return "The workspace was created, but its window did not open."
+            }
+        }
         var recoverySuggestion: String? {
-            "\(cause)\n\nCheck Shell → Attach Workspace… before trying again. Shell startup files may already have run."
+            switch self {
+            case .refused: return nil
+            case .interrupted(let cause), .unmounted(let cause):
+                return "\(cause)\n\nCheck Shell → Attach Workspace… before trying again. Shell startup files may already have run."
+            }
         }
     }
 
@@ -139,12 +150,12 @@ final class WorkspaceAttachment: @unchecked Sendable {
         do { raw = try data.starterReply(starter, settings: settings, reviewed: reviewed) }
         catch {
             data.disconnect()
-            throw StarterInterrupted(cause: error.localizedDescription)
+            throw StarterFailure.interrupted(error.localizedDescription)
         }
         let reply = raw.count <= limit ? try? JSONDecoder().decode(Creation.self, from: raw) : nil
         if let reply, reply.version == 1, !reply.ok, reply.data == nil, let reason = reply.error, !reason.isEmpty {
             data.disconnect()
-            throw AkittyError.core(reason)
+            throw StarterFailure.refused(reason)
         }
         do {
             guard let reply, reply.version == 1, reply.ok, reply.error == nil, let value = reply.data,
@@ -160,7 +171,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
             return WorkspaceOpening(layout: value.layout, sessions: sessions)
         } catch {
             data.disconnect()
-            throw StarterInterrupted(cause: error.localizedDescription)
+            throw StarterFailure.interrupted(error.localizedDescription)
         }
     }
 
