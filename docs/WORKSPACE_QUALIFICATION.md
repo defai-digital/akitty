@@ -1,6 +1,6 @@
 # Persistent workspace qualification
 
-These are development runs on 17 December 2026 UTC. The Mac was an Apple
+These development runs started on 17 and 18 December 2026 UTC. The Mac was an Apple
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
@@ -16,6 +16,64 @@ terminal or contacting a provider. These checks validate internal consistency.
 Process identity, file contents and the absence of leftover children are
 runtime assertions in the harnesses. They cannot be reconstructed from
 the summary counts.
+
+## Repeat checks for the persistent workspace build
+
+The following runs started on 18 December. The Mac helper at `bc36199`
+and the Linux helper at `0ae4889` both include stable workspace identities.
+They predate the parallel shutdown change in `63cbfcd`. The packaging,
+host and SSH checks below identify the later builds separately.
+
+| Test | Load | Observed result |
+| --- | --- | --- |
+| [Mac shell cycles](qualification/workspace-macos-cycles-bc36199.json) | 8 workspaces × 4 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 25,600 output checks and 6,400 reattachments in 243.185 s |
+| [Mac packaged helper](qualification/workspace-macos-cycles-e74733e.json) | 8 workspaces × 4 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 25,600 output checks and 6,400 reattachments in 236.009 s |
+| [Mac Vim 9.1](qualification/workspace-macos-vim-bc36199.json) | Vim and a shell in one tab | 1,000 reattachments, 1,000 file checks, 2,000 grid checks and 1,000 resize signals |
+| [Linux editors and tmux](qualification/workspace-linux-editors-0ae4889.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell across two tabs | 1,000 reattachments, 2,000 file checks, 4,000 grid checks and 2,000 resize signals |
+
+Both Mac helpers returned to five descriptors and two daemon threads
+at each of 100 cycle boundaries. For the earlier helper, resident
+memory rose from 5,904 KiB before starting to 35,568 KiB after
+cycle 10 and 42,496 KiB after cycle 100. The highest sampled value was
+44,144 KiB. The packaged helper at `e74733e` started at 5,920 KiB,
+reached 39,008 KiB after cycle 10, peaked at 45,872 KiB and ended at
+43,696 KiB. It retained memory after the shells ended. These short runs
+cannot rule out slower growth.
+
+| SSH test | Observed result |
+| --- | --- |
+| [OpenSSH loopback](qualification/workspace-linux-ssh-0ae4889.json) | 100 reconnects, 404 output checks, 4 original shells, 2 tabs and 2 previous receipts |
+| [Offline Claude Code and Codex](qualification/workspace-linux-clients-0ae4889.json) | 100 rounds of 4 concurrent CLI turns, 196 approved writes, 196 denials and 8 cancellations after 2 disconnects |
+| [Mac AppKit to Linux clients](qualification/app-intents-ssh-5cc46ac.json) | All seven turns passed, including both decisions for each client, reclaim, detach and reattachment with review off. |
+
+The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
+and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
+executables. Linux checked the effects independently. All SSH runs
+used a disposable configuration and no external model service.
+These results leave remote review in preview. Agent behavior on
+other hosts and networks and independent review remain open.
+
+### Repeated AppKit interruptions
+
+At `e74733e`, the [optimized private host](qualification/appkit-recovery-100.json)
+mounted 32 original shells across eight workspaces with two tabs each.
+The driver terminated its own host process with SIGKILL 100 times. A
+final host exited normally. The 3,232 pane checks required the same
+workspace and shell identities, selected tab, focused pane in each tab,
+saved proportions and actual divider positions. Each pane showed a new
+marker from the detached period and another one after attachment.
+
+The run took 115.257 s. The 101 host lifetimes ranged from 0.843 s to
+1.517 s, with a median of 0.957 s. They include verification and exit.
+They do not measure time to a visible window. Ending each four-pane
+workspace took 29–40 ms without cleanup warnings. The daemon started and
+finished with six descriptors. Thread count changed from one to two.
+
+Both debug and optimized [App Intents checks](SIRI.md#test-app-intents-in-a-private-app)
+passed all 14 actions in process at this revision. A separate optimized
+upgrade check reattached the original single shell and detached output
+from the published 2.7.3 helper. All checks used isolated fixtures. They
+leave the installed application, system Siri and the updater untested.
 
 ## Reattachment and resource recovery
 
@@ -255,6 +313,7 @@ The Linux SSH image and Mac integration script are described in
 
 ```sh
 cargo build --release --locked -p akitty-core --bin akitty-workspace
+python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --cycles 100 --seconds 2 --interval 0.25 --reattach-every 1
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --cycles 50 --seconds 10 --interval 0.25 --reattach-every 5
 python3 scripts/qualify-workspace-tools.py --tools vim --rounds 1000 --detached-seconds 0
 python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux --rounds 1000 --detached-seconds 0
@@ -265,6 +324,8 @@ docker run --init --rm --network none akitty-workspace-check --permission-soak 5
 scripts/test-workspace-agent-hooks.sh --rounds 100 --interval 8
 scripts/test-workspace-ssh-mac.sh
 scripts/test-workspace-ssh-mac.sh --agents
+# From a clean release build at the measured revision
+scripts/test-app-intents.sh --check-release --check-interruptions 100 8
 ```
 
 The time buckets run from submitting input to reading the expected
@@ -308,3 +369,6 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Linux editors, SSH and permission hooks | `3d0b429` | `552bfe3` for immediate reattachment and `0a539428` for one-minute absences, both with `fcd7402` soak utilities. `3e65c48` for SSH and hooks | `8fde8430c041dbf41dccb8fec8f6620b0b9b680e666fc5e070b1d26cdaf68790` |
 | Linux hooks, 20 hours | `0b40c33` | `0b40c33` | `9212c858046905f84fe3602e20f26ecb2d251b95ddbe982419411fb264de3a6b` |
 | Linux CLI clients | `3e80323` | `1f892d3` for 100 rounds and `710a1d1` for 16 hours | `8b9de096ab1f1228b2904060e51df5ddaea733b4999633c60d1401b26e4186d3` |
+| Mac cycles and Vim, 18 December | `bc36199` | `bc36199` | `49f81f1ac6fe6996b69e9063b97bc781e6fd46baae2b4b6e3774675594d09846` |
+| Linux editors, SSH and CLI clients, 18 December | `0ae4889` | `0ae4889` | `c0d5c5988cb42d3f627859d17d2e61fdb94a65e39538ec0d2128a7a12a773be6` |
+| Mac packaged helper cycles and repeated host interruptions | `e74733e` | `e74733e` | `46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633` |

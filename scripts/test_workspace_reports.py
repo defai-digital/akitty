@@ -4,6 +4,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+from statistics import median
 import unittest
 
 
@@ -54,20 +55,50 @@ class WorkspaceReports(unittest.TestCase):
         return data
 
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
+        self.check_native_ssh("fcdc8de", "100")
+        self.check_native_ssh("5cc46ac", "0ae4889")
+
+    def check_native_ssh(self, source, client_run):
         directory = DOCS / "qualification"
-        report = directory / "app-intents-ssh-fcdc8de.json"
+        report = directory / f"app-intents-ssh-{source}.json"
         self.assertIn(f"(qualification/{report.name})", (DOCS / "WORKSPACE_QUALIFICATION.md").read_text())
         data = json.loads(report.read_text())
-        self.assertRegex(data["source"], r"^fcdc8de[0-9a-f]{33}$")
+        self.assertRegex(data["source"], rf"^{source}[0-9a-f]{{33}}$")
         self.assertEqual(data["test"], "testAppIntentsAndSSHReviewWithLinuxPTY")
         self.assertGreater(data["xctest_seconds"], 0)
         linux = data["linux_report"]
-        clients = json.loads((directory / "workspace-linux-clients-100.json").read_text())
+        clients = json.loads((directory / f"workspace-linux-clients-{client_run}.json").read_text())
         self.assertEqual(linux["result"], "pass")
         self.assertEqual(linux["agent_clients"], clients["agent_clients"])
         self.assertEqual(linux["verified_native_turns"], [
             "claude-code-deny", "claude-code-allow", "codex-deny", "codex-allow", "reclaim", "detach", "after-attach"
         ])
+
+    def test_appkit_recovery_accounts_for_every_interrupted_host(self):
+        report = DOCS / "qualification/appkit-recovery-100.json"
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f"(qualification/{report.name})", text)
+        data = json.loads(report.read_text())
+        self.assertEqual((data["configuration"], data["modified_source"], data["result"]), ("release", False, "pass"))
+        self.assertEqual((data["schema"], data["workspaces"], data["panes_per_workspace"], data["interruptions"]),
+                         (1, 8, 4, 100))
+        self.assertRegex(data["source"], r"^e74733e[0-9a-f]{33}$")
+        self.assertIn(data["source"][:7], text)
+        self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
+        cycles = json.loads((report.parent / "workspace-macos-cycles-e74733e.json").read_text())
+        self.assertEqual(data["helper_sha256"], cycles["helper_sha256"])
+        shells = data["workspaces"] * data["panes_per_workspace"]
+        self.assertEqual(data["verified_shells"], shells)
+        self.assertEqual(data["verified_host_mounts"], (data["interruptions"] + 1) * shells)
+        lifetimes, shutdown = data["host_lifetime_seconds"], data["end_workspace_seconds"]
+        self.assertEqual(len(lifetimes), data["interruptions"] + 1)
+        self.assertEqual(len(shutdown), data["workspaces"])
+        self.assertTrue(all(value > 0 for value in lifetimes + shutdown))
+        self.assertGreaterEqual(data["elapsed_seconds"], sum(lifetimes + shutdown))
+        for value in (min(lifetimes), median(lifetimes), max(lifetimes), data["elapsed_seconds"]):
+            self.assertIn(f"{value:.3f} s", text)
+        self.assertIn(f"{min(shutdown)*1000:.0f}–{max(shutdown)*1000:.0f} ms", text)
+        self.check_settled(data["daemon_before"], data["daemon_after"])
 
     def test_reports_are_linked_and_account_for_their_samples(self):
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()

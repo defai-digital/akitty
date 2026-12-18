@@ -1,0 +1,794 @@
+{
+  "elapsed_seconds": 243.185,
+  "workspaces": 8,
+  "panes_per_workspace": 4,
+  "verified_output_samples": 25600,
+  "verified_reattachments": 6400,
+  "input_to_snapshot_histogram_upper_ms": {
+    "100": 39,
+    "1": 8304,
+    "2": 6000,
+    "5": 7239,
+    "10": 2745,
+    "25": 1245,
+    "50": 28
+  },
+  "daemon_baseline": {
+    "rss_kib": 5904,
+    "descriptors": 5,
+    "threads": 1
+  },
+  "daemon_peak": {
+    "rss_kib": 44144,
+    "descriptors": 365,
+    "threads": 106
+  },
+  "daemon_after": {
+    "rss_kib": 42496,
+    "descriptors": 5,
+    "threads": 2
+  },
+  "cycle_samples": [
+    {
+      "cycle": 1,
+      "seconds": 2.67,
+      "rss_kib": 18672,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 2,
+      "seconds": 5.03,
+      "rss_kib": 24352,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 3,
+      "seconds": 7.39,
+      "rss_kib": 27824,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 4,
+      "seconds": 9.74,
+      "rss_kib": 28448,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 5,
+      "seconds": 12.12,
+      "rss_kib": 28752,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 6,
+      "seconds": 14.68,
+      "rss_kib": 32704,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 7,
+      "seconds": 17.07,
+      "rss_kib": 33312,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 8,
+      "seconds": 19.71,
+      "rss_kib": 33968,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 9,
+      "seconds": 22.17,
+      "rss_kib": 34688,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 10,
+      "seconds": 24.58,
+      "rss_kib": 35568,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 11,
+      "seconds": 27.04,
+      "rss_kib": 35568,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 12,
+      "seconds": 29.65,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 13,
+      "seconds": 32.08,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 14,
+      "seconds": 34.71,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 15,
+      "seconds": 37.09,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 16,
+      "seconds": 39.44,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 17,
+      "seconds": 41.88,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 18,
+      "seconds": 44.28,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 19,
+      "seconds": 46.89,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 20,
+      "seconds": 49.24,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 21,
+      "seconds": 51.67,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 22,
+      "seconds": 54.04,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 23,
+      "seconds": 56.4,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 24,
+      "seconds": 58.8,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 25,
+      "seconds": 61.18,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 26,
+      "seconds": 63.59,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 27,
+      "seconds": 66.2,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 28,
+      "seconds": 68.63,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 29,
+      "seconds": 71.02,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 30,
+      "seconds": 73.43,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 31,
+      "seconds": 76.06,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 32,
+      "seconds": 78.48,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 33,
+      "seconds": 81.1,
+      "rss_kib": 35776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 34,
+      "seconds": 83.5,
+      "rss_kib": 36800,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 35,
+      "seconds": 85.88,
+      "rss_kib": 37888,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 36,
+      "seconds": 88.31,
+      "rss_kib": 39040,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 37,
+      "seconds": 90.93,
+      "rss_kib": 39040,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 38,
+      "seconds": 93.36,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 39,
+      "seconds": 95.92,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 40,
+      "seconds": 98.34,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 41,
+      "seconds": 100.71,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 42,
+      "seconds": 103.13,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 43,
+      "seconds": 105.5,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 44,
+      "seconds": 107.92,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 45,
+      "seconds": 110.25,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 46,
+      "seconds": 112.65,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 47,
+      "seconds": 115.05,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 48,
+      "seconds": 117.41,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 49,
+      "seconds": 119.77,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 50,
+      "seconds": 122.13,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 51,
+      "seconds": 124.49,
+      "rss_kib": 39056,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 52,
+      "seconds": 126.85,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 53,
+      "seconds": 129.21,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 54,
+      "seconds": 131.82,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 55,
+      "seconds": 134.23,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 56,
+      "seconds": 136.86,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 57,
+      "seconds": 139.28,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 58,
+      "seconds": 141.9,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 59,
+      "seconds": 144.55,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 60,
+      "seconds": 146.91,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 61,
+      "seconds": 149.3,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 62,
+      "seconds": 151.92,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 63,
+      "seconds": 154.35,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 64,
+      "seconds": 156.75,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 65,
+      "seconds": 159.17,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 66,
+      "seconds": 161.5,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 67,
+      "seconds": 163.85,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 68,
+      "seconds": 166.19,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 69,
+      "seconds": 168.7,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 70,
+      "seconds": 171.08,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 71,
+      "seconds": 173.44,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 72,
+      "seconds": 175.83,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 73,
+      "seconds": 178.19,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 74,
+      "seconds": 180.59,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 75,
+      "seconds": 183.26,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 76,
+      "seconds": 185.66,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 77,
+      "seconds": 188.05,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 78,
+      "seconds": 190.47,
+      "rss_kib": 39440,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 79,
+      "seconds": 193.07,
+      "rss_kib": 39456,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 80,
+      "seconds": 195.43,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 81,
+      "seconds": 197.75,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 82,
+      "seconds": 200.13,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 83,
+      "seconds": 202.5,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 84,
+      "seconds": 204.87,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 85,
+      "seconds": 207.48,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 86,
+      "seconds": 209.92,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 87,
+      "seconds": 212.51,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 88,
+      "seconds": 214.88,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 89,
+      "seconds": 217.22,
+      "rss_kib": 41872,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 90,
+      "seconds": 219.59,
+      "rss_kib": 42096,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 91,
+      "seconds": 221.96,
+      "rss_kib": 42096,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 92,
+      "seconds": 224.29,
+      "rss_kib": 42464,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 93,
+      "seconds": 226.65,
+      "rss_kib": 42464,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 94,
+      "seconds": 228.99,
+      "rss_kib": 42464,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 95,
+      "seconds": 231.37,
+      "rss_kib": 42464,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 96,
+      "seconds": 233.73,
+      "rss_kib": 42464,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 97,
+      "seconds": 236.1,
+      "rss_kib": 42480,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 98,
+      "seconds": 238.46,
+      "rss_kib": 42480,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 99,
+      "seconds": 240.83,
+      "rss_kib": 42480,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 100,
+      "seconds": 243.19,
+      "rss_kib": 42496,
+      "descriptors": 5,
+      "threads": 2
+    }
+  ],
+  "daemon_samples": [
+    {
+      "seconds": 0,
+      "rss_kib": 5904,
+      "descriptors": 5,
+      "threads": 1
+    },
+    {
+      "seconds": 30.69,
+      "rss_kib": 37440,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 61.43,
+      "rss_kib": 37440,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 91.7,
+      "rss_kib": 40720,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 122.13,
+      "rss_kib": 39472,
+      "descriptors": 95,
+      "threads": 16
+    },
+    {
+      "seconds": 152.7,
+      "rss_kib": 41104,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 183.52,
+      "rss_kib": 41104,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 214.05,
+      "rss_kib": 43536,
+      "descriptors": 365,
+      "threads": 106
+    }
+  ],
+  "result": "pass",
+  "schema": 1,
+  "helper_sha256": "49f81f1ac6fe6996b69e9063b97bc781e6fd46baae2b4b6e3774675594d09846",
+  "platform": "Darwin",
+  "os_release": "27.2.0",
+  "architecture": "arm64",
+  "requested_seconds": 200,
+  "interval_seconds": 0.25,
+  "reattach_every": 1,
+  "cycles": 100,
+  "seconds_per_cycle": 2
+}

@@ -1,0 +1,29 @@
+{
+  "panes": 2,
+  "tabs": 1,
+  "reattachments": 1000,
+  "verified_files_after_writes": 1000,
+  "verified_program_grids": 2000,
+  "verified_shell_resize_signals": 1000,
+  "versions": {
+    "vim": "VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Oct  3 2026 17:07:02)"
+  },
+  "daemon_before": {
+    "rss_kib": 5984,
+    "descriptors": 5,
+    "threads": 1
+  },
+  "daemon_after": {
+    "rss_kib": 10544,
+    "descriptors": 5,
+    "threads": 2
+  },
+  "schema": 1,
+  "helper_sha256": "49f81f1ac6fe6996b69e9063b97bc781e6fd46baae2b4b6e3774675594d09846",
+  "platform": "Darwin",
+  "os_release": "27.2.0",
+  "architecture": "arm64",
+  "detached_seconds_per_round": 0.0,
+  "elapsed_seconds": 22.956,
+  "result": "pass"
+}
