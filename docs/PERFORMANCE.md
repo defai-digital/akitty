@@ -448,6 +448,14 @@ sampling cadence. It cannot identify which check failed. Both archives
 preserve all returned measurements and the first failure separately.
 Neither contributes to the completed runs above.
 
+In the [first measurement with frame changes](../benchmarks/results/workspace-background-frames-latest-stopped-2026-12-18.json)
+at `ed62246`, four pairs completed. The eight-pane candidate in the
+second round reported a client exit in pane 1 at its first active
+observation, following 100 seconds idle and ten seconds of warmup.
+The old probe recorded no exit code. The available evidence cannot
+identify why the client exited or when during the transition it did so.
+These partial results are excluded from the complete comparisons.
+
 Run `python3 scripts/report-workspace-resources.py` with an archive path
 to recompute the statistics. Add `--include-interrupted` to inspect an
 incomplete attempt. The archives preserve each one-second observation,

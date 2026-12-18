@@ -55,7 +55,8 @@ def validate_report(report):
                     or sample["seconds"] <= previous or abs(sample["seconds"] - i) > 0.5
                     or type(sample.get("advancing")) is not int
                     or sample["advancing"] != (panes if phase == "active" and i else 0)
-                    or type(sample.get("snapshots")) is not int or sample["snapshots"] < snapshots):
+                    or type(sample.get("snapshots")) is not int or sample["snapshots"] < snapshots
+                    or (phase == "active" and i and sample["snapshots"] == snapshots)):
                 raise ValueError("Invalid cadence, pane progress or snapshot counter")
             previous, snapshots = sample["seconds"], sample["snapshots"]
             for name in processes:

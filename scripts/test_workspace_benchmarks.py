@@ -115,7 +115,7 @@ class WorkspaceResources(unittest.TestCase):
             ("active.0.advancing", 1), ("active.2.advancing", 7), ("idle.2.advancing", 1),
             ("active.2.seconds", 2.6), ("active.2.host.cpu_seconds", 0), ("idle.3.relays.cpu_seconds", float("nan")),
             ("active.2.daemon.footprint_bytes", 0), ("active.2.producers.rss_bytes", -1),
-            ("active.2.snapshots", 1), ("idle.2.producers", None), ("active.3", None),
+            ("active.2.snapshots", 1), ("active.2.snapshots", 8), ("idle.2.producers", None), ("active.3", None),
         ]
         for field, value in changes:
             with self.subTest(field=field):
@@ -162,6 +162,7 @@ class PairedWorkspaceReports(unittest.TestCase):
             ("background-repeat", "6bd4a64", 12, 30, 9),
             ("background", "4dda207", 12, 30, None),
             ("background-longer", "97a04be", 12, 100, None),
+            ("background-frames-latest-stopped", "ed62246", 12, 100, 2),
         ]
         for name, revision, rounds, seconds, stop in archives:
             path = RESULTS / f"workspace-{name}-2026-12-18.json"
@@ -174,7 +175,10 @@ class PairedWorkspaceReports(unittest.TestCase):
             self.assertEqual(data["sample_columns"], reporter["columns"](1 if name == "relays" else 2))
             if stop:
                 failed = data["interruption"]
-                self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, 8, "baseline"))
+                role = "candidate" if name == "background-frames-latest-stopped" else "baseline"
+                self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, 8, role))
+                if role == "candidate":
+                    self.assertIn("active sample 0 at 0.000 s, pane 1: client exited", failed["reason"])
                 self.assertEqual(len(data["pairs"]), (stop - 1) * 3 + 1)
                 with self.assertRaisesRegex(ValueError, "Interrupted trial"):
                     compare(data)

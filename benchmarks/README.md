@@ -462,12 +462,14 @@ single-pane builds support only group size 1. Each view uses an 800 × 420
 point frame, Menlo 13 and 512 lines of scrollback. The probe waits for
 every client to be ready, settles for three seconds and measures idle
 time. Then each [client](workspace-counter.c) writes eight colored rows
-every 100 ms. A ten-second warmup fills scrollback. Two extra seconds
+every 100 ms. After ten seconds of warmup, all views must have 512
+lines of history. Two extra seconds
 after the measured interval keep the client active at the last sample.
 Every active pane must advance between successive samples and show its
 final row count. A producer that misses an entire tick fails the run.
-The app checks for exit, unexpected relays, fallback, failed snapshots
-and rejected work.
+The app checks for unexpected exits, relays, fallback, failed snapshots
+and rejected work. Once the measurement ends, the host sends a stop
+byte to each client and checks that every client exits with status zero.
 
 Each N-second phase has N+1 samples. Use the elapsed time between the
 actual endpoints for cumulative CPU and snapshot rates. The application
@@ -501,6 +503,50 @@ workload sizes and seconds per phase. A truncated run cannot pass as
 a shorter run, even if it stopped between two complete rounds. A failed
 second measurement preserves the first report under
 `interruption.preceding`. Logs stay in the local run directory.
+
+If the probe stops after sampling has started, look for a sibling
+`*.json.incomplete` file. It contains the endpoints collected before
+failure, with a different scope and no completion record. The comparison
+does not use them. An exit without a status leaves the cause unknown.
+The synthetic client uses these exit codes for failed runs.
+
+| Code | Observation |
+| ---: | --- |
+| 20 | PTY setup failed. |
+| 21 | The ready marker could not be written. |
+| 22–23 | The start byte or duration was invalid. |
+| 24–25 | The clock or sleep operation failed. |
+| 26 | Batch output failed. |
+| 27 | The client first observed the due time at least one tick late. |
+| 28 | The client woke earlier but reached the end of the batch at least one tick late. |
+| 29–30 | Writing the completion marker failed or the client did not receive the expected stop byte. |
+
+When available, the probe reports a one-based tick and two offsets in
+nanoseconds from its scheduled time. The second offset includes formatting,
+output and any scheduling delays. It cannot isolate time blocked on a write.
+The deadline remains 100 ms, including the warmup and final two seconds.
+
+To check the same workload outside the terminal app, use a probe that
+you built locally with the current producer. Use a separate measurement
+window for this control.
+
+```sh
+python3 scripts/check-workspace-counter.py /tmp/current.app --panes 8 --seconds 100 > build/plain-pty.json
+```
+
+This opens ordinary PTYs and drains each one directly. For a comparison
+interval of 100 seconds, the control holds idle for 103 seconds including
+settling time. Each producer runs for 112 seconds including warmup and
+the final two seconds. The report records all three durations. The control
+checks the ready marker, silence, every numbered and colored line, the
+completion marker, a clean exit after the stop byte and the absence of
+trailing bytes. The app probe observes screen snapshots. It checks pane
+progress during the measured interval, the final marker and exit code.
+Only the plain control checks the raw stream and the duration from
+trigger to marker. Confirm that the producer digest matches the paired
+reports. The control tests the client under
+the local scheduler. It cannot measure the cost of the app or identify
+the cause of an earlier interruption.
 
 Compare the two builds within each pair before taking
 the median of the relative changes. Report absolute CPU levels as well,

@@ -12,6 +12,24 @@ import Darwin
     private var snapshots = 0
     private var processes: [Int32: (start: UInt64, cpu: Double)] = [:]
 
+    // The producer and host have separate clocks. Report only its own
+    // numeric offsets, never forward arbitrary screen contents to the log.
+    private func clientFailure(_ snapshot: Snapshot) -> String {
+        guard let code = snapshot.exit_code else { return "client exited without a status" }
+        let status = "client exited with status \(code)"
+        guard code == 27 || code == 28 else { return status }
+        let reason = code == 27 ? "late wake" : "late finish"
+        for line in snapshot.lines.reversed() where line.hasPrefix("WS_LATE ") {
+            let fields = line.split(separator: " ")
+            if fields.count == 4, let tick = UInt32(fields[1]), (1...1400).contains(tick),
+               let wake = UInt64(fields[2]), let finish = UInt64(fields[3]),
+               finish >= wake, finish >= 100_000_000, (wake >= 100_000_000) == (code == 27) {
+                return "\(status) (\(reason) at tick \(tick), wake +\(wake) ns, finish +\(finish) ns)"
+            }
+        }
+        return "\(status) (\(reason))"
+    }
+
     /// Attribute the probe's direct children and the daemon's synthetic
     /// terminal clients separately. Neither can silently change the workload.
     private func children(of parent: Int32, executable: URL, expected: Int) throws -> [Int32] {
@@ -61,8 +79,7 @@ import Darwin
     }
 
     private func measure(_ views: [TerminalView], daemon: Int32, relays: [Int32], producers: [Int32],
-                         seconds: Int, active: Bool) async throws -> [[String: Any]] {
-        var rows: [[String: Any]] = []
+                         seconds: Int, active: Bool, rows: inout [[String: Any]]) async throws {
         var last = views.map { $0.snapshot?.revision ?? 0 }
         let start = ContinuousClock.now
         // N intervals need N+1 cumulative endpoints, including time zero.
@@ -83,7 +100,7 @@ import Darwin
                 guard !view.pollsAtDisplayRate else { throw failure("display timer running", pane: index) }
                 guard !view.session.workspaceDisconnected else { throw failure("disconnected", pane: index) }
                 guard let snapshot = view.snapshot else { throw failure("missing snapshot", pane: index) }
-                guard !snapshot.exited else { throw failure("client exited", pane: index) }
+                guard !snapshot.exited else { throw failure(clientFailure(snapshot), pane: index) }
             }
             let current = views.map { $0.snapshot?.revision ?? 0 }
             let advancing = zip(last, current).count { $0 < $1 }
@@ -97,7 +114,6 @@ import Darwin
                          "daemon": try totals([daemon]), "relays": try totals(relays), "producers": try totals(producers)])
             last = current
         }
-        return rows
     }
 
     func run() async throws {
@@ -139,7 +155,13 @@ import Darwin
         }
         func wait(_ text: String) async throws {
             let deadline = ContinuousClock.now + .seconds(12)
-            while !views.allSatisfy({ $0.snapshot?.text.contains(text) == true }) {
+            while true {
+                for (index, view) in views.enumerated() {
+                    if let snapshot = view.snapshot, snapshot.exited {
+                        throw AkittyError.core("waiting for \(text), pane \(index + 1): \(clientFailure(snapshot))")
+                    }
+                }
+                if views.allSatisfy({ $0.snapshot?.text.contains(text) == true }) { return }
                 guard ContinuousClock.now < deadline else { throw AkittyError.core("missing background marker \(text)") }
                 try await Task.sleep(for: .milliseconds(50))
             }
@@ -162,14 +184,33 @@ import Darwin
         let producer = bin.appendingPathComponent("WorkspaceProducer")
         let relays = try children(of: getpid(), executable: helper, expected: expected)
         let producers = try children(of: daemon, executable: producer, expected: panes)
-        let idle = try await measure(views, daemon: daemon, relays: relays, producers: producers, seconds: seconds, active: false)
+        var idle: [[String: Any]] = [], active: [[String: Any]] = []
+        var complete = false
+        defer {
+            // Preserve collected endpoints on failure in a different file
+            // and schema. Never admit an incomplete phase into a comparison.
+            if !complete && (!idle.isEmpty || !active.isEmpty) {
+                let partial: [String: Any] = ["scope": "incomplete-hidden-workspace-resources", "seconds": seconds,
+                                              "panes": views.count, "idle": idle, "active": active]
+                do {
+                    try JSONSerialization.data(withJSONObject: partial, options: [.sortedKeys])
+                        .write(to: URL(fileURLWithPath: output + ".incomplete"), options: .withoutOverwriting)
+                } catch {
+                    fputs("Could not save incomplete resource samples.\n", stderr)
+                }
+            }
+        }
+        try await measure(views, daemon: daemon, relays: relays, producers: producers, seconds: seconds, active: false, rows: &idle)
         // Fill the 512-line history before measuring steady output. Allow
         // a further two seconds after the measured interval for scheduling.
         let total = warmup + seconds + 2
         for view in views { view.send(String(format: "r%03d", total)) }
         try await Task.sleep(for: .seconds(warmup))
         try await wait("BG")
-        let active = try await measure(views, daemon: daemon, relays: relays, producers: producers, seconds: seconds, active: true)
+        guard views.allSatisfy({ $0.snapshot?.history == preferences.scrollback }) else {
+            throw AkittyError.core("background workload did not fill scrollback during warmup")
+        }
+        try await measure(views, daemon: daemon, relays: relays, producers: producers, seconds: seconds, active: true, rows: &active)
         try await wait(String(format: "WS_DONE:%06d!", total * 80))
         guard try children(of: getpid(), executable: helper, expected: expected) == relays,
               try children(of: daemon, executable: producer, expected: panes) == producers,
@@ -184,6 +225,22 @@ import Darwin
                 counters.snapshotFailures == 0 && counters.fallbackTransitions == 0 && counters.queueRejections == 0
         }) else { throw AkittyError.core("incomplete workspace notifications during background measurement") }
         #endif
+        // Ask the synthetic clients to finish after measuring. Closing the
+        // workspace first could conceal a nonzero producer exit.
+        for view in views { view.send("!") }
+        let deadline = ContinuousClock.now + .seconds(12)
+        while let index = views.firstIndex(where: { $0.snapshot?.exited != true }) {
+            guard ContinuousClock.now < deadline else {
+                throw AkittyError.core("missing final client status for pane \(index + 1)")
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        for (index, view) in views.enumerated() {
+            guard let snapshot = view.snapshot else { throw AkittyError.core("missing final snapshot") }
+            guard snapshot.exit_code == 0 else {
+                throw AkittyError.core("stopping pane \(index + 1): \(clientFailure(snapshot))")
+            }
+        }
         for writer in writers {
             if let warning = try await Task.detached(operation: { try writer.endWorkspace() }).value {
                 throw AkittyError.core(warning)
@@ -203,5 +260,6 @@ import Darwin
         ]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: URL(fileURLWithPath: output), options: .withoutOverwriting)
+        complete = true
     }
 }
