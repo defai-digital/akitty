@@ -60,17 +60,25 @@ class WorkspaceReports(unittest.TestCase):
         self.check_native_ssh("fcdc8de", "100")
         self.check_native_ssh("5cc46ac", "0ae4889")
         self.check_native_ssh("6bd4a64", "0ae4889")
+        self.check_native_ssh("19f1522", "0ae4889")
 
     def test_project_replies_cover_every_client_before_during_and_after_detach(self):
+        self.check_project("6bd4a64")
+        self.check_project("19f1522")
+        self.check_project("19f1522", interruption=True)
+
+    def check_project(self, source, interruption=False):
         directory = DOCS / "qualification"
-        report = directory / "appkit-project-6bd4a64.json"
+        suffix = "interrupt-" if interruption else ""
+        report = directory / f"appkit-project-{suffix}{source}.json"
         data = json.loads(report.read_text())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{report.name})", text)
         self.assertIn(f"{data['xctest_seconds']:.3f} s of XCTest time", text)
         self.assertEqual(data["test"], "testThreeClientsAndTwoShellsAcrossLocalProjectDetach")
-        self.assertEqual(data["command"], "scripts/test-workspace-project.sh")
-        ssh = json.loads((directory / "app-intents-ssh-6bd4a64.json").read_text())
+        self.assertEqual(data["command"], "scripts/test-workspace-project.sh" + (" --interrupt" if interruption else ""))
+        self.assertGreater(data["xctest_seconds"], 0)
+        ssh = json.loads((directory / f"app-intents-ssh-{source}.json").read_text())
         for field in ("source", "macos", "architecture"):
             self.assertEqual(data[field], ssh[field])
         self.assertIn(f"{ssh['xctest_seconds']:.3f} s of XCTest time", text)
@@ -101,18 +109,25 @@ class WorkspaceReports(unittest.TestCase):
         ])
 
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
-        report = DOCS / "qualification/appkit-recovery-100.json"
+        self.check_recovery("e74733e", "appkit-recovery-100.json")
+        self.check_recovery("19f1522", "appkit-recovery-100-19f1522.json")
+
+    def check_recovery(self, source, filename):
+        report = DOCS / "qualification" / filename
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{report.name})", text)
         data = json.loads(report.read_text())
         self.assertEqual((data["configuration"], data["modified_source"], data["result"]), ("release", False, "pass"))
         self.assertEqual((data["schema"], data["workspaces"], data["panes_per_workspace"], data["interruptions"]),
                          (1, 8, 4, 100))
-        self.assertRegex(data["source"], r"^e74733e[0-9a-f]{33}$")
+        self.assertRegex(data["source"], rf"^{source}[0-9a-f]{{33}}$")
         self.assertIn(data["source"][:7], text)
         self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
-        cycles = json.loads((report.parent / "workspace-macos-cycles-e74733e.json").read_text())
-        self.assertEqual(data["helper_sha256"], cycles["helper_sha256"])
+        self.assertRegex(data["helper_sha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(any(source in row and data["helper_sha256"] in row for row in text.splitlines()))
+        if source == "e74733e":
+            cycles = json.loads((report.parent / "workspace-macos-cycles-e74733e.json").read_text())
+            self.assertEqual(data["helper_sha256"], cycles["helper_sha256"])
         shells = data["workspaces"] * data["panes_per_workspace"]
         self.assertEqual(data["verified_shells"], shells)
         self.assertEqual(data["verified_host_mounts"], (data["interruptions"] + 1) * shells)

@@ -46,6 +46,7 @@ cannot rule out slower growth.
 | [Offline Claude Code and Codex](qualification/workspace-linux-clients-0ae4889.json) | 100 rounds of 4 concurrent CLI turns, 196 approved writes, 196 denials and 8 cancellations after 2 disconnects |
 | [Mac AppKit to Linux clients](qualification/app-intents-ssh-5cc46ac.json) | All seven turns passed, including both decisions for each client, reclaim, detach and reattachment with review off. |
 | [Mac AppKit with tab status](qualification/app-intents-ssh-6bd4a64.json) | The same seven turns passed at `6bd4a64` in 30.187 s of XCTest time. |
+| [Mac AppKit after reconnect changes](qualification/app-intents-ssh-19f1522.json) | All seven turns passed at `19f1522` in 32.117 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -71,6 +72,15 @@ once each. The five original shell PIDs, pane order, workspace identity
 and focus on pane 4 matched after reattachment. Ending the workspace
 left the helper's list empty.
 
+At `19f1522`, the fixture also compared each shell's system PID, parent
+daemon and start time across the interruption. The [normal window
+close](qualification/appkit-project-19f1522.json) took 19.530 s of XCTest time.
+The [abrupt host exit](qualification/appkit-project-interrupt-19f1522.json)
+took 19.560 s of XCTest time. Both runs verified all nine replies.
+Use `scripts/test-workspace-project.sh --interrupt` for the second case.
+The first AppKit process sends itself SIGKILL only after the parent
+observes the original attachment and checks all five shell identities.
+
 The container had no external network and the test used no provider
 account. Each client invocation received a new text prompt. This
 exercise covers shell continuity and response routing. It does not
@@ -93,6 +103,13 @@ The run took 115.257 s. The 101 host lifetimes ranged from 0.843 s to
 They do not measure time to a visible window. Ending each four-pane
 workspace took 29–40 ms without cleanup warnings. The daemon started and
 finished with six descriptors. Thread count changed from one to two.
+
+A [second run](qualification/appkit-recovery-100-19f1522.json) at `19f1522`
+also verified all 3,232 mounts of the 32 original shells. It took
+176.226 s, with host lifetimes from 1.427 s to 2.161 s and a median
+of 1.545 s. Ending each workspace took 26–34 ms. Both descriptor
+counts were six. Other qualification jobs ran concurrently, so these
+two runs cannot establish a change in latency.
 
 Both debug and optimized [App Intents checks](SIRI.md#test-app-intents-in-a-private-app)
 passed all 14 actions in process at this revision. A separate optimized
@@ -421,3 +438,4 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac cycles and Vim, 18 December | `bc36199` | `bc36199` | `49f81f1ac6fe6996b69e9063b97bc781e6fd46baae2b4b6e3774675594d09846` |
 | Linux editors, SSH and CLI clients, 18 December | `0ae4889` | `0ae4889` | `c0d5c5988cb42d3f627859d17d2e61fdb94a65e39538ec0d2128a7a12a773be6` |
 | Mac packaged helper cycles and repeated host interruptions | `e74733e` | `e74733e` | `46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633` |
+| Mac repeated host interruptions after reconnect changes | `19f1522` | `19f1522` | `ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684` |
