@@ -7,7 +7,8 @@ from pathlib import Path
 import runpy
 from statistics import median
 
-validate_report = runpy.run_path(str(Path(__file__).with_name("check-workspace-resources.py")))["validate_report"]
+resources = runpy.run_path(str(Path(__file__).with_name("check-workspace-resources.py")))
+validate_report = resources["validate_report"]
 ROLES = ["baseline", "candidate"]
 PHASES = ("idle", "active")
 FIELDS = ("cpu_percent", "footprint_mib", "rss_mib", "snapshots_per_second_per_pane")
@@ -39,6 +40,20 @@ def clock(value):
     if stamp.utcoffset() != timedelta():
         raise ValueError("Expected UTC sample times")
     return stamp
+
+
+def expand(record, data, schema):
+    report = record.copy()
+    if "sample_columns" in data:
+        keys = columns(schema)
+        if data["sample_columns"] != keys:
+            raise ValueError("Unexpected sample columns")
+        for phase in PHASES:
+            rows = report.get(phase)
+            if not isinstance(rows, list) or len(rows) > 101:
+                raise ValueError("Invalid phase")
+            report[phase] = [unpack(row, keys) for row in rows]
+    return report
 
 
 def compare(data, *, allow_interrupted=False):
@@ -81,6 +96,18 @@ def compare(data, *, allow_interrupted=False):
                 or ("preceding" in failure) != (failure["role"] == order[1])
                 or not isinstance(failure.get("reason"), str) or not 1 <= len(failure["reason"]) <= 512):
             raise ValueError("Interruption does not follow the last completed pair")
+        if "partial_endpoints" in failure:
+            partial = failure["partial_endpoints"]
+            if (not isinstance(partial, dict) or plan is None
+                    or set(partial) != {"scope", "panes", "seconds", "idle", "active"}
+                    or partial["scope"] != "incomplete-hidden-workspace-resources"
+                    or type(partial["panes"]) is not int or partial["panes"] != failure["panes"]
+                    or type(partial["seconds"]) is not int or partial["seconds"] != plan["seconds"]):
+                raise ValueError("Invalid partial workload")
+            # Never summarize a truncated interval, even when both phases
+            # reached their last sample before client shutdown failed.
+            resources["validate_endpoints"](expand(partial, data, 2), resources["APPLICATION"] + ("producers",),
+                                             partial=True)
         if "preceding" in failure:
             # Validate the lone successful trial against the same clocks,
             # process identities and workload as every completed pair.
@@ -108,16 +135,7 @@ def compare(data, *, allow_interrupted=False):
             if end <= start or (last is not None and start < last):
                 raise ValueError("Overlapping or reversed measurement times")
             last = end
-            report = trial["report"].copy()
-            if "sample_columns" in data:
-                keys = columns(report.get("schema"))
-                if data["sample_columns"] != keys:
-                    raise ValueError("Unexpected sample columns")
-                for phase in PHASES:
-                    rows = report.get(phase)
-                    if not isinstance(rows, list) or len(rows) > 101:
-                        raise ValueError("Invalid phase")
-                    report[phase] = [unpack(row, keys) for row in rows]
+            report = expand(trial["report"], data, trial["report"].get("schema"))
             stats[role] = validate_report(report)
             if (report["panes"] != panes or report["panes_per_workspace"] != 1
                     or (plan is not None and report["seconds"] != plan["seconds"])
@@ -168,6 +186,8 @@ if __name__ == "__main__":
             summary = {key: failed[key] for key in ("pair", "panes", "role", "start", "reason")}
             if "preceding" in failed:
                 summary["preceding"] = {key: failed["preceding"][key] for key in ("start", "end")}
+            if "partial_endpoints" in failed:
+                summary["excluded_endpoints"] = {phase: len(failed["partial_endpoints"][phase]) for phase in PHASES}
             result = {"interruption": summary, "completed_pairs": result}
         print(json.dumps(result, indent=2, sort_keys=True, allow_nan=False))
     except (OSError, ValueError, OverflowError, RecursionError) as error:

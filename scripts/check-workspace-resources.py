@@ -41,12 +41,22 @@ def validate_report(report):
 
     # Schema 1 was collected before measuring client overhead separately.
     processes = APPLICATION + (("producers",) if report["schema"] == 2 else ())
+    validate_endpoints(report, processes)
+    return summarize(report, processes)
+
+
+def validate_endpoints(report, processes, *, partial=False):
+    panes, seconds = report["panes"], report["seconds"]
     previous_cpu = {p: 0 for p in processes}
     snapshots = 0
-    summary = {}
     for phase in ("idle", "active"):
         rows = report.get(phase)
-        if not isinstance(rows, list) or len(rows) != seconds + 1:
+        if not isinstance(rows, list) or len(rows) > seconds + 1:
+            raise ValueError("Invalid resource phase")
+        if partial:
+            if not report["idle"] or (phase == "active" and rows and len(report["idle"]) != seconds + 1):
+                raise ValueError("Incomplete endpoints must be a prefix of the workload")
+        elif len(rows) != seconds + 1:
             raise ValueError("Each one-second interval needs both endpoints")
         previous = -1
         for i, sample in enumerate(rows):
@@ -68,6 +78,12 @@ def validate_report(report):
                     raise ValueError(f"Invalid {name} process counters")
                 previous_cpu[name] = data["cpu_seconds"]
 
+
+def summarize(report, processes):
+    summary = {}
+    panes = report["panes"]
+    for phase in ("idle", "active"):
+        rows = report[phase]
         first, last = rows[0], rows[-1]
         duration = last["seconds"] - first["seconds"]
         cpu = {p: 100 * (last[p]["cpu_seconds"] - first[p]["cpu_seconds"]) / duration for p in processes}

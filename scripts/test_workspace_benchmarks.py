@@ -163,6 +163,7 @@ class PairedWorkspaceReports(unittest.TestCase):
             ("background", "4dda207", 12, 30, None),
             ("background-longer", "97a04be", 12, 100, None),
             ("background-frames-latest-stopped", "ed62246", 12, 100, 2),
+            ("background-frames-late-wake", "ed62246", 12, 100, 2),
         ]
         for name, revision, rounds, seconds, stop in archives:
             path = RESULTS / f"workspace-{name}-2026-12-18.json"
@@ -176,10 +177,16 @@ class PairedWorkspaceReports(unittest.TestCase):
             if stop:
                 failed = data["interruption"]
                 role = "candidate" if name == "background-frames-latest-stopped" else "baseline"
-                self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, 8, role))
+                panes = 1 if name == "background-frames-late-wake" else 8
+                self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, panes, role))
                 if role == "candidate":
                     self.assertIn("active sample 0 at 0.000 s, pane 1: client exited", failed["reason"])
-                self.assertEqual(len(data["pairs"]), (stop - 1) * 3 + 1)
+                if panes == 1:
+                    self.assertIn("status 27 (late wake at tick 924, wake +138812541 ns, finish +138829625 ns)", failed["reason"])
+                    endpoints = failed["partial_endpoints"]
+                    self.assertEqual((len(endpoints["idle"]), len(endpoints["active"])), (101, 83))
+                    self.assertEqual(failed["preceding"]["report"]["panes"], 1)
+                self.assertEqual(len(data["pairs"]), (stop - 1) * 3 + (2 if panes == 1 else 1))
                 with self.assertRaisesRegex(ValueError, "Interrupted trial"):
                     compare(data)
             summary = compare(data, allow_interrupted=bool(stop))
@@ -257,6 +264,28 @@ class PairedWorkspaceReports(unittest.TestCase):
             compare(dict(paired_fixture(), sample_columns=keys[::-1]))
         with self.assertRaises(ValueError):
             reporter["unpack"]([1] * (len(keys) - 1), keys)
+
+    def test_partial_endpoints_must_form_a_prefix_and_never_add_a_pair(self):
+        data = paired_fixture()
+        last = data["pairs"].pop()
+        data["plan"] = dict(rounds=2, seconds=3, sizes=[8])
+        failure = data["interruption"] = dict(pair=2, panes=8, role="candidate", reason="interrupted",
+                                              start=last["candidate"]["start"])
+        expected = compare(data, allow_interrupted=True)
+        sample = last["candidate"]["report"]
+        for n in range(1, 9):
+            failure["partial_endpoints"] = dict(scope="incomplete-hidden-workspace-resources", panes=8,
+                                                seconds=3, idle=sample["idle"][:n], active=sample["active"][:max(n - 4, 0)])
+            self.assertEqual(compare(data, allow_interrupted=True), expected)
+            with self.assertRaisesRegex(ValueError, "Interrupted trial"):
+                compare(data)
+        both = failure["partial_endpoints"]
+        for bad in (dict(panes=1), dict(seconds=4), dict(scope="hidden-workspace-resources"),
+                    dict(idle=[]), dict(idle=both["idle"][:-1]), dict(active=both["active"] * 2),
+                    dict(active=[both["active"][0], dict(both["active"][1], snapshots=0)])):
+            failure["partial_endpoints"] = dict(both, **bad)
+            with self.assertRaises(ValueError):
+                compare(data, allow_interrupted=True)
 
     def test_interrupted_checkpoint_at_a_round_boundary_cannot_pass_as_complete(self):
         run = runpy.run_path(str(ROOT / "scripts/pair-workspace-resources.py"))["run"]

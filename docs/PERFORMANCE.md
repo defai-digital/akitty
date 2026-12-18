@@ -456,6 +456,33 @@ The old probe recorded no exit code. The available evidence cannot
 identify why the client exited or when during the transition it did so.
 These partial results are excluded from the complete comparisons.
 
+The [second measurement at `ed62246`](../benchmarks/results/workspace-background-frames-late-wake-2026-12-18.json)
+used the [producer diagnostics](../benchmarks/README.md#hidden-workspace-resources)
+from `ef4ba16` for both builds. Five pairs finished. During the sixth
+pair, the single-pane candidate finished and the **baseline** stopped
+at active sample 83. The client exited with status 27. At tick 924 the
+first clock reading at or after the deadline was already 138,812,541 ns
+late. The reading after output was 138,829,625 ns late. The difference
+was 17,084 ns. This tick had already missed the 100 ms limit before
+writing. The offsets do not identify the cause or explain the earlier
+candidate exit.
+
+The archive retains the unpaired candidate, 101 idle endpoints and
+83 active endpoints from the failed baseline. The reader checks the
+order and progress of retained endpoints and excludes the whole
+interrupted pair. Neither attempt qualifies a full comparison.
+
+The follow-up plan, set before the final comparison, is to run the
+same producer on plain PTYs once at each pane count during the busy
+period. After the shorter endurance tests finish, run one more complete
+comparison with the 72-hour runs and the 24-hour and 48-hour project fixtures
+still in progress. Keep both app bundles, the 12-round order, 100-second
+intervals, default scheduling priority and tick limit fixed. Stop on
+the first failure. Do not replace pairs or combine attempts. If the
+third attempt stops early, the comparison at this revision is inconclusive.
+Separate control runs cannot by themselves identify the cause of a
+scheduling delay.
+
 Run `python3 scripts/report-workspace-resources.py` with an archive path
 to recompute the statistics. Add `--include-interrupted` to inspect an
 incomplete attempt. The archives preserve each one-second observation,

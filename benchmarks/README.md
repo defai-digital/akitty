@@ -507,7 +507,10 @@ second measurement preserves the first report under
 If the probe stops after sampling has started, look for a sibling
 `*.json.incomplete` file. It contains the endpoints collected before
 failure, with a different scope and no completion record. The comparison
-does not use them. An exit without a status leaves the cause unknown.
+does not use them. When preserving an interrupted measurement, include
+this object as `interruption.partial_endpoints` alongside its reason.
+The reporter checks these rows against the planned workload and prints
+the excluded sample counts. An exit without a status leaves the cause unknown.
 The synthetic client uses these exit codes for failed runs.
 
 | Code | Observation |
