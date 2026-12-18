@@ -497,8 +497,12 @@ import AgentIPC
                 throw RequestFailure(message: "This launch has recorded \(Self.seenRequestIDLimit) caller-chosen request IDs. Omit request_id to let AkiTTY assign one.", requestID: requestID)
             }
         }
+        // NSTabView takes an unselected tab out of the view hierarchy.
+        // The host's pane list still owns its live local review attachment.
+        // waitForTurn requires a mounted window before acquiring any lease.
+        let canQueueOffscreen = terminal.session.workspaceApproval?.connected == true && origin.remote == nil
         guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
-              includes(terminal, for: origin), terminal.window != nil else {
+              includes(terminal, for: origin), terminal.window != nil || canQueueOffscreen else {
             throw AkittyError.core("Request source or target terminal is no longer available.")
         }
         guard failure == nil else { throw AkittyError.core("Event recording failed; restart AkiTTY after restoring event storage.") }

@@ -8,7 +8,7 @@ import XCTest
     @MainActor private final class Fixture {
         let root = URL(fileURLWithPath: "/tmp/ak-ap-" + UUID().uuidString)
         let app: AkittyApplication
-        let daemon = Process()
+        private(set) var daemon = Process()
         let suite = "AkittyWorkspaceTests.\(UUID())"
         let helper: URL
         let environment: [String: String]
@@ -38,9 +38,6 @@ import XCTest
             variables["HOME"] = root.path
             variables["ZDOTDIR"] = root.path
             environment = variables
-            daemon.executableURL = helper
-            daemon.arguments = ["serve"]
-            daemon.environment = variables
             defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
             let app = AkittyApplication(workspaceClient: WorkspaceClient(helper: helper, environment: variables))
             self.app = app
@@ -48,8 +45,17 @@ import XCTest
                                     store: AgentEventStore(directory: root.appendingPathComponent("events")),
                                     path: root.appendingPathComponent("requests.sock").path, approvalDefaults: defaults)
             service.cooldownInterval = 0
-            try daemon.run()
+            try startDaemon()
             try service.setEnabled(true)
+        }
+
+        func startDaemon() throws {
+            guard !daemon.isRunning else { throw AkittyError.core("The test daemon is still running.") }
+            daemon = Process()
+            daemon.executableURL = helper
+            daemon.arguments = ["serve"]
+            daemon.environment = environment
+            try daemon.run()
         }
 
         func shutdown() {
@@ -747,6 +753,159 @@ import XCTest
         try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.agent == false }
         terminal.send("\r")
         try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.prompt_edited == false }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
+    func testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let first = try await fixture.open(layouts: true)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        let listing = try await fixture.list()
+        let pane = try XCTUnwrap(listing.first?["pane"] as? String)
+        controller.perform(.newTab)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        let selected = try XCTUnwrap(controller.active)
+        XCTAssertFalse(selected === first)
+        func ask(_ id: String) async throws -> [String: Any] {
+            try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
+        }
+        fixture.service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
+        fixture.service.minimumReviewTime = 0.1
+        fixture.service.requestTimeout = 1
+        let expiring = Task { try await ask("offscreen-expiry") }
+        try await fixture.wait { fixture.service.pendingCount == 1 }
+        XCTAssertNil(first.window)
+        XCTAssertEqual(fixture.service.historyRows().first?.phase, .queued)
+        XCTAssertTrue(controller.active === selected)
+        XCTAssertNil(selected.window?.attachedSheet)
+        first.poll()
+        XCTAssertEqual(first.snapshot?.control?.agent, false)
+        let expired = try await expiring.value
+        XCTAssertEqual(expired["error_code"] as? String, "expired")
+        XCTAssertTrue(controller.active === selected)
+        XCTAssertNil(selected.window?.attachedSheet)
+        XCTAssertEqual(first.snapshot?.control?.agent, false)
+        fixture.service.requestTimeout = 120
+        let reviewing = Task { try await ask("offscreen-review") }
+        try await fixture.wait { fixture.service.pendingCount == 1 }
+        controller.selectTab(at: 0)
+        let window = try XCTUnwrap(first.window)
+        try await fixture.wait { window.attachedSheet != nil }
+        let sheet = try XCTUnwrap(window.attachedSheet)
+        // Losing the target while reviewing must invalidate even a late Run Once.
+        controller.selectTab(at: 1)
+        XCTAssertNil(first.window)
+        if window.attachedSheet === sheet { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        let lost = try await reviewing.value
+        XCTAssertEqual(lost["error_code"] as? String, "cancelled")
+        try await fixture.wait { first.poll(); return first.snapshot?.control?.agent == false }
+        XCTAssertTrue(controller.active === selected)
+        let pending = Task { try await ask("offscreen-detach") }
+        try await fixture.wait { fixture.service.pendingCount == 1 }
+        let duplicate = try await ask("offscreen-detach")
+        XCTAssertEqual(duplicate["error_code"] as? String, "duplicate_request")
+        XCTAssertEqual(fixture.service.pendingCount, 1)
+        XCTAssertTrue(controller.active === selected)
+        controller.window?.close()
+        let cancelled = try await pending.value
+        XCTAssertEqual(cancelled["error_code"] as? String, "cancelled")
+        XCTAssertEqual(fixture.service.pendingCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
+    func testDaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let first = try await fixture.open(layouts: true)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        controller.perform(.split)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        controller.perform(.newTab)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 3 }
+        let views = controller.panes.map(\.terminal)
+        try await fixture.wait {
+            views.allSatisfy { $0.hasWorkspaceUpdateSource && $0.snapshot?.shell?.ready == true }
+        }
+        let oldID = try XCTUnwrap(first.session.workspacePane?.attachment.workspaceID)
+        let oldReview = try XCTUnwrap(first.session.workspaceApproval)
+        let intents = fixture.app.workspaceEntities().map(\.id)
+        XCTAssertEqual(intents.count, 3)
+        let rows = try await fixture.list()
+        let oldPane = try XCTUnwrap(rows.first { $0["workspace_pane"] as? Int == 1 }?["pane"] as? String)
+        func ask(_ pane: String, _ id: String) async throws -> [String: Any] {
+            try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
+        }
+        fixture.service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
+        let active = Task { try await ask(oldPane, "reviewing") }
+        try await fixture.wait { fixture.service.pendingCount == 1 }
+        XCTAssertEqual(fixture.service.pendingSummary(for: first.session.id)?.count, 1)
+        XCTAssertEqual(fixture.service.historyRows().first?.phase, .queued)
+        XCTAssertNil(controller.window?.attachedSheet)
+        XCTAssertEqual(controller.active?.session.workspacePane?.id, 3)
+        XCTAssertEqual(first.snapshot?.control?.agent, false)
+        controller.selectTab(at: 0)
+        try await fixture.wait { first.window?.attachedSheet != nil }
+        XCTAssertTrue(controller.active === first)
+        let queued = Task { try await ask(oldPane, "waiting") }
+        try await fixture.wait { fixture.service.pendingCount == 2 }
+        let requests = fixture.service.historyRows()
+        XCTAssertEqual(requests.map(\.phase), [.review, .queued])
+        fixture.daemon.terminate()
+        fixture.daemon.waitUntilExit()
+        try await fixture.wait {
+            fixture.service.pendingCount == 0 && first.window?.attachedSheet == nil && views.allSatisfy {
+                $0.workspaceDisplayState == .disconnected && !$0.hasWorkspaceUpdateSource && !$0.pollsAtDisplayRate
+            }
+        }
+        for task in [active, queued] {
+            let result = try await task.value
+            XCTAssertEqual(result["error_code"] as? String, "cancelled")
+        }
+        XCTAssertTrue(views.allSatisfy { $0.snapshot != nil && $0.session.workspaceApproval?.connected == false })
+        XCTAssertTrue(fixture.app.workspaceEntities().isEmpty)
+        let disconnected = try await fixture.list()
+        XCTAssertTrue(disconnected.isEmpty)
+        controller.window?.close()
+
+        // Reuse the same socket path, workspace name and numeric pane ID.
+        // Both listing identity and review instance must still match.
+        try fixture.startDaemon()
+        let replacement = try await fixture.open(layouts: true)
+        let newID = try XCTUnwrap(replacement.session.workspacePane?.attachment.workspaceID)
+        let newReview = try XCTUnwrap(replacement.session.workspaceApproval)
+        XCTAssertNotEqual(newID, oldID)
+        XCTAssertNotEqual(newReview.instance, oldReview.instance)
+        XCTAssertEqual(replacement.session.workspacePane?.id, 1)
+        XCTAssertTrue(fixture.daemon.isRunning)
+        replacement.window?.close()
+        let client = fixture.app.workspaceClient
+        for _ in 0..<100 {
+            if try await client.list(host: nil).first?.attached == false { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for (identity, instance) in [(oldID, oldReview.instance), (oldID, newReview.instance), (newID, oldReview.instance)] {
+            do {
+                let stale = try await client.open(fixture.target, create: false, directory: nil, instance: instance,
+                    workspaceID: identity, allowRequests: true, preferences: .init())
+                stale.discard()
+                XCTFail("A stale selection opened a new approval workspace.")
+            } catch AkittyError.core(let message) { XCTAssertTrue(message.contains("List workspaces again"), message) }
+        }
+        let fresh = try await fixture.open(instance: newReview.instance, layouts: true)
+        let available = try await fixture.list()
+        let current = try XCTUnwrap(available.first?["pane"] as? String)
+        XCTAssertNotEqual(current, oldPane)
+        for id in intents { XCTAssertThrowsError(try fixture.app.resolveWorkspaceIntent(id)) }
+        for row in requests { XCTAssertFalse(fixture.service.showApproval(for: row.key)) }
+        let stale = try await ask(oldPane, "stale")
+        XCTAssertEqual(stale["ok"] as? Bool, false)
+        XCTAssertNil(fresh.window?.attachedSheet)
+        XCTAssertEqual(fixture.service.pendingCount, 0)
+        let review = Task { try await ask(current, "fresh") }
+        try await fixture.answer(fresh, allow: false)
+        let result = try await review.value
+        XCTAssertEqual(result["error_code"] as? String, "denied")
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
 

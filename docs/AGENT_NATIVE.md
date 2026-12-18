@@ -87,8 +87,11 @@ execute under the agent's permissions. The host verifies the hook still
 belongs to the attached terminal before returning an allow decision. Agent
 names, conversation IDs and activity remain untrusted reports.
 
-Command requests share the ordinary per-pane queue and deadline. Before the
-sheet opens the daemon acquires the lease. The sheet distinguishes the
+Command requests share the ordinary per-pane queue and deadline. A request
+for an unselected local workspace tab waits for the user to reveal it.
+Waiting neither selects the tab nor acquires an input lease. The deadline
+keeps running. A review already on screen is cancelled if its target leaves
+the window. Before the sheet opens the daemon acquires the lease. The sheet distinguishes the
 kernel-reported shell directory from the shell's own report. The app records
 the command fingerprint and approval before asking the daemon to dispatch.
 Reclaim, detachment, loss of either channel or stopping requests invalidates

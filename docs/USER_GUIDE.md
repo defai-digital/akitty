@@ -198,6 +198,9 @@ The option is off by default.
 3. Start a configured agent there, or select the workspace by name and pane ID
    in `akitty-agent list`. **Window → Agent Overview** shows current activity,
    requests waiting for a decision and who has input.
+   A request for another tab waits without switching tabs or taking input.
+   Choose the pending count in the workspace bar, select the pane and
+   choose **Show Terminal** to review it before it expires.
 4. Check the workspace name, pane number, directory and exact command.
    **Run Once** queues the command at that pane's empty shell prompt. **Allow Once** on a
    Claude Code or Codex permission prompt returns your answer to that agent,
