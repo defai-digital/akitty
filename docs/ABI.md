@@ -271,8 +271,12 @@ byte, an optional underline colour and link, then a one-byte text length and
 UTF-8 text. If any cell text is longer than 255 bytes, or a column or link
 index does not fit, the core keeps JSON cells for the whole snapshot and
 sends no block. The in-process `request()` helper cannot carry the block and
-returns `binary cells require the C ABI response path`. Workspace connections
-do not accept this negotiation.
+returns `binary cells require the C ABI response path`. The workspace
+transport accepts this negotiation in the nested snapshot request of
+`call` and `pane_call`. Its four-byte big-endian frame length counts the
+entire payload, including the separator and cell block when present.
+Check for the separator on each reply. A later snapshot on the same
+connection can use JSON cells or report no changes.
 
 `link` indexes the complete snapshot `links` array, which is present even when empty.
 It holds at most 256 unique OSC 8 targets of at most 2,048 bytes with no control

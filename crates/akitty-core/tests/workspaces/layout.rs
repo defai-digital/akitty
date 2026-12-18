@@ -39,6 +39,55 @@ fn reattach(daemon: &Daemon) -> (Client, Value) {
 }
 
 #[test]
+fn compact_binary_and_json_snapshots_share_the_same_workspace_connection() {
+    let daemon = Daemon::start();
+    for grouped in [false, true] {
+        let mut data = if grouped { layout(&daemon) } else { daemon.create("legacy") };
+        let mut frame = if grouped {
+            data.add(1, "split");
+            json!({"op":"pane_call", "pane":2})
+        } else {
+            json!({"op":"call"})
+        };
+        frame["request"] = json!({"op":"input", "id":0,
+            "text":"printf '\\033[2J\\033[H\\033[32mFRAME\\033[0m\\n'; exit 0\r"});
+        ok(data.rpc(frame.clone()));
+        frame["request"] = json!({"op":"snapshot", "id":0, "compact":true});
+        let plain = wait(|| {
+            let screen = ok(data.rpc(frame.clone()));
+            (screen["exited"] == true && line_with(&screen, "FRAME").is_some()).then_some(screen)
+        });
+        let count = plain["cells"].as_array().unwrap().len();
+        assert!(count >= 5 && plain["cells_binary"].is_null());
+        frame["request"]["cells"] = json!("binary");
+        send_request(&mut data.0, frame.clone());
+        let payload = read_payload(&mut data.0);
+        let separator = payload.iter().position(|&byte| byte == 0).unwrap();
+        let screen = ok(serde_json::from_slice(&payload[..separator]).unwrap());
+        let block = &payload[separator + 1..];
+        // Five ASCII cells at the origin, without optional colour or link fields.
+        for (col, letter) in b"FRAME".iter().enumerate() {
+            let record = &block[col * 17..][..17];
+            assert_eq!(&record[..4], &0i32.to_le_bytes());
+            assert_eq!(&record[4..6], &(col as u16).to_le_bytes());
+            assert_eq!(&record[14..], &[0, 1, *letter]);
+        }
+        assert_eq!(screen["lines"], plain["lines"]);
+        assert_eq!(screen["cells"], json!([]));
+        assert_eq!(screen["cells_binary"], json!({"version":1, "count":count, "bytes":block.len()}));
+
+        // The next frame must decode as ordinary JSON without inheriting the
+        // previous request's cell encoding or consuming residual block bytes.
+        frame["request"].as_object_mut().unwrap().remove("cells");
+        assert_eq!(ok(data.rpc(frame))["cells"], plain["cells"]);
+        if grouped {
+            assert_eq!(data.pane_screen(1)["exited"], false);
+        }
+        ok(data.rpc(json!({"op":"end"})));
+    }
+}
+
+#[test]
 fn stacked_columns_require_an_aware_client_and_keep_each_original_shell() {
     let daemon = Daemon::start();
     let mut data = layout(&daemon);

@@ -99,12 +99,18 @@ fn send_request(link: &mut impl Write, mut request: Value) {
     link.flush().unwrap();
 }
 
-fn read_response(link: &mut impl Read) -> Value {
+fn read_payload(link: &mut impl Read) -> Vec<u8> {
     let mut header = [0; 4];
     link.read_exact(&mut header).unwrap();
-    let mut reply = vec![0; u32::from_be_bytes(header) as usize];
+    let length = u32::from_be_bytes(header) as usize;
+    assert!((1..=8 * 1024 * 1024).contains(&length));
+    let mut reply = vec![0; length];
     link.read_exact(&mut reply).unwrap();
-    serde_json::from_slice(&reply).unwrap()
+    reply
+}
+
+fn read_response(link: &mut impl Read) -> Value {
+    serde_json::from_slice(&read_payload(link)).unwrap()
 }
 
 fn rpc(link: &mut (impl Read + Write), request: Value) -> Value {
