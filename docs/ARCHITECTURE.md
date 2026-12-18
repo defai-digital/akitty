@@ -168,8 +168,11 @@ per applied batch rather than once per parsed chunk.
 Session state is mutex protected; logical serialization does not assume
 DispatchQueue calls stay on one OS thread. A close or child exit ends the reader
 with a bounded drain, and a hangup or read failure still flushes its tail.
-Shutdown sends HUP, then KILL, and polls child status with a bounded deadline;
-it never blocks in `wait()`. If macOS delays reaping, one shared reaper retains
+Shutdown sends HUP, then KILL if needed, and polls child status with a
+bounded deadline. A shell can print from a hangup handler after the reader
+has finished. During explicit close the worker discards at most one 8 KiB
+nonblocking read per reap poll to let that shell exit. Natural exits keep
+the normal final output drain. If macOS delays reaping, one shared reaper retains
 ownership, with a 64-child limit including pending cleanup. Swift marks a
 session closed before calling Rust cleanup and releases its lock, so late UI
 events cannot block the main thread behind child termination. Repeated view
@@ -227,7 +230,10 @@ by the queue still reports an error and is never retried.
 Protocol 1 handles terminal rendering, interaction and per-pane find. Its
 allowlist excludes agent control, shell identity, `notify_fd`, `find_matches`,
 and `find_reveal`. SSH and terminal-only workspaces use this protocol.
-After `end` removes the workspace and revokes its attachment, it returns an
+For a group close, the daemon revokes the selected channels and wakes
+every selected PTY worker before joining any of them. It holds the pane
+slots through the last join and collects all cleanup warnings. After
+`end` removes the workspace and revokes its attachment, it returns an
 empty object or an object with a `cleanup_warning` string. The app closes
 the workspace window and shows the warning if the daemon reported a
 cleanup problem. The child reaper still owns any deferred cleanup.

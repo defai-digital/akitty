@@ -32,6 +32,9 @@
   tab order, divider positions and focus. Reopening a workspace preserves
   the original split proportions across displays. Close the window to detach, or
   confirm which panes to end. Local approvals stay separate for each shell.
+- Ending a group of panes now stops the selected shells concurrently.
+  A final message from a shell's hangup handler no longer delays cleanup
+  on the tested Mac.
 - Review individual Claude Code and Codex Bash permission requests in an
   SSH pane with a matching Linux helper. Enable it for each pane after
   connecting. Both agents can start a separate Linux session for the hook.

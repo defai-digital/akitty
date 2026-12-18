@@ -351,10 +351,7 @@ impl Attachment<'_> {
         }
         // Keep the slots reserved until all children have been handed to the
         // reaper. Closing has committed even if cleanup produces a warning.
-        let mut warnings = Vec::new();
-        for (_, session) in &closing {
-            if let Err(warning) = session.close() { warnings.push(warning); }
-        }
+        let warnings = Session::close_group(closing.iter().map(|(_, session)| session.as_ref()));
         let mut reply = json!({});
         let mut entries = self.sessions.lock().unwrap();
         let entry = self.entry(&mut entries)?;

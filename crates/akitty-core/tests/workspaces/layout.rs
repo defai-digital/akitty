@@ -149,6 +149,42 @@ fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually(
 }
 
 #[test]
+fn end_drains_hangup_messages_only_for_selected_panes_and_keeps_natural_exit_output() {
+    let daemon = Daemon::start();
+    let script = daemon.path.join("on-close");
+    // Write more than a short terminal message before marking the trap
+    // complete. Killing a blocked writer must not count as a graceful exit.
+    fs::write(&script, r#"#!/bin/sh
+trap 'printf "%32768s\n" goodbye && : >"closed-$$"; exit 0' HUP
+echo "ready=$$"
+read -r value
+echo "result=$value"
+exit 7
+"#).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut data = daemon.connect();
+    ok(data.rpc(json!({"op":"create_layout","name":"group","shell":script,"cwd":daemon.path})));
+    for id in 1..4 { data.add(id, "split"); }
+    let closed = (1..=4).map(|id| {
+        let pid = wait(|| line_with(&data.pane_screen(id), "ready=")?.parse::<u32>().ok());
+        daemon.path.join(format!("closed-{pid}"))
+    }).collect::<Vec<_>>();
+    let response = ok(data.rpc(json!({"op":"end_panes","panes":[1,3]})));
+    assert!(response.get("cleanup_warning").is_none(), "{response}");
+    assert_eq!(response["layout"]["tabs"][0]["panes"], json!([2,4]));
+    assert!(closed[0].exists() && closed[2].exists());
+    assert!(!closed[1].exists() && !closed[3].exists());
+    data.pane_call(2, json!({"op":"input","text":"still-here\r"}));
+    wait(|| (data.pane_screen(2)["exit_code"] == 7).then_some(()));
+    drop(data);
+    let (mut data, _) = reattach(&daemon);
+    assert_eq!(line_with(&data.pane_screen(2), "result="), Some("still-here"));
+    assert_eq!(data.pane_screen(4)["exited"], false);
+    assert_eq!(ok(data.rpc(json!({"op":"end"}))), json!({}));
+    assert!(!closed[1].exists() && closed[3].exists());
+}
+
+#[test]
 fn invalid_edits_keep_the_complete_layout_and_never_redirect_terminal_input() {
     let daemon = Daemon::start();
     let mut data = layout(&daemon);

@@ -771,12 +771,21 @@ impl Session {
         Ok(())
     }
     pub fn close(&self) -> Result<(), String> {
-        self.shutdown()
+        self.request_stop();
+        self.join_worker()
     }
-    fn shutdown(&self) -> Result<(), String> {
+    /// Wake every selected PTY before joining any of them. Each worker
+    /// already owns its child and can drain and reap it independently.
+    pub(crate) fn close_group<'a>(sessions: impl Iterator<Item = &'a Self> + Clone) -> Vec<String> {
+        for session in sessions.clone() { session.request_stop(); }
+        sessions.filter_map(|session| session.join_worker().err()).collect()
+    }
+    fn request_stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
         // Wake the worker out of its idle poll so close never waits for the timeout.
         self.wake();
+    }
+    fn join_worker(&self) -> Result<(), String> {
         if let Some(worker) = self
             .worker
             .lock()
@@ -790,7 +799,7 @@ impl Session {
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        let _ = self.shutdown();
+        let _ = self.close();
     }
 }
 fn pty_size(s: Size, cell: (u32, u32)) -> PtySize {
@@ -1911,22 +1920,72 @@ fn run(
     drop(reader);
     if !drained { pump.parse_pass(); }
     if !closing { pump.flush(); }
-    if let Some(error) = ring.end_error() { io_error = Some(error); }
-    let cleanup_error = child.finish().err();
-    finalize(&model, child.exit_code(), io_error.as_deref(), cleanup_error.as_deref());
+    let read_error = ring.end_error();
+    let cleanup_error = if closing {
+        // A shell can print from its HUP trap after the quiet drain. On
+        // macOS even a short unread message can delay child exit until the
+        // master closes. The reader has joined and this pane is being
+        // destroyed. Discard at most one nonblocking read per reap poll,
+        // leaving any earlier I/O error and the shutdown deadlines intact.
+        let mut tail = [0; 8192];
+        child.finish_with(|| matches!(read_pty(fd, &mut tail, false), Ok(Some(n)) if n > 0)).err()
+    } else {
+        child.finish().err()
+    };
+    finalize(&model, child.exit_code(), read_error.as_deref().or(io_error.as_deref()), cleanup_error.as_deref());
     // `finalize` is the last revision bump; a missed exit would strand the pane's status.
     notify.signal();
     drop(master);
-    if let Some(error) = io_error.or(cleanup_error) {
-        Err(error)
-    } else {
-        Ok(())
+    shutdown_result(read_error, io_error, cleanup_error)
+}
+
+/// Keep the primary error on the last screen but also tell a closing
+/// client about any additional worker and child cleanup failures.
+fn shutdown_result(read: Option<String>, io: Option<String>, cleanup: Option<String>) -> Result<(), String> {
+    let mut errors = [read, io, cleanup].into_iter().flatten();
+    let Some(mut message) = errors.next() else { return Ok(()) };
+    for error in errors {
+        message.push('\n');
+        message.push_str(&error);
     }
+    Err(message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_reports_cleanup_even_when_a_worker_also_reported_io_errors() {
+        assert!(shutdown_result(None, None, None).is_ok());
+        assert_eq!(shutdown_result(None, None, Some("delayed".into())).unwrap_err(), "delayed");
+        assert_eq!(shutdown_result(Some("reader".into()), Some("writer".into()), Some("delayed".into())).unwrap_err(),
+                   "reader\nwriter\ndelayed");
+    }
+
+    #[test]
+    fn group_close_wakes_all_selected_workers_before_joining_and_collects_every_error() {
+        let make = || Session::new(20, 3, None, None, true, 0, None).unwrap();
+        let (first, second, other) = (make(), make(), make());
+        let second_stop = second.stop.clone();
+        assert!(first.worker.lock().unwrap().is_none(), "expected a headless session");
+        // The first worker cannot complete until the second starts closing.
+        // A serialized stop/join loop would time out here.
+        *first.worker.lock().unwrap() = Some(thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !second_stop.load(Ordering::SeqCst) {
+                if Instant::now() >= deadline { return Err("second worker still running".into()); }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err("first warning".into())
+        }));
+        second.fail_worker_cleanup("second warning");
+        let warnings = Session::close_group([&first, &second].into_iter());
+        assert_eq!(warnings, ["first warning", "second warning"]);
+        assert!(first.stop.load(Ordering::SeqCst) && second.stop.load(Ordering::SeqCst));
+        assert!(!other.stop.load(Ordering::SeqCst));
+        assert!(first.close().is_ok() && second.close().is_ok());
+    }
 
     #[test]
     fn unexpected_pty_read_failure_is_preserved_even_with_hangup() {

@@ -72,14 +72,21 @@ impl ChildGuard {
         }
         Ok(result)
     }
-    fn wait_until(&mut self, deadline: Instant) -> Result<bool, String> {
+    fn wait_until(&mut self, deadline: Instant, progress: &mut impl FnMut() -> bool) -> Result<bool, String> {
         loop {
             if self.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(true); }
             if Instant::now() >= deadline { return Ok(false); }
-            thread::sleep(Duration::from_millis(10));
+            let pause = if progress() { 1 } else { 10 };
+            thread::sleep(Duration::from_millis(pause));
         }
     }
     pub fn finish(&mut self) -> Result<(), String> {
+        self.finish_with(|| false)
+    }
+    /// Run one bounded, nonblocking host operation between reap attempts.
+    /// Return true while bytes are flowing to shorten the next poll.
+    /// The host must keep the PTY open throughout shutdown.
+    pub fn finish_with(&mut self, mut progress: impl FnMut() -> bool) -> Result<(), String> {
         if self.reaped { return Ok(()); }
         if self.cleanup_attempted { return Err("terminal child cleanup is deferred".into()); }
         self.cleanup_attempted = true;
@@ -100,7 +107,7 @@ impl ChildGuard {
                 libc::kill(pid, signal);
             }
             let grace = if signal == libc::SIGHUP { 300 } else { 700 };
-            if self.wait_until(Instant::now() + Duration::from_millis(grace))? { return Ok(()); }
+            if self.wait_until(Instant::now() + Duration::from_millis(grace), &mut progress)? { return Ok(()); }
         }
         Err("terminal child did not exit within 1 second; cleanup continues in background".into())
     }
@@ -142,7 +149,9 @@ mod tests {
         let ready = Arc::new(AtomicBool::new(false));
         let mut child = ChildGuard::new(Box::new(DelayedChild(ready.clone())), -1, ChildSlot::reserve().unwrap());
         let start = Instant::now();
-        assert!(!child.wait_until(start + Duration::from_millis(40)).unwrap());
+        let mut calls = 0;
+        assert!(!child.wait_until(start + Duration::from_millis(40), &mut || { calls += 1; false }).unwrap());
+        assert!(calls <= 4);
         assert!(start.elapsed() < Duration::from_millis(500));
         // Drop transfers ownership without another wait, then the one shared
         // reaper releases the child once the kernel reports it is reapable.
