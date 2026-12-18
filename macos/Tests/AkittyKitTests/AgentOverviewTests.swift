@@ -225,6 +225,57 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertEqual(overview.table.selectedRow, 1)
     }
 
+    @MainActor func testWorkspaceSearchMatchesWholePaneAndTerminalNumbers() {
+        _ = NSApplication.shared
+        let search = NSSearchField()
+        let local = WorkspaceTarget(host: nil, name: "project")
+        let remote = WorkspaceTarget(host: "compute", name: "project")
+        let rows = [
+            AgentOverviewRow(sessionID: 1, snapshot: nil, workspace: local, workspacePane: 1),
+            AgentOverviewRow(sessionID: 10, snapshot: nil, workspace: local, workspacePane: 10),
+            AgentOverviewRow(sessionID: 2, snapshot: nil, workspace: remote, workspacePane: 1),
+            AgentOverviewRow(sessionID: 9, snapshot: nil, agentSession: "Terminal 1", taskLabel: "Pane 1"),
+        ]
+        for (query, ids): (String, [UInt64]) in [("  pane 1 ", [1, 2]), ("PROJECT · Pane 1", [1]),
+                                                  ("compute", [2]), ("Terminal 1", [1]), ("pane 10", [10])] {
+            search.stringValue = query
+            XCTAssertEqual(rows.filter { $0.matches(AgentRowSearch(search)) }.map(\.sessionID), ids, query)
+        }
+    }
+
+    @MainActor func testSearchScopesAttentionAndClearsStaleSelectionWithoutBlockingGlobalShortcut() throws {
+        _ = NSApplication.shared
+        let window = try TerminalWindow(app: AkittyApplication(), headless: true)
+        try window.newTab()
+        let terminals = window.panes.map(\.terminal)
+        let a = terminals[0].session.id, b = terminals[1].session.id
+        var shown: [UInt64] = []
+        let overview = AgentOverviewController(source: { [window] }, pending: { id in
+            (1, id == a ? 20 : 10)
+        }, agentSession: { $0 == a ? "Claude Code · first" : "Codex · second" }) { _, pane in
+            shown.append(pane.session.id)
+        }
+        defer { overview.close(); terminals.forEach { $0.shutdown() } }
+        overview.select(sessionID: a)
+        overview.search.stringValue = "codex · second"
+        overview.refresh()
+        XCTAssertEqual(overview.entries.map(\.row.sessionID), [b])
+        XCTAssertEqual(overview.table.selectedRow, -1)
+        XCTAssertFalse(overview.showButton.isEnabled)
+        overview.showSelected(nil)
+        XCTAssertTrue(shown.isEmpty)
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertTrue(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(shown, [b, b])
+        overview.search.stringValue = String(repeating: "x", count: 1024)
+        XCTAssertFalse(overview.showNextNeedingAttention(nil))
+        XCTAssertEqual(overview.search.stringValue.count, 128)
+        XCTAssertTrue(overview.showNextAcrossAllPanes())
+        XCTAssertEqual(shown, [b, b, a])
+        XCTAssertEqual(overview.search.stringValue.count, 128)
+        XCTAssertEqual(overview.table.selectedRow, -1)
+    }
+
     @MainActor func testResumeButtonIsDisabledWithoutAConversationOffer() throws {
         _ = NSApplication.shared
         let app = AkittyApplication()

@@ -265,8 +265,12 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let controller = agentOverviewController()
         controller.showWindow(nil); controller.window?.makeKeyAndOrderFront(nil)
     }
+    func showPendingOverview(in window: TerminalWindow) {
+        agentOverviewController().filterPending(in: window)
+        showAgentOverview(nil)
+    }
     @objc func showNextAgentAttention(_ sender: Any?) {
-        if !agentOverviewController().showNextNeedingAttention(sender) { showAgentOverview(sender) }
+        if !agentOverviewController().showNextAcrossAllPanes() { showAgentOverview(sender) }
     }
     private(set) var globalFind: GlobalFindController?
     func showGlobalFind(anchor: TerminalWindow?) {

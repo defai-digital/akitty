@@ -131,7 +131,9 @@ Reorder tabs in the same window and drag the dividers to resize the panes.
 
 The bottom bar identifies **Local** or **SSH**, the workspace and the
 focused pane. For example, **2/8** means this workspace holds two of its
-eight possible panes. Choose the pending count to open Agent Overview.
+eight possible panes. Choose the pending count to see the panes awaiting
+review in that window. Select **All Panes** in Agent Overview to return
+to the full list.
 **Live updates** means the helper is sending change notifications.
 **Polling** means AkiTTY is checking periodically instead. **Stale screen**
 means the last refresh failed. **Disconnected** leaves a read-only copy
@@ -342,15 +344,23 @@ review later commands in their own approval sheets by default.
 Use **⌥⌘A** to open Agent Overview. Select a row and choose **Show Terminal**
 to see its output. The overview labels agent-reported status and enforced
 input ownership separately.
-Filter for **Needs Input**, **Failed**, or **Completed**, or turn on **Unread
-Only**. **⌥⇧⌘A** cycles through approvals, waiting agents, and unread results. An open approval
-uses its existing approval sheet.
+Search for a workspace, host, pane, terminal, reported agent or state.
+For example, **Pane 1** excludes **Pane 10**. Combine this with **Needs Input**,
+**Failed**, **Completed** or **Unread Only**. **Next Needing Attention** stays
+within the results. **⌥⇧⌘A** cycles through approvals, waiting agents and
+unread results across all panes without changing your filters. An open
+approval uses its existing approval sheet.
 
 ### Find a request and check its receipt
 
 Choose **Request History** in Agent Overview or **AkiTTY → Agent Request
-History** to find a command or a permission request by ID, terminal or
-workspace. Pending requests come first, with their remaining time. Select one
+History** to find a command or a permission request by ID, terminal, pane or
+workspace. Combine a status with the last hour, 24 hours or seven days
+from receipt. The agent menu selects permission requests by the name
+reported during this launch. The name is unverified. Command requests
+and saved summaries carry no reported agent.
+
+Pending requests come first, with their remaining time. Select one
 and choose **Show Approval** to bring its existing sheet forward. Only the
 sheet can answer it. The list includes the last 256 finished requests from
 this launch. It omits command text.

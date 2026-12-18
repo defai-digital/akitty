@@ -368,6 +368,15 @@ final class WorkspaceTests: XCTestCase {
         let ordinary = try app.createTerminalWindow(headless: true)
         XCTAssertNil(ordinary.workspaceBar)
         XCTAssertNil(WorkspaceDiagnostics(window: ordinary))
+        let overview = AgentOverviewController(source: { app.windows }, pending: { id in
+            id == first.session.id || id == ordinary.active?.session.id ? (1, 2) : nil
+        }) { _, _ in }
+        defer { overview.close() }
+        overview.search.stringValue = "unrelated"
+        overview.filterPending(in: owner)
+        XCTAssertEqual(overview.entries.map(\.row.sessionID), [first.session.id])
+        XCTAssertTrue(overview.search.stringValue.isEmpty)
+        XCTAssertEqual(overview.window?.title, "Agent Overview — native")
         let host = try XCTUnwrap(owner.window)
         bar.end.performClick(nil)
         let cancel = try XCTUnwrap(host.attachedSheet)
@@ -382,6 +391,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(first.session.workspaceDisconnected)
         XCTAssertTrue(app.windows.first === ordinary)
         let restored = try await reattach(app, helper: helper, env: env, target: target)
+        overview.refresh()
+        XCTAssertTrue(overview.entries.isEmpty, "the detached window's scope cannot follow another approval")
         let screen = try await waitForScreen(restored.panes[0].terminal) { Self.pid($0) == pid }
         XCTAssertEqual(Self.pid(screen), pid)
         let restoredHost = try XCTUnwrap(restored.window)

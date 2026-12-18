@@ -146,6 +146,26 @@ final class AgentDecisionTests: XCTestCase {
         try await waitUntil { window.attachedSheet != nil }
         let decision = Task { @MainActor in try await service.decide(Self.bash, in: terminal, origin: .siri, requestID: "dec") }
         try await waitUntil { service.status(of: "dec")?["state"] as? String == "queued" }
+        var now = Date()
+        let history = AgentRequestHistoryController(service: service, now: { now })
+        defer { history.close() }
+        history.agent.selectItem(withTitle: "Claude Code")
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["dec"])
+        XCTAssertEqual(history.rows.first?.reportedAgent, "Claude Code")
+        XCTAssertEqual(history.rows.first?.phase, .queued)
+        XCTAssertFalse(String(describing: history.rows).contains(Self.bash.command))
+        let received = try XCTUnwrap(history.rows.first?.received)
+        history.timeRange.selectItem(withTitle: "Last Hour")
+        now = received.addingTimeInterval(3600)
+        history.refresh()
+        XCTAssertEqual(history.rows.count, 1)
+        now.addTimeInterval(1)
+        history.refresh()
+        XCTAssertTrue(history.rows.isEmpty)
+        history.timeRange.selectItem(withTitle: "Last 24 Hours")
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["dec"])
         let first = try XCTUnwrap(window.attachedSheet)
         window.endSheet(first, returnCode: .alertSecondButtonReturn)
         _ = await command.value
@@ -155,6 +175,16 @@ final class AgentDecisionTests: XCTestCase {
         let answer = try await decision.value
         XCTAssertEqual(answer["decision"] as? String, "allow")
         XCTAssertEqual(answer["akitty_sent_input"] as? Bool, false)
+        history.filter.selectItem(withTitle: "Permission Allowed")
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["dec"])
+        history.filter.selectItem(withTitle: "Denied")
+        history.refresh()
+        XCTAssertTrue(history.rows.isEmpty)
+        history.agent.selectItem(at: 0)
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["cmd"])
+        XCTAssertNil(history.rows.first?.reportedAgent)
         // The agent's own pane may be leased to another request's approved command; a decision still appears.
         let lease = try terminal.session.acquireControl(actor: "other agent")
         let leased = Task { @MainActor in try await service.decide(Self.bash, in: terminal, origin: .siri, requestID: "leased") }

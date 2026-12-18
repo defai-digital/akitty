@@ -10,6 +10,10 @@
   workspace bar. **Detach** keeps shells running. **End…** requires a
   separate confirmation in that window. **Shell → Export Workspace
   Diagnostics…** saves aggregate counts without workspace names or output.
+- Search Agent Overview by workspace, pane or reported agent. The
+  **Next Needing Attention** button stays within the results. The global
+  shortcut still reaches every pane. Request History filters by status,
+  reported agent and time received.
 - Choose **Save Summaries** in Request History to keep up to 1,024
   completed requests on this Mac for 30 days from receipt. Saving starts off.
   Summaries omit command text and cannot be used to authorize an action.

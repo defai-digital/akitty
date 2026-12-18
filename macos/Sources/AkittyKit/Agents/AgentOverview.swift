@@ -15,6 +15,7 @@ import AppKit
 struct AgentOverviewRow: Equatable {
     let sessionID: UInt64
     let title: String
+    private let workspaceTitle: String?
     let controller: String
     let agentControlled: Bool
     let programStatus: String?
@@ -47,9 +48,10 @@ struct AgentOverviewRow: Equatable {
         self.sessionID = sessionID
         self.agentSession = disconnected ? "—" : agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
-        title = workspace.map { target in
+        workspaceTitle = workspace.map { target in
             "Workspace · \(target.title)" + (workspacePane.map { " · Pane \($0)" } ?? "")
-        } ?? TabTitle.stable(snapshot?.title ?? "")
+        }
+        title = workspaceTitle ?? TabTitle.stable(snapshot?.title ?? "")
         agentControlled = !disconnected && snapshot?.control?.agent == true
         let trustedOwner = workspace == nil ? snapshot?.control?.trustedAgentName : nil
         controller = disconnected ? "—" : trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human")
@@ -77,11 +79,20 @@ struct AgentOverviewRow: Equatable {
         else if let snapshot, snapshot.exited { state = "Exited (\(snapshot.exit_code.map(String.init) ?? "closed"))" }
         else { state = snapshot == nil ? "Starting" : "Running" }
     }
+
+    func matches(_ search: AgentRowSearch) -> Bool {
+        let target = (workspaceTitle.map { $0 + " · " } ?? "") + "Terminal \(sessionID)"
+        return search.matches(target: target, other: terminalLabel, agentSession, state, attention?.rawValue ?? "")
+    }
+    var terminalLabel: String {
+        let label = workspaceTitle ?? taskLabel ?? title
+        return (label.isEmpty ? "" : label + " · ") + "Terminal \(sessionID)"
+    }
 }
 
 /// Lists every terminal pane with who controls it and what its programs report, and offers the human actions that
 /// already exist: show the pane and reclaim control. It never approves, executes, or sends input.
-@MainActor final class AgentOverviewController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate {
+@MainActor final class AgentOverviewController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSWindowDelegate, NSSearchFieldDelegate {
     struct Entry {
         weak var window: TerminalWindow?
         weak var terminal: TerminalView?
@@ -106,17 +117,21 @@ struct AgentOverviewRow: Equatable {
     let resumeButton = NSButton(title: "Resume Conversation", target: nil, action: nil)
     private let reviewButton = NSButton(title: "Review Task", target: nil, action: nil)
     private let filter = NSPopUpButton()
+    private weak var pendingWindow: TerminalWindow?
+    let search = NSSearchField()
     private let unreadOnly = NSButton(checkboxWithTitle: "Unread Only", target: nil, action: nil)
     private let nextButton = NSButton(title: "Next Needing Attention", target: nil, action: nil)
     let historyButton = NSButton(title: "Request History…", target: nil, action: nil)
     private enum Filter: String, CaseIterable {
         case all = "All Panes", needsInput = "Needs Input", failed = "Failed", completed = "Completed"
+        case pending = "Workspace Pending"
         func includes(_ row: AgentOverviewRow) -> Bool {
             switch self {
             case .all: return true
             case .needsInput: return row.attention == .approval || row.attention == .waiting
             case .failed: return row.attention == .failed
             case .completed: return row.attention == .completed
+            case .pending: return row.attention == .approval
             }
         }
     }
@@ -166,14 +181,20 @@ struct AgentOverviewRow: Equatable {
         resumeButton.target = self; resumeButton.action = #selector(resumeSelected(_:))
         resumeButton.setAccessibilityHelp("Starts the selected pane's restored agent conversation by its ID at the pane's idle shell prompt.")
         reviewButton.target = self; reviewButton.action = #selector(reviewSelected(_:))
-        filter.addItems(withTitles: Filter.allCases.map(\.rawValue))
+        filter.addItems(withTitles: Filter.allCases.filter { $0 != .pending }.map(\.rawValue))
         filter.setAccessibilityLabel("Attention filter")
         filter.target = self; filter.action = #selector(filterChanged(_:))
+        search.delegate = self
+        search.placeholderString = "Find workspace, pane or agent"
+        search.setAccessibilityLabel("Find workspace, terminal, reported agent or state")
+        search.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+        search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         unreadOnly.target = self; unreadOnly.action = #selector(filterChanged(_:))
         nextButton.target = self; nextButton.action = #selector(showNextNeedingAttention(_:))
+        nextButton.setAccessibilityHelp("Cycle through the visible results. Use the global shortcut to visit all panes.")
         historyButton.target = self; historyButton.action = #selector(showHistory(_:))
         historyButton.setAccessibilityHelp("Inspect pending requests, decisions and input receipts for this launch.")
-        let filters = NSStackView(views: [filter, unreadOnly, nextButton, historyButton]); filters.orientation = .horizontal; filters.spacing = 8
+        let filters = NSStackView(views: [filter, unreadOnly, search, nextButton, historyButton]); filters.orientation = .horizontal; filters.spacing = 8
         window.minSize.width = max(window.minSize.width, filters.fittingSize.width + 24)
         let buttons = NSStackView(views: [note, showButton, reclaimButton, resumeButton, reviewButton]); buttons.orientation = .horizontal; buttons.spacing = 8
         note.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -182,6 +203,7 @@ struct AgentOverviewRow: Equatable {
         NSLayoutConstraint.activate([
             filters.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
             filters.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            filters.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
             scroll.topAnchor.constraint(equalTo: filters.bottomAnchor, constant: 8), scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: buttons.topAnchor, constant: -8),
             buttons.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12), buttons.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
@@ -190,7 +212,7 @@ struct AgentOverviewRow: Equatable {
         window.contentView = content
         window.initialFirstResponder = table
         table.nextKeyView = showButton; showButton.nextKeyView = reclaimButton; reclaimButton.nextKeyView = resumeButton; resumeButton.nextKeyView = reviewButton
-        reviewButton.nextKeyView = filter; filter.nextKeyView = unreadOnly; unreadOnly.nextKeyView = nextButton
+        reviewButton.nextKeyView = filter; filter.nextKeyView = unreadOnly; unreadOnly.nextKeyView = search; search.nextKeyView = nextButton
         nextButton.nextKeyView = historyButton; historyButton.nextKeyView = table
         refresh()
     }
@@ -208,7 +230,26 @@ struct AgentOverviewRow: Equatable {
         }
     }
     override func close() { timer?.invalidate(); timer = nil; super.close() }
-    func windowWillClose(_ notification: Notification) { timer?.invalidate(); timer = nil }
+    func windowWillClose(_ notification: Notification) {
+        timer?.invalidate(); timer = nil
+        if filter.titleOfSelectedItem == Filter.pending.rawValue { filter.selectItem(at: 0); clearPendingWindow() }
+    }
+
+    func filterPending(in owner: TerminalWindow) {
+        guard let target = owner.workspace else { return }
+        pendingWindow = owner
+        if filter.item(withTitle: Filter.pending.rawValue) == nil { filter.addItem(withTitle: Filter.pending.rawValue) }
+        filter.selectItem(withTitle: Filter.pending.rawValue)
+        unreadOnly.state = .off; search.stringValue = ""
+        window?.title = "Agent Overview — \(target.title)"
+        refresh()
+    }
+    private func clearPendingWindow() {
+        guard filter.item(withTitle: Filter.pending.rawValue) != nil else { return }
+        pendingWindow = nil
+        filter.removeItem(withTitle: Filter.pending.rawValue)
+        window?.title = "Agent Overview"
+    }
 
     /// Asks each pane for a snapshot since its last revision, so hidden windows do not show stale control state.
     private func pollPanes() { source().flatMap(\.panes).forEach { $0.terminal.poll() } }
@@ -231,15 +272,19 @@ struct AgentOverviewRow: Equatable {
         let selected = selectedEntry?.row.sessionID
         let all = allEntries()
         let scope = Filter(rawValue: filter.titleOfSelectedItem ?? "") ?? .all
-        let next = all.filter { scope.includes($0.row) && (unreadOnly.state != .on || $0.row.unread) }
-        nextButton.isEnabled = all.contains { Self.attentionPriority($0.row) != nil }
+        let query = AgentRowSearch(search)
+        let next = all.filter { entry in
+            (scope != .pending || pendingWindow != nil && entry.window === pendingWindow) && scope.includes(entry.row)
+                && (unreadOnly.state != .on || entry.row.unread) && entry.row.matches(query)
+        }
+        nextButton.isEnabled = next.contains { Self.attentionPriority($0.row) != nil }
         if next.map(\.row.sessionID) != entries.map(\.row.sessionID) {
             entries = next
             table.reloadData()
             table.deselectAll(nil)
             if let selected, let index = entries.firstIndex(where: { $0.row.sessionID == selected }) {
                 table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-            } else if selected != nil, window?.isKeyWindow == true {
+            } else if selected != nil, window?.isKeyWindow == true, search.currentEditor() == nil {
                 window?.makeFirstResponder(table)
                 NSAccessibility.post(element: table, notification: .focusedUIElementChanged)
             }
@@ -279,11 +324,22 @@ struct AgentOverviewRow: Equatable {
         default: return nil
         }
     }
-    @objc private func filterChanged(_ sender: Any?) { refresh() }
+    @objc private func filterChanged(_ sender: Any?) {
+        if filter.titleOfSelectedItem != Filter.pending.rawValue { clearPendingWindow() }
+        refresh()
+    }
+    func controlTextDidChange(_ notification: Notification) { refresh() }
     @objc private func showHistory(_ sender: Any?) { history() }
 
     @objc @discardableResult func showNextNeedingAttention(_ sender: Any?) -> Bool {
-        let candidates = allEntries().compactMap { entry in
+        refresh()
+        return showNext(in: entries)
+    }
+    /// The app shortcut must still reach requests outside a previous overview search.
+    func showNextAcrossAllPanes() -> Bool { showNext(in: allEntries()) }
+
+    private func showNext(in panes: [Entry]) -> Bool {
+        let candidates = panes.compactMap { entry in
             Self.attentionPriority(entry.row).map { (entry, hasPresentedApproval(entry.row.sessionID) ? -1 : $0) }
         }.sorted {
             let (left, right) = ($0.0.row, $1.0.row)
@@ -293,12 +349,8 @@ struct AgentOverviewRow: Equatable {
         let next = candidates.firstIndex { $0.0.row.sessionID == lastAttentionPane }.map { $0 + 1 } ?? 0
         let entry = candidates[next % candidates.count].0
         lastAttentionPane = entry.row.sessionID
-        if !entries.contains(where: { $0.row.sessionID == entry.row.sessionID }) {
-            filter.selectItem(at: 0)
-            unreadOnly.state = .off
-            refresh()
-        }
-        select(sessionID: entry.row.sessionID)
+        if entries.contains(where: { $0.row.sessionID == entry.row.sessionID }) { select(sessionID: entry.row.sessionID) }
+        else { table.deselectAll(nil) }
         show(entry)
         return true
     }
@@ -344,7 +396,7 @@ struct AgentOverviewRow: Equatable {
     private func configure(_ field: NSTextField, column id: String, row item: AgentOverviewRow) {
         let text: String
         switch id {
-        case "terminal": text = item.taskLabel ?? (item.title.isEmpty ? "Terminal \(item.sessionID)" : "\(item.sessionID) · \(item.title)")
+        case "terminal": text = item.terminalLabel
         case "attention": text = item.attention.map { "\(item.unread ? "Unread · " : "")\($0.rawValue)" } ?? "—"
         case "control": text = item.controller
         case "program": text = item.programStatus ?? "—"
@@ -354,14 +406,18 @@ struct AgentOverviewRow: Equatable {
         case "session": text = item.agentSession
         default: text = item.state
         }
-        let changed = field.stringValue != text
-        if changed { field.stringValue = text }
+        let previous = field.stringValue
+        if previous != text { field.stringValue = text; field.toolTip = text }
         let label = Self.columns.first { $0.id == id }?.title ?? id
         field.setAccessibilityLabel(label + ": " + text)
         field.lineBreakMode = .byTruncatingTail
         field.font = id == "control" && item.agentControlled ? .boldSystemFont(ofSize: NSFont.systemFontSize) : .systemFont(ofSize: NSFont.systemFontSize)
         if id == "program" || id == "directory" { field.textColor = .secondaryLabelColor }
-        if changed { NSAccessibility.post(element: field, notification: .valueChanged) }
+        // Keep elapsed seconds and progress readable without announcing every tick.
+        let changedCount = previous.prefix(while: \.isNumber) != text.prefix(while: \.isNumber)
+        if previous != text && id != "program" && (id != "approvals" || changedCount) {
+            NSAccessibility.post(element: field, notification: .valueChanged)
+        }
     }
     func tableViewSelectionDidChange(_ notification: Notification) { updateButtons() }
 }

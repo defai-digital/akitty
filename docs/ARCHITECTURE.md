@@ -319,7 +319,9 @@ A late close or decision cannot revoke or use a newer lease. The daemon retains 
 in-memory outcomes to reconcile lost replies. The app records queue
 acceptance separately from untrusted completion reports.
 Agent Request History projects launch-local records into a read-only
-list. Selection uses an internal generation in addition to the
+list. A permission request can supply a known agent label for local
+filtering. The label grants no authority and stays out of the archive.
+The time filter uses the original receipt date. Selection uses an internal generation in addition to the
 request ID so eviction and ID reuse cannot redirect a stale action. The
 receipt lookup checks the original pane instance and validates the record and
 control connection again after the asynchronous read.

@@ -127,7 +127,10 @@ import AppKit
         attach.isEnabled = !editing && lost
     }
 
-    @objc private func showOverview() { owner?.app?.showAgentOverview(nil) }
+    @objc private func showOverview() {
+        guard let owner else { return }
+        owner.app?.showPendingOverview(in: owner)
+    }
     @objc private func detachWorkspace() { owner?.detachWorkspace() }
     @objc private func endWorkspace() { owner?.confirmWorkspaceEnd() }
     @objc private func attachWorkspace() {

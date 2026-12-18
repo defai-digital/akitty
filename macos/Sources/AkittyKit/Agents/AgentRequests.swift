@@ -95,6 +95,7 @@ import AgentIPC
         var errorMessage: String?
         /// A permission decision can pass command requests that wait only for the pane's lease.
         var decision = false
+        var reportedAgent: String?
         var workspaceScope: WorkspaceApproval.Scope?
         var workspaceInstance: String?
         var observedWorkspaceReceipt = false
@@ -896,6 +897,7 @@ import AgentIPC
         let fingerprint = terminal.session.workspace == nil ? request.approvalFingerprint : nil
         let (id, deadline) = try admit(requestID: requestID, terminal: terminal, origin: origin)
         records[id]?.decision = true
+        records[id]?.reportedAgent = Self.agentNames[request.agent]
         var prompted = false
         var reserved: ObjectIdentifier?
         var outcome = "failed"

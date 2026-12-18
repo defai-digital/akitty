@@ -15,6 +15,7 @@ struct AgentRequestHistoryRow: Equatable {
     }
     let key: Key
     let target, kind, decision: String
+    let reportedAgent: String?
     let phase: Phase
     let received: Date
     let enqueued: TimeInterval
@@ -43,6 +44,7 @@ struct AgentRequestHistoryRow: Equatable {
 
     init(_ saved: RequestSummary) {
         key = Key(id: saved.id, generation: saved.generation)
+        reportedAgent = nil
         received = Date(timeIntervalSince1970: Double(saved.receivedMS) / 1000)
         archived = true; canShow = false; canCheck = false; remaining = nil; enqueued = 0
         switch saved.target {
@@ -70,6 +72,7 @@ struct AgentRequestHistoryRow: Equatable {
 
     init(_ record: AgentRequests.RequestRecord, now: TimeInterval, canShow: Bool, canCheck: Bool) {
         key = record.historyKey
+        reportedAgent = record.reportedAgent
         received = record.received
         enqueued = record.enqueued
         archived = false
@@ -133,12 +136,43 @@ struct AgentRequestHistoryRow: Equatable {
     typealias Row = AgentRequestHistoryRow
     enum Filter: String, CaseIterable {
         case all = "All Requests", pending = "Pending", unknown = "Initially Unknown", archived = "Earlier Summaries"
+        case dispatched = "Input Queued", allowed = "Permission Allowed", denied = "Denied"
+        case cancelled = "Cancelled", expired = "Expired", failed = "Failed", sent = "Answer Sent (receipt)"
+
+        func includes(_ row: Row) -> Bool {
+            switch self {
+            case .all: return true
+            case .pending: return row.pending
+            case .unknown: return row.initiallyUnknown
+            case .archived: return row.archived
+            case .dispatched: return row.phase == .dispatched || row.phase == .receipt
+            case .allowed: return row.phase == .allowed
+            case .denied: return row.phase == .denied
+            case .cancelled: return row.phase == .cancelled || row.phase == .withdrawn
+            case .expired: return row.phase == .expired
+            case .failed: return row.phase == .failed
+            case .sent: return row.phase == .answerSent
+            }
+        }
+    }
+    enum TimeRange: String, CaseIterable {
+        case all = "Any Time", hour = "Last Hour", day = "Last 24 Hours", week = "Last 7 Days"
+        var seconds: TimeInterval? {
+            switch self {
+            case .all: return nil
+            case .hour: return 3600
+            case .day: return 24 * 3600
+            case .week: return 7 * 24 * 3600
+            }
+        }
     }
     private static let columns: [(id: String, title: String, width: CGFloat)] = [
         ("phase", "Status", 165), ("remaining", "Time left", 78), ("target", "Original target", 185),
-        ("kind", "Request", 105), ("decision", "Decision", 138), ("time", "Received", 155), ("id", "Request ID", 180)
+        ("agent", "Reported agent", 120), ("kind", "Request", 105), ("decision", "Decision", 138),
+        ("time", "Received", 155), ("id", "Request ID", 180)
     ]
     private let service: AgentRequests
+    private let now: () -> Date
     private var timer: Timer?
     private var checking: Row.Key?
     private var unconfirmed: Row.Key?
@@ -146,6 +180,8 @@ struct AgentRequestHistoryRow: Equatable {
     private(set) var rows: [Row] = []
     let table = NSTableView()
     let filter = NSPopUpButton()
+    let agent = NSPopUpButton()
+    let timeRange = NSPopUpButton()
     let search = NSSearchField()
     let showButton = NSButton(title: "Show Approval", target: nil, action: nil)
     let checkButton = NSButton(title: "Check Receipt", target: nil, action: nil)
@@ -158,8 +194,9 @@ struct AgentRequestHistoryRow: Equatable {
     var refreshTimerActive: Bool { timer?.isValid == true }
     var selected: Row? { rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil }
 
-    init(service: AgentRequests) {
+    init(service: AgentRequests, now: @escaping () -> Date = Date.init) {
         self.service = service
+        self.now = now
         service.archive.start()
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1060, height: 440),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
@@ -169,14 +206,22 @@ struct AgentRequestHistoryRow: Equatable {
         window.delegate = self
         filter.addItems(withTitles: Filter.allCases.map(\.rawValue))
         filter.setAccessibilityLabel("Request status filter")
-        filter.target = self; filter.action = #selector(filterChanged(_:))
+        agent.addItems(withTitles: ["Any Agent"] + AgentRequests.agentNames.values.sorted())
+        agent.setAccessibilityLabel("Reported agent filter")
+        agent.toolTip = "Only permission requests from this launch have a reported agent. Reports are unverified."
+        timeRange.addItems(withTitles: TimeRange.allCases.map(\.rawValue))
+        timeRange.setAccessibilityLabel("Time received filter")
+        for menu in [filter, agent, timeRange] {
+            menu.target = self; menu.action = #selector(filterChanged(_:))
+        }
         search.placeholderString = "Find request ID or target"
         search.setAccessibilityLabel("Find request ID or original target")
         search.delegate = self
         summary.textColor = .secondaryLabelColor
-        let header = NSStackView(views: [filter, search, summary])
-        header.orientation = .horizontal; header.spacing = 12
+        let header = NSStackView(views: [filter, agent, timeRange, search])
+        header.orientation = .horizontal; header.spacing = 8
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        search.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         for column in Self.columns {
             let item = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(column.id))
             item.title = column.title; item.width = column.width
@@ -191,6 +236,9 @@ struct AgentRequestHistoryRow: Equatable {
         identifier.isSelectable = true; identifier.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
         identifier.lineBreakMode = .byTruncatingMiddle
         identifier.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        identifier.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let selection = NSStackView(views: [identifier, summary])
+        selection.orientation = .horizontal; selection.spacing = 10
         detail.textColor = .secondaryLabelColor; detail.font = .systemFont(ofSize: 12)
         detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         showButton.target = self; showButton.action = #selector(showSelected(_:))
@@ -207,7 +255,7 @@ struct AgentRequestHistoryRow: Equatable {
         let storage = NSStackView(views: [retention, reloadButton, saveButton])
         storage.orientation = .horizontal; storage.spacing = 10
         let content = NSView()
-        for view in [header, scroll, identifier, footer, storage] as [NSView] {
+        for view in [header, scroll, selection, footer, storage] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             content.addSubview(view)
             let inset: CGFloat = view === scroll ? 0 : 14
@@ -217,14 +265,15 @@ struct AgentRequestHistoryRow: Equatable {
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: content.topAnchor, constant: 12),
             scroll.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 10),
-            identifier.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
-            footer.topAnchor.constraint(equalTo: identifier.bottomAnchor, constant: 5),
+            selection.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
+            footer.topAnchor.constraint(equalTo: selection.bottomAnchor, constant: 5),
             footer.heightAnchor.constraint(greaterThanOrEqualToConstant: 34),
             storage.topAnchor.constraint(equalTo: footer.bottomAnchor, constant: 8),
             storage.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10)
         ])
         window.contentView = content; window.initialFirstResponder = table
-        filter.nextKeyView = search; search.nextKeyView = table; table.nextKeyView = identifier
+        filter.nextKeyView = agent; agent.nextKeyView = timeRange; timeRange.nextKeyView = search
+        search.nextKeyView = table; table.nextKeyView = identifier
         identifier.nextKeyView = checkButton; checkButton.nextKeyView = showButton
         showButton.nextKeyView = reloadButton; reloadButton.nextKeyView = saveButton; saveButton.nextKeyView = filter
         refresh()
@@ -299,12 +348,13 @@ struct AgentRequestHistoryRow: Equatable {
         let key = selected?.key
         let all = service.historyRows()
         let scope = Filter(rawValue: filter.titleOfSelectedItem ?? "") ?? .all
-        let query = String(search.stringValue.unicodeScalars.prefix(128))
-        if search.stringValue != query { search.stringValue = query }
+        let query = AgentRowSearch(search)
+        let reported = agent.indexOfSelectedItem > 0 ? agent.titleOfSelectedItem : nil
+        let range = TimeRange(rawValue: timeRange.titleOfSelectedItem ?? "") ?? .all
+        let cutoff = range.seconds.map { now().addingTimeInterval(-$0) } ?? .distantPast
         let next = all.filter { row in
-            (scope == .all || scope == .pending && row.pending || scope == .unknown && row.initiallyUnknown
-                || scope == .archived && row.archived)
-                && (query.isEmpty || row.key.id.localizedCaseInsensitiveContains(query) || row.target.localizedCaseInsensitiveContains(query))
+            scope.includes(row) && row.received >= cutoff && (reported == nil || row.reportedAgent == reported)
+                && query.matches(target: row.target, other: row.key.id)
         }
         let counts = "\(next.count) shown · \(all.count(where: \.pending)) pending · \(all.count(where: \.needsCheck)) unknown"
         if summary.stringValue != counts { summary.stringValue = counts }
@@ -376,9 +426,10 @@ struct AgentRequestHistoryRow: Equatable {
         case "phase": text = row.phase.rawValue
         case "remaining": text = row.remaining.map { "\($0) s" } ?? "—"
         case "target": text = row.target
+        case "agent": text = row.reportedAgent ?? "—"
         case "kind": text = row.kind
         case "decision": text = row.decision
-        case "time": text = row.received.formatted(date: row.archived ? .numeric : .omitted, time: .standard)
+        case "time": text = row.received.formatted(date: .numeric, time: .standard)
         default: text = row.key.id
         }
         guard field.stringValue != text else { return }
