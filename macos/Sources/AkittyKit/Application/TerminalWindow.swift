@@ -95,11 +95,13 @@ import AppKit
     private var findBarGap: NSLayoutConstraint!
     /// The query last sent to the core. Return advances when the field still holds it.
     private var searchedQuery: String?
-    /// The pane the find bar searches. The bar takes first responder, so `active` cannot
-    /// answer once it is shown; remember the focused or palette-targeted pane instead.
+    /// Remember the focused or palette-targeted pane while the find bar owns the keyboard.
     private weak var findTarget: TerminalView?
     var panes: [TerminalPane] { tabs.tabViewItems.flatMap { ($0.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? [] } }
-    var active: TerminalView? { (window?.firstResponder as? TerminalView) ?? (tabs.selectedTabViewItem?.view as? NSSplitView)?.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal }.first }
+    var active: TerminalView? {
+        if workspace != nil { return workspaceFocus }
+        return (window?.firstResponder as? TerminalView) ?? selectedPane
+    }
     /// The selected tab's first pane. `newTab()` selects its tab before returning,
     /// so a foreground action reads the pane it created even before focus settles.
     var selectedPane: TerminalView? { (tabs.selectedTabViewItem?.view as? NSSplitView)?.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal }.first }
@@ -206,9 +208,21 @@ import AppKit
         // Panes reload their own preferences from the same notification; read their themes after they have.
         DispatchQueue.main.async { [weak self] in self?.refreshPaneFocus(animated: false, recolour: true) }
     }
+    /// Window controls can take first responder while the workspace bar
+    /// still names a pane. Keep menu actions, Find and the bar on that
+    /// pane, and never accept a responder belonging to another tab.
+    private var workspaceFocus: TerminalView? {
+        guard let split = tabs.selectedTabViewItem?.view as? NSSplitView else { return nil }
+        if let target = window?.firstResponder as? TerminalView,
+           split.arrangedSubviews.contains(where: { ($0 as? TerminalPane)?.terminal === target }) {
+            return target
+        }
+        return rememberedPane(in: split)?.terminal
+    }
     /// The pane with keyboard focus, the find bar's pane while its field is edited, then the pane that last had
     /// focus, then the selected tab's first pane.
     var focusedTerminal: TerminalView? {
+        if workspace != nil { return workspaceFocus }
         let open = panes.map(\.terminal)
         if let terminal = window?.firstResponder as? TerminalView, open.contains(where: { $0 === terminal }) { return terminal }
         if editingFind, let owner = searchOwner { return owner }
@@ -254,9 +268,7 @@ import AppKit
     }
     required init?(coder: NSCoder) { nil }
     func newTab() throws { try newTab(profile: inheritedProfile, copyDirectory: true) }
-    /// The pane focused commands act on: the firstResponder pane, or the find bar's target while
-    /// the bar holds the focus (`active` would fall to the leftmost pane then), then the leftmost
-    /// pane of the selected tab when nothing else answers (headless windows and tests).
+    /// While editing Find, keep its target even in an ordinary terminal window.
     private var commandTarget: TerminalView? { editingFind ? searchOwner : active }
     /// The focused pane's profile, even when that is the defaults (nil); the window's own profile only without a pane.
     private var inheritedProfile: UUID? { if let commandTarget { return commandTarget.profileID }; return profile }
@@ -1038,6 +1050,7 @@ import AppKit
     /// The field owns focus while editing; otherwise the focused pane wins. A retained
     /// search owner is valid only in the selected tab, including after its old pane exits.
     private var searchOwner: TerminalView? {
+        if workspace != nil { return workspaceFocus }
         let visible = (tabs.selectedTabViewItem?.view as? NSSplitView)?.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal } ?? []
         if let focused = window?.firstResponder as? TerminalView, visible.contains(where: { $0 === focused }) { return focused }
         if let findTarget, visible.contains(where: { $0 === findTarget }) { return findTarget }
@@ -1050,11 +1063,18 @@ import AppKit
     func showFind(_ target: TerminalView? = nil) {
         let wasHidden = findBar.isHidden
         let explicit = target.flatMap { candidate in panes.contains(where: { $0.terminal === candidate }) ? candidate : nil }
-        setFindTarget(explicit ?? searchOwner)
+        let owner = explicit ?? searchOwner
+        setFindTarget(owner)
         findBar.isHidden = false; findBarHeight.constant = 28; findBarGap.constant = 4
         window?.layoutIfNeeded()
         window?.makeFirstResponder(findBar.field)
-        if workspace != nil { refreshPaneFocus() }
+        if workspace != nil {
+            // A palette can target a different split. Capture that choice
+            // once, then follow the tab's normal focus as the user moves.
+            if let owner, let split = tabs.selectedTabViewItem?.view as? NSSplitView,
+               owner.superview?.superview === split { tabFocus.setObject(owner, forKey: split) }
+            refreshPaneFocus()
+        }
         if wasHidden { findBar.field.currentEditor()?.selectAll(nil) }
     }
     func closeFind() {

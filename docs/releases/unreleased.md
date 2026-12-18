@@ -1,5 +1,8 @@
 # Unreleased
 
+- In a split workspace, moving focus to a window control keeps Close,
+  Find and pane navigation on the pane named in the bottom bar. Returning
+  to an open Find field follows the last pane selected in that tab.
 - A local terminal-only workspace can receive output notifications
   without an extra helper process per pane. Hidden panes using this
   connection refresh up to twice a second during sustained output and

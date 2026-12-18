@@ -86,6 +86,13 @@ accessible label follows that pane's displayed title. Moving a tab to another
 window keeps its remembered pane, including when the moved tab was in the
 background.
 
+In a persistent workspace, the bottom bar names the pane targeted by
+Find, pane navigation and the Close command. Moving the keyboard to a
+window control keeps that target. If you leave Find open, select another
+pane and return to the field, the next search uses the newly selected
+pane. A confirmation for ending a pane names its workspace and pane
+number. Return selects **Cancel** by default.
+
 A pane's status capsule names its source to assistive technology: program reports
 are read as "Program reports, unverified", and AkiTTY's own input-lease and error
 states as "AkiTTY". **Reclaim Input** in the capsule is a button with the same effect as
@@ -110,7 +117,9 @@ not generate announcements. Assistive technology controls how notifications are 
 
 ## Validation status
 
-Automated checks cover Overview membership and selection, accessible cell identity,
+Automated checks cover [keyboard focus and accessibility labels after workspace
+reattachment](../macos/Tests/AkittyKitTests/WorkspaceFocusTests.swift),
+Overview membership and selection, accessible cell identity,
 Unicode line reads and invalid indices, state-transition messages, and command and
 permission sheet labels. The Agents settings audit walks the system accessibility tree when the test
 process has macOS Accessibility permission. That audit is not a VoiceOver user
