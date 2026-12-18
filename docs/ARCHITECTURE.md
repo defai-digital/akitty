@@ -324,8 +324,12 @@ request ID so eviction and ID reuse cannot redirect a stale action. The
 receipt lookup checks the original pane instance and validates the record and
 control connection again after the asynchronous read.
 
-The optional request archive holds the most recent 1,024 completions in a
-separate snapshot capped at 512 KiB. Its presence records the user's opt-in.
+The optional request archive holds up to 1,024 completions in a separate
+snapshot capped at 512 KiB. Its presence records the user's opt-in.
+Summaries expire 30 days after receipt. The recorder checks the next
+expiry on its existing tick. Loading drops expired records and timestamps
+over five minutes in the future before applying the capacity limit. A
+late receipt cannot restore a removed summary.
 The recorder's serial queue and writer lock protect the private file.
 The archive coalesces replacements on a worker, flushes at ordinary quit
 and drops unfinished replacements on load. The live record takes precedence

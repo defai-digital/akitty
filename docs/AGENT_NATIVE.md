@@ -338,8 +338,9 @@ workspace name identify the record without granting authority.
 
 The native window also offers [Save Summaries](USER_GUIDE.md#find-a-request-and-check-its-receipt).
 Saving is off by default and starts with requests that finish after confirmation.
-It retains up to 1,024 completions in `request-summaries.json` in the private
-event directory. A record contains a generation UUID, the request ID,
+It retains up to 1,024 completions for 30 days from receipt in
+`request-summaries.json` in the private event directory. A record contains
+a generation UUID, the request ID,
 time received, target category, request type, decision source, answer and
 outcome. Treat caller-supplied IDs as local data visible to your account.
 The snapshot is separate from event exports and omits command text and

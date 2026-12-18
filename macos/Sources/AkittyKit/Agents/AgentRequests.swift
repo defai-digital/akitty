@@ -296,6 +296,7 @@ import AgentIPC
         store.appendLater(event: event, session: session, provenance: provenance, fields: fields) { [weak self] message in self?.failure = message }
     }
     private func collectAll(drain: Bool = false) {
+        archive.expireDueSummaries()
         for terminal in source() where !terminal.isShutdown { register(terminal); record(terminal, drain: drain) }
     }
     /// The timer can skip `control_audit` only when the snapshot already shows no agent lease and no unseen sequence.

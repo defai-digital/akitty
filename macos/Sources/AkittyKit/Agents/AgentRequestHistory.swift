@@ -256,7 +256,7 @@ struct AgentRequestHistoryRow: Equatable {
         let alert = NSAlert()
         alert.messageText = enabling ? "Save request summaries on this Mac?" : "Stop saving and delete all saved summaries?"
         alert.informativeText = enabling
-            ? "Keep up to \(RequestArchive.limit) requests that finish after saving starts. The private file includes request IDs, times, target types, decisions and outcomes. IDs can contain text chosen by other apps. Commands, directories, hostnames and approvals to reuse are excluded."
+            ? "Keep up to \(RequestArchive.limit) completed requests for \(RequestArchive.retentionDays) days from receipt. Saving starts now. The private file includes request IDs, times, target types, decisions and outcomes. Other apps choose some IDs. Commands, directories, hostnames and reusable approvals are excluded."
             : "This removes the summary file. The current launch’s history, event log and saved Bash approvals are separate and will stay in place."
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: enabling ? "Save Summaries" : "Stop Saving and Delete")
@@ -279,7 +279,7 @@ struct AgentRequestHistoryRow: Equatable {
         case .enabling, .deleting: message = "Updating saved summaries…"
         case .off: message = "Saving is off. History is available for this launch only."; enabled = true
         case .on:
-            message = "Saving on this Mac · \(service.archive.saved.count) of \(RequestArchive.limit) summaries"
+            message = "Saving on this Mac · \(service.archive.saved.count) of \(RequestArchive.limit) summaries · \(RequestArchive.retentionDays) days"
             title = "Stop Saving and Delete…"; enabled = true
         case .failed(let reason):
             message = "Saving paused. Some summaries may be missing. \(reason)"

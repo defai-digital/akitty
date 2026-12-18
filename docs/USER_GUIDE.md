@@ -356,8 +356,10 @@ sheet can answer it. The list includes the last 256 finished requests from
 this launch. It omits command text.
 
 To keep a record across launches, choose **Save Summaries…** and confirm.
-Saving starts off. Once enabled, AkiTTY keeps the latest 1,024 completed
-requests on this Mac. Each summary contains the request ID, a unique record
+Saving starts off. Once enabled, AkiTTY keeps up to 1,024 completed
+requests on this Mac for 30 days from receipt. If AkiTTY is closed when
+a summary expires, it removes the summary on the next launch. Each summary
+contains the request ID, a unique record
 identifier, the time received, target and request types, decision and outcome.
 Client apps can choose request IDs, so avoid putting private information in
 them. The summary omits commands, paths, hostnames and workspace names.

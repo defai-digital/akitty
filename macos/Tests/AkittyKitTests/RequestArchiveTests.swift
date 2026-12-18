@@ -9,8 +9,18 @@ final class RequestArchiveTests: XCTestCase {
         return root
     }
 
-    private func open(_ store: AgentEventStore) -> RequestArchive {
-        let archive = RequestArchive(store: store)
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Date
+        init(_ date: Date) { value = date }
+        var now: Date {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
+
+    private func open(_ store: AgentEventStore, clock: @escaping @Sendable () -> Date = { Date() }) -> RequestArchive {
+        let archive = RequestArchive(store: store, clock: clock)
         archive.start(); archive.flush()
         return archive
     }
@@ -22,6 +32,34 @@ final class RequestArchiveTests: XCTestCase {
         record.workspaceInstance = "private-identity"
         record.approval = "human"; record.approvalDecision = "denied"
         return record
+    }
+
+    private func summary(_ id: String, at ms: Int64) -> [String: Any] {
+        ["id": id, "generation": UUID().uuidString, "receivedMS": ms,
+         "target": "terminal", "permission": false, "outcome": "denied"]
+    }
+
+    private func savedFile(_ root: URL) -> URL { root.appendingPathComponent("request-summaries.json") }
+
+    private func savedIDs(_ root: URL) throws -> [String] {
+        let data = try Data(contentsOf: savedFile(root))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(json.keys), ["version", "entries"])
+        XCTAssertEqual((json["version"] as? NSNumber)?.intValue, 1)
+        let entries = try XCTUnwrap(json["entries"] as? [[String: Any]])
+        return try entries.map { try XCTUnwrap($0["id"] as? String) }
+    }
+
+    private func writeSummaries(_ entries: [[String: Any]], root: URL) throws -> AgentEventStore {
+        let store = AgentEventStore(directory: root, segmentLimit: 4096)
+        let archive = RequestArchive(store: store)
+        archive.start(); archive.flush()
+        archive.setSaving(true); archive.flush()
+        let object: [String: Any] = ["version": 1, "entries": entries]
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        try data.write(to: savedFile(root))
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: savedFile(root).path)
+        return store
     }
 
     func testOffCreatesNothingAndEnablingAdmitsOnlyNewFinishedSummaries() throws {
@@ -212,5 +250,95 @@ final class RequestArchiveTests: XCTestCase {
         XCTAssertEqual(archive.status, .off)
         XCTAssertTrue(history.rows.isEmpty)
         XCTAssertNil(try store.readRequestSummaries())
+    }
+
+    func testRestorePrunesSavedFileAtRetentionBoundaryAndDropsFutureDates() throws {
+        let root = directory()
+        XCTAssertEqual(RequestArchive.retentionDays, 30)
+        let now: Int64 = 1_800_000_000_000
+        let window: Int64 = 30 * 24 * 60 * 60 * 1000
+        let entries = [
+            summary("expired-old", at: now - window - 1),
+            summary("expired-edge", at: now - window),
+            summary("kept-edge", at: now - window + 1),
+            summary("kept-recent", at: now - 60_000),
+            summary("future-skew", at: now + 60_000),
+            summary("future-implausible", at: 253_402_300_799_999),
+        ]
+        let store = try writeSummaries(entries, root: root)
+        let date = Date(timeIntervalSince1970: Double(now) / 1000)
+        let archive = open(store, clock: { date })
+        XCTAssertEqual(archive.status, .on)
+        let expected = ["kept-edge", "kept-recent", "future-skew"]
+        XCTAssertEqual(archive.saved.map(\.id), expected)
+        XCTAssertEqual(try savedIDs(root), expected)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: savedFile(root))) as? [String: Any])
+        let first = try XCTUnwrap((json["entries"] as? [[String: Any]])?.first)
+        XCTAssertEqual(Set(first.keys), Set(["id", "generation", "receivedMS", "target", "permission", "outcome"]))
+        let restored = open(store, clock: { date })
+        XCTAssertEqual(restored.saved.map(\.id), expected)
+    }
+
+    func testOngoingExpiryAppliesOnReadRecordAndFlush() throws {
+        let root = directory()
+        let day: Int64 = 24 * 60 * 60 * 1000
+        let base = Date()
+        let baseMS = Int64(base.timeIntervalSince1970 * 1000)
+        let entries = [
+            summary("expires-first", at: baseMS - 29 * day),
+            summary("expires-second", at: baseMS - 27 * day),
+            summary("expires-last", at: baseMS - 3_600_000),
+        ]
+        let store = try writeSummaries(entries, root: root)
+        let clock = Clock(base)
+        let archive = RequestArchive(store: store, clock: { clock.now })
+        archive.start(); archive.flush()
+        XCTAssertEqual(archive.saved.map(\.id), ["expires-first", "expires-second", "expires-last"])
+
+        clock.now = base.addingTimeInterval(2 * 86_400)
+        XCTAssertEqual(archive.saved.map(\.id), ["expires-second", "expires-last"])
+        archive.flush()
+        XCTAssertEqual(try savedIDs(root), ["expires-second", "expires-last"])
+
+        clock.now = base.addingTimeInterval(4 * 86_400)
+        archive.expireDueSummaries()
+        archive.record(record("fresh"))
+        archive.flush()
+        XCTAssertEqual(archive.saved.map(\.id), ["expires-last", "fresh"])
+        XCTAssertEqual(try savedIDs(root), ["expires-last", "fresh"])
+
+        clock.now = base.addingTimeInterval(31 * 86_400)
+        archive.flush()
+        XCTAssertEqual(archive.status, .on)
+        XCTAssertTrue(archive.saved.isEmpty)
+        XCTAssertEqual(try savedIDs(root), [])
+    }
+
+    func testLateReceiptCannotReinstateAnExpiredSummary() throws {
+        let root = directory()
+        let store = AgentEventStore(directory: root, segmentLimit: 4096)
+        let clock = Clock(Date())
+        let archive = RequestArchive(store: store, clock: { clock.now })
+        archive.start(); archive.flush()
+        archive.setSaving(true); archive.flush()
+        var old = record("old", state: "outcome_unknown")
+        archive.record(old)
+        archive.flush()
+        XCTAssertEqual(archive.saved.map(\.id), ["old"])
+        XCTAssertEqual(try savedIDs(root), ["old"])
+
+        clock.now = old.received.addingTimeInterval(30 * 24 * 60 * 60 + 1)
+        old.observedWorkspaceReceipt = true
+        archive.record(old, updateOnly: true)
+        XCTAssertTrue(archive.saved.isEmpty)
+        archive.flush()
+        XCTAssertEqual(archive.status, .on)
+        XCTAssertEqual(try savedIDs(root), [])
+        XCTAssertTrue(open(store, clock: { clock.now }).saved.isEmpty)
+
+        archive.record(old)
+        archive.flush()
+        XCTAssertTrue(archive.saved.isEmpty)
+        XCTAssertEqual(try savedIDs(root), [])
     }
 }

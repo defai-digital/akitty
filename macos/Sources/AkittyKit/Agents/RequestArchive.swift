@@ -55,6 +55,10 @@ struct RequestSummary: Codable, Equatable, Sendable {
 final class RequestArchive: @unchecked Sendable {
     static let limit = 1024
     static let byteLimit = 512 * 1024
+    /// Completed summaries expire this long after the request was received.
+    static let retentionDays = 30
+    private static let retentionMS = Int64(retentionDays) * 86_400_000
+    private static let clockSkewMS: Int64 = 5 * 60 * 1000
     enum Status: Equatable { case idle, loading, off, enabling, deleting, on, failed(String) }
     private struct Snapshot: Codable {
         let version: Int
@@ -64,13 +68,24 @@ final class RequestArchive: @unchecked Sendable {
     private let store: AgentEventStore
     private let lock = NSLock()
     private let worker = DispatchQueue(label: "com.defai.akitty.request-summaries", qos: .utility)
+    private let clock: @Sendable () -> Date
+    private var nextExpiry = Int64.max
     private var state: Status = .idle
     private var entries: [RequestSummary] = []
     private var scheduled = false
 
-    init(store: AgentEventStore) { self.store = store }
+    init(store: AgentEventStore, clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.store = store
+        self.clock = clock
+    }
     var status: Status { lock.withLock { state } }
-    var saved: [RequestSummary] { lock.withLock { state == .on ? entries : [] } }
+    var saved: [RequestSummary] {
+        lock.withLock {
+            guard state == .on else { return [] }
+            if pruneLocked(atMS: nowMS) { scheduleLocked() }
+            return entries
+        }
+    }
 
     func start(retry: Bool = false) {
         lock.withLock {
@@ -101,8 +116,11 @@ final class RequestArchive: @unchecked Sendable {
     private func activate(previous: [RequestSummary]) {
         let changed = lock.withLock {
             // Include requests finished after confirmation, even during the initial file write.
-            let changed = !entries.isEmpty
-            entries = Array((previous + entries).suffix(Self.limit))
+            let now = nowMS
+            let kept = (previous + entries).filter { isRetained($0.receivedMS, atMS: now) }
+            entries = Array(kept.suffix(Self.limit))
+            updateExpiryLocked()
+            let changed = entries != previous
             scheduled = changed
             state = .on
             return changed
@@ -119,6 +137,7 @@ final class RequestArchive: @unchecked Sendable {
             }
             state = enabled ? .enabling : .deleting
             entries.removeAll()
+            nextExpiry = .max
             worker.async {
                 do {
                     if enabled {
@@ -137,6 +156,11 @@ final class RequestArchive: @unchecked Sendable {
     func record(_ record: AgentRequests.RequestRecord, updateOnly: Bool = false) {
         lock.withLock {
             guard state == .on || state == .loading || state == .enabling, let summary = RequestSummary(record) else { return }
+            let now = nowMS
+            var changed = pruneLocked(atMS: now)
+            defer { if changed { scheduleLocked() } }
+            // Expired requests stay gone, even if a receipt arrived late.
+            guard isRetained(summary.receivedMS, atMS: now) else { return }
             if let index = entries.lastIndex(where: { $0.generation == summary.generation }) {
                 if entries[index] == summary { return }
                 entries[index] = summary
@@ -146,16 +170,41 @@ final class RequestArchive: @unchecked Sendable {
                 if entries.count == Self.limit { entries.removeFirst() }
                 entries.append(summary)
             }
-            guard state == .on, !scheduled else { return }
-            scheduled = true
-            worker.async { self.persist() }
+            nextExpiry = min(nextExpiry, summary.receivedMS + Self.retentionMS)
+            changed = true
         }
+    }
+
+    private var nowMS: Int64 { Int64(clock().timeIntervalSince1970 * 1000) }
+    /// The window expires at the cutoff; dates beyond a small clock skew are
+    /// implausible and dropped instead of surviving until the clock catches up.
+    private func isRetained(_ receivedMS: Int64, atMS nowMS: Int64) -> Bool {
+        receivedMS > nowMS - Self.retentionMS && receivedMS <= nowMS + Self.clockSkewMS
+    }
+    private func updateExpiryLocked() {
+        nextExpiry = entries.lazy.map(\.receivedMS).min().map { $0 + Self.retentionMS } ?? .max
+    }
+    @discardableResult
+    private func pruneLocked(atMS nowMS: Int64) -> Bool {
+        guard nowMS >= nextExpiry else { return false }
+        let count = entries.count
+        entries.removeAll { !isRetained($0.receivedMS, atMS: nowMS) }
+        updateExpiryLocked()
+        return count != entries.count
+    }
+    private func scheduleLocked() {
+        guard state == .on, !scheduled else { return }
+        scheduled = true
+        worker.async { self.persist() }
     }
 
     private func persist() {
         let snapshot: Snapshot? = lock.withLock {
             scheduled = false
-            return state == .on ? Snapshot(version: 1, entries: entries) : nil
+            guard state == .on else { return nil }
+            // Any snapshot, coalesced or not, writes the pruned view.
+            pruneLocked(atMS: nowMS)
+            return Snapshot(version: 1, entries: entries)
         }
         guard let snapshot else { return }
         do { try store.writeRequestSummaries(JSONEncoder().encode(snapshot), creating: false) }
@@ -166,9 +215,21 @@ final class RequestArchive: @unchecked Sendable {
             // An explicit delete queued behind a failed write owns the next status.
             if writing && state == .deleting { return }
             entries.removeAll()
+            nextExpiry = .max
             state = .failed(error.localizedDescription)
         }
     }
+    /// Use the recorder's existing tick so a quiet, open app also expires
+    /// saved records without a second timer or a scan on every refresh.
+    func expireDueSummaries() {
+        lock.withLock {
+            guard state == .on, nextExpiry != .max else { return }
+            if pruneLocked(atMS: nowMS) { scheduleLocked() }
+        }
+    }
     /// Drain earlier snapshots at ordinary termination, never on a request's response path.
-    func flush() { worker.sync {} }
+    func flush() {
+        expireDueSummaries()
+        worker.sync {}
+    }
 }
