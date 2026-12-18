@@ -147,6 +147,9 @@ own shell on the same machine, using the original workspace's shell,
 starting folder and scrollback setting. You can have eight panes across
 all tabs in a workspace and 32 panes in total per account on that machine.
 Reorder tabs in the same window and drag the dividers to resize the panes.
+When you add a split, the existing panes keep their relative widths.
+For example, adding a third pane to a 30% and 70% pair leaves that pair
+in the same ratio and gives the new pane about a third of the row.
 
 **Try a three-pane project.** Use the three-shell layout or start with one
 shell and press **⌘D**, then **⌘T**. Start a coding agent and tests side by side

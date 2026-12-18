@@ -4,6 +4,8 @@
   in 3 tabs. A current helper checks capacity for the whole group first.
   One shell remains the default. Changing layouts clears the local review
   checkbox and sends no commands.
+- Adding a workspace split keeps the existing panes' relative widths,
+  including after you detach and reattach with a current helper.
 - Use **Shell → Label Workspace Pane…** to name a test runner, server or
   agent pane and find it in Agent Overview. Labels follow the same pane
   across detach and reattach until you quit. Reviews keep their original

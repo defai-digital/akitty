@@ -305,7 +305,10 @@ text. Screen rows remain separate because snapshots omit soft-wrap
 metadata. Only an explicit attach can recover the helper's scrollback.
 
 Each tab keeps its last measurable divider shares with the ordered pane
-IDs. Hidden tabs can have zero width during layout. In that case their
+IDs. Adding a split preserves the original weights and gives the new
+pane the nearest integer to their average. The app applies the helper's
+returned weights after the edit, just as it does on attachment.
+Hidden tabs can have zero width during layout. In that case their
 saved shares survive until they are visible again. A split records the
 widths AppKit assigned when applying the shares. If the widths stay the
 same, a later save reuses the exact weights so pixel rounding on one

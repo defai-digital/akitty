@@ -417,9 +417,9 @@ import AppKit
             split.adjustSubviews()
             setShares(Array(repeating: 1, count: split.arrangedSubviews.count), of: split)
         }
-        // An opening supplies its own shares. Queuing equal widths behind
-        // them would send transient grid sizes to an already running PTY.
-        if workspaceSession?.workspacePane == nil || workspaceController != nil {
+        // Both attachment and structural edits supply their own shares.
+        // Never queue an equal-width pass behind those committed weights.
+        if workspaceSession?.workspacePane == nil {
             DispatchQueue.main.async { [weak self, weak split] in
                 guard let split else { return }
                 split.adjustSubviews()
@@ -1262,19 +1262,19 @@ import AppKit
             source.show(AkittyError.core("This workspace already has 8 panes."))
             return
         }
-        controller.edit({ try $0.add(relativeTo: id, split: split, layout: $1) }) { window, session in
+        controller.edit({ try $0.add(relativeTo: id, split: split, layout: $1) }) { window, addition in
             guard window.tabs.indexOfTabViewItem(item) != NSNotFound else {
                 throw AkittyError.core("The workspace tab is unavailable. Attach again.")
             }
             window.tabs.selectTabViewItem(item)
             if split {
-                guard try window.addPane(to: container, workspaceSession: session) != nil else {
+                guard try window.addPane(to: container, workspaceSession: addition.session) != nil else {
                     throw AkittyError.core("Cannot show the new workspace pane. Attach again.")
                 }
-                window.refreshTabs()
             } else {
-                try window.newTab(profile: nil, copyDirectory: false, workspaceSession: session)
+                try window.newTab(profile: nil, copyDirectory: false, workspaceSession: addition.session)
             }
+            window.applyWorkspaceLayout(addition.layout)
         }
     }
 

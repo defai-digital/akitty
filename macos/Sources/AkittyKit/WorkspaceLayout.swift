@@ -204,7 +204,8 @@ final class WorkspaceAttachment: @unchecked Sendable {
         _ = try data.payload(["op": "save_layout", "layout": fields], limit: Self.limit)
     }
 
-    func add(relativeTo source: UInt32, split: Bool, layout: WorkspaceLayout) throws -> TerminalSession {
+    func add(relativeTo source: UInt32, split: Bool, layout: WorkspaceLayout) throws ->
+        (session: TerminalSession, layout: WorkspaceLayout) {
         var groups = layout.tabs.map(\.panes)
         guard let tab = groups.firstIndex(where: { $0.contains(source) }) else {
             throw AkittyError.core("Choose an existing workspace pane.")
@@ -226,7 +227,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
             guard response.layout.tabs.map(\.panes) == groups else {
                 throw AkittyError.core("The workspace changed while opening a pane. Attach again.")
             }
-            return try install(ids: [id], controls: response.controls)[0]
+            return (try install(ids: [id], controls: response.controls)[0], response.layout)
         } catch {
             // Never repeat a creation after an ambiguous reply or failed
             // control bind. A fresh attachment recovers the live layout.

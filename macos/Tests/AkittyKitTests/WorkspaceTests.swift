@@ -179,9 +179,10 @@ final class WorkspaceTests: XCTestCase {
             let writer = try XCTUnwrap(opening.sessions.first?.workspacePane?.attachment)
             let layout = try XCTUnwrap(opening.layout)
             do {
-                let pane = try await Task.detached { try writer.add(relativeTo: 1, split: true, layout: layout) }.value
+                let addition = try await Task.detached { try writer.add(relativeTo: 1, split: true, layout: layout) }.value
                 XCTAssertEqual(reply, valid)
-                XCTAssertEqual(pane.workspacePane?.id, 2)
+                XCTAssertEqual(addition.session.workspacePane?.id, 2)
+                XCTAssertEqual(addition.layout.tabs.first?.weights, [1, 1])
             } catch {
                 XCTAssertNotEqual(reply, valid)
                 if reply == refusal { XCTAssertEqual(error.localizedDescription, "Workspace limit reached.") }
@@ -959,6 +960,42 @@ final class WorkspaceTests: XCTestCase {
         let session = original.session
         _ = try await Task.detached { try session.endWorkspace() }.value
         XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.session.workspaceDisconnected })
+    }
+
+    @MainActor func testAddingASplitPreservesExistingRelativeWidthsAcrossReattach() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let owner = try XCTUnwrap(app.windows.last), target = try XCTUnwrap(owner.workspace)
+        try await waitForLayout(owner, count: 1)
+        owner.perform(.split)
+        try await waitForLayout(owner, count: 2)
+        let row = try XCTUnwrap(owner.tabs.selectedTabViewItem?.view as? NSSplitView)
+        row.setPosition(row.bounds.width * 0.30, ofDividerAt: 0)
+        owner.window?.layoutIfNeeded()
+        let before = try XCTUnwrap(owner.workspaceLayout()?.tabs.first?.weights)
+        let pair = row.arrangedSubviews.map(\.frame.width)
+        let ratio = pair[0] / (pair[0] + pair[1])
+        XCTAssertEqual(ratio, 0.30, accuracy: 0.01)
+        // Trigger the structural edit before the ordinary divider debounce.
+        owner.perform(.split)
+        try await waitForLayout(owner, count: 3)
+        func check(_ window: TerminalWindow) throws {
+            let layout = try XCTUnwrap(window.workspaceLayout())
+            XCTAssertEqual(layout.selected, 3)
+            let weights = try XCTUnwrap(layout.tabs.first?.weights)
+            XCTAssertEqual(Array(weights.prefix(2)), before)
+            let split = try XCTUnwrap(window.tabs.selectedTabViewItem?.view as? NSSplitView)
+            let widths = split.arrangedSubviews.map(\.frame.width)
+            guard widths.count == 3 else { return XCTFail("Expected a third split.") }
+            XCTAssertEqual(widths[0] / (widths[0] + widths[1]), ratio, accuracy: 0.01)
+            XCTAssertEqual(widths[2] / widths.reduce(0, +), 1.0 / 3.0, accuracy: 0.01)
+        }
+        try check(owner)
+        owner.window?.close()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        try check(restored)
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     @MainActor func testHiddenTabKeepsDividerSharesAndFiveShellsStayDistinctAcrossReattach() async throws {

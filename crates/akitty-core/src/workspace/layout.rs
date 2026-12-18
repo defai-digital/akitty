@@ -66,9 +66,13 @@ impl Layout {
             Placement::Tab => next.tabs.insert(index + 1, Tab::new(id)),
             Placement::Split => {
                 let tab = &mut next.tabs[index];
+                // Give the new pane the nearest mean share and preserve
+                // every previous ratio. At most eight weights of 1,000,000.
+                let count = tab.weights.len() as u32;
+                let mean = (tab.weights.iter().sum::<u32>() + count / 2) / count;
                 tab.panes.push(id);
                 tab.focused = id;
-                tab.weights = vec![1; tab.panes.len()];
+                tab.weights.push(mean);
             }
         }
         next.selected = id;
@@ -171,6 +175,19 @@ mod tests {
             let restored = next.removing(&[count + 1]).unwrap();
             assert_eq!(restored.selected, count);
             restored.validate(1..=count).unwrap();
+        }
+    }
+
+    #[test]
+    fn split_keeps_prior_ratios_and_rounds_the_new_weight_within_bounds() {
+        for (left, right, mean) in [(3, 1, 2), (2, 5, 4), (1, 1, 1), (1_000_000, 999_999, 1_000_000)] {
+            let mut initial = Starter::Three.layout();
+            initial.tabs[0].weights = vec![left, right];
+            let changed = initial.adding(4, 1, Placement::Split).unwrap();
+            changed.validate(1..=4).unwrap();
+            assert_eq!(changed.tabs[0].weights, vec![left, right, mean]);
+            assert_eq!(changed.tabs[1].weights, vec![1]);
+            assert_eq!(changed.removing(&[4]).unwrap().tabs[0].weights, initial.tabs[0].weights);
         }
     }
 
