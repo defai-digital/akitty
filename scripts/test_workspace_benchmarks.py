@@ -255,6 +255,61 @@ class PairedWorkspaceReports(unittest.TestCase):
 
 
 class WorkspaceBenchmarks(unittest.TestCase):
+    def test_detached_memory_comparison_includes_every_round_and_history_cap(self):
+        text = performance_section("Memory during repeated workspace attachment")
+        path = RESULTS / "workspace-retention-2026-12-18.json"
+        data = json.loads(path.read_bytes())
+        self.assertIn(path.name, text)
+        self.assertEqual(data["source"], "10647a88adf73dbaad592b115468a17b7a3390df")
+        self.assertIn(data["source"][:7], text)
+        helpers = {
+            "release": "8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a",
+            "debug": "3837209953415d9b8617e87d4803981fd7fdb219dac756c3b8fcfa56f284732f",
+        }
+        self.assertEqual(set(data["sources"]), {"benchmarks/workspace-retained.c", "scripts/workspace-retention.py",
+                                              "scripts/workspace-soak.py"})
+        for digest in data["sources"].values():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        remaining = {(build, mode, cap) for build in helpers for mode, cap in
+                     [("quiet", 100), ("rewrite", 100), ("clear", 0), ("clear", 100), ("clear", 400)]}
+        start, end = (datetime.fromisoformat(data[key]) for key in ("start_utc", "end_utc"))
+        for trial in data["trials"]:
+            build, mode, cap = (trial[k] for k in ("configuration", "output", "history_limit"))
+            self.assertIn((build, mode, cap), remaining)
+            remaining.remove((build, mode, cap))
+            self.assertEqual((trial["result"], trial["helper_sha256"]), ("pass", helpers[build]))
+            self.assertEqual((trial["workspaces"], trial["panes_per_workspace"], trial["rounds"]), (8, 4, 1000))
+            self.assertEqual((trial["verified_shells"], trial["verified_grids"]), (32, 32000))
+            self.assertEqual([(trial[k]["descriptors"], trial[k]["threads"]) for k in ("before", "after")],
+                             [(6, 2), (6, 3)])
+            current = datetime.fromisoformat(trial["start_utc"])
+            self.assertLessEqual(start, current)
+            # Outer process timestamps were recorded to the nearest second.
+            start = current + timedelta(seconds=trial["elapsed_seconds"] - 1)
+            points = trial["samples"]
+            self.assertEqual(len(points), 1000)
+            previous = 0
+            for number, point in enumerate(points, 1):
+                self.assertEqual(point["round"], number)
+                self.assertEqual(point["history_per_pane"], min(3 * number, cap) if mode == "clear" else 0)
+                self.assertEqual((point["descriptors"], point["threads"]), (294, 67))
+                self.assertTrue(previous < point["seconds"] < trial["elapsed_seconds"])
+                previous = point["seconds"]
+                for key in ("rss_bytes", "footprint_bytes"):
+                    self.assertTrue(type(point[key]) is int and point[key] > 0)
+
+            def windows(key):
+                return [median(p[key] for p in points[first - 1:last]) for first, last in
+                        [(11, 20), (91, 100), (101, 200), (901, 1000)]]
+
+            rss, footprint = windows("rss_bytes"), windows("footprint_bytes")
+            values = " → ".join(f"{n / 2**20:.2f}" for n in footprint)
+            self.assertIn(f"| {build.capitalize()} | {mode} | {cap} | {values} | "
+                          f"{rss[1] / rss[0] - 1:+.2%} | {rss[3] / rss[2] - 1:+.2%} | "
+                          f"{footprint[3] / footprint[2] - 1:+.2%} |", text)
+        self.assertFalse(remaining)
+        self.assertLessEqual(start, end)
+
     def test_paired_pty_and_headless_workloads(self):
         path = RESULTS / "workspace-core-2026-12-18.json"
         data = json.loads(path.read_bytes())

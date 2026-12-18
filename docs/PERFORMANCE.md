@@ -181,6 +181,58 @@ short samples cannot establish 24–72 hour growth, energy use or behavior
 on lower-memory hardware. For longer lifecycle tests see
 [workspace qualification](WORKSPACE_QUALIFICATION.md).
 
+## Memory during repeated workspace attachment
+
+The [short debug runs](WORKSPACE_QUALIFICATION.md#moving-live-panes-between-tabs)
+grew more than 10% in resident memory early on. To separate the effects
+of attaching, updating a screen and retaining its previous contents,
+we ran the same five workloads on debug and packaged release helpers
+built from `10647a8`. Each run attached to 32 original PTYs in eight
+workspaces 1,000 times. The
+[raw measurements](../benchmarks/results/workspace-retention-2026-12-18.json)
+include all 10,000 rounds on the M3 Max on 18 December 2026 UTC.
+
+The [probe](../benchmarks/README.md#workspace-scrollback-and-memory)
+checked every shell PID and history count on a fixed 100 × 30 grid.
+`quiet` read a stationary screen, `rewrite` replaced three rows in place
+and `clear` erased the display before writing the same three rows.
+Erasing retained three lines per round up to the cap. All 320,000
+checks agreed with the expected row counts. Only the daemon was sampled,
+after detaching the writers. No AppKit host or renderer was running in
+these fixtures.
+
+Footprint values are medians in MiB for rounds 11–20, 91–100, 101–200
+and 901–1,000 in that order. Early changes compare the first two
+windows. Late changes compare the last two. Each build and workload
+combination ran once.
+
+| Build | Output | Cap per PTY | Footprint (MiB) | Early RSS | Late RSS | Late footprint |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| Release | quiet | 100 | 13.23 → 13.23 → 13.23 → 13.28 | +0.00% | +0.26% | +0.35% |
+| Debug | quiet | 100 | 13.95 → 13.95 → 13.95 → 13.95 | +0.00% | +0.00% | +0.00% |
+| Debug | clear | 0 | 14.16 → 14.47 → 14.56 → 14.78 | +1.46% | +1.00% | +1.50% |
+| Release | clear | 0 | 13.35 → 13.64 → 13.70 → 13.78 | +1.57% | +0.42% | +0.57% |
+| Release | rewrite | 100 | 13.27 → 13.48 → 13.63 → 13.77 | +1.15% | +0.75% | +1.03% |
+| Debug | rewrite | 100 | 14.13 → 14.42 → 14.47 → 14.58 | +1.39% | +0.50% | +0.76% |
+| Debug | clear | 400 | 17.39 → 33.92 → 41.03 → 41.25 | +66.96% | +0.45% | +0.53% |
+| Release | clear | 400 | 16.40 → 32.38 → 39.28 → 39.39 | +74.41% | +0.25% | +0.28% |
+| Release | clear | 100 | 16.41 → 20.72 → 20.73 → 20.84 | +20.07% | +0.42% | +0.53% |
+| Debug | clear | 100 | 17.26 → 21.64 → 21.69 → 21.84 | +17.87% | +0.54% | +0.72% |
+
+The 100-line history filled in round 34. The 400-line history took
+134 rounds, so even the 101–200 window includes some growth. Both
+builds crossed the early 10% RSS threshold only when retaining cleared
+lines. The quiet runs changed by at most 0.26% in late RSS. These
+results show that filling bounded history can account for substantial
+early growth. They cannot establish the cause of every earlier result
+or rule out slower growth over days.
+
+All detached samples had 294 descriptors and 67 threads, including one
+open listing connection. After each run the daemon returned to six
+descriptors. Three threads remained compared with two at startup.
+The driver checked for a surviving original PID, a remaining child
+and any listed workspace before terminating its private daemon.
+
 ## Workspace PTY and headless checks
 
 On 18 December 2026 UTC the same M3 Max compared clean optimized builds

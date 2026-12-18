@@ -78,11 +78,11 @@ def call(sock, pane, op, **fields):
     return rpc(sock, "call", request=request)
 
 
-def open_workspace(data, name, fixture, count):
+def open_workspace(data, name, fixture, count, *, scrollback=100):
     if count == 1:
-        rpc(data, "create", name=name, shell=str(fixture), scrollback=100)
+        rpc(data, "create", name=name, shell=str(fixture), scrollback=scrollback)
         return [None], None
-    layout = rpc(data, "create_layout", name=name, shell=str(fixture), scrollback=100)["layout"]
+    layout = rpc(data, "create_layout", name=name, shell=str(fixture), scrollback=scrollback)["layout"]
     panes = [layout["selected"]]
     for index in range(1, count):
         added = rpc(data, "add_pane", relative_to=panes[-1], placement="tab" if index % 2 == 0 else "split")

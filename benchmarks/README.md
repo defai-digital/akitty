@@ -441,6 +441,42 @@ summarizes complete pairs only. Keep each attempt separate. Check the
 declared plan against the original command for older raw files that lack
 one. The reporter cannot infer missing whole rounds in those files.
 
+## Workspace scrollback and memory
+
+On macOS, use a clean build of each helper. The following loop takes
+one observation after every detach. It needs room for 32 PTYs at once.
+Keep a separate file for every workload and build.
+
+```sh
+cargo build --workspace --locked
+scripts/build-app.sh release
+for build in debug release; do
+  helper=target/debug/akitty-workspace
+  if [ "$build" = release ]; then helper=build/Akitty.app/Contents/MacOS/akitty-workspace; fi
+  for workload in quiet-100 rewrite-100 clear-0 clear-100 clear-400; do
+    python3 -IB scripts/workspace-retention.py --helper "$helper" \
+      --output "${workload%-*}" --history "${workload##*-}" --rounds 1000 \
+      >"build/retention-$build-$workload.json"
+  done
+done
+```
+
+Each run starts a fresh daemon, eight groups of four shells and one
+listing connection that stays open throughout. The driver checks the
+saved layout and reads three rows from each shell after every attachment.
+`quiet` sends no input, `rewrite` returns the cursor home before printing
+and `clear` erases the screen first. Only the latter adds history.
+The fixed sequence uses no user commands or terminal contents.
+
+The [macOS sampler](workspace-retained.c) reads RSS, physical footprint,
+descriptors and thread counts for the test daemon. It rejects truncated
+descriptor counts and a changed process start time. The driver checks
+that all test shells exited and allows one additional thread after
+cleanup. Compare the early and late median windows separately. A
+completed workload still requires review of memory growth. For the
+measured build order, thresholds and raw samples see
+[the comparison](../docs/PERFORMANCE.md#memory-during-repeated-workspace-attachment).
+
 ## Foreground Metal timings
 
 The [2.7.1 foreground comparison](../docs/PERFORMANCE.md#akitty-271-foreground-checks)

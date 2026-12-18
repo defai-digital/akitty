@@ -94,6 +94,39 @@ class SSHReconnectTests(unittest.TestCase):
 
 
 class WorkspaceSoakTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "The footprint probe uses libproc")
+    def test_every_reattached_shell_obeys_its_history_cap_and_exits(self):
+        result = subprocess.run([sys.executable, "-IB", str(ROOT / "scripts/workspace-retention.py"),
+                                 "--helper", COMMAND[-1], "--output", "clear", "--rounds", "36"],
+                                text=True, capture_output=True, timeout=90)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual((report["verified_shells"], report["verified_grids"]), (32, 36 * 32))
+        self.assertEqual([p["history_per_pane"] for p in report["samples"]],
+                         [min(3 * n, 100) for n in range(1, 37)])
+        self.assertLessEqual(report["after"]["descriptors"], report["before"]["descriptors"])
+        self.assertLessEqual(report["after"]["threads"], report["before"]["threads"] + 1)
+
+    def test_history_probe_rejects_bad_output_and_waits_for_every_original_process(self):
+        probe = runpy.run_path(str(ROOT / "scripts/workspace-retention.py"))
+        screen = probe["screen"]
+        snap = dict(cols=100, rows=30, lines=["pid=987", "step=0100", "third"] + [""] * 27,
+                    history=100, offset=0, exited=False, error=None, alternate=False)
+        for bad in [dict(history=99), dict(offset=1), dict(alternate=True), dict(exited=True),
+                    dict(lines=["pid=987"]), dict(cols=99), dict(error="read failed")]:
+            with self.subTest(bad=bad), mock.patch.dict(screen.__globals__, call=lambda *_a, **_kw: dict(snap, **bad)):
+                with self.assertRaises(RuntimeError):
+                    screen(None, 1, 100, 100)
+        shutdown = probe["check_shutdown"]
+        before = dict(descriptors=6, threads=2)
+        for processes, after in [("987 1", before), ("999 555", before), ("999 1", dict(descriptors=7, threads=2)),
+                                 ("999 1", dict(descriptors=6, threads=4))]:
+            with self.subTest(processes=processes, after=after), \
+                    mock.patch.dict(shutdown.__globals__, rpc=lambda *_: [], counters=lambda *_: (0, after)), \
+                    mock.patch("subprocess.check_output", return_value=processes), \
+                    mock.patch("time.monotonic", side_effect=[0, 11]), self.assertRaises(TimeoutError):
+                shutdown(SimpleNamespace(pid=555), None, 0, before, None, {987})
+
     def test_repeated_open_close_compares_every_cycle_to_the_original_daemon(self):
         output = subprocess.check_output(
             [*COMMAND, "--workspaces", "2", "--panes", "2", "--seconds", "2", "--cycles", "3",
