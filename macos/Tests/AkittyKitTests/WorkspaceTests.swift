@@ -836,6 +836,45 @@ final class WorkspaceTests: XCTestCase {
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
+    @MainActor func testRestoringRoundedDividersPreservesTheOriginalSharesUntilDragged() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let first = try XCTUnwrap(app.windows.first)
+        let target = try XCTUnwrap(first.workspace)
+        try await waitForLayout(first, count: 1)
+        first.perform(.split)
+        try await waitForLayout(first, count: 2)
+        first.window?.close()
+        let opening = try await reopen(helper: helper, env: env, target: target)
+        let writer = try XCTUnwrap(opening.sessions.first?.workspacePane?.attachment)
+        // These proportions cannot be exactly represented at most widths.
+        let original = WorkspaceLayout(selected: 1, tabs: [.init(panes: [1, 2], focused: 1, weights: [31, 19])])
+        try await Task.detached { try writer.save(original) }.value
+        opening.discard()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let split = try XCTUnwrap(restored.tabs.selectedTabViewItem?.view as? NSSplitView)
+        let available = split.bounds.width - split.dividerThickness
+        XCTAssertGreaterThan(available, 100)
+        XCTAssertEqual(split.arrangedSubviews[0].frame.width, available * 0.62, accuracy: 1)
+        XCTAssertEqual(restored.workspaceLayout(), original)
+        restored.window?.close()
+        let reopened = try await reopen(helper: helper, env: env, target: target)
+        XCTAssertEqual(reopened.layout, original)
+        try app.showWorkspaceTerminal(reopened)
+        let edited = try XCTUnwrap(app.windows.last)
+        try await waitForLayout(edited, count: 2)
+        let divider = try XCTUnwrap(edited.tabs.selectedTabViewItem?.view as? NSSplitView)
+        divider.setPosition(divider.bounds.width * 0.41, ofDividerAt: 0)
+        edited.window?.layoutIfNeeded()
+        let changed = try XCTUnwrap(edited.workspaceLayout())
+        XCTAssertEqual(Double(changed.tabs[0].weights[0]), 410_000, accuracy: 12_000)
+        edited.window?.close()
+        let final = try await reopen(helper: helper, env: env, target: target)
+        XCTAssertEqual(final.layout, changed)
+        let session = try XCTUnwrap(final.sessions.first)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
     @MainActor func testTabsSplitsReorderAndDividerPositionsReturnWithOriginalShells() async throws {
         let (app, helper, env) = try await newWorkspace(layouts: true)
         defer { app.windows.forEach { $0.window?.close() } }

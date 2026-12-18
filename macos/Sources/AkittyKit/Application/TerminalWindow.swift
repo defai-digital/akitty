@@ -36,7 +36,12 @@ import AppKit
 /// meaningful proportions with the split so tab moves preserve them and
 /// closing a tab releases them.
 @MainActor private final class WorkspaceSplitView: NSSplitView {
-    var shares: (panes: [UInt32], weights: [UInt32])?
+    var shares: (panes: [UInt32], weights: [UInt32])? {
+        didSet { appliedWidths = nil }
+    }
+    // AppKit rounds divider positions to the display grid. Restoring the
+    // layout alone must not write those rounding errors back to the daemon.
+    var appliedWidths: [CGFloat]?
 }
 
 @MainActor final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
@@ -375,6 +380,9 @@ import AppKit
         for divider in 0..<(shares.count - 1) {
             position += shares[divider] / total
             split.setPosition(available * CGFloat(position) + split.dividerThickness * CGFloat(divider), ofDividerAt: divider)
+        }
+        if let workspace = split as? WorkspaceSplitView {
+            workspace.appliedWidths = workspace.arrangedSubviews.map { $0.frame.width }
         }
     }
     /// The focused pane's current directory, copied at the moment the tab is created.
@@ -1166,7 +1174,8 @@ import AppKit
         let views = split.arrangedSubviews.compactMap { $0 as? TerminalPane }
         let measurable = split.bounds.width > split.dividerThickness * CGFloat(ids.count - 1) &&
             views.allSatisfy { $0.frame.width.isFinite && $0.frame.width > 0 }
-        if !selected || !measurable, let saved = split.shares, saved.panes == ids { return saved }
+        if let saved = split.shares, saved.panes == ids,
+           !selected || !measurable || split.appliedWidths == views.map({ $0.frame.width }) { return saved }
         guard measurable else { return (ids, Array(repeating: 1, count: ids.count)) }
         let weights = fractions(of: views).map {
             UInt32(max(1, min(1_000_000, ($0 * 1_000_000).rounded())))

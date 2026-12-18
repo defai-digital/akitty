@@ -264,7 +264,10 @@ pane and never resends input.
 
 Each tab keeps its last measurable divider shares with the ordered pane
 IDs. Hidden tabs can have zero width during layout. In that case their
-saved shares survive until they are visible again. A workspace resize
+saved shares survive until they are visible again. A split records the
+widths AppKit assigned when applying the shares. If the widths stay the
+same, a later save reuses the exact weights so pixel rounding on one
+display does not change a layout for another display. A workspace resize
 uses the settled grid on the next main queue turn, so mounting siblings
 does not resize a running PTY to a temporary full-window grid.
 

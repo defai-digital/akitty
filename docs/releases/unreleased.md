@@ -29,7 +29,8 @@
   manifest digest with `npm run verify:standalone` before loading it.
 - Keep up to eight panes across tabs and splits in one local or SSH
   workspace with a matching helper. Reattaching restores the same shells,
-  tab order, divider positions and focus. Close the window to detach, or
+  tab order, divider positions and focus. Reopening a workspace preserves
+  the original split proportions across displays. Close the window to detach, or
   confirm which panes to end. Local approvals stay separate for each shell.
 - Review individual Claude Code and Codex Bash permission requests in an
   SSH pane with a matching Linux helper. Enable it for each pane after
