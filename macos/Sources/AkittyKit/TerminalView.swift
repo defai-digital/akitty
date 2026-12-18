@@ -646,6 +646,7 @@ struct RenderReuse: Equatable {
         // until the raster is handed off, then poll once: the newest frame is never lost.
         if rasterInFlight { pollDeferred = true; return }
         pollInFlight = true
+        workspaceUpdates?.willSnapshot()
         onNativeFrameEvent?(.snapshotStarted)
         // After a local deselection the core may still consider the same rows
         // highlighted. A diff cannot restore those marks on an identical drag.

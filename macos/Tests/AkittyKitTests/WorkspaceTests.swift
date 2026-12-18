@@ -493,6 +493,36 @@ final class WorkspaceTests: XCTestCase {
         XCTFail("The idle workspace did not render its output notification")
     }
 
+    @MainActor func testHiddenWorkspaceAppliesBackpressureToHintsAndStillReceivesTheLastLine() async throws {
+        let (app, _, _) = try await newWorkspace(layouts: true)
+        let window = try XCTUnwrap(app.windows.first)
+        defer { window.window?.close() }
+        let view = try XCTUnwrap(window.active)
+        for _ in 0..<200 where !view.hasWorkspaceUpdateSource || view.snapshot == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view.hasWorkspaceUpdateSource)
+        view.isHidden = true
+        let before = view.workspaceCounters
+        view.send("i=0; while [ $i -lt 50 ]; do echo $i; i=$((i+1)); sleep 0.02; done; printf '\\n%s%s\\n' BURST _FINISHED\r")
+        // No explicit polling. The final output must arrive via the deferred refresh.
+        for _ in 0..<500 where view.snapshot?.lines.contains(where: { $0.hasPrefix("BURST_FINISHED") }) != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view.snapshot?.lines.contains(where: { $0.hasPrefix("BURST_FINISHED") }) == true)
+        let hints = view.workspaceCounters.notifications - before.notifications
+        let replies = view.workspaceCounters.snapshotReplies - before.snapshotReplies
+        XCTAssertGreaterThan(hints, 0)
+        XCTAssertLessThanOrEqual(hints, replies + 2, "one outstanding hint and one snapshot may overlap")
+        XCTAssertEqual(view.workspaceCounters.fallbackTransitions, before.fallbackTransitions)
+        view.isHidden = false
+        view.send("printf '\\n%s%s\\n' FOCUS _RESTORED\r")
+        for _ in 0..<200 where view.snapshot?.lines.contains(where: { $0.hasPrefix("FOCUS_RESTORED") }) != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view.snapshot?.lines.contains(where: { $0.hasPrefix("FOCUS_RESTORED") }) == true)
+    }
+
     @MainActor func testWorkspaceWithUnavailableUpdateOfferStillPolls() async throws {
         let (app, _, _) = try await newWorkspace(reserveUpdateOffer: true)
         let window = try XCTUnwrap(app.windows.last)

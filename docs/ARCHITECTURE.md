@@ -241,6 +241,11 @@ carries no terminal content or approval information. The Swift worker
 drains its autorelease pool after each exchange, including idle heartbeats,
 so temporary transport and JSON objects do not accumulate until detach.
 The app coalesces hints into revision-based snapshots on the data connection.
+After a change, the watcher waits until its view starts a snapshot before
+asking for another hint. Further changes accumulate in the daemon's bounded
+pipe. A one-second timeout lets the watcher check again if a view stalls.
+Cancellation wakes a waiting watcher. The view, parser, data transport and
+review connections never wait for this acknowledgement.
 Detach or end revokes the offer and shuts down the notification connection. A 15-second
 data poll is a backstop on an active subscription. Older helpers, or a
 failed notification connection, use the existing 250 ms timer. The app

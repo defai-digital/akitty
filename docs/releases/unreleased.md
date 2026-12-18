@@ -51,6 +51,7 @@
   before sanitizing it and rejects invisible formatting characters in actor names.
 - Workspace output wakes the app through a read-only connection on current
   local and SSH helpers. Older helpers continue to use the polling timer.
+  Background panes now combine messages while waiting for a refresh.
   The app releases temporary objects after each notification or heartbeat
   to keep memory from growing with the number of updates.
 - A workspace detects a closed relay stream even if the helper or SSH

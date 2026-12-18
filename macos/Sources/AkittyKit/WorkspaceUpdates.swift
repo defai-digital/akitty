@@ -5,10 +5,11 @@ final class WorkspaceUpdates: @unchecked Sendable {
     private let name: String
     private let pane: UInt32?
     private let data: WorkspaceConnection
-    private let lock = NSLock()
+    private let lock = NSCondition()
     private let pending = DispatchSource.makeUserDataOrSource(queue: .main)
     private var stopped = false
     private var active = false
+    private var awaitingSnapshot = false
     private var watcher: WorkspaceConnection?
 
     init(workspaceName: String, data: WorkspaceConnection, pane: UInt32? = nil) {
@@ -71,12 +72,35 @@ final class WorkspaceUpdates: @unchecked Sendable {
             pending.or(data: 1)
             while !lock.withLock({ stopped }) {
                 let changed = try Self.waitForChange { try connection.payload(["op": "wait_update"]) }
-                if changed { pending.or(data: 1) }
+                if changed { autoreleasepool { notifyAndWaitForSnapshot() } }
             }
         } catch {
             // A failed watcher leaves the data and approval channels in use.
         }
         return subscribed
+    }
+
+    /// Leave further changes coalesced in the daemon's pipe until the
+    /// view can use them. Only the read-only watcher ever waits here.
+    private func notifyAndWaitForSnapshot() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !stopped else { return }
+        awaitingSnapshot = true
+        pending.or(data: 1)
+        let deadline = Date(timeIntervalSinceNow: 1)
+        while awaitingSnapshot && !stopped {
+            if !lock.wait(until: deadline) { break }
+        }
+        awaitingSnapshot = false
+    }
+
+    func willSnapshot() {
+        lock.withLock {
+            guard awaitingSnapshot else { return }
+            awaitingSnapshot = false
+            lock.signal()
+        }
     }
 
     static func waitForChange(_ receive: () throws -> Data) throws -> Bool {
@@ -90,6 +114,7 @@ final class WorkspaceUpdates: @unchecked Sendable {
     func cancel() {
         let connection = lock.withLock {
             stopped = true
+            lock.signal()
             active = false
             let current = watcher
             watcher = nil
