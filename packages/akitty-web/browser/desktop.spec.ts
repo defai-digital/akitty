@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -19,12 +20,19 @@ const root = fileURLToPath(new URL("../", import.meta.url))
 test.describe("Desktop integration", () => {
   test.skip(!checkout, "Set AKITTY_DESKTOP_CHECKOUT to a trusted local Desktop repository")
   for (const variant of ["pinned", "candidate"]) {
-    test("Desktop TerminalViewport with the " + variant + " Web sources", async ({ page }) => {
+    test("Desktop TerminalViewport with the " + variant + " Web sources", async ({ page, browserName }) => {
       test.setTimeout(90_000)
       const packages = resolve(checkout!, "desktop/packages")
       const ui = join(packages, "ui")
       const host = createRequire(join(ui, "package.json"))
       const web = variant === "pinned" ? join(packages, "akitty-web") : root
+      if (browserName === "chromium") {
+        // Vite strips types. Also compile with the host's TypeScript version
+        // and DOM declarations, which can differ from this package's compiler.
+        const compiler = createRequire(join(packages, "akitty-web/package.json")).resolve("typescript/bin/tsc")
+        execFileSync(process.execPath, [compiler, "--project", web, "--noEmit", "--incremental", "false"],
+          { cwd: web, timeout: 30_000, stdio: "inherit" })
+      }
       const wasm = JSON.parse(readFileSync(join(web, "wasm-provenance.json"), "utf8")).sha256
       if (variant === "pinned") {
         expect(wasm).toBe(JSON.parse(readFileSync(join(web, "SOURCE.json"), "utf8")).files["akitty-vt.wasm"])

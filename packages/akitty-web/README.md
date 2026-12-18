@@ -104,7 +104,8 @@ AKITTY_DESKTOP_CHECKOUT="$desktop" npm --prefix packages/akitty-web run test:bro
 ```
 
 This opt-in test builds Desktop's `TerminalViewport` in temporary directories
-against both its existing source copy and the AkiTTY working tree. It checks
+against both its existing source copy and the AkiTTY working tree. The Chromium
+project also compiles both packages with Desktop's TypeScript. The browser checks
 the delivered WASM hash, CJK output, keyboard forwarding, resizing, session
 replacement and teardown. No host shell, PTY or packaged app is started.
 

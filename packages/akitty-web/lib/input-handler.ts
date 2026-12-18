@@ -70,7 +70,8 @@ export class InputHandler {
     this.listen('paste', event => this.paste(event as ClipboardEvent));
     this.listen('compositionstart', event => {
       this.composition = 'active';
-      this.compositionChildren = event.target === this.container ? new Set(this.container.childNodes) : undefined;
+      // Hosts with TypeScript 5 and DOM alone expose an array-like NodeList.
+      this.compositionChildren = event.target === this.container ? new Set(Array.from(this.container.childNodes)) : undefined;
     });
     this.listen('compositionend', event => this.commit(event as CompositionEvent));
   }
