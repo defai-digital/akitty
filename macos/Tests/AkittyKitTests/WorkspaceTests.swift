@@ -457,11 +457,35 @@ final class WorkspaceTests: XCTestCase {
         defer { window.window?.close() }
         let view = try XCTUnwrap(window.active)
         let screen = try await waitForScreen(view) { _ in true }
+        let original = try XCTUnwrap(app.workspaceEntities().first)
+        var states: [PaneStatus] = []
+        let deliver = view.onPaneStatus
+        view.onPaneStatus = { states.append($0); deliver?($0) }
+        view.agentAttention.report("waiting", visible: false)
+        let overview = AgentOverviewController(source: { [window] }) { _, _ in }
+        defer { overview.close() }
         view.applySnapshot(.failure(AkittyError.core("Unexpected snapshot data")))
         XCTAssertEqual(view.workspaceDisplayState, .stale)
         XCTAssertEqual(view.snapshot?.revision, screen.revision)
         XCTAssertEqual(view.workspaceCounters.snapshotFailures, 1)
+        let stale = try XCTUnwrap(app.workspaceEntities().first)
+        XCTAssertEqual(stale.id, original.id)
+        XCTAssertEqual(stale.state, "Stale screen")
+        XCTAssertEqual(states.last?.display, "Stale screen")
+        XCTAssertEqual(states.last?.kind, .problem)
+        overview.refresh()
+        let row = try XCTUnwrap(overview.entries.first?.row)
+        XCTAssertEqual(row.state, stale.state)
+        XCTAssertEqual(row.controller, "Unknown")
+        XCTAssertNil(row.attention)
+        XCTAssertFalse(row.unread)
+        XCTAssertNil(row.shellDirectory)
         view.applySnapshot(.success(nil))
+        XCTAssertEqual(app.workspaceEntities().first?.state, original.state)
+        XCTAssertNotEqual(states.last?.display, "Stale screen")
+        XCTAssertNotEqual(states.last?.kind, .failure)
+        overview.refresh()
+        XCTAssertEqual(overview.entries.first?.row.attention, .waiting)
         XCTAssertEqual(view.workspaceDisplayState, view.hasWorkspaceUpdateSource ? .notifications : .polling)
         let replies = view.workspaceCounters.snapshotReplies
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)

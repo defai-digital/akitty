@@ -696,6 +696,59 @@ import XCTest
         XCTAssertEqual(rules.count, 2)
     }
 
+    func testStaleScreenKeepsTheHostQueueAndReclaimWithoutClaimingWhoControlsInput() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let terminal = try await fixture.open()
+        let window = try XCTUnwrap(fixture.app.windows.last)
+        let rows = try await fixture.list()
+        let pane = try XCTUnwrap(rows.first?["pane"] as? String)
+        XCTAssertEqual(rows.first?["shell_ready"] as? Bool, true)
+        terminal.applySnapshot(.failure(AkittyError.core("Failed snapshot")))
+        let stale = try XCTUnwrap(fixture.service.paneListings([terminal], offset: 0).first)
+        XCTAssertEqual(stale["workspace_screen_stale"] as? Bool, true)
+        XCTAssertEqual(stale["shell_ready"] as? Bool, false)
+        XCTAssertTrue(stale["directory_untrusted"] is NSNull)
+        XCTAssertEqual(stale["title_untrusted"] as? String, "Terminal")
+        terminal.applySnapshot(.success(nil))
+        let current = try XCTUnwrap(fixture.service.paneListings([terminal], offset: 0).first)
+        XCTAssertNil(current["workspace_screen_stale"])
+        XCTAssertEqual(current["shell_ready"] as? Bool, true)
+        XCTAssertEqual(current["pane"] as? String, pane)
+        let task = Task { try await fixture.send(["op": "request", "pane": pane,
+                                                  "command": "touch wrong", "request_id": "stale-review"]) }
+        try await fixture.wait {
+            terminal.poll()
+            return terminal.window?.attachedSheet != nil && terminal.snapshot?.control?.agent == true
+        }
+        let overview = AgentOverviewController(source: { [window] }, requestsEnabled: { true },
+            pending: { fixture.service.pendingSummary(for: $0) }) { _, _ in }
+        defer { overview.close() }
+        var status: PaneStatus?
+        terminal.onPaneStatus = { status = $0 }
+        terminal.applySnapshot(.failure(AkittyError.core("Failed snapshot")))
+        XCTAssertEqual(fixture.app.workspaceEntities().first?.state, "Stale screen")
+        XCTAssertTrue(status?.display.contains("Stale screen") == true)
+        XCTAssertFalse(status?.display.contains("Agent controls input") == true)
+        overview.refresh()
+        let row = try XCTUnwrap(overview.entries.first?.row)
+        XCTAssertEqual(row.controller, "Unknown")
+        XCTAssertFalse(row.agentControlled)
+        XCTAssertEqual(row.attention, .approval)
+        XCTAssertNotNil(row.approvalWait)
+        XCTAssertEqual(row.executionEntry, "Review each request")
+        overview.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertTrue(overview.reclaimButton.isEnabled)
+        overview.reclaimSelected(nil)
+        let result = try await task.value
+        XCTAssertEqual(result["error_code"] as? String, "cancelled")
+        try await fixture.wait {
+            terminal.poll()
+            return terminal.window?.attachedSheet == nil && terminal.snapshot?.control?.agent == false
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
     func testReclaimAndServiceStopCancelPendingAndQueuedCommands() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }

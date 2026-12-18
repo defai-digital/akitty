@@ -262,6 +262,10 @@ retry delay is interruptible and a cancelled watcher cannot restart.
 
 All panes observe the lifetime of the same data connection. A failed
 snapshot marks the view stale until the next successful revision check.
+An unchanged revision also clears the warning. While stale, Agent
+Overview hides old program reports and marks input ownership unknown.
+Host queue counts remain live and a connected review channel can still
+reclaim input. Shortcuts and the local pane listing indicate stale data.
 Loss of the writer retires refresh sources and review activity across
 every tab. The last snapshot remains visible with a disconnected label.
 Late callbacks cannot restart polling or turn a lost connection into a
@@ -335,8 +339,12 @@ for the single writer. Reclaim also cancels queued requests in the app.
 A late close or decision cannot revoke or use a newer lease. The daemon retains bounded
 in-memory outcomes to reconcile lost replies. The app records queue
 acceptance separately from untrusted completion reports.
-Agent Request History projects launch-local records into a read-only
-list. A permission request can supply a known agent label for local
+Agent Request History shows the current launch's records. A user can
+cancel one waiting local workspace request before window reservation,
+audit preparation or lease acquisition. The main actor rechecks the
+record generation, attachment and waiting state before marking the
+request for cancellation. The waiting loop records the outcome. Saved
+summaries remain read-only. A permission request can supply a known agent label for local
 filtering. The label grants no authority and stays out of the archive.
 The time filter uses the original receipt date. Selection uses an internal generation in addition to the
 request ID so eviction and ID reuse cannot redirect a stale action. The

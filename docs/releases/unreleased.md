@@ -10,6 +10,9 @@
   activity and approval badges, including those on hidden tabs. Waking the
   Mac checks the current screen again without resending input and can
   restore live updates after repeated notification connection failures.
+- When a screen refresh fails, the pane, Agent Overview, Shortcuts and
+  local pane list mark the screen stale. The host queue and manual
+  reclaim remain available while the review channel is connected.
 - Check the focused pane, capacity, pending requests and update mode in the
   workspace bar. **Detach** keeps shells running. **End…** requires a
   separate confirmation in that window. **Shell → Export Workspace

@@ -1387,6 +1387,34 @@ import AgentIPC
             throw RequestFailure(message: message, requestID: nil, code: code)
         }
     }
+    private func paneListing(_ terminal: TerminalView, hasTrustedClients: Bool) -> [String: Any] {
+        let workspace = terminal.session.workspace
+        let stale = terminal.workspaceDisplayState == .stale
+        let shell = stale ? nil : observation(terminal)
+        let title = stale ? "Terminal" : terminal.snapshot?.title ?? "Terminal"
+        let requiresHuman = workspace != nil || !hasTrustedClients
+        var item: [String: Any] = [
+            "pane": paneID(terminal), "event_session": sessions[terminal.session.id] ?? "unknown",
+            "title_untrusted": Self.boundedField(ProgramStatusRecord.displayText(title), escapedLimit: 128),
+            "directory_untrusted": shell?.shell?.cwd.map { Self.boundedField(ProgramStatusRecord.displayText($0), escapedLimit: workspace == nil ? 512 : 384) } ?? NSNull(),
+            "shell_ready": shell?.readyForAgentCommand == true,
+            "input_agent_controlled": shell?.control?.agent ?? (terminal.snapshot?.control?.agent == true),
+            "execution": requiresHuman ? "request_requires_human_approval" : "request_requires_host_approval",
+            "ordinary_agent_operations": "observation_only",
+        ]
+        if let workspace { item["local_workspace"] = workspace.name }
+        if let pane = terminal.session.workspacePane { item["workspace_pane"] = pane.id }
+        // Preserve the last lease observation for older clients, but never
+        // advertise a ready prompt from a screen the host could not refresh.
+        if stale { item["workspace_screen_stale"] = true }
+        return item
+    }
+
+    func paneListings(_ panes: [TerminalView], offset: Int) -> [[String: Any]] {
+        let hasTrustedClients = !trustedClients.isEmpty
+        return panes.dropFirst(offset).prefix(16).map { paneListing($0, hasTrustedClients: hasTrustedClients) }
+    }
+
     func handle(_ data: Data, peer: LocalPeer) async -> Data {
         var suppliedID: String?
         do {
@@ -1402,19 +1430,8 @@ import AgentIPC
                 else if input["offset"] == nil { offset = 0 }
                 else { throw AkittyError.core("Invalid pane-list offset.") }
                 let callerPane = pane(for: peer)
-                let execution = trustedClients.isEmpty ? "request_requires_human_approval" : "request_requires_host_approval"
-                result = ["panes": panes.dropFirst(offset).prefix(16).map { terminal -> [String: Any] in
-                    let shell = observation(terminal)
-                    let workspace = terminal.session.workspace
-                    var item: [String: Any] = ["pane": paneID(terminal), "event_session": sessions[terminal.session.id] ?? "unknown", "title_untrusted": Self.boundedField(ProgramStatusRecord.displayText(terminal.snapshot?.title ?? "Terminal"), escapedLimit: 128),
-                     "directory_untrusted": shell?.shell?.cwd.map { Self.boundedField(ProgramStatusRecord.displayText($0), escapedLimit: workspace == nil ? 512 : 384) } ?? NSNull(),
-                     "shell_ready": shell?.readyForAgentCommand == true,
-                     "input_agent_controlled": shell?.control?.agent ?? (terminal.snapshot?.control?.agent == true),
-                     "execution": workspace == nil ? execution : "request_requires_human_approval", "ordinary_agent_operations": "observation_only"]
-                    if let workspace { item["local_workspace"] = workspace.name }
-                    if let pane = terminal.session.workspacePane { item["workspace_pane"] = pane.id }
-                    return item
-                }, "source_pane": callerPane.map { paneID($0) } ?? NSNull(),
+                result = ["panes": paneListings(panes, offset: offset),
+                "source_pane": callerPane.map { paneID($0) } ?? NSNull(),
                 "next_offset": offset + 16 < panes.count ? offset + 16 : NSNull(), "total_panes": panes.count]
             } else if operation == "new_pane", Set(input.keys) == ["version", "op"] {
                 result = try await requestNewPane(peer: peer)

@@ -750,12 +750,7 @@ struct RenderReuse: Equatable {
                     agentAttention.report("idle", visible: false)
                     if agentActivity != nil { setAgentActivity(nil) }
                 }
-                if let error = next.error { publishStatus(error, kind: .problem, display: "Terminal error") }
-                else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
-                else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem, display: "Software rendering") }
-                else if next.control?.agent == true { publishStatus("Agent controls input", kind: .agent) }
-                else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
-                else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
+                publishSnapshotStatus(next)
                 // A busy frame arrives at up to 60 Hz and usually repeats the same title and activity; only
                 // changes reach the tab strip, which rebuilds chips and the window title on every call.
                 if previous?.title != next.title { onTitle?(next.title) }
@@ -766,6 +761,9 @@ struct RenderReuse: Equatable {
                 if next.bell == true { ringBell(); onBell?() }
                 redraw(imageOnly: Self.isImageOnlyUpdate(previous: previous, next: next))
                 updateAccessibility(previous: previous, next: next)
+            } else if before == .stale, let snapshot {
+                // An unchanged revision also confirms the last screen is current.
+                publishSnapshotStatus(snapshot)
             }
             showClipboardRequest()
         } catch {
@@ -773,9 +771,20 @@ struct RenderReuse: Equatable {
                 workspaceCounters.snapshotFailures &+= 1
                 if session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
                 workspaceSnapshotStale = true
+                publishStatus(error.localizedDescription, kind: .problem, display: WorkspaceDisplayState.stale.label)
+                if before != .stale { playErrorSound() }
+                return
             }
             show(error)
         }
+    }
+    private func publishSnapshotStatus(_ next: Snapshot) {
+        if let error = next.error { publishStatus(error, kind: .problem, display: "Terminal error") }
+        else if next.exited { publishStatus("Shell exited (\(next.exit_code.map(String.init) ?? "closed"))", kind: .problem) }
+        else if let failure = health.failure { publishStatus("Software rendering: \(failure)", kind: .problem, display: "Software rendering") }
+        else if next.control?.agent == true { publishStatus("Agent controls input", kind: .agent) }
+        else if let presentation = next.program_status?.presentation ?? next.chrome?.presentation { publishStatus(presentation, kind: .program) }
+        else { publishStatus("\(next.cols) cols × \(next.rows) rows", kind: .geometry) }
     }
     private func renderFailed(_ message: String) {
         let replacingPresenter = presenter != nil
@@ -797,7 +806,11 @@ struct RenderReuse: Equatable {
     private func publishStatus(_ text: String, kind: PaneStatus.Kind, display: String? = nil, force: Bool = false) {
         // Nothing was delivered before the host installed its callback, so a later identical message must still go out.
         let status: PaneStatus
-        if !workspaceDisconnectReported, let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
+        if workspaceSnapshotStale, !workspaceDisconnectReported, kind == .problem || kind == .agent {
+            let reclaim = session.workspaceApproval?.connected == true
+            status = PaneStatus(text: "Stale screen. Current input control is unknown. \(text)",
+                                kind: reclaim ? .agent : .problem, display: WorkspaceDisplayState.stale.label)
+        } else if !workspaceDisconnectReported, let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
             let label = control.trustedAgentName.map { "Trusted agent · \($0)" } ?? "Agent controls input"
             let message = (control.trustedAgentName.map { "Auto-approved for \($0). Trusted agent controls input." } ?? "Agent controls input (\(control.owner)).")
                 + " Reclaim returns input while the process keeps running."

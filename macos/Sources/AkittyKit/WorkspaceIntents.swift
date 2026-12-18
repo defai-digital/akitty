@@ -76,7 +76,9 @@ extension AkittyApplication {
             }
         }
         let state: String
-        if let snapshot = terminal.snapshot {
+        if terminal.workspaceDisplayState == .stale { state = WorkspaceDisplayState.stale.label }
+        else if terminal.workspaceDisplayState == .failed { state = WorkspaceDisplayState.failed.label }
+        else if let snapshot = terminal.snapshot {
             if snapshot.exited { state = "Shell exited" }
             else if snapshot.control?.agent == true { state = "Agent controls input" }
             else { state = "Attached" }

@@ -40,21 +40,23 @@ struct AgentOverviewRow: Equatable {
 
     init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, disconnected: Bool = false, stale: Bool = false, sshReview: SSHReview? = nil) {
         let pending = disconnected ? nil : pending
-        let attention = disconnected ? AgentAttention() : attention
+        let attention = disconnected || stale ? AgentAttention() : attention
         self.attention = pending == nil ? attention.kind : .approval
         unread = pending != nil || attention.unread
         approvalWait = pending?.oldestWait
         self.taskLabel = taskLabel
         self.sessionID = sessionID
-        self.agentSession = disconnected ? "—" : agentSession ?? "—"
+        self.agentSession = disconnected || stale ? "—" : agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
         workspaceTitle = workspace.map { target in
             "Workspace · \(target.title)" + (workspacePane.map { " · Pane \($0)" } ?? "")
         }
         title = workspaceTitle ?? TabTitle.stable(snapshot?.title ?? "")
-        agentControlled = !disconnected && snapshot?.control?.agent == true
+        agentControlled = !disconnected && !stale && snapshot?.control?.agent == true
         let trustedOwner = workspace == nil ? snapshot?.control?.trustedAgentName : nil
-        controller = disconnected ? "—" : trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human")
+        if disconnected { controller = "—" }
+        else if stale { controller = "Unknown" }
+        else { controller = trustedOwner.map { "Trusted: \($0)" } ?? (agentControlled ? "Agent: \(snapshot?.control?.owner ?? "unknown")" : "Human") }
         var reported: [String] = []
         switch snapshot?.chrome?.mark {
         case .idle?: reported.append("idle")
@@ -98,6 +100,12 @@ struct AgentOverviewRow: Equatable {
         weak var terminal: TerminalView?
         weak var sshReview: SSHWorkspaceReview?
         let row: AgentOverviewRow
+        /// A failed refresh cannot establish who owns input, but reclaiming
+        /// through the live local review channel must remain possible.
+        @MainActor var canReclaimInput: Bool {
+            row.agentControlled || (terminal?.workspaceDisplayState == .stale &&
+                                     terminal?.session.workspaceApproval?.connected == true)
+        }
     }
     private let source: () -> [TerminalWindow]
     private let requestsEnabled: () -> Bool
@@ -311,7 +319,7 @@ struct AgentOverviewRow: Equatable {
         reclaimButton.title = ssh ? "Stop SSH Review" : "Reclaim Control"
         reclaimButton.setAccessibilityHelp(ssh ? "Cancel the pending SSH review and stop receiving requests in this pane."
             : "Revokes the selected agent's input control and unused command approval. Does not stop the running process.")
-        reclaimButton.isEnabled = terminal != nil && (entry?.row.agentControlled == true || ssh)
+        reclaimButton.isEnabled = terminal != nil && (entry?.canReclaimInput == true || ssh)
         resumeButton.isEnabled = terminal.map(canResume) == true
         reviewButton.isEnabled = terminal?.agentTask != nil
     }
@@ -381,7 +389,7 @@ struct AgentOverviewRow: Equatable {
     }
     @objc func reclaimSelected(_ sender: Any?) {
         guard let entry = selectedEntry, let terminal = entry.terminal,
-              entry.row.agentControlled || (entry.sshReview != nil && terminal.sshReview === entry.sshReview) else { return }
+              !terminal.isShutdown, entry.canReclaimInput || (entry.sshReview != nil && terminal.sshReview === entry.sshReview) else { return }
         terminal.reclaimAgentControl(sender)
         refresh()
     }

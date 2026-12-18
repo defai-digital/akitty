@@ -43,6 +43,18 @@ Supported Bash permission prompts from Claude Code and Codex identify the agent
 that will run the command. The sheet offers **Allow Once**, **Deny**, and
 **Always Allow** when the request can be saved. **Deny** keeps initial keyboard focus.
 
+In a persistent workspace the bottom bar identifies the host, workspace,
+pane, update state and any pending requests. A failed refresh marks the
+screen stale. Agent Overview keeps the host queue visible and reports
+input ownership as unknown until the next successful refresh. **Reclaim
+Control** remains available on a connected local review channel.
+
+From **Request History**, select a request in the table. After its ID,
+the actions in keyboard order are **Check Receipt**, **Cancel Request**
+and **Show Approval**. The available actions depend on the current
+selection. Only a waiting local workspace request can be cancelled here.
+The live approval sheet keeps its own **Deny** button.
+
 ## Agents settings
 
 Open **AkiTTY → Agent Integrations…** to find CLI status, integration controls

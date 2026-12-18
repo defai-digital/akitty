@@ -85,8 +85,10 @@ Converting it to text exports a summary and loses the reference.
 
 Each `WorkspacePaneEntity` shows the workspace name and pane number, the
 connection kind (**This Mac** or **SSH**) and its last observed state
-(**Waiting for screen**, **Attached**, **Agent controls input** or **Shell
-exited**). It omits the SSH destination, terminal title, output, directory
+(**Waiting for screen**, **Attached**, **Agent controls input**, **Stale
+screen**, **Terminal error** or **Shell exited**). A failed refresh hides
+the old input owner until the next successful screen check.
+The entity omits the SSH destination, terminal title, output, directory
 and command. If SSH workspaces share a name, a window number distinguishes
 them in the picker. That label may change when a window closes. An attached
 pane can show an exited shell's retained screen.

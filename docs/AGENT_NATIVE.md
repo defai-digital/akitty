@@ -72,6 +72,9 @@ creation still exclude workspaces.
 Each workspace list entry includes `local_workspace` and reports
 `execution: "request_requires_human_approval"`. Layout-capable attachments
 also include `workspace_pane`, a number for display within that workspace.
+After a failed screen refresh, `workspace_screen_stale: true` means the
+input lease flag is the last observation. The app reports `shell_ready: false`,
+withholds the directory and uses a generic title until a successful refresh.
 Each shell has a separate queue, input lease, control channel and receipt
 history. Closing one pane leaves the others attached. Use the opaque
 `pane` ID for a request. The name can be reused after ending a workspace. Reattachment
