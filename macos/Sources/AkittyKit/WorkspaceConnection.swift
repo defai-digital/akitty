@@ -98,13 +98,24 @@ final class WorkspaceConnection: @unchecked Sendable {
     private let process: Process?
     let sshHost: String?
     private var isRemote: Bool { sshHost != nil }
+    private enum Transport { case relay, reviewed, updates }
+    private let transport: Transport
+    private let localRelay: (path: String, helper: URL)?
     let openSibling: @Sendable () throws -> WorkspaceConnection
     private static let requestLimit = 1_048_576
     private static let snapshotLimit = 8 * 1_048_576
 
+    static func localSocketPath(environment: [String: String]) -> String? {
+        guard let root = environment["AKITTY_WORKSPACE_DIR"] ?? environment["HOME"].map({ $0 + "/.akitty-workspaces-v1" }),
+              root.hasPrefix("/") else { return nil }
+        return root + "/session.sock"
+    }
+
     /// Protocol 2 goes directly to the private daemon. No shell, relay,
     /// forwarded socket or remote host can stand in for the app or helper.
     init(localSocket: String, helper: URL) throws {
+        transport = .reviewed
+        localRelay = nil
         openSibling = { try WorkspaceConnection(localSocket: localSocket, helper: helper) }
         let handle = try LocalSocket.workspaceChannel(path: localSocket)
         guard (try? Self.verifyDaemon(handle.fileDescriptor, helper: helper)) == true else {
@@ -115,21 +126,23 @@ final class WorkspaceConnection: @unchecked Sendable {
         socket = handle
     }
 
-    private static func verifyDaemon(_ fd: Int32, helper: URL) throws -> Bool {
+    private static func codePair(_ fd: Int32, helper: URL) -> (SecTask, SecStaticCode)? {
         // After an in-place update the daemon's original executable can be
         // unlinked. Verify the running task by the socket's kernel audit token
         // and validate the replacement on disk independently.
         var token = audit_token_t()
         var length = socklen_t(MemoryLayout.size(ofValue: token))
         var bundled: SecStaticCode?
-        let flags = SecCSFlags()
         guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &length) == 0,
               length == MemoryLayout.size(ofValue: token),
               let task = SecTaskCreateWithAuditToken(nil, token),
-              SecStaticCodeCreateWithPath(helper as CFURL, flags, &bundled) == errSecSuccess,
-              let bundled else { return false }
-        #if DEBUG
-        // Ad hoc fixtures have no Developer ID. Only accept the exact build.
+              SecStaticCodeCreateWithPath(helper as CFURL, SecCSFlags(), &bundled) == errSecSuccess,
+              let bundled else { return nil }
+        return (task, bundled)
+    }
+
+    private static func sameBuild(_ task: SecTask, _ bundled: SecStaticCode) throws -> Bool {
+        let flags = SecCSFlags()
         var info: CFDictionary?
         guard SecStaticCodeCheckValidity(bundled, flags, nil) == errSecSuccess,
               SecCodeCopySigningInformation(bundled, flags, &info) == errSecSuccess,
@@ -138,6 +151,14 @@ final class WorkspaceConnection: @unchecked Sendable {
             CodeDirectoryHash(hash)
             ProcessCodeSigningFlags.isSuperset(of: [.isSigned, .isDynamicallyValid])
         }
+        return try SecTaskValidateForRequirement(task: task, requirement: live)
+    }
+
+    private static func verifyDaemon(_ fd: Int32, helper: URL) throws -> Bool {
+        guard let (task, bundled) = codePair(fd, helper: helper) else { return false }
+        #if DEBUG
+        // Ad hoc fixtures have no Developer ID. Only accept the exact build.
+        return try sameBuild(task, bundled)
         #else
         // Pin both identities in the app. Older signed helpers can serve
         // their live PTYs, subject to the normal protocol negotiation.
@@ -150,7 +171,7 @@ final class WorkspaceConnection: @unchecked Sendable {
             category
             OnDiskCodeSigningFlags.isSuperset(of: .isHardenedRuntimeEnforced)
         }
-        let result = SecStaticCodeCheckValidityWithOnDiskRequirement(code: bundled, flags: flags, requirement: disk)
+        let result = SecStaticCodeCheckValidityWithOnDiskRequirement(code: bundled, flags: SecCSFlags(), requirement: disk)
         guard result.signatureIsValid, result.requirementMatched else { return false }
         let live = try ProcessCodeRequirement.allOf {
             identifier
@@ -158,11 +179,45 @@ final class WorkspaceConnection: @unchecked Sendable {
             category
             ProcessCodeSigningFlags.isSuperset(of: [.isSigned, .isDynamicallyValid, .isHardenedRuntimeEnforced])
         }
-        #endif
         return try SecTaskValidateForRequirement(task: task, requirement: live)
+        #endif
+    }
+
+    /// A watcher receives only a readiness bit. Never hand its transport
+    /// to a session, an approval binding or a remote caller.
+    struct UpdateChannel: Sendable {
+        fileprivate let connection: WorkspaceConnection
+        var isDirectTerminalWatcher: Bool { connection.transport == .updates }
+        func subscribe(name: String, key: String) throws {
+            _ = try connection.payload(["op": "subscribe_updates", "name": name, "key": key], limit: 1024)
+        }
+        func wait() throws -> Data { try connection.payload(["op": "wait_update"], limit: 1024) }
+        func disconnect() { connection.disconnect() }
+    }
+
+    private init(updates: FileHandle) {
+        transport = .updates
+        process = nil
+        localRelay = nil
+        sshHost = nil
+        socket = updates
+        openSibling = { throw AkittyError.core("A notification connection cannot open another channel.") }
+    }
+
+    func openUpdateChannel() throws -> UpdateChannel {
+        // Only replace a terminal-only local relay, and only for the exact
+        // helper build. An older daemon can keep its existing relay path.
+        // Reviewed workspaces always use their original verified sibling.
+        if let localRelay, let stream = try? LocalSocket.workspaceChannel(path: localRelay.path),
+           let (task, bundled) = Self.codePair(stream.fileDescriptor, helper: localRelay.helper),
+           (try? Self.sameBuild(task, bundled)) == true {
+            return UpdateChannel(connection: WorkspaceConnection(updates: stream))
+        }
+        return UpdateChannel(connection: try openSibling())
     }
 
     init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {
+        transport = .relay
         openSibling = { try WorkspaceConnection(host: host, helper: helper, environment: environment) }
         let command = Process()
         sshHost = host
@@ -187,6 +242,9 @@ final class WorkspaceConnection: @unchecked Sendable {
         }
         var variables = environment ?? ProcessInfo.processInfo.environment
         variables.removeValue(forKey: LocalSocket.trustTokenEnvironmentKey)
+        if host == nil, let binary = command.executableURL, let path = Self.localSocketPath(environment: variables) {
+            localRelay = (path, binary)
+        } else { localRelay = nil }
         command.environment = variables
         var descriptors: [Int32] = [-1, -1]
         guard socketpair(AF_UNIX, SOCK_STREAM, 0, &descriptors) == 0 else {
@@ -274,7 +332,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     }
 
     func localRequest(_ request: [String: Any]) throws -> Data {
-        guard process == nil else { throw AkittyError.core("Workspace approval requires a direct local connection.") }
+        guard transport == .reviewed else { throw AkittyError.core("Workspace approval requires a direct local connection.") }
         return try exchange(["local": request], limit: 1_048_576, version: 2)
     }
 
@@ -324,6 +382,11 @@ final class WorkspaceConnection: @unchecked Sendable {
 
     private func exchange(_ request: [String: Any], limit: Int = snapshotLimit, version: Int = 1) throws -> Data {
         guard !Thread.isMainThread else { throw AkittyError.core("Workspace transport requires an asynchronous request.") }
+        if transport == .updates {
+            guard version == 1, let op = request["op"] as? String, op == "subscribe_updates" || op == "wait_update" else {
+                throw AkittyError.core("Only workspace change notifications are available on this channel.")
+            }
+        }
         var request = request
         request["version"] = version
         let payload = try JSONSerialization.data(withJSONObject: request)

@@ -364,6 +364,9 @@ import XCTest
         try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
         let second = try XCTUnwrap(controller.active)
         let sibling = try XCTUnwrap(second.session.workspaceApproval)
+        try await fixture.wait { first.hasWorkspaceUpdateSource && second.hasWorkspaceUpdateSource }
+        XCTAssertFalse(first.hasDirectWorkspaceUpdates, "Review must keep its own verified transport.")
+        XCTAssertFalse(second.hasDirectWorkspaceUpdates)
         XCTAssertNotEqual(original.instance, sibling.instance)
         XCTAssertNotEqual(original.attachment, sibling.attachment)
         XCTAssertNotEqual(original.device, sibling.device)

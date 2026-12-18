@@ -445,6 +445,13 @@ or the subscriber disconnects. After a bound subscriber closes, the data
 attachment can issue a new offer. The bundled helper can relay these frames
 over SSH without a protocol-major change.
 
+For a terminal-only local workspace the app can use the private socket
+for its subscriber when the same-user daemon matches the bundled helper
+build. This channel is limited to `subscribe_updates` and `wait_update`
+under version 1. It cannot open sibling connections or handle version 2
+requests. A different build keeps the relay. The data connection and
+the review-capable workspace connection rules are unchanged.
+
 ## Local workspace control protocol
 
 This is a private macOS app-to-daemon socket protocol. The C ABI, schema 1,

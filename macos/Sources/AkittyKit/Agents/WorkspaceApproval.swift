@@ -75,9 +75,9 @@ final class WorkspaceApproval: @unchecked Sendable {
         }
         guard target.host == nil, WorkspaceTarget.validName(target.name),
               let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace"),
-              let root = environment["AKITTY_WORKSPACE_DIR"] ?? environment["HOME"].map({ $0 + "/.akitty-workspaces-v1" }),
-              root.hasPrefix("/") else { throw AkittyError.core("Local workspace approval requires the bundled helper on this Mac.") }
-        let path = root + "/session.sock"
+              let path = WorkspaceConnection.localSocketPath(environment: environment) else {
+            throw AkittyError.core("Local workspace approval requires the bundled helper on this Mac.")
+        }
         let data = try WorkspaceConnection(localSocket: path, helper: binary)
         try onConnect?(data)
         var request: [String: Any] = ["name": target.name]

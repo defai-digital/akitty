@@ -540,6 +540,7 @@ final class WorkspaceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(view.hasWorkspaceUpdateSource)
+        XCTAssertTrue(view.hasDirectWorkspaceUpdates, "The same local helper should not need a relay per watcher.")
         view.isHidden = true
         let before = view.workspaceCounters
         view.send("i=0; while [ $i -lt 50 ]; do echo $i; i=$((i+1)); sleep 0.02; done; printf '\\n%s%s\\n' BURST _FINISHED\r")
@@ -559,6 +560,96 @@ final class WorkspaceTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertTrue(view.snapshot?.lines.contains(where: { $0.hasPrefix("FOCUS_RESTORED") }) == true)
+    }
+
+    @MainActor func testRevealingALocalWorkspacePollsImmediatelyWhileAHiddenRefreshIsPending() async throws {
+        let (app, _, _) = try await newWorkspace(layouts: true)
+        let owner = try XCTUnwrap(app.windows.first)
+        defer { owner.window?.close() }
+        let view = try XCTUnwrap(owner.active)
+        view.isHidden = true
+        for _ in 0..<300 where !view.hasDirectWorkspaceUpdates || view.snapshot == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view.hasDirectWorkspaceUpdates)
+        try await Task.sleep(for: .milliseconds(650))
+        var starts = 0
+        view.onNativeFrameEvent = { if case .snapshotStarted = $0 { starts += 1 } }
+        defer { view.onNativeFrameEvent = nil }
+        let replies = view.workspaceCounters.snapshotReplies
+        view.requestAutomaticRefresh()
+        for _ in 0..<200 where view.workspaceCounters.snapshotReplies == replies {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertGreaterThan(view.workspaceCounters.snapshotReplies, replies)
+        let before = starts
+        view.requestAutomaticRefresh()
+        XCTAssertEqual(starts, before, "An immediate second hidden refresh must be coalesced.")
+        view.isHidden = false
+        XCTAssertEqual(starts, before + 1, "Reveal must start a snapshot without waiting for the hidden deadline.")
+    }
+
+    @MainActor func testDiscardedViewReleasesItsDirectWatcherWhileTheWriterStaysOpen() async throws {
+        let (app, helper, env) = try await newWorkspace()
+        defer { app.windows.forEach { $0.window?.close() } }
+        let connection = try WorkspaceConnection(host: nil, helper: helper, environment: env)
+        defer { connection.disconnect() }
+        _ = try await Task.detached {
+            try connection.payload(["op": "create", "name": "discard", "shell": "/bin/sh"])
+        }.value
+        let session = TerminalSession(workspace: WorkspaceTarget(host: nil, name: "discard"), connection: connection)
+        var view: TerminalView? = try TerminalView(forceSoftware: true, workspaceSession: session)
+        let released = { [weak view] in view == nil }
+        for _ in 0..<200 where view?.hasDirectWorkspaceUpdates != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view?.hasDirectWorkspaceUpdates == true)
+        // Discard an unmounted view without shutting down the session.
+        // Only one subscriber or outstanding offer is allowed per PTY.
+        view = nil
+        var available = false
+        for _ in 0..<200 {
+            if released(), (try? await Task.detached {
+                try connection.payload(["op": "prepare_updates"])
+            }.value) != nil { available = true; break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(released())
+        XCTAssertTrue(available)
+        XCTAssertFalse(session.workspaceDisconnected)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testDifferentLocalRelayBuildKeepsNotificationsWithoutOpeningADirectChannel() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let directory = try XCTUnwrap(env["AKITTY_WORKSPACE_DIR"])
+        // Forward the original v1 traffic from a file that does not match
+        // the daemon executable. This is still a terminal-only connection.
+        let relay = URL(fileURLWithPath: directory).appendingPathComponent("terminal-relay")
+        try "#!/bin/sh\nexec \"$FIXTURE_RELAY\" \"$@\"\n".write(to: relay, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: relay.path)
+        var variables = env
+        variables["FIXTURE_RELAY"] = helper.path
+        let client = WorkspaceClient(helper: relay, environment: variables)
+        let opening = try await client.open(.init(host: nil, name: "older"), create: true, directory: nil,
+                                            instance: nil, allowRequests: false, preferences: .init())
+        let owner = try app.showWorkspaceTerminal(opening)
+        let view = try XCTUnwrap(owner.active)
+        for _ in 0..<300 where !view.hasWorkspaceUpdateSource || view.snapshot == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view.hasWorkspaceUpdateSource)
+        XCTAssertFalse(view.hasDirectWorkspaceUpdates)
+        XCTAssertFalse(view.session.acceptsLocalAgentRequests)
+        view.send("printf '\\n%s%s\\n' RELAY _WORKS\r")
+        for _ in 0..<300 where view.snapshot?.lines.contains(where: { $0.hasPrefix("RELAY_WORKS") }) != true {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(view.snapshot?.lines.contains(where: { $0.hasPrefix("RELAY_WORKS") }) == true)
+        XCTAssertEqual(view.workspaceDisplayState, .notifications)
+        let session = view.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     @MainActor func testWorkspaceWithUnavailableUpdateOfferStillPolls() async throws {

@@ -13,7 +13,8 @@ final class WorkspaceUpdates: @unchecked Sendable {
     private var retryAvailable = true
     private var active = false
     private var awaitingSnapshot = false
-    private var watcher: WorkspaceConnection?
+    private var watcher: WorkspaceConnection.UpdateChannel?
+    var isDirectTerminalWatcher: Bool { lock.withLock { active && watcher?.isDirectTerminalWatcher == true } }
 
     init(workspaceName: String, data: WorkspaceConnection, pane: UInt32? = nil) {
         self.pane = pane
@@ -91,21 +92,21 @@ final class WorkspaceUpdates: @unchecked Sendable {
             let offer = try JSONDecoder().decode(Offer.self, from: data.payload(request, limit: 1024))
             guard offer.key.utf8.count == 64, offer.key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
                   !lock.withLock({ stopped }) else { return false }
-            let connection = try data.openSibling()
+            let connection = try data.openUpdateChannel()
             let installed = lock.withLock {
                 guard !stopped else { return false }
                 watcher = connection
                 return true
             }
             guard installed else { connection.disconnect(); return false }
-            _ = try connection.payload(["op": "subscribe_updates", "name": name, "key": offer.key])
+            try connection.subscribe(name: name, key: offer.key)
             subscribed = true
             lock.withLock { active = !stopped }
             // Fetch after subscription, including output between the first
             // draw and the handshake.
             pending.or(data: 1)
             while !lock.withLock({ stopped }) {
-                let changed = try Self.waitForChange { try connection.payload(["op": "wait_update"]) }
+                let changed = try Self.waitForChange { try connection.wait() }
                 if changed { autoreleasepool { notifyAndWaitForSnapshot() } }
             }
         } catch {

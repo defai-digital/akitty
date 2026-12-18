@@ -233,4 +233,18 @@ import XCTest
         XCTAssertEqual(TerminalView.refreshInterval(visible: true, focused: false, recentInput: true), 0)
         XCTAssertEqual(TerminalView.refreshInterval(visible: true, focused: false, recentInput: false), 1.0 / 30)
     }
+
+    func testOnlyHiddenDirectTerminalWatchersCoalesceBurstsAtTwoHertz() {
+        for visible in [false, true] {
+            for focused in [false, true] {
+                for recent in [false, true] {
+                    let standard = TerminalView.refreshInterval(visible: visible, focused: focused, recentInput: recent)
+                    let direct = TerminalView.refreshInterval(visible: visible, focused: focused, recentInput: recent,
+                                                              directTerminalUpdates: true)
+                    XCTAssertEqual(direct, !visible && !recent ? 0.5 : standard)
+                    if !visible { XCTAssertEqual(standard, 0.25) }
+                }
+            }
+        }
+    }
 }

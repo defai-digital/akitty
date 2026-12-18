@@ -1,5 +1,9 @@
 # Unreleased
 
+- A local terminal-only workspace can receive output notifications
+  without an extra helper process per pane. Hidden panes using this
+  connection refresh up to twice a second during sustained output and
+  check the latest screen as soon as you return.
 - **New Workspace** on this Mac can open 3 shells in 2 tabs or 5 shells
   in 3 tabs. A current helper checks capacity for the whole group first.
   One shell remains the default. Changing layouts clears the local review

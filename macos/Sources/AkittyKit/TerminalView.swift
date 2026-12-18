@@ -124,9 +124,11 @@ struct RenderReuse: Equatable {
     private var lastLocalInteraction: Double = -.infinity
     private lazy var automaticRefresh = FrameRefresh(interval: { [weak self] in
         guard let self else { return hiddenPollInterval }
-        return Self.refreshInterval(visible: self.paneVisible,
+        let visible = self.paneVisible
+        return Self.refreshInterval(visible: visible,
             focused: self.window?.isKeyWindow == true && self.window?.firstResponder === self,
-            recentInput: ProcessInfo.processInfo.systemUptime - self.lastLocalInteraction < 0.1)
+            recentInput: ProcessInfo.processInfo.systemUptime - self.lastLocalInteraction < 0.1,
+            directTerminalUpdates: !visible && self.hasDirectWorkspaceUpdates)
     }, perform: { [weak self] in self?.poll() })
     /// Trackpad points accumulated towards the next scroll line.
     private var scrollRemainder: CGFloat = 0
@@ -165,6 +167,7 @@ struct RenderReuse: Equatable {
     var sshReview: SSHWorkspaceReview?
     private var usesWorkspaceUpdates = false
     var hasWorkspaceUpdateSource: Bool { usesWorkspaceUpdates }
+    var hasDirectWorkspaceUpdates: Bool { usesWorkspaceUpdates && workspaceUpdates?.isDirectTerminalWatcher == true }
     /// Core wakeup pipe: readable whenever the PTY worker advanced the model, so an idle pane sleeps.
     private var wakeSource: TerminalWakeSource?
     private var accessibilityValueTimer: Timer?
@@ -518,10 +521,11 @@ struct RenderReuse: Equatable {
         if window.isVisible { shownWindow = window; return window.occlusionState.contains(.visible) }
         return shownWindow !== window
     }
-    /// Focused panes and recent local input retain immediate refreshes. Other
-    /// visible panes coalesce at 30 Hz; hidden panes retain their 4 Hz backstop.
-    nonisolated static func refreshInterval(visible: Bool, focused: Bool, recentInput: Bool) -> TimeInterval {
-        if !visible { return hiddenPollInterval }
+    /// Hidden terminal-only local watchers can leave bursts coalesced in the
+    /// daemon. Revealing a pane polls immediately, bypassing this interval.
+    nonisolated static func refreshInterval(visible: Bool, focused: Bool, recentInput: Bool,
+                                            directTerminalUpdates: Bool = false) -> TimeInterval {
+        if !visible { return directTerminalUpdates && !recentInput ? 0.5 : hiddenPollInterval }
         return focused || recentInput ? 0 : 1.0 / 30
     }
     func requestAutomaticRefresh() {

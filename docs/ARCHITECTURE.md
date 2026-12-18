@@ -263,7 +263,13 @@ cleanup problem. The child reaper still owns any deferred cleanup.
 
 Current helpers can notify the app of terminal changes over a separate
 read-only connection per pane. The data connection issues a single-use offer
-scoped to the pane.
+scoped to the pane. For a terminal-only workspace on this Mac the app can
+open that connection without starting another relay process. It requires
+a same-user socket peer whose running code matches the exact valid helper
+build on disk. If it cannot establish the match, it uses the ordinary
+terminal relay. Neither path changes the writer. Local review workspaces
+keep their separately verified sibling connection even when review is off
+on the current attachment. SSH keeps its own relay.
 The subscriber waits on the session's existing change pipe, with a bounded
 heartbeat to keep the SSH relay responsive during silence. The notification
 carries no terminal content or approval information. The Swift worker
@@ -474,7 +480,11 @@ decorated text. Coalesced updates relocate their pending dirty rows too. Images,
 and fractional geometry retain the full repaint path. Metal receives the moved pixel rows as well.
 Automatic refreshes of visible unfocused panes coalesce at 30 Hz, retaining one trailing update. Focused panes,
 recent local input and grid resizing bypass this pacing; explicit scroll/selection refreshes remain immediate.
-Hidden panes retain their 4 Hz cadence. Live local PTY panes are driven primarily by the core notification pipe.
+Hidden panes coalesce at 4 Hz, except for terminal-only local workspaces
+using a direct notification channel. Those panes coalesce continuous
+output at 2 Hz when hidden without recent input. A first hint after an
+idle interval can run immediately. Revealing the pane polls immediately.
+Live local PTY panes are driven primarily by the core notification pipe.
 When a wake schedules a trailing refresh, the view pauses its dispatch source until
 the next poll. The worker keeps parsing and writes nonblocking hints to the bounded
 pipe. A poll drains accumulated hints before requesting the latest model state.
