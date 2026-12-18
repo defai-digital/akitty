@@ -381,8 +381,10 @@ class WorkspaceBenchmarks(unittest.TestCase):
     def test_presentation_samples_and_comparisons(self):
         first, second = performance_section("Persistent workspace presentation").split(
             "\n### Repeat with direct notifications\n")
+        second, third = second.split("\n### Repeat with grouped frame writes\n")
         for filename, candidate, text in (("workspace-macos-2026-12-18.json", "dbdf123", first),
-                                          ("workspace-macos-2ab39d0-2026-12-18.json", "2ab39d0", second)):
+                                          ("workspace-macos-2ab39d0-2026-12-18.json", "2ab39d0", second),
+                                          ("workspace-macos-ed62246-2026-12-18.json", "ed62246", third)):
             with self.subTest(candidate=candidate):
                 self.check_presentation(RESULTS / filename, candidate, text)
 
@@ -434,7 +436,7 @@ class WorkspaceBenchmarks(unittest.TestCase):
                         self.assertEqual(len(scene["updates"]), 1 + 8 * index)
                         for counts in scene["updates"]:
                             self.assertEqual(counts["failures"] + counts["fallbacks"] + counts["rejections"], 0)
-                        if candidate == "2ab39d0" and hz == 120:
+                        if candidate in ("2ab39d0", "ed62246") and hz == 120:
                             for counts in scene["updates"][1:]:
                                 self.assertEqual(round(counts["notifications"] / scene["wall_seconds"]), 29)
                     self.check_samples(record["sample_columns"], scene, index)
@@ -442,9 +444,9 @@ class WorkspaceBenchmarks(unittest.TestCase):
                     latencies = [scene["latency_ms"][f"p{q}"] for q in (50, 95, 99)]
                     cpu = [scene[f"{p}_cpu_percent"] for p in ["host", "daemon"]]
                     rss = sum(scene[f"{p}_rss_bytes"][-1] for p in ["host", "daemon"]) / 2**20
-                    buckets.setdefault(key, []).append([*latencies, *cpu, rss])
+                    buckets.setdefault(key, []).append([*latencies, *cpu, rss, scene["daemon_rss_bytes"][-1]])
         for (hz, variant, scene), rows in buckets.items():
-            metrics = " | ".join(f"{median(col):.2f}" for col in zip(*rows))
+            metrics = " | ".join(f"{median(col):.2f}" for col in zip(*(r[:6] for r in rows)))
             self.assertIn(f"| {hz} | {variant} | {scene} | {len(rows)} | {metrics} |", text)
         for scene in ("Output", "Input"):
             base = buckets[120, "base", scene]
@@ -456,12 +458,17 @@ class WorkspaceBenchmarks(unittest.TestCase):
             rss = [100 * (b[5] / a[5] - 1) for a, b in zip(base, single)]
             for deltas in (cpu, rss):
                 self.assertIn(f"{median(deltas):+.1f}%".replace("-", "−"), text)
-            if candidate == "2ab39d0" and scene == "Input":
+            if candidate in ("2ab39d0", "ed62246") and scene == "Input":
                 daemon = [100 * (b[4] / a[4] - 1) for a, b in zip(base, single)]
-                self.assertGreater(min(daemon), 10)
-                self.assertIn(f"{median(daemon):+.1f}%", text)
+                if candidate == "2ab39d0":
+                    self.assertGreater(min(daemon), 10)
+                else:
+                    self.assertLess(max(daemon), 0)
+                    self.assertTrue(all(b[3] > a[3] for a, b in zip(base, single)))
+                    self.assertEqual(sum(b[6] > 1.1 * a[6] for a, b in zip(base, single)), 2)
+                self.assertIn(f"{median(daemon):+.1f}%".replace("-", "−"), text)
                 points = median(r[4] for r in single) - median(r[4] for r in base)
-                self.assertIn(f"{points:.2f} percentage points", " ".join(text.split()))
+                self.assertIn(f"{abs(points):.2f} percentage points", " ".join(text.split()))
             for variant in ("single", "grouped"):
                 self.assertTrue(all(r[1] <= (50 if scene == "Output" else 100)
                                     for r in buckets[120, variant, scene]))

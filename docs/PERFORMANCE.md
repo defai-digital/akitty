@@ -143,6 +143,51 @@ configurations. For grouped output on that display the P95 interval
 from GPU completion to presentation alone was 64.3 ms. One run per
 configuration cannot characterize all displays.
 
+### Repeat with grouped frame writes
+
+The [third series](../benchmarks/results/workspace-macos-ed62246-2026-12-18.json)
+repeats the comparison on 18 December 2026 UTC with `62e5da1` and
+`ed62246`. The latter includes the workspace reader and small reply
+changes in `995b788`. Both builds used the same Rust 1.100.1 toolchain
+setup and the measurement sources from `ed62246`. The baseline runtime
+was unchanged. The first two series had warnings from `rust-objcopy`
+while stripping debug information from optimized baseline libraries.
+Both fresh builds in this series completed without those warnings.
+The hardware, display modes, pacing and run order were unchanged.
+Concurrent workloads included the ongoing PTY and AppKit endurance
+tests. All 2,080 measurements and 78 warmups matched their presentations.
+
+| Hz | Build | Scene | Runs | P50 | P95 | P99 | Host CPU % | Daemon CPU % | End RSS MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120 | base | Output | 4 | 31.19 | 40.06 | 44.88 | 6.81 | 0.53 | 92.64 |
+| 120 | single | Output | 4 | 21.05 | 27.17 | 35.19 | 3.77 | 0.13 | 93.74 |
+| 120 | grouped | Output | 2 | 20.99 | 26.90 | 31.23 | 3.77 | 0.13 | 93.57 |
+| 120 | base | Input | 4 | 27.44 | 32.96 | 34.48 | 28.05 | 4.98 | 113.30 |
+| 120 | single | Input | 4 | 23.39 | 31.22 | 33.59 | 29.75 | 4.67 | 116.79 |
+| 120 | grouped | Input | 2 | 25.52 | 33.12 | 34.50 | 31.38 | 4.35 | 116.22 |
+| 30 | base | Output | 1 | 84.34 | 98.22 | 99.25 | 7.14 | 0.19 | 93.30 |
+| 30 | single | Output | 1 | 48.08 | 63.26 | 66.69 | 4.99 | 0.13 | 94.42 |
+| 30 | grouped | Output | 1 | 48.76 | 65.43 | 69.22 | 5.01 | 0.12 | 94.30 |
+| 30 | base | Input | 1 | 54.24 | 73.42 | 100.05 | 25.84 | 4.70 | 115.14 |
+| 30 | single | Input | 1 | 49.71 | 66.43 | 74.24 | 28.62 | 4.71 | 117.62 |
+| 30 | grouped | Input | 1 | 52.89 | 68.71 | 73.77 | 28.87 | 4.44 | 118.83 |
+
+Across the four 120 Hz pairs with one PTY per workspace, output P95 fell by 27.4–34.7%
+and input P95 fell by 3.8–7.9%. Median paired combined CPU moved by
+−46.7% for output and +5.0% for input. End RSS moved by +1.2% and
++2.3% respectively. For input under load, daemon CPU fell in every
+pair (median −5.6%, a difference of 0.30 percentage points between
+the two medians). Host CPU rose in every pair. The daemon's end RSS
+rose by more than 10% in two pairs. Each background pane received
+about 29 hints per second without a fallback, failure or rejection.
+Several changes separate the candidates in the two series. These
+measurements cannot isolate the effect of any one change.
+
+Both 120 Hz configurations met the proposed P95 targets in each run.
+At 30 Hz the two output results exceeded 50 ms. The grouped run spent
+63.2 ms at P95 between GPU completion and presentation alone. Input
+stayed under 100 ms. Each 30 Hz configuration has only one run.
+
 ## Hidden workspace CPU and memory
 
 These local AppKit measurements compare v2.7.3 (`62e5da1`) and development
