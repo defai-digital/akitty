@@ -37,6 +37,17 @@ def sample_rounds(seconds):
     return sorted({*range(1, last + 1, 30), last})
 
 
+def check_updates(updates, rounds):
+    fields = {"notifications", "snapshotReplies", "timerTicks", "fallbackTransitions", "snapshotFailures", "queueRejections"}
+    if not isinstance(updates, list) or len(updates) != 4:
+        raise RuntimeError("Expected four App Intents update reports")
+    for row in updates:
+        if (not isinstance(row, dict) or set(row) != fields
+                or any(type(value) is not int or not 0 <= value < 2**64 for value in row.values())
+                or not row["notifications"] or row["snapshotReplies"] < rounds):
+            raise RuntimeError("Incomplete App Intents update counters")
+
+
 def observe(root, host, daemon, agents, seconds):
     start = time.monotonic()
     samples = []
@@ -50,7 +61,8 @@ def observe(root, host, daemon, agents, seconds):
             if not samples or number != samples[-1]["round"]:
                 if len(samples) >= len(expected) or number != expected[len(samples)]:
                     raise RuntimeError("Unexpected or missed App Intents sampling interval")
-                samples.append({"round": number, "host": soak["resources"](host.pid),
+                samples.append({"round": number, "elapsed_seconds": round(time.monotonic() - start, 3),
+                                "host": soak["resources"](host.pid),
                                 "daemon": soak["resources"](daemon.pid), "agents_rss_kib": soak["agent_rss"](agents)})
                 print(f"Verified App Intents round {number}/{expected[-1]}", file=sys.stderr, flush=True)
                 if number == expected[-1]:
@@ -68,7 +80,9 @@ def observe(root, host, daemon, agents, seconds):
                     verified_outputs=4 * rounds, verified_agent_exits=4)
     if totals != required or any(type(number) is not int for number in totals.values()):
         raise RuntimeError("Unexpected App Intents check totals")
-    return dict(elapsed_seconds=elapsed, samples=samples, **totals)
+    updates = json.loads((root / "updates").read_bytes())
+    check_updates(updates, rounds)
+    return dict(elapsed_seconds=elapsed, samples=samples, updates=updates, **totals)
 
 
 def run(root, bundle, daemon, seconds, cli):
@@ -105,7 +119,7 @@ def run(root, bundle, daemon, seconds, cli):
         rpc(data, "attach_layout", name=name)
         rpc(data, "end")
     after = soak["settled_resources"](daemon, path, baseline)
-    return dict(schema=1, result="pass", source=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+    return dict(schema=1, result="pass", fixture_sha256=digest(executable),
                 macos=platform.mac_ver()[0], architecture=platform.machine(), agent=version, provider="echo",
                 helper_sha256=digest(root / "akitty-workspace"), metadata_sha256=digest(
                     root / "IntentFixture.app/Contents/Resources/Metadata.appintents/extract.actionsdata"),
@@ -115,7 +129,11 @@ def run(root, bundle, daemon, seconds, cli):
 if __name__ == "__main__":
     directory, identifier, pid, duration, agent, configuration = sys.argv[1:]
     work = Path(directory)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    modified = bool(subprocess.check_output(["git", "status", "--porcelain"]))
     result = run(work, identifier, SimpleNamespace(pid=int(pid)), int(duration), Path(agent))
+    result["source"] = revision
     result["configuration"] = configuration
-    result["modified_source"] = bool(subprocess.check_output(["git", "status", "--porcelain"]))
+    result["modified_source"] = (modified or bool(subprocess.check_output(["git", "status", "--porcelain"]))
+                                 or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != revision)
     (work / "intent-soak.json").write_text(json.dumps(result, indent=2) + "\n")

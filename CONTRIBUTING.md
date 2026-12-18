@@ -190,8 +190,11 @@ The first round runs immediately. Expect seven rounds and 28 status calls
 for 60 seconds. Only the harness supplies input. It checks that the original
 references still resolve to the right terminals while the window stays hidden.
 The report samples the host, daemon and combined CLI RSS after the first
-round, at five-minute intervals and after the final round. This exercises
-in-process Swift actions with real PTYs and an offline echo provider.
+round, at five-minute intervals and after the final round. It records when
+sampling began relative to the host launch and saves per-pane notification,
+fallback and snapshot counters before shutdown. Inspect these counts even
+when the actions all passed. This exercises in-process Swift actions with
+real PTYs and an offline echo provider.
 
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a

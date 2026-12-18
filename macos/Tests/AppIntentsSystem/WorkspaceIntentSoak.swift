@@ -86,6 +86,10 @@ import AppKit
         try await check("last resource sample", timeout: 20) {
             FileManager.default.fileExists(atPath: root.appendingPathComponent("sampled").path)
         }
+        // Sampling the current mode once per round can miss a transient
+        // fallback or queue rejection. Capture cumulative counts before exit.
+        try JSONEncoder().encode(views.map(\.workspaceCounters))
+            .write(to: root.appendingPathComponent("updates"), options: .withoutOverwriting)
         // The adapter keeps the PTY alive for 155 seconds after its CLI exits
         // so the other three processes can finish before we close the window.
         for view in views { view.send("end\r") }

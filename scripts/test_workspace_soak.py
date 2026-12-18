@@ -46,6 +46,19 @@ class WorkspaceSoakTests(unittest.TestCase):
         self.assertEqual(sample(310), [1, 31, 32])
         self.assertEqual(sample(259200), list(range(1, 25922, 30)))
 
+    def test_intent_update_totals_account_for_each_pane_and_do_not_hide_recoveries(self):
+        check = runpy.run_path(str(ROOT / "scripts/qualify-intent-workspace.py"))["check_updates"]
+        row = dict(notifications=2, snapshotReplies=5, timerTicks=1, fallbackTransitions=1,
+                   snapshotFailures=1, queueRejections=0)
+        check([row] * 4, 5)
+        for invalid in [None, [row] * 3, [row] * 5, [row] * 3 + [[]]]:
+            with self.assertRaises(RuntimeError):
+                check(invalid, 5)
+        for field, value in [("timerTicks", True), ("timerTicks", 2**64), ("notifications", 0),
+                             ("snapshotReplies", 4), ("unexpected", 0), ("queueRejections", -1)]:
+            with self.assertRaises(RuntimeError):
+                check([row, row, {**row, field: value}, row], 5)
+
     def test_invalid_intent_soak_arguments_fail_before_starting_the_private_host(self):
         check = str(ROOT / "scripts/test-app-intents.sh")
         for prefix in [[], ["--check-release"]]:
