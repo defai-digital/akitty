@@ -153,14 +153,14 @@ import XCTest
             throw AkittyError.core("Timed out waiting for workspace state at line \(line). \(service.failure ?? "")")
         }
 
-        func send(_ fields: [String: Any]) async throws -> [String: Any] {
+        func send(_ fields: [String: Any], timeout: TimeInterval = 12) async throws -> [String: Any] {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1].merging(fields) { _, value in value })
             let path = socket
             // Multiple synchronous test clients can wait for the same human
             // decision. Never occupy the cooperative executor while waiting.
             let reply: Data = try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result { try LocalSocket.request(data, path: path, timeout: 12) })
+                    continuation.resume(with: Result { try LocalSocket.request(data, path: path, timeout: timeout) })
                 }
             }
             return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
@@ -1578,6 +1578,126 @@ import XCTest
         XCTAssertFalse(upperBinding.connected || lowerBinding.connected)
         let session = try XCTUnwrap(restored.active?.session)
         _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    func testBusyOutputKeepsPendingRequestsIsolatedUntilEachPaneIsAnswered() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let service = fixture.service
+        service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
+        let owner = try await fixture.startReviewedProject()
+        let host = try XCTUnwrap(owner.window)
+        let views = owner.panes.map(\.terminal)
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [3, 4], [5]])
+        XCTAssertEqual(views.compactMap { $0.session.workspacePane?.id }, [1, 2, 3, 4, 5])
+        var pending = [Int]()
+        service.onPendingChange = { pending.append($0) }
+        let proof = fixture.root.appendingPathComponent("proof")
+        let expected = fixture.root.appendingPathComponent("expected")
+        let refusedPID = fixture.root.appendingPathComponent("other")
+        views[0].send("echo $$ > other\r")
+        views[2].send("echo $$ > expected\r")
+        try await fixture.wait {
+            views[0].poll(); views[2].poll()
+            return [views[0], views[2]].allSatisfy { $0.snapshot?.shell?.ready == true }
+                && [expected, refusedPID].allSatisfy { (try? Data(contentsOf: $0).isEmpty) == false }
+        }
+        XCTAssertNotEqual(try Data(contentsOf: expected), try Data(contentsOf: refusedPID))
+        let listing = try await fixture.list()
+        func ask(_ id: Int) async throws -> [String: Any] {
+            let pane = try XCTUnwrap(listing.first { $0["workspace_pane"] as? Int == id }?["pane"] as? String)
+            return try await fixture.send(["op": "request", "pane": pane, "command": "echo $$ >> proof",
+                                           "request_id": "busy-\(id)"], timeout: 60)
+        }
+        func row(_ id: Int) -> AgentRequestHistoryRow? {
+            service.historyRows().first { $0.key.id == "busy-\(id)" }
+        }
+        func answer(_ id: Int, on sheet: NSWindow, with title: String) throws {
+            func controls(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(controls) }
+            let items = controls(try XCTUnwrap(sheet.contentView))
+            let labels = items.compactMap { ($0 as? NSTextField)?.stringValue }
+            XCTAssertTrue(labels.contains { $0.contains("Local workspace build-local · Pane \(id) on this Mac") })
+            XCTAssertTrue(host.attachedSheet === sheet && owner.active === views[id - 1])
+            XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
+            let buttons = items.compactMap { $0 as? NSButton }
+            try XCTUnwrap(buttons.first { $0.title == title && $0.isEnabled }).performClick(nil)
+        }
+        func burst(_ round: Int) async throws {
+            // Split the marker so that the echoed command cannot satisfy the check.
+            let writers = [2, 4, 5]
+            for id in writers {
+                views[id - 1].send("for ((i=0;i<2048;i++)); do printf 'Input queued Permission allowed %d\\n' \"$i\"; done; "
+                                   + "printf 'BUSY-%d-%d\\n' \(round) \(id)\r")
+            }
+            try await fixture.wait {
+                for id in writers { views[id - 1].poll() }
+                return writers.allSatisfy { id in
+                    views[id - 1].snapshot?.lines.contains { $0.hasPrefix("BUSY-\(round)-\(id)") } == true
+                }
+            }
+            for index in [0, 2] {
+                XCTAssertFalse(views[index].snapshot?.lines.contains { $0.hasPrefix("BUSY-") } == true)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: proof.path))
+        }
+        owner.selectTab(at: 2)
+        let first = Task { try await ask(1) }
+        let third = Task { try await ask(3) }
+        try await fixture.wait { row(1)?.canCancel == true && row(3)?.canCancel == true }
+        try await burst(1)
+        XCTAssertTrue(owner.active === views[4])
+        XCTAssertNil(host.attachedSheet)
+        XCTAssertEqual(owner.refreshWorkspaceSummaries(requests: service), 2)
+        XCTAssertEqual(owner.tabChips[0].workspaceSummary?.mark, .pending(1))
+        XCTAssertEqual(owner.tabChips[1].workspaceSummary?.mark, .pending(1))
+        XCTAssertEqual(row(1)?.phase, .queued)
+        XCTAssertEqual(row(3)?.phase, .queued)
+
+        owner.selectTab(at: 0)
+        try await fixture.wait { host.attachedSheet != nil && row(1)?.phase == .review }
+        let sheet = try XCTUnwrap(host.attachedSheet)
+        try await burst(2)
+        XCTAssertEqual(row(1)?.phase, .review)
+        XCTAssertEqual(row(3)?.phase, .queued)
+        try answer(1, on: sheet, with: "Deny")
+        let refused = try await first.value
+        XCTAssertEqual(refused["error_code"] as? String, "denied")
+        try await fixture.wait { host.attachedSheet == nil && row(1)?.phase == .denied }
+        XCTAssertEqual(owner.refreshWorkspaceSummaries(requests: service), 1)
+        XCTAssertEqual(owner.tabChips[1].workspaceSummary?.mark, .pending(1))
+
+        owner.selectTab(at: 1)
+        try await fixture.wait { host.attachedSheet != nil && row(3)?.phase == .review }
+        let next = try XCTUnwrap(host.attachedSheet)
+        try await burst(3)
+        // Keep a visible sibling writing across the click until the original
+        // shell actually creates the file. A receipt alone cannot release it.
+        views[3].send("for ((i=0;i<250;i++)); do [[ -s proof ]] && break; "
+                      + "printf 'WRITING-%d\\n' {1..64}; sleep 0.02; done; [[ -s proof ]] && printf 'SEEN-%s\\n' PROOF\r")
+        try await fixture.wait {
+            views[3].poll()
+            return views[3].snapshot?.lines.contains { $0.hasPrefix("WRITING-") } == true
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: proof.path))
+        XCTAssertEqual(row(1)?.phase, .denied)
+        XCTAssertEqual(row(3)?.phase, .review)
+        try answer(3, on: next, with: "Run Once")
+        let accepted = try await third.value
+        XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
+        try await fixture.wait {
+            views[3].poll()
+            return row(3)?.phase == .dispatched && views[3].snapshot?.lines.contains { $0.hasPrefix("SEEN-PROOF") } == true
+        }
+        XCTAssertEqual(try Data(contentsOf: proof), try Data(contentsOf: expected))
+        XCTAssertEqual(pending, [1, 2, 1, 0])
+        XCTAssertEqual(owner.refreshWorkspaceSummaries(requests: service), 0)
+        for (index, view) in views.enumerated() {
+            let binding = try XCTUnwrap(view.session.workspaceApproval)
+            let denied = try await binding.receipt(id: "busy-1")
+            let queued = try await binding.receipt(id: "busy-3")
+            XCTAssertEqual(denied, index == 0 ? "denied" : "unknown")
+            XCTAssertEqual(queued, index == 2 ? "dispatched" : "unknown")
+        }
     }
 
     func testTwoWorkspaceWindowsWithPaneOneRequireSeparateAnswersForTheSameCommand() async throws {
