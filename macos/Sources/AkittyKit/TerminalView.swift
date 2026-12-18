@@ -148,6 +148,7 @@ struct RenderReuse: Equatable {
     private var workspaceScreenDeadline: WorkspaceScreenDeadline?
     private(set) var workspaceCounters = WorkspaceCounters()
     var onWorkspaceStateChange: (() -> Void)?
+    var hasWorkspaceScreen: Bool { snapshot?.lines.isEmpty == false }
     var workspaceDisplayState: WorkspaceDisplayState? {
         guard session.workspace != nil else { return nil }
         if workspaceDisconnectReported { return .disconnected }
@@ -615,8 +616,9 @@ struct RenderReuse: Equatable {
         if hasMarkedText() { unmarkText() }
         agentAttention = AgentAttention()
         setAgentActivity(nil)
-        publishStatus("Workspace disconnected. The last screen is read-only. Choose Shell → Attach Workspace… to reconnect.",
-                      kind: .problem, display: WorkspaceDisplayState.disconnected.label, force: true)
+        let detail = hasWorkspaceScreen ? "The last screen is read-only." : WorkspaceDisplayState.noScreen
+        publishStatus("Workspace disconnected. \(detail) Choose Shell → Attach Workspace… to reconnect.",
+                      kind: .problem, display: WorkspaceDisplayState.disconnected.label(hasScreen: hasWorkspaceScreen), force: true)
         onWorkspaceStateChange?()
     }
     /// Reads the core's "model changed" pipe on the main queue through a duplicate descriptor that the
@@ -1642,7 +1644,26 @@ struct RenderReuse: Equatable {
     public func changeFont(_ delta: CGFloat?) { fontSize = delta.map { min(36,max(9,fontSize + $0)) } ?? preferences.fontSize; resizeTerminal(); redraw() }
     public override func isAccessibilityElement() -> Bool { true }
     public override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
-    public override func accessibilityLabel() -> String? { "AkiTTY terminal" }
+    public override func accessibilityLabel() -> String? {
+        // AppKit can query a view before its session has been installed.
+        // Use the same pane number as the workspace bar, never the shell title.
+        guard let session = sessionStorage, let target = session.workspace else { return "AkiTTY terminal" }
+        let identity = target.spokenPane(session.workspacePane?.id)
+        guard let state = workspaceDisplayState, state != .notifications, state != .polling else { return identity }
+        return "\(identity), \(state.label(hasScreen: hasWorkspaceScreen))"
+    }
+    public override func accessibilityHelp() -> String? {
+        guard sessionStorage?.workspace != nil else { return super.accessibilityHelp() }
+        switch workspaceDisplayState {
+        case .connecting: return "Input unavailable until the first screen arrives."
+        case .stale: return WorkspaceDisplayState.delayedInput
+        case .disconnected:
+            return hasWorkspaceScreen ? "The last screen is read only. Input is unavailable." : WorkspaceDisplayState.noScreen
+        case .exited: return snapshot?.exit_code.map { "Exit code \($0)." }
+        case .failed: return "Terminal error. Check the pane status before sending input."
+        default: return super.accessibilityHelp()
+        }
+    }
     public override func accessibilityValue() -> Any? { snapshot?.text ?? "" }
     public override func accessibilitySelectedText() -> String? { selectedText }
     public override func accessibilitySelectedTextRange() -> NSRange { selectedRange() }
@@ -1662,7 +1683,10 @@ struct RenderReuse: Equatable {
     }
     public override func accessibilityRange(forLine line: Int) -> NSRange {
         guard let lines = snapshot?.lines, lines.indices.contains(line) else { return NSRange(location: NSNotFound, length: 0) }
-        return NSRange(location: lines.prefix(line).reduce(0) { $0 + $1.utf16.count + 1 }, length: lines[line].utf16.count)
+        // Snapshot.text joins rows with one LF. As in accessibilityLine(for:),
+        // the separator belongs to the preceding row.
+        let length = lines[line].utf16.count + (line + 1 < lines.count ? 1 : 0)
+        return NSRange(location: lines.prefix(line).reduce(0) { $0 + $1.utf16.count + 1 }, length: length)
     }
     private func updateAccessibility(previous: Snapshot?, next: Snapshot) {
         // Coalesce output bursts, including a trailing update, without reading output aloud.
@@ -1679,10 +1703,17 @@ struct RenderReuse: Equatable {
             RunLoop.main.add(timer, forMode: .common)
             accessibilityValueTimer = timer
         }
-        guard window?.isKeyWindow == true, let message = Self.accessibilityAnnouncement(previous: previous, next: next) else { return }
+        guard window?.isKeyWindow == true, let change = Self.accessibilityAnnouncement(previous: previous, next: next),
+              let message = announcementInKeyWindow(change) else { return }
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
             .announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue
         ])
+    }
+    /// A visible sibling may report a transition even when it has no keyboard focus.
+    func announcementInKeyWindow(_ change: String) -> String? {
+        guard session.workspace != nil else { return change }
+        guard paneVisible else { return nil }
+        return "Pane \(session.workspacePane?.id ?? 1). \(change)"
     }
     /// Announce state transitions, never progress frames, command output, or claimed authenticated identities.
     static func accessibilityAnnouncement(previous: Snapshot?, next: Snapshot) -> String? {

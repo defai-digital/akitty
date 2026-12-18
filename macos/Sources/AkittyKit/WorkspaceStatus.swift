@@ -39,11 +39,24 @@ import Foundation
     deinit { source.cancel() }
 }
 
+extension WorkspaceTarget {
+    /// The single shell on a legacy helper is pane one in the interface.
+    func spokenPane(_ number: UInt32?) -> String {
+        let location = host.map { "SSH workspace \(name) on \($0)" } ?? "local workspace \(name)"
+        return "Pane \(number ?? 1), \(location)"
+    }
+}
+
 /// Presentation state belongs to a particular attachment. A screen can
 /// remain readable after the data channel or a snapshot request failed.
 enum WorkspaceDisplayState: String, Codable {
     case connecting, notifications, polling, stale, exited, failed, disconnected
     static let delayedInput = "Input may reach the shell late. Check the result before repeating a command."
+    static let noScreen = "No screen was received before disconnecting."
+
+    func label(hasScreen: Bool) -> String {
+        self == .disconnected && !hasScreen ? "Disconnected · No screen" : label
+    }
 
     var label: String {
         switch self {

@@ -1,5 +1,11 @@
 # Unreleased
 
+- Workspace text areas now identify the pane, workspace and local or SSH
+  destination for screen readers. Only visible workspace panes announce
+  status changes, with the pane number first. If the connection ends before
+  a screen arrives, the bottom bar says **Disconnected · No screen**.
+- Reading terminal text line by line with accessibility tools now includes
+  the newline between adjacent rows.
 - **Shell → Split Workspace Pane Below** adds a shell under the focused
   pane on a compatible local or SSH helper. Drag the dividers to change
   column widths and row heights. Both return when you reattach. Older

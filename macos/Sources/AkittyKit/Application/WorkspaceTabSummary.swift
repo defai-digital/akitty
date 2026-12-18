@@ -29,7 +29,7 @@ struct WorkspaceTabSummary: Equatable {
         // The writer is shared. No review count survives the loss of that writer.
         if panes.contains(where: { $0.state == .disconnected }) {
             mark = .disconnected
-            detail = "Workspace disconnected. Last screens only."
+            detail = "Workspace disconnected. Input unavailable."
             return
         }
         let count = panes.reduce(0) { $0 + $1.pending }

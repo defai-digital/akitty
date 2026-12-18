@@ -87,7 +87,7 @@ extension WorkspaceTests {
         XCTAssertFalse(host.firstResponder is TerminalView)
         restored.refreshPaneFocus(animated: false)
         let spoken = AgentAccessibilityAuditTests.spoken(AgentAccessibilityAuditTests.elements(of: bar))
-        XCTAssertTrue(spoken.contains("pane 2"), spoken)
+        XCTAssertTrue(spoken.contains("Pane 2, local workspace native, 3 of 8 panes"), spoken)
         XCTAssertTrue(restored.active === second)
         app.perform(.closePane, in: host, sender: NSMenuItem())
         let sheet = try XCTUnwrap(host.attachedSheet)

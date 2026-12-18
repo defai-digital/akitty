@@ -6,13 +6,12 @@ import XCTest
 final class WorkspaceAccessibilityTests: XCTestCase {
     private typealias Audit = AgentAccessibilityAuditTests
 
-    // Query the test process through the system AX client, including disabled
-    // controls. Calling the client off main lets AppKit answer the request.
+    // Same-process AX queries can invoke AppKit directly on the calling thread.
     @MainActor private func readWindow(_ window: NSWindow, showing text: String) async throws -> [Audit.Element] {
         let title = window.title
         var rows: [Audit.Element] = []
         for _ in 0..<40 {
-            rows = await Task.detached { Audit.axElements(window: title) ?? [] }.value
+            rows = Audit.axElements(window: title) ?? []
             if Audit.spoken(rows).contains(text) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -109,7 +108,7 @@ final class WorkspaceAccessibilityTests: XCTestCase {
         window.orderFront(nil)
         let rows = try await readWindow(window, showing: "Stale screen")
         let spoken = Audit.spoken(rows)
-        XCTAssertTrue(spoken.contains("SSH workspace \(target.title), pane 2, 3 of 8 panes, label: Tests"), spoken)
+        XCTAssertTrue(spoken.contains("Pane 2, SSH workspace demo on build@lab.example, 3 of 8 panes, label: Tests"), spoken)
         XCTAssertTrue(rows.contains { $0.role == kAXStaticTextRole && $0.value.contains("Stale screen") &&
                                       $0.help == WorkspaceDisplayState.delayedInput }, spoken)
         try control(rows, "Show 1 pending request for \(target.title) in Agent Overview")
@@ -118,7 +117,7 @@ final class WorkspaceAccessibilityTests: XCTestCase {
         // A count from the previous connection must no longer look actionable.
         bar.update(target: target, pane: 3, count: 3, state: .disconnected, exit: nil, waiting: 1, editing: false, hasScreen: true)
         let lost = try await readWindow(window, showing: "Disconnected")
-        XCTAssertTrue(Audit.spoken(lost).contains("SSH workspace \(target.title), pane 3, 3 of 8 panes"))
+        XCTAssertTrue(Audit.spoken(lost).contains("Pane 3, SSH workspace demo on build@lab.example, 3 of 8 panes"))
         XCTAssertFalse(lost.contains { $0.help == WorkspaceDisplayState.delayedInput || $0.help.contains("Stale screen") })
         try control(lost, "Close last screen of \(target.title)")
         try control(lost, "View last screen of \(target.title), pane 3, as text")
@@ -128,8 +127,10 @@ final class WorkspaceAccessibilityTests: XCTestCase {
         XCTAssertFalse(Audit.spoken(lost).contains("pending request"))
         XCTAssertFalse(Audit.spoken(lost).contains("label: Tests"))
         bar.update(target: target, pane: 1, count: 3, state: .disconnected, exit: nil, waiting: 0, editing: false)
-        let blank = try await readWindow(window, showing: "pane 1, as text")
-        let text = try control(blank, "View last screen of \(target.title), pane 1, as text", enabled: false)
+        let blank = try await readWindow(window, showing: "Disconnected · No screen")
+        try control(blank, "Close disconnected window for \(target.title)")
+        let text = try control(blank, "No screen for \(target.title), pane 1", enabled: false)
+        XCTAssertFalse(Audit.spoken(blank).contains("last screen"))
         XCTAssertTrue(text.help.contains("No screen"), text.help)
     }
 

@@ -114,12 +114,12 @@ import AppKit
         identity.stringValue = label
         let detail = note.map { ", label: \($0)" } ?? ""
         identity.toolTip = "\(location.stringValue) · \(label) panes" + detail
-        identity.setSpokenName("\(location.stringValue) workspace \(target.title), pane \(pane ?? 1), \(count) of \(capacity) panes" + detail)
+        identity.setSpokenName("\(target.spokenPane(pane)), \(count) of \(capacity) panes" + detail)
         switch state {
         case .exited: status.stringValue = exit.map { "Exited (\($0))" } ?? state.label
         case .connecting: status.stringValue = "Connecting · Input unavailable"
         case .stale: status.stringValue = "Stale screen · Input may lag"
-        default: status.stringValue = state.label
+        default: status.stringValue = state.label(hasScreen: hasScreen)
         }
         status.textColor = lost || state == .stale || state == .failed ? .labelColor : .secondaryLabelColor
         let help: String
@@ -137,8 +137,10 @@ import AppKit
         let requests = waiting == 1 ? "request" : "requests"
         pending.setAccessibilityLabel("Show \(waiting) pending \(requests) for \(target.title) in Agent Overview")
         detach.title = lost ? "Close" : "Detach"
-        detach.toolTip = lost ? "Close this copy of the last screen." : "Close this window and leave the workspace running."
-        detach.setAccessibilityLabel(lost ? "Close last screen of \(target.title)" : "Detach workspace \(target.title)")
+        let closeLabel = hasScreen ? "Close last screen of \(target.title)" : "Close disconnected window for \(target.title)"
+        detach.setAccessibilityLabel(lost ? closeLabel : "Detach workspace \(target.title)")
+        let closeHelp = hasScreen ? "Close this copy of the last screen." : "Close this disconnected window."
+        detach.toolTip = lost ? closeHelp : "Close this window and leave the workspace running."
         end.toolTip = "Stop every shell in \(target.title) after confirmation."
         end.setAccessibilityLabel("End workspace \(target.title)")
         end.isHidden = lost
@@ -155,8 +157,9 @@ import AppKit
         }
         lastScreen.isHidden = !lost
         lastScreen.isEnabled = lost && !editing && hasScreen && attachTask == nil
-        lastScreen.toolTip = hasScreen ? "View and copy the last visible rows." : "No screen was received before disconnecting."
-        lastScreen.setAccessibilityLabel("View last screen of \(target.title), pane \(pane ?? 1), as text")
+        lastScreen.toolTip = hasScreen ? "View and copy the last visible rows." : WorkspaceDisplayState.noScreen
+        lastScreen.setAccessibilityLabel(hasScreen ? "View last screen of \(target.title), pane \(pane ?? 1), as text"
+                                                   : "No screen for \(target.title), pane \(pane ?? 1)")
         detach.isEnabled = !editing
         end.isEnabled = !editing && !lost
         attach.isEnabled = !editing && lost

@@ -330,6 +330,17 @@ extension WorkspaceTests {
         try await waitForLayout(owner, count: 3)
         XCTAssertEqual(owner.workspaceLayout()?.ids, [1, 3, 2])
         XCTAssertEqual(owner.active?.session.workspacePane?.id, 3)
+        func checkLabel(_ window: TerminalWindow, _ id: UInt32) throws {
+            let view = try XCTUnwrap(window.active)
+            XCTAssertEqual(view.session.workspacePane?.id, id)
+            XCTAssertTrue(window.window?.firstResponder === view)
+            XCTAssertEqual(view.accessibilityLabel(), "Pane \(id), local workspace columns")
+            XCTAssertTrue(window.window?.firstResponder === view)
+        }
+        for id: UInt32 in [3, 2, 1] {
+            try checkLabel(owner, id)
+            owner.perform(.nextPane)
+        }
         owner.focusAdjacentPane(1)
         XCTAssertEqual(owner.active?.session.workspacePane?.id, 2)
         owner.splitWorkspaceBelow()
@@ -386,9 +397,11 @@ extension WorkspaceTests {
         try await waitForLayout(restored, count: 5)
         XCTAssertEqual(restored.workspaceLayout(), saved)
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
+        try checkLabel(restored, 5)
         restored.selectTab(at: 0)
         restored.window?.layoutIfNeeded()
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 3)
+        try checkLabel(restored, 3)
         try checkGrid(try XCTUnwrap(restored.tabs.selectedTabViewItem?.view as? WorkspaceSplitView), setDividers: false)
         try await checkPtySizesAfterResize(restored, pids: pids)
         for pane in restored.panes {

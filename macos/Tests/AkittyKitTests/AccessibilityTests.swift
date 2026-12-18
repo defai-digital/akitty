@@ -3,6 +3,16 @@ import XCTest
 @testable import AkittyKit
 
 final class AccessibilityTests: XCTestCase {
+    @MainActor func testOrdinaryTerminalLabelDoesNotReadItsTitleOrOutput() throws {
+        _ = NSApplication.shared
+        let view = try TerminalView(headless: true, forceSoftware: true)
+        defer { view.shutdown() }
+        _ = try view.session.call("feed", ["text": "\u{1b}]2;Workspace title\u{7}Pane 1"])
+        view.poll()
+        XCTAssertEqual(view.accessibilityLabel(), "AkiTTY terminal")
+        XCTAssertEqual(view.announcementInKeyWindow("Terminal shell exited."), "Terminal shell exited.")
+    }
+
     @MainActor func testInvalidTextRangesAreRejectedBeforeCallingFoundation() throws {
         _ = NSApplication.shared
         let terminal = try TerminalView(headless: true, forceSoftware: true)
@@ -148,8 +158,9 @@ final class AccessibilityTests: XCTestCase {
         let first = terminal.accessibilityRange(forLine: 0), second = terminal.accessibilityRange(forLine: 1)
         XCTAssertTrue(try XCTUnwrap(terminal.accessibilityString(for: first)).hasPrefix("中文🙂e\u{301}"))
         XCTAssertTrue(try XCTUnwrap(terminal.accessibilityString(for: second)).hasPrefix("second line"))
-        XCTAssertEqual(second.location, first.length + 1)
-        XCTAssertEqual(terminal.accessibilityLine(for: first.length), 0, "newline belongs to the preceding line")
+        XCTAssertEqual(second.location, first.length)
+        XCTAssertEqual(terminal.accessibilityLine(for: first.length - 1), 0, "newline belongs to the preceding line")
+        XCTAssertTrue(try XCTUnwrap(terminal.accessibilityString(for: first)).hasSuffix("\n"))
         XCTAssertEqual(terminal.accessibilityLine(for: second.location), 1)
         XCTAssertEqual(terminal.accessibilityLine(for: terminal.accessibilityNumberOfCharacters()), terminal.snapshot!.lines.count - 1)
         for index in [-1, NSNotFound, terminal.accessibilityNumberOfCharacters() + 1] {
@@ -160,6 +171,14 @@ final class AccessibilityTests: XCTestCase {
         }
         XCTAssertNil(terminal.accessibilityString(for: NSRange(location: NSNotFound, length: 1)))
         XCTAssertEqual(terminal.accessibilityNumberOfCharacters(), terminal.snapshot!.text.utf16.count)
+        let snapshot = try XCTUnwrap(terminal.snapshot)
+        let ranges = snapshot.lines.indices.map { terminal.accessibilityRange(forLine: $0) }
+        let parts = try ranges.map { try XCTUnwrap(terminal.accessibilityString(for: $0)) }
+        XCTAssertEqual(parts.joined(), snapshot.text)
+        for (row, range) in ranges.enumerated() where range.length > 0 {
+            XCTAssertEqual(terminal.accessibilityLine(for: range.location), row)
+            XCTAssertEqual(terminal.accessibilityLine(for: NSMaxRange(range) - 1), row)
+        }
         XCTAssertEqual(terminal.accessibilityInsertionPointLineNumber(), 1)
     }
 

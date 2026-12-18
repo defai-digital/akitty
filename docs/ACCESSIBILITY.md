@@ -133,14 +133,30 @@ animated tab status icons. Changing Reduce Motion updates open tabs immediately.
 
 ## Terminal reading
 
+Each visible workspace text area starts with its pane number, followed by
+the workspace name and whether it runs locally or on an SSH host. The SSH
+name includes the configured destination. Moving a pane preserves its
+number. Shell titles and optional pane labels cannot replace this identity.
+Only the selected tab exposes terminal text areas. In a split tab, read
+down each column before moving right.
+
+The name also identifies a connecting, stale, disconnected, failed or
+exited pane. Ask for help on a stale pane to hear the delayed input warning.
+If the connection ended before the first screen arrived, the pane and
+workspace bar say **Disconnected · No screen**. The **Text…** button is
+unavailable in that case.
+
 The terminal exposes line and index queries using UTF-16 offsets,
-including CJK, emoji and combining text. It exposes the currently displayed grid;
+including CJK, emoji and combining text. Each line range includes the
+separator before the next row. It exposes the currently displayed grid;
 this is not a complete scrollback document. Accessible selection remains available.
 
 Text-change notifications are coalesced over 250 ms rather than posted for every
 rendered frame. The app does not submit terminal output as a spoken announcement. In the key
 terminal window, concise announcements describe input ownership changes, shell exit,
-and program-reported transitions from busy to idle or into error. Progress and animation frames do
+and program-reported transitions from busy to idle or into error. In a workspace
+these announcements come from visible panes and start with the pane number.
+Progress and animation frames do
 not generate announcements. Assistive technology controls how notifications are spoken.
 
 ## Validation status
@@ -155,8 +171,10 @@ and the Agents settings audit read the system accessibility tree. The
 workspace audit checks the local picker, pending requests and the change
 from a stale screen to a disconnected one. It reads both local and SSH
 permission dialogs with a multiline command and checks the available
-buttons without submitting a decision. These tests do not exercise a
-screen reader.
+buttons without submitting a decision. The [pane reading test](../macos/Tests/AkittyKitTests/WorkspacePaneReadingTests.swift)
+checks which text areas the system exposes after a tab switch, their
+order in a stacked split and the keyboard target after the query. These
+tests do not exercise a screen reader.
 
 Keyboard/VoiceOver sessions still need to validate reading order, focus restoration,
 tabs and split panes, Settings, exact command pronunciation, selection, scrollback,

@@ -3,6 +3,28 @@ import XCTest
 @testable import AkittyKit
 
 extension WorkspaceTests {
+    @MainActor func testDisconnectBeforeTheFirstScreenDoesNotOfferAReadOnlyCopy() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let group = try await client.open(.init(host: nil, name: "early"), create: true, directory: nil,
+                                          instance: nil, allowRequests: false, preferences: .init())
+        let session = try XCTUnwrap(group.sessions.first)
+        let view = try TerminalView(forceSoftware: true, workspaceSession: session)
+        defer { view.shutdown() }
+        var status: PaneStatus?
+        view.onPaneStatus = { status = $0 }
+        try XCTUnwrap(session.workspacePane?.attachment).disconnect()
+        view.poll()
+        XCTAssertNil(view.snapshot)
+        XCTAssertEqual(view.workspaceDisplayState, .disconnected)
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace early, Disconnected · No screen")
+        XCTAssertEqual(view.accessibilityHelp(), "No screen was received before disconnecting.")
+        XCTAssertEqual(status?.display, "Disconnected · No screen")
+        XCTAssertEqual(view.accessibilitySelectedText(), "")
+        view.send("exit\r")
+        XCTAssertEqual(view.inputCount, 0)
+    }
+
     @MainActor func testDelayedFirstScreenNeverClaimsThatTypingIsAvailable() async throws {
         let daemon = Process()
         let (helper, env) = try await privateWorkspaceHelper(daemon: daemon)
@@ -20,6 +42,8 @@ extension WorkspaceTests {
         try await Task.sleep(for: .milliseconds(2400))
         XCTAssertNil(view.snapshot)
         XCTAssertEqual(view.workspaceDisplayState, .connecting)
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace first, Connecting")
+        XCTAssertTrue(view.accessibilityHelp()?.contains("Input unavailable") == true)
         XCTAssertTrue(bar.status.stringValue.contains("Input unavailable"))
         XCTAssertNotEqual(bar.status.toolTip, WorkspaceDisplayState.delayedInput)
         let board = NSPasteboard.withUniqueName()
@@ -38,6 +62,7 @@ extension WorkspaceTests {
         guard daemon.resume() else { throw AkittyError.core("Could not resume the test daemon") }
         paused = false
         try await waitForLayout(owner, count: 1)
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace first")
         view.setMarkedText("輸入", selectedRange: range, replacementRange: range)
         XCTAssertTrue(view.hasMarkedText())
         view.unmarkText()
@@ -46,6 +71,8 @@ extension WorkspaceTests {
         XCTAssertEqual(final.exit_code, 7)
         view.applySnapshot(.failure(AkittyError.core("No final update")))
         XCTAssertEqual(view.workspaceDisplayState, .exited)
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace first, Exited")
+        XCTAssertEqual(view.accessibilityHelp(), "Exit code 7.")
         XCTAssertEqual(bar.status.stringValue, "Exited (7)")
         let session = view.session
         let warning = try await Task.detached { try session.endWorkspace() }.value

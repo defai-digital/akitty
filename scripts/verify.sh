@@ -49,7 +49,7 @@ window_groups=(
     'AkittyKitTests[.]Workspace(?!ApprovalTests/)'
 )
 settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
-workspace_ax_test='WorkspaceAccessibilityTests/testSystemAccessibilityForWorkspaceSelectionStatusAndReview$'
+workspace_ax_test='WorkspaceAccessibilityTests/testSystemAccessibilityForWorkspaceSelectionStatusAndReview$|WorkspaceTests/testSystemAccessibilityReadsOnlyVisibleWorkspacePanes$'
 saved_approval_test='AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared$'
 grouped_tests=$(IFS='|'; echo "${window_groups[*]}")
 isolated_tests="$settings_ax_test|$workspace_ax_test|$saved_approval_test"
@@ -103,6 +103,6 @@ python3 scripts/test_workspace_agents.py
 bash scripts/test_install.sh
 python3 scripts/check_public.py
 python3 scripts/check_public.py --messages HEAD
-# Both tests finish launching the application and change its activation policy.
+# These tests finish launching the application and change its activation policy.
 swift test --skip-build --package-path macos --filter "$workspace_ax_test"
 swift test --skip-build --package-path macos --filter "$settings_ax_test"

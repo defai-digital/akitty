@@ -479,6 +479,9 @@ final class WorkspaceTests: XCTestCase {
         for _ in 0..<50 where !view.workspaceDisconnectReported { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(foreground.workspaceDisplayState, .disconnected)
         XCTAssertEqual(view.workspaceDisplayState, .disconnected)
+        XCTAssertEqual(foreground.accessibilityLabel(), "Pane 2, local workspace native, Disconnected · Last screen")
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace native, Disconnected · Last screen")
+        XCTAssertTrue(view.accessibilityHelp()?.contains("read only") == true)
         let bar = try XCTUnwrap(window.workspaceBar)
         XCTAssertEqual(bar.status.stringValue, "Disconnected · Last screen")
         XCTAssertEqual(bar.detach.title, "Close")
@@ -685,6 +688,8 @@ final class WorkspaceTests: XCTestCase {
         defer { overview.close() }
         view.applySnapshot(.failure(AkittyError.core("Unexpected snapshot data")))
         XCTAssertEqual(view.workspaceDisplayState, .stale)
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace native, Stale screen")
+        XCTAssertEqual(view.accessibilityHelp(), WorkspaceDisplayState.delayedInput)
         XCTAssertEqual(view.snapshot?.revision, screen.revision)
         XCTAssertEqual(view.workspaceCounters.snapshotFailures, 1)
         let stale = try XCTUnwrap(app.workspaceEntities().first)
@@ -700,6 +705,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(row.unread)
         XCTAssertNil(row.shellDirectory)
         view.applySnapshot(.success(nil))
+        XCTAssertEqual(view.accessibilityLabel(), "Pane 1, local workspace native")
+        XCTAssertNotEqual(view.accessibilityHelp(), WorkspaceDisplayState.delayedInput)
         XCTAssertEqual(app.workspaceEntities().first?.state, original.state)
         XCTAssertNotEqual(states.last?.display, "Stale screen")
         XCTAssertNotEqual(states.last?.kind, .failure)
@@ -1096,6 +1103,7 @@ final class WorkspaceTests: XCTestCase {
         let editor = try XCTUnwrap(owner.paneLabelEditor)
         let prompt = editor.prompt
         XCTAssertEqual(prompt.messageText, "Label native @ build · Pane 1")
+        XCTAssertEqual(first.accessibilityLabel(), "Pane 1, SSH workspace native on build")
         let field = editor.field
         for _ in 0..<100 where field.currentEditor() == nil { try await Task.sleep(for: .milliseconds(10)) }
         let input = try XCTUnwrap(field.currentEditor() as? NSTextView)
@@ -1169,8 +1177,9 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(owner.workspaceBar?.identity.toolTip?.contains(label) == true)
         let bar = try XCTUnwrap(owner.workspaceBar)
         XCTAssertTrue(AgentAccessibilityAuditTests.elements(of: bar).contains {
-            $0.label.contains("pane 2") && $0.label.contains(label)
+            $0.label == "Pane 2, local workspace native, 2 of 8 panes, label: \(label)"
         })
+        XCTAssertEqual(second.accessibilityLabel(), "Pane 2, local workspace native")
         XCTAssertEqual(second.session.workspaceLabel, original)
         XCTAssertFalse(try XCTUnwrap(owner.window).title.contains(label))
         XCTAssertFalse(String(decoding: try XCTUnwrap(WorkspaceDiagnostics(window: owner)).encoded(), as: UTF8.self).contains(label))
@@ -1729,6 +1738,7 @@ final class WorkspaceTests: XCTestCase {
         _ = try await waitForScreen(terminal) { !$0.exited }
         terminal.send("printf '\\033]2;PRIVATE_TITLE\\007PRIVATE_TEXT\\n'\r")
         _ = try await waitForScreen(terminal) { $0.title == "PRIVATE_TITLE" }
+        XCTAssertEqual(terminal.accessibilityLabel(), "Pane 1, SSH workspace native on user@private.example")
         let listed = try await ListWorkspacePanesIntent().perform()
         let pane = try XCTUnwrap(listed.value?.first)
         XCTAssertEqual(pane.summary, "native · Pane 1 (SSH). Last observed state: Attached.")

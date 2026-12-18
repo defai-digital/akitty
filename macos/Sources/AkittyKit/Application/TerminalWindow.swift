@@ -1195,7 +1195,7 @@ import AppKit
         workspaceBar.update(target: workspace, pane: terminal.session.workspacePane?.id,
                             count: panes.count, state: state, exit: terminal.snapshot?.exit_code,
                             waiting: waiting, editing: workspaceEditing, note: app?.workspacePaneLabels.label(for: terminal.session),
-                            hasScreen: terminal.snapshot?.lines.isEmpty == false)
+                            hasScreen: terminal.hasWorkspaceScreen)
     }
 
     var allowsWorkspaceAction: Bool {
