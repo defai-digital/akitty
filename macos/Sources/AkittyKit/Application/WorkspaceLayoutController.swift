@@ -47,7 +47,7 @@ import AppKit
     }
 
     func edit<Value: Sendable>(_ change: @escaping @Sendable (WorkspaceAttachment, WorkspaceLayout) throws -> Value,
-                               apply: @escaping @MainActor (TerminalWindow, Value) throws -> Void) {
+                               apply: @escaping @MainActor (TerminalWindow, Value, WorkspaceLayout) throws -> Void) {
         guard let window, !editing, !finishing, let layout = window.workspaceLayout(),
               window.active?.session.workspaceDisconnected == false else { return }
         editing = true
@@ -59,7 +59,7 @@ import AppKit
                 defer { self.editing = false; window.refreshWorkspaceBar(); self.changed() }
                 do {
                     let value = try result.get()
-                    do { try apply(window, value) }
+                    do { try apply(window, value, layout) }
                     catch {
                         // The daemon has committed the edit. Do not create a
                         // replacement shell or allow input into a partial view.

@@ -339,6 +339,7 @@ final class WorkspaceConnection: @unchecked Sendable {
         let `protocol`: Int
         let workspace_layouts: Bool?
         let workspace_starters: Bool?
+        let workspace_stacks: Bool?
         let workspace_ids: Bool?
         let pane_limit, pty_limit: Int?
         let local_approval: Bool?
@@ -389,8 +390,8 @@ final class WorkspaceConnection: @unchecked Sendable {
 
     /// Keep the envelope so the writer can distinguish a definite refusal
     /// from an unreadable response to a potentially committed creation.
-    func addPaneReply(relativeTo source: UInt32, split: Bool, limit: Int) throws -> Data {
-        try exchange(["op": "add_pane", "relative_to": source, "placement": split ? "split" : "tab"], limit: limit)
+    func addPaneReply(relativeTo source: UInt32, placement: WorkspacePlacement, limit: Int) throws -> Data {
+        try exchange(["op": "add_pane", "relative_to": source, "placement": placement.rawValue], limit: limit)
     }
 
     func coreRequest(_ request: [String: Any], pane: UInt32? = nil) throws -> Data {

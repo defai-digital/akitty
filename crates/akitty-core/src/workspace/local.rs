@@ -4,7 +4,7 @@
 mod peer;
 mod shell;
 
-use super::{Attachment, Launch, Sessions, Slot, Starter, TimedFd, attach, create, random_id, read_frame, write_frame};
+use super::{Attachment, ClientLayout, Launch, Sessions, Slot, Starter, TimedFd, attach, create, random_id, read_frame, write_frame};
 use crate::session::{Session, ShellIntegration};
 use crate::{Reply, response_bytes};
 use serde::Deserialize;
@@ -38,7 +38,11 @@ enum Start {
     Attach { name: String, instance: String },
     CreateLayout { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
     CreateStarter { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool, starter: Starter },
-    AttachLayout { name: String, instance: String, workspace_id: Option<String> },
+    AttachLayout {
+        name: String, instance: String, workspace_id: Option<String>,
+        #[serde(default)]
+        supports_stacks: bool,
+    },
     Bind { name: String, instance: String, attachment: String, secret: String },
 }
 
@@ -430,9 +434,9 @@ fn open<'a>(
             let launch = Launch { shell: Some(shell), cwd, scrollback: Some(scrollback) };
             create(sessions, name, launch, Some(integration), layouts, starter)?
         }
-        Start::Attach { name, instance } => attach(sessions, name, Some(&instance), None, false)?,
-        Start::AttachLayout { name, instance, workspace_id } =>
-            attach(sessions, name, Some(&instance), workspace_id.as_deref(), true)?,
+        Start::Attach { name, instance } => attach(sessions, name, Some(&instance), None, ClientLayout::Single)?,
+        Start::AttachLayout { name, instance, workspace_id, supports_stacks } =>
+            attach(sessions, name, Some(&instance), workspace_id.as_deref(), ClientLayout::Tabs { supports_stacks })?,
         Start::Bind { name, instance, attachment, secret } => {
             let workspace = lookup(sessions, &name, &instance)?;
             let mut state = workspace.state.lock().map_err(|_| STALE)?;

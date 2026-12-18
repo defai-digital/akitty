@@ -69,7 +69,8 @@ final class WorkspaceApproval: @unchecked Sendable {
                      preferences: TerminalPreferences, directory: String?, helper: URL? = nil,
                      environment: [String: String] = ProcessInfo.processInfo.environment,
                      layouts: Bool = false, workspaceID: String? = nil, requireID: Bool = false,
-                     starter: WorkspaceStarter? = nil, onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
+                     starter: WorkspaceStarter? = nil, supportsStacks: Bool = false,
+                     onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
         guard starter == nil || (layouts && requireID && instance == nil && workspaceID == nil && allowRequests) else {
             throw WorkspaceClient.UnsupportedStarter.layout
         }
@@ -85,6 +86,7 @@ final class WorkspaceApproval: @unchecked Sendable {
             request["op"] = layouts ? "attach_layout" : "attach"
             request["instance"] = instance
             if let workspaceID { request["workspace_id"] = workspaceID }
+            if supportsStacks { request["supports_stacks"] = true }
         } else {
             let shell = preferences.shell.isEmpty ? environment["SHELL"] ?? "/bin/zsh" : preferences.shell
             guard allowRequests, preferences.shellIntegration, ["bash", "zsh"].contains((shell as NSString).lastPathComponent) else {
@@ -96,14 +98,15 @@ final class WorkspaceApproval: @unchecked Sendable {
             request["folder_history"] = preferences.folderHistory
             if let directory { request["cwd"] = directory }
             if let starter {
-                return try WorkspaceAttachment.start(starter, target: target, data: data, settings: request, reviewed: true)
+                return try WorkspaceAttachment.start(starter, target: target, data: data, settings: request,
+                                                     reviewed: true, supportsStacks: supportsStacks)
             }
         }
         let response = try CoreBridge.payload(data.localRequest(request))
         if layouts {
             return try WorkspaceAttachment.open(target, data: data, response: response, local: true,
                                                 instance: instance, allowRequests: allowRequests,
-                                                workspaceID: workspaceID, requireID: requireID)
+                                                workspaceID: workspaceID, requireID: requireID, supportsStacks: supportsStacks)
         }
         let opened = try JSONDecoder().decode(Opened.self, from: response)
         guard instance == nil || instance == opened.instance, opened.valid else {

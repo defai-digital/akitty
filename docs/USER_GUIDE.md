@@ -147,16 +147,30 @@ own shell on the same machine, using the original workspace's shell,
 starting folder and scrollback setting. You can have eight panes across
 all tabs in a workspace and 32 panes in total per account on that machine.
 Reorder tabs in the same window and drag the dividers to resize the panes.
-When you add a split, the existing panes keep their relative widths.
+When you press **⌘D**, the new column goes on the right and the
+existing columns keep their relative widths.
 For example, adding a third pane to a 30% and 70% pair leaves that pair
 in the same ratio and gives the new pane about a third of the row.
+
+**Stack panes in a column.** Focus a pane and choose **Shell → Split
+Workspace Pane Below**. The new shell appears just below it. Drag the
+horizontal divider to change their heights. You can stack panes in
+any column, for example to put tests above logs and keep an editor
+beside both. Next Pane and Previous Pane travel down one column before
+moving to the next. Both widths and heights return when you reattach.
+
+This command requires a helper with stacked panes on the workspace host.
+An older app cannot attach while the workspace has stacked panes.
+To go back to side-by-side panes, attach with a current app and move
+each extra row to a separate tab. You can then move it back to the
+adjacent tab as a column. This keeps the shell running.
 
 **Move a running pane.** Focus the pane and choose **Shell → Move
 Workspace Pane**. **To New Tab** takes one pane out of a split and
 opens it in a tab immediately to the right. **To Tab on Left** and
 **To Tab on Right** place the pane at the right edge of the adjacent
 tab. If the source tab becomes empty, it disappears. The remaining
-panes in each tab keep their relative widths.
+columns and rows keep their relative widths and heights.
 
 The same shell, output, label and review setting follow the pane.
 A request waiting in the destination tab may now be visible for review.

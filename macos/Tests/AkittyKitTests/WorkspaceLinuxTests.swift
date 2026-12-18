@@ -56,8 +56,25 @@ extension WorkspaceTests {
         window.perform(.newTab)
         try await waitForLayout(window, count: 2)
         XCTAssertFalse(window.active === first)
+        XCTAssertTrue(window.canSplitWorkspaceBelow)
+        window.splitWorkspaceBelow()
+        try await waitForLayout(window, count: 3)
+        let lower = try XCTUnwrap(window.active)
+        XCTAssertEqual(lower.session.workspacePane?.id, 3)
+        XCTAssertNil(lower.sshReview)
+        let column = try XCTUnwrap(lower.superview?.superview as? WorkspaceSplitView)
+        XCTAssertFalse(column.isVertical)
+        column.setPosition((column.bounds.height - column.dividerThickness) * 0.35, ofDividerAt: 0)
+        window.window?.layoutIfNeeded()
+        let stacked = try XCTUnwrap(window.workspaceLayout()?.tabs.last)
+        XCTAssertEqual(stacked.panes, [2, 3])
+        XCTAssertEqual(stacked.rowWeights?.map(\.count), [2])
+        lower.send("printf '\\n%s%s\\n' LOWER_ \"$$\"\r")
+        let lowerScreen = try await waitForScreen(lower) { $0.lines.contains { $0.hasPrefix("LOWER_") } }
+        let lowerID = try XCTUnwrap(lowerScreen.lines.first { $0.hasPrefix("LOWER_") }).trimmingCharacters(in: .whitespaces)
+        XCTAssertNotNil(Int(lowerID.dropFirst(6)))
         let list = try await ListWorkspacePanesIntent().perform()
-        XCTAssertEqual(list.value?.count, 2)
+        XCTAssertEqual(list.value?.count, 3)
         let selected = try XCTUnwrap(list.value?.first { $0.name == "linux-test · Pane 1" })
         let sibling = try XCTUnwrap(list.value?.first { $0.name == "linux-test · Pane 2" })
         let otherStatus = GetWorkspacePaneStatusIntent()
@@ -167,23 +184,28 @@ extension WorkspaceTests {
         var detached = false
         for _ in 0..<20 {
             let listings = try await client.list(host: target.host)
-            if listings.contains(where: { $0.name == target.name && !$0.attached && $0.pane_count == 2 }) {
+            if listings.contains(where: { $0.name == target.name && !$0.attached && $0.pane_count == 3 }) {
                 detached = true
                 break
             }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard detached else { return XCTFail("Expected a detached two-pane workspace on the Linux host.") }
+        guard detached else { return XCTFail("Expected a detached three-pane workspace on the Linux host.") }
         let picker = WorkspaceApprovalTests.Picker([true, true], target: target)
         defer { picker.stop() }
         let attached = try await AttachWorkspaceIntent().perform()
         XCTAssertEqual(picker.dialogs, ["workspace-host-dialog", "workspace-picker-dialog"])
         let restored = try XCTUnwrap(app.windows.last)
-        try await waitForLayout(restored, count: 2)
+        try await waitForLayout(restored, count: 3)
+        XCTAssertEqual(restored.workspaceLayout()?.tabs.last, stacked)
+        let restoredLower = try XCTUnwrap(restored.panes.last?.terminal)
+        XCTAssertEqual(restoredLower.session.workspacePane?.id, 3)
+        restoredLower.send("printf '\\n%s%s\\n' AGAIN_ \"$$\"\r")
+        _ = try await waitForScreen(restoredLower) { $0.lines.contains { $0.hasPrefix("AGAIN_" + lowerID.dropFirst(6)) } }
         XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.sshReview == nil && !$0.terminal.session.acceptsLocalAgentRequests })
         XCTAssertEqual(restored.workspace, target)
         let current = try await WorkspacePaneEntityQuery().allEntities()
-        XCTAssertEqual(current.count, 2)
+        XCTAssertEqual(current.count, 3)
         XCTAssertEqual(attached.value?.map(\.id), current.map(\.id))
         XCTAssertTrue(current.allSatisfy { $0.connection == "SSH" })
         XCTAssertFalse(current.contains { $0.id == selected.id })
@@ -221,6 +243,7 @@ extension WorkspaceTests {
         let pane = try XCTUnwrap(owner.active), target = try XCTUnwrap(owner.workspace)
         let attachment = try XCTUnwrap(pane.session.workspacePane?.attachment)
         let identity = try XCTUnwrap(attachment.workspaceID)
+        let saved = try XCTUnwrap(owner.workspaceLayout())
         let count = max(128, (pane.snapshot?.rows ?? 24) * 3)
         pane.send("""
             printf '\\n%s%s\\n' BEFORE_ LOSS; sleep 2; \
@@ -243,7 +266,7 @@ extension WorkspaceTests {
         window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
         try await Task.sleep(for: .seconds(2))
         let listings = try await client.list(host: target.host)
-        XCTAssertTrue(listings.contains { $0.workspace_id == identity && !$0.attached && $0.pane_count == 2 })
+        XCTAssertTrue(listings.contains { $0.workspace_id == identity && !$0.attached && $0.pane_count == saved.ids.count })
         XCTAssertEqual(pane.snapshot?.lines, frozen.lines)
         let picker = WorkspaceApprovalTests.Picker([true, true], target: target, mode: .reattach(localReview: nil), in: window)
         defer { picker.stop() }
@@ -256,7 +279,8 @@ extension WorkspaceTests {
         let restored = try XCTUnwrap(app.windows.first { $0.workspace == target && $0 !== owner })
         XCTAssertFalse(app.windows.contains { $0 === owner })
         XCTAssertEqual(restored.active?.session.workspacePane?.attachment.workspaceID, identity)
-        try await waitForLayout(restored, count: 2)
+        try await waitForLayout(restored, count: saved.ids.count)
+        XCTAssertEqual(restored.workspaceLayout(), saved)
         XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.sshReview == nil })
         let live = try XCTUnwrap(restored.active)
         let latest = try await waitForScreen(live) { $0.lines.contains { $0.hasPrefix("RESUMED_" + shell) } }

@@ -10,6 +10,7 @@ pub(super) const MAX_PANES: usize = 8;
 pub(super) enum Placement {
     Tab,
     Split,
+    Below,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -24,18 +25,79 @@ pub(super) struct Layout {
 struct Tab {
     panes: Vec<u32>,
     focused: u32,
+    // Read panes top to bottom within each column, then left to right.
+    // Flat tabs keep their original encoding and one width per pane.
     weights: Vec<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    row_weights: Option<Vec<Vec<u32>>>,
+}
+
+fn mean(weights: &[u32]) -> u32 {
+    // Both axes have at most eight weights of at most 1,000,000.
+    let count = weights.len() as u32;
+    (weights.iter().sum::<u32>() + count / 2) / count
 }
 
 impl Tab {
     fn new(id: u32) -> Self {
-        Self { panes: vec![id], focused: id, weights: vec![1] }
+        Self { panes: vec![id], focused: id, weights: vec![1], row_weights: None }
+    }
+
+    fn valid_geometry(&self) -> bool {
+        let valid = |weights: &[u32]| (1..=MAX_PANES).contains(&weights.len())
+            && weights.iter().all(|weight| (1..=1_000_000).contains(weight));
+        if !valid(&self.weights) { return false; }
+        let Some(rows) = &self.row_weights else { return self.weights.len() == self.panes.len(); };
+        rows.len() == self.weights.len() && rows.len() < self.panes.len()
+            && rows.iter().all(|column| valid(column) && (column.len() > 1 || column[0] == 1))
+            && rows.iter().map(Vec::len).sum::<usize>() == self.panes.len()
+    }
+
+    fn insert_below(&mut self, id: u32, relative_to: u32) -> Result<(), String> {
+        let index = self.panes.iter().position(|&pane| pane == relative_to)
+            .ok_or("The source pane is no longer in this tab.")?;
+        let rows = self.row_weights.get_or_insert_with(|| vec![vec![1]; self.weights.len()]);
+        let mut slot = index;
+        for column in rows {
+            if slot < column.len() {
+                column.insert(slot + 1, mean(column));
+                self.panes.insert(index + 1, id);
+                self.focused = id;
+                return Ok(());
+            }
+            slot -= column.len();
+        }
+        Err("Invalid workspace column.".into())
+    }
+
+    fn remove_panes(&mut self, remaining: &mut BTreeSet<u32>) {
+        if !self.panes.iter().any(|id| remaining.contains(id)) { return; }
+        let mut ids = self.panes.iter();
+        let mut rows = Vec::new();
+        let mut widths = Vec::new();
+        for (index, &width) in self.weights.iter().enumerate() {
+            let column = self.row_weights.as_ref().map_or(&[1][..], |all| &all[index]);
+            let mut heights: Vec<_> = column.iter().zip(&mut ids)
+                .filter_map(|(&height, id)| (!remaining.contains(id)).then_some(height)).collect();
+            if heights.is_empty() { continue; }
+            if heights.len() == 1 { heights[0] = 1; }
+            widths.push(width);
+            rows.push(heights);
+        }
+        self.panes.retain(|id| !remaining.remove(id));
+        if widths.len() == 1 { widths[0] = 1; }
+        self.weights = widths;
+        self.row_weights = (self.weights.len() < self.panes.len()).then_some(rows);
     }
 }
 
 impl Layout {
     pub(super) fn new() -> Self {
         Self { selected: 1, tabs: vec![Tab::new(1)] }
+    }
+
+    pub(super) fn has_stacks(&self) -> bool {
+        self.tabs.iter().any(|tab| tab.row_weights.is_some())
     }
 
     /// Saving geometry cannot add, hide, duplicate or delete a live shell.
@@ -46,9 +108,8 @@ impl Layout {
             || !self.tabs.iter().any(|tab| tab.focused == self.selected)
             || self.tabs.iter().any(|tab| {
                 !(1..=MAX_PANES).contains(&tab.panes.len())
-                    || tab.panes.len() != tab.weights.len()
+                    || !tab.valid_geometry()
                     || !tab.panes.contains(&tab.focused)
-                    || tab.weights.iter().any(|weight| !(1..=1_000_000).contains(weight))
                     || tab.panes.iter().any(|id| !missing.remove(id))
             })
             || !missing.is_empty()
@@ -64,15 +125,13 @@ impl Layout {
             .ok_or("The source pane is no longer in this workspace.")?;
         match placement {
             Placement::Tab => next.tabs.insert(index + 1, Tab::new(id)),
+            Placement::Below => next.tabs[index].insert_below(id, relative_to)?,
             Placement::Split => {
                 let tab = &mut next.tabs[index];
-                // Give the new pane the nearest mean share and preserve
-                // every previous ratio. At most eight weights of 1,000,000.
-                let count = tab.weights.len() as u32;
-                let mean = (tab.weights.iter().sum::<u32>() + count / 2) / count;
                 tab.panes.push(id);
                 tab.focused = id;
-                tab.weights.push(mean);
+                tab.weights.push(mean(&tab.weights));
+                if let Some(rows) = &mut tab.row_weights { rows.push(vec![1]); }
             }
         }
         next.selected = id;
@@ -100,12 +159,7 @@ impl Layout {
             {
                 tab.focused = focus;
             }
-            let mut weights = Vec::new();
-            for (id, weight) in tab.panes.iter().zip(&tab.weights) {
-                if !ids.contains(id) { weights.push(*weight); }
-            }
-            tab.panes.retain(|id| !remaining.remove(id));
-            tab.weights = weights;
+            tab.remove_panes(&mut remaining);
         }
         if !remaining.is_empty() {
             return Err("Choose existing panes and leave one open. End the workspace to stop all shells.".into());
@@ -144,7 +198,7 @@ impl Starter {
     pub(super) fn layout(self) -> Layout {
         let ids: Vec<_> = (1..=self.count() as u32).collect();
         let tabs = ids.chunks(2).map(|panes| Tab {
-            panes: panes.to_vec(), focused: panes[0], weights: vec![1; panes.len()],
+            panes: panes.to_vec(), focused: panes[0], weights: vec![1; panes.len()], row_weights: None,
         }).collect();
         Layout { selected: 1, tabs }
     }
@@ -153,6 +207,52 @@ impl Starter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertical_split_preserves_both_axes_and_collapses_singletons() {
+        let initial: Layout = serde_json::from_value(serde_json::json!({"selected":2, "tabs":[
+            {"panes":[1,2,3],"focused":2,"weights":[3,6],"row_weights":[[4,7],[1]]}
+        ]})).unwrap();
+        initial.validate(1..=3).unwrap();
+        let below = initial.adding(4, 1, Placement::Below).unwrap();
+        assert_eq!(below.tabs[0].panes, [1, 4, 2, 3]);
+        assert_eq!(below.tabs[0].weights, [3, 6]);
+        assert_eq!(below.tabs[0].row_weights, Some(vec![vec![4, 6, 7], vec![1]]));
+        assert_eq!((below.selected, below.tabs[0].focused), (4, 4));
+        let split = below.adding(5, 1, Placement::Split).unwrap();
+        assert_eq!(split.tabs[0].weights, [3, 6, 5]);
+        assert_eq!(split.tabs[0].row_weights, Some(vec![vec![4, 6, 7], vec![1], vec![1]]));
+        let other = split.adding(6, 3, Placement::Below).unwrap();
+        let partial = other.removing(&[1, 3]).unwrap();
+        assert_eq!(partial.tabs[0].panes, [4, 2, 6, 5]);
+        assert_eq!(partial.tabs[0].row_weights, Some(vec![vec![6, 7], vec![1], vec![1]]));
+        assert_eq!(partial.selected, 6);
+        let flat = partial.removing(&[6, 2]).unwrap();
+        assert_eq!(flat.selected, 5);
+        assert_eq!(flat.tabs[0].weights, [3, 5]);
+        assert!(serde_json::to_value(&flat).unwrap()["tabs"][0].get("row_weights").is_none());
+    }
+
+    #[test]
+    fn every_eight_pane_grouping_survives_every_partial_close() {
+        // Each of the seven gaps can start a new column or continue the last one.
+        for columns in 0..128 {
+            let mut layout = Layout::new();
+            for id in 2..=8 {
+                let placement = if columns & (1 << (id - 2)) == 0 { Placement::Below } else { Placement::Split };
+                layout = layout.adding(id, id - 1, placement).unwrap();
+            }
+            layout.validate(1..=8).unwrap();
+            for mask in 1..255 {
+                let ids: Vec<u32> = (1..=8).filter(|id| mask & (1 << (id - 1)) != 0).collect();
+                let kept: Vec<u32> = (1..=8).filter(|id| !ids.contains(id)).collect();
+                let changed = layout.removing(&ids).unwrap();
+                changed.validate(kept.iter().copied()).unwrap();
+                assert_eq!(changed.tabs[0].panes, kept);
+                assert_eq!(changed.selected, *kept.last().unwrap());
+            }
+        }
+    }
 
     #[test]
     fn starter_has_equal_width_pairs_and_an_editable_last_tab() {

@@ -1490,6 +1490,96 @@ import XCTest
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
+    func testStackedRowsKeepLocalReviewBindingsThroughMovesAndSiblingClosure() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        fixture.service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
+        let owner = try await fixture.startReviewedProject()
+        let host = try XCTUnwrap(owner.window)
+        let upper = try XCTUnwrap(owner.active)
+        let upperBinding = try XCTUnwrap(upper.session.workspaceApproval)
+        func below(_ count: Int) async throws -> TerminalView {
+            XCTAssertTrue(owner.canSplitWorkspaceBelow)
+            owner.splitWorkspaceBelow()
+            try await fixture.wait {
+                owner.active?.poll()
+                return !owner.workspaceEditing && owner.panes.count == count && owner.active?.snapshot?.shell?.ready == true
+            }
+            return try XCTUnwrap(owner.active)
+        }
+        let lower = try await below(6)
+        let lowerBinding = try XCTUnwrap(lower.session.workspaceApproval)
+        owner.focus(upper)
+        let middle = try await below(7)
+        let extra = try await below(8)
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.first?.panes, [1, 7, 8, 6, 2])
+        XCTAssertFalse(owner.canSplitWorkspaceBelow)
+        XCTAssertTrue(owner.active === extra)
+        XCTAssertEqual(Set(owner.panes.compactMap { $0.terminal.session.workspaceApproval?.instance }).count, 8)
+        func end(_ view: TerminalView, remaining: Int) async throws {
+            owner.focus(view)
+            let binding = try XCTUnwrap(view.session.workspaceApproval)
+            owner.perform(.closePane)
+            let sheet = try XCTUnwrap(host.attachedSheet)
+            host.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            try await fixture.wait { !owner.workspaceEditing && owner.panes.count == remaining && !binding.connected }
+            XCTAssertFalse(owner.panes.contains { $0.terminal === view })
+        }
+        try await end(extra, remaining: 7)
+        XCTAssertTrue(owner.active === lower)
+        owner.focus(middle)
+        XCTAssertTrue(owner.moveWorkspacePane(.newTab))
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 6, 2], [7], [3, 4], [5]])
+        XCTAssertTrue(owner.moveWorkspacePane(.left))
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.first?.panes, [1, 6, 2, 7])
+        try await end(middle, remaining: 6)
+        try await end(try XCTUnwrap(owner.panes.last?.terminal), remaining: 5)
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 6, 2], [3, 4]])
+        XCTAssertEqual(owner.workspaceLayout()?.tabs.first?.rowWeights?.map(\.count), [2, 1])
+        XCTAssertTrue(upper.session.workspaceApproval === upperBinding && upperBinding.connected)
+        XCTAssertTrue(lower.session.workspaceApproval === lowerBinding && lowerBinding.connected)
+        let expected = fixture.root.appendingPathComponent("expected")
+        let proof = fixture.root.appendingPathComponent("proof")
+        lower.send("echo $$ > expected\r")
+        try await fixture.wait {
+            lower.poll()
+            return (try? Data(contentsOf: expected).isEmpty) == false && lower.snapshot?.shell?.ready == true
+        }
+        owner.selectTab(at: 1)
+        let rows = try await fixture.list()
+        func request(_ id: Int) async throws -> [String: Any] {
+            let key = try XCTUnwrap(rows.first { $0["workspace_pane"] as? Int == id }?["pane"] as? String)
+            return try await fixture.send(["op": "request", "pane": key, "command": "echo $$ >> proof", "request_id": "row-\(id)"])
+        }
+        let deny = Task { try await request(1) }
+        let allow = Task { try await request(6) }
+        try await fixture.wait { fixture.service.pendingCount == 2 }
+        XCTAssertNil(host.attachedSheet)
+        owner.selectTab(at: 0)
+        try await fixture.wait { host.attachedSheet != nil }
+        let first = try XCTUnwrap(owner.active)
+        XCTAssertTrue(first === upper || first === lower)
+        XCTAssertFalse(owner.canSplitWorkspaceBelow)
+        XCTAssertFalse(owner.moveWorkspacePane(.newTab))
+        try await fixture.answer(first, allow: first === lower)
+        let second = first === upper ? lower : upper
+        try await fixture.wait { host.attachedSheet != nil && owner.active === second && fixture.service.pendingCount == 1 }
+        try await fixture.answer(second, allow: second === lower)
+        let denied = try await deny.value, allowed = try await allow.value
+        XCTAssertEqual(denied["error_code"] as? String, "denied")
+        XCTAssertEqual((allowed["data"] as? [String: Any])?["approval"] as? String, "human")
+        try await fixture.wait { (try? Data(contentsOf: proof).isEmpty) == false }
+        XCTAssertEqual(try Data(contentsOf: expected), try Data(contentsOf: proof))
+        let saved = try XCTUnwrap(owner.workspaceLayout())
+        host.close()
+        let restored = try await fixture.reopenProjectWithoutReview()
+        XCTAssertEqual(restored.workspaceLayout(), saved)
+        XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.session.workspaceApproval == nil })
+        XCTAssertFalse(upperBinding.connected || lowerBinding.connected)
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
     func testTwoWorkspaceWindowsWithPaneOneRequireSeparateAnswersForTheSameCommand() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }

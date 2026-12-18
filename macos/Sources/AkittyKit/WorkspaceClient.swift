@@ -179,6 +179,7 @@ struct WorkspaceClient: Sendable {
             let features = try connection.features()
             let layouts = features.workspace_layouts == true
             let identified = features.workspace_ids == true
+            let stacks = layouts && identified && features.workspace_stacks == true
             if let starter {
                 // Match WorkspaceCatalog's bounds. Never start a group that
                 // this client would then refuse to list for attachment.
@@ -204,7 +205,7 @@ struct WorkspaceClient: Sendable {
                 return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
                                                   preferences: preferences, directory: directory, helper: helper,
                                                   environment: environment ?? ProcessInfo.processInfo.environment, layouts: layouts,
-                                                  workspaceID: workspaceID, requireID: identified, starter: starter,
+                                                  workspaceID: workspaceID, requireID: identified, starter: starter, supportsStacks: stacks,
                                                   onConnect: pending.track)
             }
             let operation = create ? "create" : "attach"
@@ -214,16 +215,18 @@ struct WorkspaceClient: Sendable {
                 if target.host == nil, !preferences.shell.isEmpty { command["shell"] = preferences.shell }
                 command["scrollback"] = preferences.scrollback
                 if let starter {
-                    return try WorkspaceAttachment.start(starter, target: target, data: connection, settings: command, reviewed: false)
+                    return try WorkspaceAttachment.start(starter, target: target, data: connection, settings: command,
+                                                         reviewed: false, supportsStacks: stacks)
                 }
             } else if let workspaceID {
                 command["op"] = "attach_listed"
                 command["workspace_id"] = workspaceID
+                if stacks { command["supports_stacks"] = true }
             }
             let response = try connection.payload(command, limit: 32_768)
             if layouts {
                 return try WorkspaceAttachment.open(target, data: connection, response: response,
-                                                    workspaceID: workspaceID, requireID: identified)
+                                                    workspaceID: workspaceID, requireID: identified, supportsStacks: stacks)
             }
             // A new client starts without a snapshot revision and waits for the
             // shell's keyboard and mouse modes before accepting input.

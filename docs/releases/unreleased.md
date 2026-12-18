@@ -1,5 +1,11 @@
 # Unreleased
 
+- **Shell → Split Workspace Pane Below** adds a shell under the focused
+  pane on a compatible local or SSH helper. Drag the dividers to change
+  column widths and row heights. Both return when you reattach. Older
+  apps can attach again once each column has a single pane.
+- While a new workspace shell starts, you can change tabs, adjust a
+  divider or start typing in Find without losing your selection.
 - **Shell → Move Workspace Pane** moves a running pane to a new tab or
   the tab on either side. The shell keeps its output, label and review
   setting. The saved grouping returns when you reattach.

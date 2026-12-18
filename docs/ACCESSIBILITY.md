@@ -33,6 +33,12 @@ The **Starting layout** pop-up announces the shell and tab counts.
 It defaults to one shell. Changing layouts clears the separate review
 checkbox. A helper compatibility error returns focus to the pop-up.
 
+In a persistent workspace, **Shell → Split Workspace Pane Below** adds
+a shell directly below the focused pane. Next Pane reads down a column
+and then moves to the top of the next column. Previous Pane reverses
+that order. If you switch tabs or start typing in Find while waiting
+for the new shell, the new pane opens without taking keyboard focus.
+
 The **Control (host)** column describes enforced input ownership. **Program reports
 (unverified)** and **Shell directory (unverified)** are information supplied by terminal
 programs. They do not authenticate an agent or prove that work succeeded.

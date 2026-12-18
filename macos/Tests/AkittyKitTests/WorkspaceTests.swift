@@ -287,11 +287,9 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
-    func testPaneCreationKeepsWriterOnlyAfterAValidRefusalOrMatchingLayout() async throws {
+    private func editConnection(reply: String, log: URL? = nil, truncate: Bool = false) throws -> WorkspaceConnection {
         let helper = FileManager.default.temporaryDirectory.appendingPathComponent("layout-reply-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: helper) }
-        // Return a complete frame on a still-live transport. The exchange
-        // layer cannot tell whether the daemon committed a pane.
+        addTeardownBlock { try? FileManager.default.removeItem(at: helper) }
         let script = #"""
         #!/usr/bin/env python3
         import json, os, sys
@@ -299,27 +297,37 @@ final class WorkspaceTests: XCTestCase {
         while header := stream.read(4):
             request = json.loads(stream.read(int.from_bytes(header, 'big')))
             data = b'{"version":1,"ok":true,"data":{}}'
-            if request["op"] == "add_pane":
+            if "EDIT_LOG" in os.environ:
+                with open(os.environ["EDIT_LOG"], "a") as log:
+                    print(request["op"], request.get("placement", "-"), file=log)
+            if request["op"] in ("add_pane", "end_panes"):
                 data = os.environ["REPLY"].encode()
+                if os.environ.get("TRUNCATE") == "1":
+                    sys.stdout.buffer.write(len(data).to_bytes(4, 'big') + data[:len(data)//2])
+                    break
             sys.stdout.buffer.write(len(data).to_bytes(4, 'big') + data)
             sys.stdout.buffer.flush()
         """#
         try Data(script.utf8).write(to: helper, options: .withoutOverwriting)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        var env = ProcessInfo.processInfo.environment
+        env["REPLY"] = reply; env["EDIT_LOG"] = log?.path; env["TRUNCATE"] = truncate ? "1" : nil
+        return try WorkspaceConnection(host: nil, helper: helper, environment: env)
+    }
+
+    func testPaneCreationKeepsWriterOnlyAfterAValidRefusalOrMatchingLayout() async throws {
         let initial = Data(#"{"layout":{"tabs":[{"panes":[1],"focused":1,"weights":[1]}],"selected":1}}"#.utf8)
         let valid = #"{"version":1,"ok":true,"data":{"pane":2,"layout":{"tabs":[{"panes":[1,2],"focused":2,"weights":[1,1]}],"selected":2}}}"#
         let refusal = #"{"version":1,"ok":false,"error":"Workspace limit reached."}"#
         for reply in [valid, refusal, "{", "{}", #"{"version":1,"ok":true}"#, #"{"version":1,"ok":true,"data":0}"#,
                       #"{"version":1,"ok":false}"#, valid.replacingOccurrences(of: "[1,2]", with: "[2,1]")] {
-            var env = ProcessInfo.processInfo.environment
-            env["REPLY"] = reply
-            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: env)
+            let connection = try editConnection(reply: reply)
             defer { connection.disconnect() }
             let opening = try WorkspaceAttachment.open(.init(host: nil, name: "layout"), data: connection, response: initial)
             let writer = try XCTUnwrap(opening.sessions.first?.workspacePane?.attachment)
             let layout = try XCTUnwrap(opening.layout)
             do {
-                let addition = try await Task.detached { try writer.add(relativeTo: 1, split: true, layout: layout) }.value
+                let addition = try await Task.detached { try writer.add(relativeTo: 1, placement: .split, layout: layout) }.value
                 XCTAssertEqual(reply, valid)
                 XCTAssertEqual(addition.session.workspacePane?.id, 2)
                 XCTAssertEqual(addition.layout.tabs.first?.weights, [1, 1])
@@ -331,6 +339,52 @@ final class WorkspaceTests: XCTestCase {
             opening.discard()
         }
         XCTAssertThrowsError(try CoreBridge.payload(Data(#"{"version":1,"ok":true,"data":0}"#.utf8)))
+    }
+
+    func testStackedEditsRequireNegotiationAndNeverRetryAmbiguousResults() async throws {
+        let identity = String(repeating: "a", count: 64)
+        let start = #"{"workspace_id":"\#(identity)","layout":{"tabs":[{"panes":[1],"focused":1,"weights":[1]}],"selected":1}}"#
+        let three = #"{"workspace_id":"\#(identity)","layout":{"tabs":[{"panes":[1,2,3],"focused":3,"weights":[1],"row_weights":[[1,1,1]]}],"selected":3}}"#
+        let valid = #"{"version":1,"ok":true,"data":{"pane":2,"layout":{"tabs":[{"panes":[1,2],"focused":2,"weights":[1],"row_weights":[[1,1]]}],"selected":2}}}"#
+        let flat = valid.replacingOccurrences(of: #""weights":[1],"row_weights":[[1,1]]"#, with: #""weights":[1,1]"#)
+        let refusal = #"{"version":1,"ok":false,"error":"Pane limit reached."}"#
+        let replies = [
+            "unsupported": valid, "success": valid, "truncated": valid, "malformed": "{", "flattened": flat,
+            "refused": refusal, "empty": refusal.replacingOccurrences(of: "Pane limit reached.", with: ""),
+            "mismatch": valid.replacingOccurrences(of: #""pane":2"#, with: #""workspace_id":"other","pane":2"#),
+            "end": flat.replacingOccurrences(of: #""pane":2,"#, with: "")
+        ]
+        for (scenario, reply) in replies {
+            let log = FileManager.default.temporaryDirectory.appendingPathComponent("edits-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: log) }
+            let connection = try editConnection(reply: reply, log: log, truncate: scenario == "truncated")
+            defer { connection.disconnect() }
+            let opening = try WorkspaceAttachment.open(.init(host: nil, name: "stack"), data: connection,
+                response: Data((scenario == "end" ? three : start).utf8), workspaceID: identity, supportsStacks: scenario != "unsupported")
+            defer { opening.discard() }
+            let layout = try XCTUnwrap(opening.layout)
+            let session = try XCTUnwrap(opening.sessions.last)
+            let writer = try XCTUnwrap(session.workspacePane?.attachment)
+            do {
+                if scenario == "end" {
+                    _ = try await Task.detached { try writer.end([session], layout: layout) }.value
+                    XCTFail("An end reply flattened a column with two surviving panes.")
+                } else {
+                    let addition = try await Task.detached { try writer.add(relativeTo: 1, placement: .below, layout: layout) }.value
+                    XCTAssertEqual(scenario, "success")
+                    XCTAssertEqual(addition.layout, layout.addingPane(2, relativeTo: 1, placement: .below))
+                }
+            } catch {
+                XCTAssertNotEqual(scenario, "success", error.localizedDescription)
+                if scenario == "refused" { XCTAssertEqual(error.localizedDescription, "Pane limit reached.") }
+            }
+            XCTAssertEqual(connection.isConnected, ["success", "unsupported", "refused"].contains(scenario), scenario)
+            if scenario == "unsupported" { XCTAssertFalse(FileManager.default.fileExists(atPath: log.path)) }
+            else {
+                let edit = scenario == "end" ? "end_panes -" : "add_pane below"
+                XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "save_layout -\n\(edit)\n", scenario)
+            }
+        }
     }
 
     func testTransportRecognizesClosedRelayStreamWhileProcessIsStillAlive() async throws {
@@ -1742,7 +1796,7 @@ final class WorkspaceTests: XCTestCase {
         ] { XCTAssertThrowsError(try WorkspaceLayout(selected: selected, tabs: tabs).validate()) }
     }
 
-    private static func pid(_ snapshot: Snapshot) -> Int? {
+    static func pid(_ snapshot: Snapshot) -> Int? {
         snapshot.lines.lazy.compactMap { line -> Int? in
             let text = line.trimmingCharacters(in: .whitespaces)
             let prefix = "workspace-pid="

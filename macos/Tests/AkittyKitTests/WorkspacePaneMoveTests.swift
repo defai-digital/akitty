@@ -159,18 +159,21 @@ extension WorkspaceTests {
         let shell = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Shell" })
         let installed = try XCTUnwrap(shell.delegate as? WorkspacePaneMenu)
         XCTAssertTrue(shell.item(withTitle: "Move Workspace Pane") === installed.item)
+        XCTAssertTrue(shell.item(withTitle: "Split Workspace Pane Below") === installed.splitBelow)
         let window = try XCTUnwrap(app.windows.last)
         try await waitForLayout(window, count: 1)
         // A background test process cannot assume it owns macOS keyboard focus.
         var key: TerminalWindow? = window
         let commands = WorkspacePaneMenu { key }
         let parent = NSMenu(title: "Shell")
-        parent.delegate = commands; parent.addItem(commands.item)
+        parent.delegate = commands; parent.addItem(commands.splitBelow); parent.addItem(commands.item)
         let menu = try XCTUnwrap(commands.item.submenu)
         XCTAssertEqual(menu.items.map(\.title), ["To New Tab", "To Tab on Left", "To Tab on Right"])
         XCTAssertTrue(menu.items.allSatisfy { $0.target === commands && $0.keyEquivalent.isEmpty })
         parent.delegate?.menuNeedsUpdate?(parent); parent.update()
         XCTAssertFalse(commands.item.isEnabled)
+        // A pre-column attachment has no negotiated support.
+        XCTAssertFalse(commands.splitBelow.isEnabled)
         XCTAssertTrue(menu.items.allSatisfy { !$0.isEnabled })
         window.perform(.split)
         try await waitForLayout(window, count: 2)

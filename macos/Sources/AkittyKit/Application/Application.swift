@@ -964,7 +964,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             file.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
             if action == #selector(attachPersistentWorkspace(_:)) {
                 let moves = WorkspacePaneMenu { NSApp.keyWindow?.windowController as? TerminalWindow }
-                workspacePaneMenu = moves; file.delegate = moves; file.addItem(moves.item)
+                workspacePaneMenu = moves; file.delegate = moves
+                file.addItem(moves.splitBelow); file.addItem(moves.item)
             }
         }
         file.addItem(.separator())

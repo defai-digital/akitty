@@ -385,9 +385,9 @@ operations.
 | `create_layout` | `name`, optional `shell`, `cwd`, `scrollback` | Reserve a name and one PTY, then return `layout`. |
 | `create_starter` | `name`, `starter` of `three` or `five`, optional `shell`, `cwd`, `scrollback` | Reserve all slots and create the complete group, returning `layout` and `workspace_id`. |
 | `attach_layout` | `name` | Reserve the group's sole writer and return `layout`. |
-| `attach_listed` | `name`, `workspace_id` | Check both under the registry lock before reserving the writer, then return `layout` and `workspace_id`. |
+| `attach_listed` | `name`, `workspace_id`, optional `supports_stacks` | Check identity and layout support under the registry lock before reserving the writer, then return `layout` and `workspace_id`. |
 | `save_layout` | `layout` | Replace validated geometry and focus, returning an empty object. No PTYs change. |
-| `add_pane` | `relative_to` pane number, `placement` of `tab` or `split` | Insert the next tab or append a split and return the new `pane` and `layout`. |
+| `add_pane` | `relative_to` pane number, `placement` of `tab`, `split` or `below` | Insert the next tab, append a column on the right, or insert a row immediately below the source. Return the new `pane` and `layout`. |
 | `pane_call` | `pane`, `request` | The same bounded terminal operations as `call` on the chosen pane. |
 | `pane_image` | `pane`, `image`, `bytes` | The selected pane's image, using the same raw reply as `image`. |
 | `prepare_pane_updates` | `pane` | A single-use update offer for that pane. |
@@ -414,9 +414,32 @@ An example layout with two tabs and three panes follows.
 {"selected":2,"tabs":[{"panes":[1,2],"focused":2,"weights":[2,5]},{"panes":[3],"focused":3,"weights":[1]}]}
 ```
 
+When `hello` reports `workspace_stacks: true` together with layouts and
+stable IDs, a client that understands both split axes sends
+`supports_stacks: true` on `attach_listed` or on the local version 2
+`attach_layout` with its review instance. A stacked layout rejects a
+client without this flag before acquiring the writer. The version 1
+name-only `attach_layout` operation still accepts only flat layouts.
+Omit the flag, `below` and `row_weights` with older helpers.
+
+This example places pane 3 below pane 1 and pane 2 on the right.
+
+```json
+{"selected":3,"tabs":[{"panes":[1,3,2],"focused":3,"weights":[2,5],"row_weights":[[3,7],[1]]}]}
+```
+
+Pane order runs top to bottom in each column, from left to right.
+`weights` holds one relative width per column. Include `row_weights`
+only if at least one column has multiple rows. Its lists give the
+relative heights in each column, with `[1]` for a single pane. Their
+lengths must sum to the pane count. A new column or row gets the
+rounded mean weight of its siblings, with ties rounded up. When the
+last stacked pair is reduced to a single pane, the tab again uses the
+original flat encoding. All weights are integers from 1 to 1,000,000.
+
 The daemon assigns positive, nonreused 32-bit pane numbers within a named
 workspace's lifetime. A tab includes each of its panes once, one focused pane
-from that tab and one relative width per pane (integer 1–1,000,000). The
+from that tab and the applicable split weights. The
 selected pane must be its tab's focus. A saved layout must include exactly
 the current set of panes. There are at most eight panes per workspace and
 32 per account. The app bounds listing and layout replies to 32 KiB. On

@@ -32,25 +32,7 @@ import AppKit
     }
 }
 
-/// A hidden tab can temporarily have no measurable width. Keep the last
-/// meaningful proportions with the split so tab moves preserve them and
-/// closing a tab releases them.
-@MainActor private final class WorkspaceSplitView: NSSplitView {
-    var shares: (panes: [UInt32], weights: [UInt32])? {
-        didSet { appliedWidths = nil }
-    }
-    // AppKit rounds divider positions to the display grid. Restoring the
-    // layout alone must not write those rounding errors back to the daemon.
-    var appliedWidths: [CGFloat]?
-    // A vanished report can mean a lost screen or shell. Only a still-live
-    // source can turn its working mark into an unseen completion.
-    var lastWorkingSessions: Set<UInt64> = []
-    var lostWriter: Bool {
-        arrangedSubviews.contains { ($0 as? TerminalPane)?.terminal.workspaceDisconnectReported == true }
-    }
-}
-
-@MainActor final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
+@MainActor final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTabViewDelegate, NSSplitViewDelegate {
     var quickDismiss: (() -> Void)?
     let tabs = NSTabView()
     /// The title-bar row: the tab strip and the new-tab button, laid out where the title would be.
@@ -103,14 +85,14 @@ import AppKit
     private var searchedQuery: String?
     /// Remember the focused or palette-targeted pane while the find bar owns the keyboard.
     private weak var findTarget: TerminalView?
-    var panes: [TerminalPane] { tabs.tabViewItems.flatMap { ($0.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? [] } }
+    var panes: [TerminalPane] { tabs.tabViewItems.flatMap { ($0.view as? NSSplitView)?.terminalPanes ?? [] } }
     var active: TerminalView? {
         if workspace != nil { return workspaceFocus }
         return (window?.firstResponder as? TerminalView) ?? selectedPane
     }
     /// The selected tab's first pane. `newTab()` selects its tab before returning,
     /// so a foreground action reads the pane it created even before focus settles.
-    var selectedPane: TerminalView? { (tabs.selectedTabViewItem?.view as? NSSplitView)?.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal }.first }
+    var selectedPane: TerminalView? { (tabs.selectedTabViewItem?.view as? NSSplitView)?.terminalPanes.first?.terminal }
     let workspace: WorkspaceTarget?
     private(set) var workspaceBar: WorkspaceBar?
     private var workspaceController: WorkspaceLayoutController?
@@ -220,7 +202,7 @@ import AppKit
     private var workspaceFocus: TerminalView? {
         guard let split = tabs.selectedTabViewItem?.view as? NSSplitView else { return nil }
         if let target = window?.firstResponder as? TerminalView,
-           split.arrangedSubviews.contains(where: { ($0 as? TerminalPane)?.terminal === target }) {
+           target.tabSplit === split {
             return target
         }
         return rememberedPane(in: split)?.terminal
@@ -240,10 +222,10 @@ import AppKit
         let focused = focusedTerminal
         if let focused {
             lastFocusedTerminal = focused
-            if let split = focused.superview?.superview as? NSSplitView { tabFocus.setObject(focused, forKey: split) }
+            if let split = focused.tabSplit { tabFocus.setObject(focused, forKey: split) }
         }
         for item in tabs.tabViewItems {
-            let tabPanes = (item.view as? NSSplitView)?.arrangedSubviews.compactMap { $0 as? TerminalPane } ?? []
+            let tabPanes = (item.view as? NSSplitView)?.terminalPanes ?? []
             for pane in tabPanes {
                 let state: PaneFocusVeil.State = tabPanes.count < 2 ? .plain : pane.terminal === focused ? .focused : .dimmed
                 pane.setFocusState(state, animated: animated && item === tabs.selectedTabViewItem, recolour: recolour)
@@ -281,10 +263,7 @@ import AppKit
     private func emptyTab() -> (NSTabViewItem, NSSplitView) {
         let split = workspace == nil ? NSSplitView() : WorkspaceSplitView()
         split.isVertical = true; split.dividerStyle = .thin
-        if workspace != nil {
-            NotificationCenter.default.addObserver(self, selector: #selector(workspaceSplitResized(_:)),
-                name: NSSplitView.didResizeSubviewsNotification, object: split)
-        }
+        if workspace != nil { split.delegate = self }
         let item = NSTabViewItem(identifier: UUID()); item.label = TabTitle.defaultTitle; item.view = split
         return (item, split)
     }
@@ -387,32 +366,7 @@ import AppKit
             guard let split = item.view as? NSSplitView else { continue }
             let count = split.arrangedSubviews.count
             guard count > 1 else { continue }
-            setShares(tab.fractions.count == count ? tab.fractions : Array(repeating: 1, count: count), of: split)
-        }
-    }
-    /// Places each divider at the running total of `shares`, normalized so they need not sum to one.
-    private func setShares(_ shares: [Double], of split: NSSplitView) {
-        let total = shares.reduce(0, +)
-        let views = split.arrangedSubviews
-        guard shares.count == views.count, shares.count > 1, total > 0 else { return }
-        // Shares describe the panes alone. Counting the divider pixels as
-        // content causes the left pane to grow on each successive reattach.
-        let available = split.bounds.width - split.dividerThickness * CGFloat(shares.count - 1)
-        guard available > 0 else { return }
-        // AppKit clamps each divider against its current neighbors. Move
-        // left from the leading edge and right from the trailing edge so a
-        // wide pane can extend past the next divider's initial position.
-        var rightward: [(Int, CGFloat)] = []
-        var position = 0.0
-        for divider in 0..<(shares.count - 1) {
-            position += shares[divider] / total
-            let x = available * CGFloat(position) + split.dividerThickness * CGFloat(divider)
-            if x > views[divider].frame.maxX { rightward.append((divider, x)) }
-            else { split.setPosition(x, ofDividerAt: divider) }
-        }
-        for (divider, x) in rightward.reversed() { split.setPosition(x, ofDividerAt: divider) }
-        if let workspace = split as? WorkspaceSplitView {
-            workspace.appliedWidths = workspace.arrangedSubviews.map { $0.frame.width }
+            split.setTerminalShares(tab.fractions.count == count ? tab.fractions : Array(repeating: 1, count: count))
         }
     }
     /// The focused pane's current directory, copied at the moment the tab is created.
@@ -429,34 +383,39 @@ import AppKit
         return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
     }
     @discardableResult
-    private func addPane(to split: NSSplitView, directory paneDirectory: String? = nil, at index: Int? = nil, profile paneProfile: UUID?? = nil, useWindowDirectory: Bool = true, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws -> TerminalPane? {
+    private func addPane(to split: NSSplitView, directory paneDirectory: String? = nil, at index: Int? = nil,
+                         profile paneProfile: UUID?? = nil, useWindowDirectory: Bool = true, restoredText: String? = nil,
+                         workspaceSession: TerminalSession? = nil, below anchor: TerminalPane? = nil, focus: Bool = true) throws -> TerminalPane? {
         guard workspace == nil || workspaceSession != nil else { throw AkittyError.core("Open a separate window for a new terminal.") }
         // A restart replaces a pane, so it may briefly hold a ninth before the old one is removed.
-        guard index != nil || split.arrangedSubviews.count < 8 else { return nil }
+        guard index != nil || split.terminalPanes.count < WorkspaceLayout.limit else { return nil }
         // A split takes the profile of the pane it splits from; an explicit profile (even nil, the defaults) wins.
         let inheritedDirectory = useWindowDirectory ? directory.flatMap { Self.existingDirectory($0) ? $0 : nil } : nil
         let pane = try TerminalPane(headless: headless, directory: paneDirectory ?? inheritedDirectory, profile: paneProfile ?? inheritedProfile, restoredText: restoredText, workspaceSession: workspaceSession)
         // A restart inserts in place; a new split appends as before.
-        if let index { split.insertArrangedSubview(pane, at: min(max(index, 0), split.arrangedSubviews.count)) }
+        if let anchor {
+            guard let root = split as? WorkspaceSplitView else { throw AkittyError.core("Select a workspace pane.") }
+            try root.insert(pane, below: anchor)
+        } else if let index { split.insertArrangedSubview(pane, at: min(max(index, 0), split.arrangedSubviews.count)) }
         else { split.addArrangedSubview(pane) }
         app?.registerAgentTerminal(pane.terminal)
         bindPane(pane, in: split)
         // Share the width at once, so a pane is never laid out at its minimum before the deferred pass below
         // (for example when Find opens in the same turn). The deferred pass repeats it after the window settles.
-        if split.bounds.width > 0 {
+        if anchor == nil, split.bounds.width > 0 {
             split.adjustSubviews()
-            setShares(Array(repeating: 1, count: split.arrangedSubviews.count), of: split)
+            split.setTerminalShares(Array(repeating: 1, count: split.arrangedSubviews.count))
         }
         // Both attachment and structural edits supply their own shares.
         // Never queue an equal-width pass behind those committed weights.
         if workspaceSession?.workspacePane == nil {
-            DispatchQueue.main.async { [weak self, weak split] in
+            DispatchQueue.main.async { [weak split] in
                 guard let split else { return }
                 split.adjustSubviews()
-                self?.setShares(Array(repeating: 1, count: split.arrangedSubviews.count), of: split)
+                split.setTerminalShares(Array(repeating: 1, count: split.arrangedSubviews.count))
             }
         }
-        window?.makeFirstResponder(pane.terminal)
+        if focus { window?.makeFirstResponder(pane.terminal) }
         return pane
     }
     /// Window callbacks follow the pane when its tab moves; session registration stays unchanged.
@@ -500,6 +459,7 @@ import AppKit
     /// Split the tab holding `terminal` (or the active pane) and return the new
     /// pane. Unlike the key command, a full tab reports why instead of doing nothing.
     func splitPane(containing terminal: TerminalView?) throws -> TerminalView {
+        guard workspace == nil else { throw AkittyError.core("Use the Shell menu to split a persistent workspace pane.") }
         guard let target = terminal ?? active else { throw AkittyError.core("Open an AkiTTY terminal first.") }
         guard let item = tabs.tabViewItems.first(where: { (($0.view as? NSSplitView)?.arrangedSubviews ?? []).contains { ($0 as? TerminalPane)?.terminal === target } }),
               let split = item.view as? NSSplitView else {
@@ -552,13 +512,13 @@ import AppKit
     @objc private func addTab(_ sender: Any?) { perform(.newTab) }
     /// The pane a tab last had focused while it is still there, else its first pane. Selecting the tab focuses it.
     private func rememberedPane(in split: NSSplitView) -> TerminalPane? {
-        let tabPanes = split.arrangedSubviews.compactMap { $0 as? TerminalPane }
+        let tabPanes = split.terminalPanes
         let remembered = tabFocus.object(forKey: split)
         return tabPanes.first { $0.terminal === remembered } ?? tabPanes.first
     }
     private func titlePane(in item: NSTabViewItem, focused: TerminalView?) -> TerminalPane? {
         guard let split = item.view as? NSSplitView else { return nil }
-        return split.arrangedSubviews.lazy.compactMap({ $0 as? TerminalPane }).first(where: { $0.terminal === focused })
+        return split.terminalPanes.first(where: { $0.terminal === focused })
             ?? rememberedPane(in: split)
     }
     /// Each tab names one pane: the focused one, or the one selecting the tab would focus while focus is in another
@@ -845,12 +805,12 @@ import AppKit
     private func restoreTabShares(_ shares: [Double], item: NSTabViewItem, split: NSSplitView) {
         guard tabs.indexOfTabViewItem(item) != NSNotFound, split.arrangedSubviews.count == shares.count else { return }
         split.adjustSubviews()
-        setShares(shares, of: split)
+        split.setTerminalShares(shares)
     }
     /// ⌘1 to ⌘8 select that tab and ⌘9 the last one; an index past the last tab does nothing.
     /// Selects the tab holding `terminal`, brings this window forward and focuses that pane.
     func focus(_ terminal: TerminalView) {
-        guard let item = tabs.tabViewItems.first(where: { (($0.view as? NSSplitView)?.arrangedSubviews ?? []).contains { ($0 as? TerminalPane)?.terminal === terminal } }) else { return }
+        guard let root = terminal.tabSplit, let item = tabs.tabViewItems.first(where: { $0.view === root }) else { return }
         tabs.selectTabViewItem(item)
         showWindow(nil); window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(terminal)
@@ -866,7 +826,7 @@ import AppKit
     /// Focuses the pane `step` places away in the selected tab, wrapping at either end.
     func focusAdjacentPane(_ step: Int, from terminal: TerminalView? = nil) {
         guard let split = tabs.selectedTabViewItem?.view as? NSSplitView else { return }
-        let tabPanes = split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal }
+        let tabPanes = split.terminalPanes.map(\.terminal)
         guard tabPanes.count > 1 else { return }
         let origin = terminal ?? focusedTerminal
         let current = origin.flatMap { focused in tabPanes.firstIndex { $0 === focused } } ?? 0
@@ -886,8 +846,8 @@ import AppKit
         barTrailing.constant = -(8 + (updateReminder.map { $0.view.frame.width + 8 } ?? 0))
     }
     private func reportingPanes(in split: NSSplitView) -> [TerminalView] {
-        split.arrangedSubviews.compactMap { view in
-            guard let terminal = (view as? TerminalPane)?.terminal else { return nil }
+        split.terminalPanes.compactMap { pane in
+            let terminal = pane.terminal
             switch terminal.workspaceDisplayState {
             case nil, .notifications, .polling: return terminal
             case .connecting, .disconnected, .stale, .exited, .failed: return nil
@@ -959,7 +919,7 @@ import AppKit
     }
     /// Seeing the pane acknowledges a turn that failed out of view, as it does a finished one.
     private func clearAgentErrors(in split: NSSplitView) {
-        for case let pane as TerminalPane in split.arrangedSubviews where pane.terminal.agentActivity?.state == .error {
+        for pane in split.terminalPanes where pane.terminal.agentActivity?.state == .error {
             pane.terminal.setAgentActivity(nil)
         }
     }
@@ -967,21 +927,19 @@ import AppKit
     func tabView(_ tabView: NSTabView, willSelect tabViewItem: NSTabViewItem?) {
         guard !reorderingTabs, workspaceController != nil,
               let split = tabView.selectedTabViewItem?.view as? WorkspaceSplitView else { return }
-        if let current = window?.firstResponder as? TerminalView, current.superview?.superview === split {
+        if let current = window?.firstResponder as? TerminalView, current.tabSplit === split {
             tabFocus.setObject(current, forKey: split)
         }
-        _ = workspaceShares(of: split, selected: true)
+        if let id = rememberedPane(in: split)?.terminal.session.workspacePane?.id {
+            _ = split.capture(focused: id, selected: true)
+        }
     }
     func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         guard !reorderingTabs else { return }
         // Refreshing the tab strip records the current responder. AppKit
         // can temporarily point at the last pane created during restore.
         let restored = (tabViewItem?.view as? WorkspaceSplitView).flatMap(rememberedPane(in:))
-        if let split = tabViewItem?.view as? WorkspaceSplitView, let shares = split.shares,
-           shares.panes == workspacePaneIDs(in: split) {
-            split.adjustSubviews()
-            setShares(shares.weights.map(Double.init), of: split)
-        }
+        (tabViewItem?.view as? WorkspaceSplitView)?.restoreShares()
         if window?.isKeyWindow == true, let split = tabViewItem?.view as? NSSplitView {
             finishedTabs.remove(ObjectIdentifier(split)); belledTabs.remove(ObjectIdentifier(split))
             clearAgentErrors(in: split)
@@ -999,10 +957,10 @@ import AppKit
             switch command {
             case .newWindow: app?.newWindow(nil)
             case .newTab:
-                if workspace != nil { addWorkspacePane(split: false, source: terminal) }
+                if workspace != nil { addWorkspacePane(.tab, source: terminal) }
                 else { try newTab() }
             case .split:
-                if workspace != nil { addWorkspacePane(split: true, source: terminal) }
+                if workspace != nil { addWorkspacePane(.split, source: terminal) }
                 else if let split = tabs.selectedTabViewItem?.view as? NSSplitView { try addPane(to: split) }
             case .closePane: if let terminal { close(terminal) }
             case .copy: if self.editingFind { NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil) } else { terminal?.copy(nil) }
@@ -1054,7 +1012,7 @@ import AppKit
     func closeTab(_ item: NSTabViewItem) { closeTabs([item], title: "Close Tab?") }
     /// Closes every pane in the given tabs, after one confirmation if any of them is still running (as Ghostty does).
     func closeTabs(_ items: [NSTabViewItem], title: String) {
-        let terminals = items.flatMap { (($0.view as? NSSplitView)?.arrangedSubviews ?? []).compactMap { ($0 as? TerminalPane)?.terminal } }
+        let terminals = items.flatMap { ($0.view as? NSSplitView)?.terminalPanes.map(\.terminal) ?? [] }
         if workspace != nil { closeWorkspacePanes(terminals); return }
         if terminals.allSatisfy({ $0.snapshot?.exited == true }) { terminals.forEach(remove); return }
         guard let window else { return }
@@ -1104,8 +1062,10 @@ import AppKit
         index == tabs.numberOfTabViewItems - 1 && index >= 8 ? "⌘9" : index < 8 ? "⌘\(index + 1)" : ""
     }
     private func remove(_ terminal: TerminalView) {
-        guard let pane = panes.first(where: { $0.terminal === terminal }), let split = pane.superview as? NSSplitView else { return }
-        terminal.shutdown(); split.removeArrangedSubview(pane); pane.removeFromSuperview()
+        guard let pane = panes.first(where: { $0.terminal === terminal }), let split = terminal.tabSplit else { return }
+        terminal.shutdown()
+        if let root = split as? WorkspaceSplitView { root.removePane(pane) }
+        else { split.removeArrangedSubview(pane); pane.removeFromSuperview() }
         if split.arrangedSubviews.isEmpty, let item = tabs.tabViewItems.first(where: { $0.view === split }) {
             tabs.removeTabViewItem(item)
             workingTabs.remove(ObjectIdentifier(split)); finishedTabs.remove(ObjectIdentifier(split)); belledTabs.remove(ObjectIdentifier(split))
@@ -1149,7 +1109,7 @@ import AppKit
             // A palette can target a different split. Capture that choice
             // once, then follow the tab's normal focus as the user moves.
             if let owner, let split = tabs.selectedTabViewItem?.view as? NSSplitView,
-               owner.superview?.superview === split { tabFocus.setObject(owner, forKey: split) }
+               owner.tabSplit === split { tabFocus.setObject(owner, forKey: split) }
             refreshPaneFocus()
         }
         if wasHidden { findBar.field.currentEditor()?.selectAll(nil) }
@@ -1217,8 +1177,9 @@ import AppKit
         var waiting = 0
         for (chip, item) in zip(tabChips, tabs.tabViewItems) {
             guard let split = item.view as? WorkspaceSplitView else { continue }
-            let entries = split.arrangedSubviews.compactMap { view -> WorkspaceTabSummary.Pane? in
-                guard let pane = (view as? TerminalPane)?.terminal, let state = pane.workspaceDisplayState else { return nil }
+            let entries = split.terminalPanes.compactMap { view -> WorkspaceTabSummary.Pane? in
+                let pane = view.terminal
+                guard let state = pane.workspaceDisplayState else { return nil }
                 let count = requests?.pendingSummary(for: pane.session.id)?.count ?? 0
                 return .init(number: pane.session.workspacePane?.id ?? 1, state: state, pending: count)
             }
@@ -1286,67 +1247,48 @@ import AppKit
         for (index, tab) in layout.tabs.enumerated() {
             guard let first = sessions.next() else { throw AkittyError.core("Missing workspace tab.") }
             if index != 0 { try newTab(profile: nil, copyDirectory: false, workspaceSession: first) }
-            guard let split = tabs.selectedTabViewItem?.view as? NSSplitView else {
+            guard let split = tabs.selectedTabViewItem?.view as? WorkspaceSplitView else {
                 throw AkittyError.core("Cannot restore this workspace tab.")
             }
-            for _ in tab.panes.dropFirst() {
-                guard let session = sessions.next(), try addPane(to: split, workspaceSession: session) != nil else {
-                    throw AkittyError.core("Cannot restore this workspace pane.")
+            for range in tab.columnRanges {
+                var previous: TerminalPane?
+                for slot in range {
+                    if slot == 0 { previous = split.terminalPanes.first; continue }
+                    guard let session = sessions.next(),
+                          let pane = try addPane(to: split, workspaceSession: session, below: previous) else {
+                        throw AkittyError.core("Cannot restore this workspace pane.")
+                    }
+                    previous = pane
                 }
             }
         }
+        try checkWorkspaceViews(layout)
         applyWorkspaceLayout(layout)
         workspaceController = WorkspaceLayoutController(window: self, attachment: attachment, layout: layout)
     }
 
-    private func applyWorkspaceShares(_ layout: WorkspaceLayout) {
-        window?.layoutIfNeeded()
-        for (item, tab) in zip(tabs.tabViewItems, layout.tabs) {
-            guard let split = item.view as? WorkspaceSplitView, workspacePaneIDs(in: split) == tab.panes,
-                  tab.panes.count > 1 else { continue }
-            split.shares = (tab.panes, tab.weights)
-            guard split.bounds.width > 0 else { continue }
-            split.adjustSubviews()
-            setShares(tab.weights.map(Double.init), of: split)
-        }
-    }
-
-    private func workspacePaneIDs(in split: WorkspaceSplitView) -> [UInt32] {
-        split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.session.workspacePane?.id }
-    }
-
-    private func workspaceShares(of split: WorkspaceSplitView, selected: Bool) -> (panes: [UInt32], weights: [UInt32])? {
-        let ids = workspacePaneIDs(in: split)
-        guard !ids.isEmpty, ids.count == split.arrangedSubviews.count else { return nil }
-        guard ids.count > 1 else { return (ids, [1]) }
-        let views = split.arrangedSubviews.compactMap { $0 as? TerminalPane }
-        let measurable = split.bounds.width > split.dividerThickness * CGFloat(ids.count - 1) &&
-            views.allSatisfy { $0.frame.width.isFinite && $0.frame.width > 0 }
-        if let saved = split.shares, saved.panes == ids,
-           !selected || !measurable || split.appliedWidths == views.map({ $0.frame.width }) { return saved }
-        guard measurable else { return (ids, Array(repeating: 1, count: ids.count)) }
-        let weights = fractions(of: views).map {
-            UInt32(max(1, min(1_000_000, ($0 * 1_000_000).rounded())))
-        }
-        split.shares = (ids, weights)
-        return split.shares
+    private func checkWorkspaceViews(_ layout: WorkspaceLayout) throws {
+        guard tabs.numberOfTabViewItems == layout.tabs.count,
+              zip(tabs.tabViewItems, layout.tabs).allSatisfy({ item, tab in
+                  (item.view as? WorkspaceSplitView)?.matches(tab) == true
+              }) else { throw AkittyError.core("Cannot display the saved workspace layout. Attach again.") }
     }
 
     private func applyWorkspaceLayout(_ layout: WorkspaceLayout, focusTerminal: Bool = true) {
         var selected: TerminalView?
         for (item, tab) in zip(tabs.tabViewItems, layout.tabs) {
-            guard let split = item.view as? NSSplitView, let focus = split.arrangedSubviews
-                .compactMap({ ($0 as? TerminalPane)?.terminal })
-                .first(where: { $0.session.workspacePane?.id == tab.focused }) else { continue }
+            guard let split = item.view as? WorkspaceSplitView,
+                  let focus = split.terminalPanes.first(where: { $0.terminal.session.workspacePane?.id == tab.focused })?.terminal else { continue }
             tabFocus.setObject(focus, forKey: split)
             if tab.focused == layout.selected { selected = focus }
         }
-        if let selected, let split = selected.superview?.superview as? NSSplitView,
+        if let selected, let split = selected.tabSplit,
            let item = tabs.tabViewItems.first(where: { $0.view === split }) {
             tabs.selectTabViewItem(item)
             if focusTerminal { window?.makeFirstResponder(selected) }
         }
-        applyWorkspaceShares(layout)
+        window?.layoutIfNeeded()
+        for (item, tab) in zip(tabs.tabViewItems, layout.tabs) { (item.view as? WorkspaceSplitView)?.apply(tab) }
         refreshTabs()
     }
 
@@ -1357,23 +1299,38 @@ import AppKit
         for item in tabs.tabViewItems {
             guard let split = item.view as? WorkspaceSplitView,
                   let focused = rememberedPane(in: split)?.terminal.session.workspacePane?.id,
-                  let shares = workspaceShares(of: split, selected: item === tabs.selectedTabViewItem) else { return nil }
+                  let tab = split.capture(focused: focused, selected: item === tabs.selectedTabViewItem) else { return nil }
             if item === tabs.selectedTabViewItem { selected = focused }
-            rows.append(.init(panes: shares.panes, focused: focused, weights: shares.weights))
+            rows.append(tab)
         }
         return selected.map { WorkspaceLayout(selected: $0, tabs: rows) }
     }
 
-    @objc private func workspaceSplitResized(_ note: Notification) {
+    func splitViewDidResizeSubviews(_ notification: Notification) {
         workspaceController?.changed()
     }
 
-    private func workspaceMove(_ move: WorkspacePaneMove) -> WorkspaceLayout? {
+    private var editableWorkspaceLayout: WorkspaceLayout? {
         guard workspaceController != nil, allowsTabReorder, !reorderingTabs,
               !tabChips.contains(where: \.trackingTab),
               let layout = workspaceLayout(), layout.selected == focusedTerminal?.session.workspacePane?.id,
               !panes.contains(where: { $0.terminal.session.workspaceDisconnected }) else { return nil }
-        return layout.movingSelectedPane(move)
+        return layout
+    }
+
+    var canSplitWorkspaceBelow: Bool {
+        guard focusedTerminal?.session.workspacePane?.attachment.supportsStacks == true,
+              let layout = editableWorkspaceLayout else { return false }
+        return layout.ids.count < WorkspaceLayout.limit
+    }
+
+    func splitWorkspaceBelow() {
+        guard canSplitWorkspaceBelow else { return }
+        addWorkspacePane(.below, source: focusedTerminal)
+    }
+
+    private func workspaceMove(_ move: WorkspacePaneMove) -> WorkspaceLayout? {
+        editableWorkspaceLayout?.movingSelectedPane(move)
     }
 
     func canMoveWorkspacePane(_ move: WorkspacePaneMove) -> Bool { workspaceMove(move) != nil }
@@ -1400,7 +1357,7 @@ import AppKit
         let keepFind = editingFind
         reorderingTabs = true
         if move == .newTab { tabs.insertTabViewItem(destination, at: index + 1) }
-        source.removeArrangedSubview(pane); pane.removeFromSuperview()
+        source.removePane(pane)
         split.addArrangedSubview(pane); bindPane(pane, in: split)
         tabs.selectTabViewItem(destination)
         if source.arrangedSubviews.isEmpty {
@@ -1422,9 +1379,9 @@ import AppKit
         return true
     }
 
-    private func addWorkspacePane(split: Bool, source: TerminalView?) {
+    private func addWorkspacePane(_ placement: WorkspacePlacement, source: TerminalView?) {
         guard !closing, !workspaceEditing, let source, !source.session.workspaceDisconnected,
-              let item = tabs.tabViewItems.first(where: { $0.view === source.superview?.superview }),
+              let item = tabs.tabViewItems.first(where: { $0.view === source.tabSplit }),
               let container = item.view as? NSSplitView else { return }
         guard let controller = workspaceController, let id = source.session.workspacePane?.id else {
             source.show(AkittyError.core("This helper supports one pane. Use a newer workspace helper for tabs and splits."))
@@ -1434,19 +1391,38 @@ import AppKit
             source.show(AkittyError.core("This workspace already has 8 panes."))
             return
         }
-        controller.edit({ try $0.add(relativeTo: id, split: split, layout: $1) }) { window, addition in
-            guard window.tabs.indexOfTabViewItem(item) != NSNotFound else {
+        controller.edit({ try $0.add(relativeTo: id, placement: placement, layout: $1) }) { window, addition, before in
+            let index = window.tabs.indexOfTabViewItem(item)
+            guard index != NSNotFound, let newID = addition.session.workspacePane?.id else {
                 throw AkittyError.core("The workspace tab is unavailable. Attach again.")
             }
-            window.tabs.selectTabViewItem(item)
-            if split {
-                guard try window.addPane(to: container, workspaceSession: addition.session) != nil else {
-                    throw AkittyError.core("Cannot show the new workspace pane. Attach again.")
+            // The user may have switched panes, started typing in Find,
+            // or adjusted a divider while the helper launched the shell.
+            // Mount in place without briefly revealing a background tab.
+            let current = window.workspaceLayout() ?? before
+            let keepEditor = window.editingFind || window.window?.attachedSheet != nil
+            let selectNew = !keepEditor && current.selected == before.selected
+            var layout = addition.layout
+            if !selectNew || current != before {
+                guard let edited = current.addingPane(newID, relativeTo: id, placement: placement, selectNew: selectNew) else {
+                    throw AkittyError.core("Cannot apply the latest workspace layout. Attach again.")
                 }
-            } else {
-                try window.newTab(profile: nil, copyDirectory: false, workspaceSession: addition.session)
+                layout = edited
             }
-            window.applyWorkspaceLayout(addition.layout)
+            let destination: NSSplitView
+            if placement == .tab {
+                let (created, root) = window.emptyTab()
+                window.tabs.insertTabViewItem(created, at: index + 1)
+                destination = root
+            } else { destination = container }
+            let anchor = placement == .below ? source.superview as? TerminalPane : nil
+            guard placement != .below || anchor != nil,
+                  try window.addPane(to: destination, profile: placement == .tab ? .some(nil) : nil,
+                                     workspaceSession: addition.session, below: anchor, focus: false) != nil else {
+                throw AkittyError.core("Cannot show the new workspace pane. Attach again.")
+            }
+            try window.checkWorkspaceViews(layout)
+            window.applyWorkspaceLayout(layout, focusTerminal: !keepEditor)
         }
     }
 
@@ -1466,12 +1442,16 @@ import AppKit
             message: "This stops the selected shells and removes their retained output. Other panes keep running.",
             action: terminals.count == 1 ? "End Pane" : "End Panes", destructive: true) { [weak self, weak controller] confirmed in
             guard confirmed, let self, !self.closing, !self.workspaceEditing, let controller else { return }
-            controller.edit({ try $0.end(sessions, layout: $1) }) { window, result in
+            controller.edit({ try $0.end(sessions, layout: $1) }) { window, result, before in
+                let current = window.workspaceLayout() ?? before
+                let keepEditor = window.editingFind || window.window?.attachedSheet != nil
+                let layout = current == before ? result.0 : current.removingPanes(sessions.compactMap { $0.workspacePane?.id }) ?? result.0
                 for terminal in terminals {
                     window.app?.forgetEndedPane(terminal.session)
                     window.remove(terminal)
                 }
-                window.applyWorkspaceLayout(result.0)
+                try window.checkWorkspaceViews(layout)
+                window.applyWorkspaceLayout(layout, focusTerminal: !keepEditor)
                 if let warning = result.1 { window.active?.show(AkittyError.core(warning)) }
             }
         }

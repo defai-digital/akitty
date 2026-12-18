@@ -101,6 +101,8 @@ struct EndWorkspace {}
 struct ListedWorkspace {
     name: String,
     workspace_id: String,
+    #[serde(default)]
+    supports_stacks: bool,
 }
 
 struct Pane {
@@ -492,12 +494,17 @@ fn create<'a>(
     })
 }
 
+enum ClientLayout {
+    Single,
+    Tabs { supports_stacks: bool },
+}
+
 fn attach<'a>(
     sessions: &'a Sessions,
     name: String,
     instance: Option<&str>,
     workspace_id: Option<&str>,
-    layouts: bool,
+    client: ClientLayout,
 ) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
     let mut entries = sessions.lock().unwrap();
@@ -515,8 +522,14 @@ fn attach<'a>(
     if entry.attached {
         return Err("Workspace is already attached. Detach the other client and try again.".into());
     }
+    let layouts = matches!(client, ClientLayout::Tabs { .. });
     if !layouts && entry.panes.len() > 1 {
         return Err("This workspace has multiple panes. Attach with a version of AkiTTY that supports workspace layouts.".into());
+    }
+    // Reject an older client before it takes the writer or resets a PTY's
+    // presentation state. It cannot safely edit the saved row geometry.
+    if !matches!(client, ClientLayout::Tabs { supports_stacks: true }) && entry.layout.has_stacks() {
+        return Err("This workspace has stacked panes. Attach with a version of AkiTTY that supports stacked panes.".into());
     }
     let models: Vec<_> = entry.panes.values().map(|pane| Arc::clone(&pane.session)).collect();
     entry.attached = true;
@@ -540,7 +553,8 @@ fn handle_action<'a>(
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
                                 "local_approval": cfg!(target_os = "macos"),
                                 "output_updates": true, "workspace_layouts": true, "workspace_starters": true,
-                                "workspace_ids": true, "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
+                                "workspace_ids": true, "workspace_stacks": true,
+                                "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
                                 "ssh_permission_protocol": cfg!(target_os = "linux").then_some(3)}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
@@ -581,8 +595,11 @@ fn handle_action<'a>(
                     create(sessions, name, launch, None, layouts, None)?,
                 Action::CreateStarter(StarterRequest { name, starter, shell, cwd, scrollback }) =>
                     create(sessions, name, Launch { shell, cwd, scrollback }, None, true, Some(starter))?,
-                Action::Attach { name } | Action::AttachLayout { name } => attach(sessions, name, None, None, layouts)?,
-                Action::AttachListed(listed) => attach(sessions, listed.name, None, Some(&listed.workspace_id), true)?,
+                Action::Attach { name } => attach(sessions, name, None, None, ClientLayout::Single)?,
+                Action::AttachLayout { name } =>
+                    attach(sessions, name, None, None, ClientLayout::Tabs { supports_stacks: false })?,
+                Action::AttachListed(listed) => attach(sessions, listed.name, None, Some(&listed.workspace_id),
+                    ClientLayout::Tabs { supports_stacks: listed.supports_stacks })?,
                 _ => unreachable!(),
             };
             let response = if layouts {
@@ -1144,7 +1161,8 @@ mod tests {
             let last = StartingWorkspace::reserve(&sessions, "last", Some(Starter::Three)).unwrap();
             scope.spawn(|| {
                 assert!(StartingWorkspace::reserve(&sessions, "another", None).is_err());
-                assert!(attach(&sessions, "last".into(), None, None, true).err().unwrap().contains("starting"));
+                assert!(attach(&sessions, "last".into(), None, None, ClientLayout::Tabs { supports_stacks: false })
+                    .err().unwrap().contains("starting"));
                 let entries = sessions.lock().unwrap();
                 assert!(entries.values().all(|slot| slot.ready().is_none()));
                 assert!(!entries.contains_key("excess"));

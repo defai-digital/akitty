@@ -368,13 +368,23 @@ at a character boundary and a host-owned truncation notice outside the
 text. Screen rows remain separate because snapshots omit soft-wrap
 metadata. Only an explicit attach can recover the helper's scrollback.
 
-Each tab keeps its last measurable divider shares with the ordered pane
-IDs. Adding a split preserves the original weights and gives the new
-pane the nearest integer to their average. The app applies the helper's
-returned weights after the edit, just as it does on attachment.
-Hidden tabs can have zero width during layout. In that case their
-saved shares survive until they are visible again. A split records the
-widths AppKit assigned when applying the shares. If the widths stay the
+Each persistent tab has one horizontal sequence of columns. Each column
+holds either a pane or a vertical sequence of panes. This limits the
+split tree to two levels, with up to eight leaves across all tabs. A
+column with one remaining pane collapses in place. The helper owns the
+[layout](ABI.md#workspace-layouts). A client without support for rows
+cannot reserve the writer for a stacked workspace.
+
+Each split keeps its last measurable divider shares with the ordered pane
+IDs. New rows use the nearest integer to the mean height weight within
+the column. New columns use the same rule for widths across the tab.
+The app checks the committed layout before mounting the new pane. If
+the user switched panes, opened Find or dragged a divider while waiting,
+the app applies the structural change to the newer selection and shares.
+The next layout save carries those edits without repeating the launch.
+Hidden tabs can have zero width or height during layout. Their saved
+shares apply once the split has room. A split records the lengths
+AppKit assigned when applying the shares. If the lengths stay the
 same, a later save reuses the exact weights so pixel rounding on one
 display does not change a layout for another display. A workspace resize
 uses the settled grid on the next main queue turn, so mounting siblings

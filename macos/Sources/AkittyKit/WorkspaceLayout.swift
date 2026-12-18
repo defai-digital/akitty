@@ -15,7 +15,8 @@ enum WorkspaceStarter: String, CaseIterable, Sendable {
               layout.ids == (1...count).map(UInt32.init) else { return false }
         return layout.tabs.enumerated().allSatisfy { index, tab in
             tab.panes.count == (index == layout.tabs.count - 1 ? 1 : 2)
-                && tab.focused == tab.panes.first && tab.weights.allSatisfy { $0 == 1 }
+                && tab.focused == tab.panes.first && tab.rowWeights == nil && tab.validGeometry
+                && tab.weights.allSatisfy { $0 == 1 }
         }
     }
 }
@@ -28,18 +29,94 @@ struct WorkspaceLayout: Codable, Equatable, Sendable {
         let panes: [UInt32]
         let focused: UInt32
         let weights: [UInt32]
+        let rowWeights: [[UInt32]]?
+
+        enum CodingKeys: String, CodingKey {
+            case panes, focused, weights, rowWeights = "row_weights"
+        }
+
+        init(panes: [UInt32], focused: UInt32, weights: [UInt32], rowWeights: [[UInt32]]? = nil) {
+            self.panes = panes; self.focused = focused; self.weights = weights; self.rowWeights = rowWeights
+        }
+
+        var validGeometry: Bool {
+            func valid(_ shares: [UInt32]) -> Bool {
+                (1...WorkspaceLayout.limit).contains(shares.count) && shares.allSatisfy { (1...1_000_000).contains($0) }
+            }
+            guard valid(weights) else { return false }
+            guard let rowWeights else { return weights.count == panes.count }
+            return rowWeights.count == weights.count && weights.count < panes.count &&
+                rowWeights.allSatisfy { valid($0) && ($0.count > 1 || $0[0] == 1) } &&
+                rowWeights.reduce(0) { $0 + $1.count } == panes.count
+        }
     }
     let selected: UInt32
     let tabs: [Tab]
     var ids: [UInt32] { tabs.flatMap(\.panes) }
+    var hasStacks: Bool { tabs.contains { $0.rowWeights != nil } }
 
     func validate() throws {
         guard (1...Self.limit).contains(tabs.count), tabs.contains(where: { $0.focused == selected }),
               tabs.allSatisfy({ (1...Self.limit).contains($0.panes.count) && $0.panes.contains($0.focused)
-                  && $0.panes.count == $0.weights.count && $0.weights.allSatisfy { (1...1_000_000).contains($0) } }),
+                  && $0.validGeometry }),
               ids.count <= Self.limit, !ids.contains(0), Set(ids).count == ids.count else {
             throw AkittyError.core("Invalid workspace layout. Attach again with a compatible helper.")
         }
+    }
+}
+
+enum WorkspacePlacement: String, Sendable {
+    case tab, split, below
+}
+
+extension WorkspaceLayout.Tab {
+    /// Pane IDs are in reading order within each column. Only consume
+    /// column ranges from a validated layout.
+    var columnRanges: [Range<Int>] {
+        guard let rowWeights else { return panes.indices.map { $0..<($0 + 1) } }
+        var offset = 0
+        return rowWeights.map { heights in
+            defer { offset += heights.count }
+            return offset..<(offset + heights.count)
+        }
+    }
+
+    // Match the helper's split rule. At most eight weights of 1,000,000.
+    private func mean(_ values: [UInt32]) -> UInt32 {
+        let count = UInt32(values.count)
+        return (values.reduce(0, +) + count / 2) / count
+    }
+
+    fileprivate func appendingColumn(_ id: UInt32) -> Self {
+        Self(panes: panes + [id], focused: id, weights: weights + [mean(weights)],
+             rowWeights: rowWeights.map { $0 + [[1]] })
+    }
+
+    fileprivate func inserting(_ id: UInt32, below slot: Int) -> Self? {
+        let ranges = columnRanges
+        guard let column = ranges.firstIndex(where: { $0.contains(slot) }) else { return nil }
+        var ids = panes
+        var rows = rowWeights ?? Array(repeating: [1], count: weights.count)
+        let height = mean(rows[column])
+        rows[column].insert(height, at: slot - ranges[column].lowerBound + 1)
+        ids.insert(id, at: slot + 1)
+        return Self(panes: ids, focused: id, weights: weights, rowWeights: rows)
+    }
+
+    fileprivate func removing(_ removed: Set<UInt32>) -> Self? {
+        guard !removed.isDisjoint(with: panes) else { return self }
+        let ids = panes.filter { !removed.contains($0) }
+        guard !ids.isEmpty, let slot = panes.firstIndex(of: focused) else { return nil }
+        let focus = panes[slot...].first { !removed.contains($0) } ?? ids[ids.count - 1]
+        var widths: [UInt32] = [], rows: [[UInt32]] = []
+        for (index, range) in columnRanges.enumerated() {
+            let heights = range.filter { !removed.contains(panes[$0]) }.map { rowWeights?[index][$0 - range.lowerBound] ?? 1 }
+            guard !heights.isEmpty else { continue }
+            widths.append(weights[index])
+            rows.append(heights.count == 1 ? [1] : heights)
+        }
+        return Self(panes: ids, focused: focus, weights: widths.count == 1 ? [1] : widths,
+                    rowWeights: rows.count == ids.count ? nil : rows)
     }
 }
 
@@ -56,28 +133,52 @@ enum WorkspacePaneMove: CaseIterable, Sendable {
 }
 
 extension WorkspaceLayout {
+    func addingPane(_ id: UInt32, relativeTo source: UInt32, placement: WorkspacePlacement, selectNew: Bool = true) -> Self? {
+        guard (try? validate()) != nil, ids.count < Self.limit, id > 0, !ids.contains(id),
+              let index = tabs.firstIndex(where: { $0.panes.contains(source) }),
+              let slot = tabs[index].panes.firstIndex(of: source) else { return nil }
+        var next = tabs
+        switch placement {
+        case .tab: next.insert(Tab(panes: [id], focused: id, weights: [1]), at: index + 1)
+        case .split: next[index] = tabs[index].appendingColumn(id)
+        case .below:
+            guard let updated = tabs[index].inserting(id, below: slot) else { return nil }
+            next[index] = updated
+        }
+        if !selectNew && placement != .tab {
+            let tab = next[index]
+            next[index] = Tab(panes: tab.panes, focused: tabs[index].focused, weights: tab.weights, rowWeights: tab.rowWeights)
+        }
+        return Self(selected: selectNew ? id : selected, tabs: next)
+    }
+
+    /// Keep the next surviving neighbour in the original order, or the
+    /// previous one if no pane or tab remains to the right.
+    func removingPanes(_ removed: [UInt32]) -> WorkspaceLayout? {
+        let unique = Set(removed)
+        guard (try? validate()) != nil, let index = tabs.firstIndex(where: { $0.focused == selected }),
+              !removed.isEmpty, unique.count == removed.count, unique.isStrictSubset(of: ids) else { return nil }
+        let next = tabs.map { $0.removing(unique) }
+        let survivors = next.compactMap { $0 }
+        guard let selected = next[index...].compactMap({ $0 }).first ?? survivors.last else { return nil }
+        return Self(selected: selected.focused, tabs: survivors)
+    }
+
     func movingSelectedPane(_ move: WorkspacePaneMove) -> WorkspaceLayout? {
-        guard (try? validate()) != nil, let source = tabs.firstIndex(where: { $0.focused == selected }),
-              let slot = tabs[source].panes.firstIndex(of: selected) else { return nil }
-        var next = tabs, panes = tabs[source].panes, weights = tabs[source].weights
-        panes.remove(at: slot); weights.remove(at: slot)
+        guard (try? validate()) != nil, let source = tabs.firstIndex(where: { $0.focused == selected }) else { return nil }
+        var next = tabs
+        let remaining = tabs[source].removing([selected])
         // Resolve the destination before removing a possibly empty source tab.
         switch move {
         case .newTab:
-            guard !panes.isEmpty else { return nil }
+            guard remaining != nil else { return nil }
             next.insert(Tab(panes: [selected], focused: selected, weights: [1]), at: source + 1)
         case .left, .right:
             let index = move == .left ? source - 1 : source + 1
             guard tabs.indices.contains(index) else { return nil }
-            let destination = tabs[index], count = UInt32(destination.panes.count)
-            // Match the helper's split rule. Eight weights of up to 1,000,000 fit in UInt32.
-            let mean = (destination.weights.reduce(0, +) + count / 2) / count
-            next[index] = Tab(panes: destination.panes + [selected], focused: selected, weights: destination.weights + [mean])
+            next[index] = tabs[index].appendingColumn(selected)
         }
-        if panes.isEmpty { next.remove(at: source) }
-        else {
-            next[source] = Tab(panes: panes, focused: panes[min(slot, panes.count - 1)], weights: panes.count == 1 ? [1] : weights)
-        }
+        if let remaining { next[source] = remaining } else { next.remove(at: source) }
         let result = WorkspaceLayout(selected: selected, tabs: next)
         guard (try? result.validate()) != nil, Set(result.ids) == Set(ids) else { return nil }
         return result
@@ -129,6 +230,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
     private let local: Bool
     private let allowRequests: Bool
     let workspaceID: String?
+    let supportsStacks: Bool
     private let lock = NSLock()
     private var live: Set<UInt32> = []
     private var finalLayout: WorkspaceLayout?
@@ -136,19 +238,24 @@ final class WorkspaceAttachment: @unchecked Sendable {
     let changes = DispatchQueue(label: "com.defai.akitty.workspace-layout", qos: .userInitiated)
     private static let limit = 32_768
 
-    private init(_ target: WorkspaceTarget, data: WorkspaceConnection, local: Bool, allowRequests: Bool, workspaceID: String?) {
+    private init(_ target: WorkspaceTarget, data: WorkspaceConnection, local: Bool, allowRequests: Bool,
+                 workspaceID: String?, supportsStacks: Bool) {
         self.target = target
         self.data = data
         self.local = local
         self.allowRequests = allowRequests
         self.workspaceID = workspaceID
+        self.supportsStacks = supportsStacks
     }
 
     static func open(_ target: WorkspaceTarget, data: WorkspaceConnection, response: Data, local: Bool = false,
                      instance: String? = nil, allowRequests: Bool = false, workspaceID: String? = nil,
-                     requireID: Bool = false) throws -> WorkspaceOpening {
+                     requireID: Bool = false, supportsStacks: Bool = false) throws -> WorkspaceOpening {
         do {
             let value = try decode(response)
+            guard (!supportsStacks || value.workspace_id != nil), supportsStacks || !value.layout.hasStacks else {
+                throw AkittyError.core("The helper returned incompatible workspace columns. List workspaces again.")
+            }
             guard value.pane == nil, !local || target.host == nil, local || !allowRequests,
                   value.workspace_id.map(WorkspaceTarget.validID) ?? !requireID,
                   workspaceID == nil || value.workspace_id == workspaceID,
@@ -156,7 +263,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
                 throw AkittyError.core("Workspace identity changed. List workspaces again.")
             }
             let attachment = WorkspaceAttachment(target, data: data, local: local, allowRequests: allowRequests,
-                                                 workspaceID: value.workspace_id)
+                                                 workspaceID: value.workspace_id, supportsStacks: supportsStacks)
             let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
             return WorkspaceOpening(layout: value.layout, sessions: sessions)
         } catch {
@@ -185,7 +292,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
     }
 
     static func start(_ starter: WorkspaceStarter, target: WorkspaceTarget, data: WorkspaceConnection,
-                      settings: [String: Any], reviewed: Bool) throws -> WorkspaceOpening {
+                      settings: [String: Any], reviewed: Bool, supportsStacks: Bool = false) throws -> WorkspaceOpening {
         guard target.host == nil else { throw WorkspaceClient.UnsupportedStarter.layout }
         let raw: Data
         do { raw = try data.starterReply(starter, settings: settings, reviewed: reviewed) }
@@ -207,7 +314,8 @@ final class WorkspaceAttachment: @unchecked Sendable {
             guard starter.accepts(value.layout) else {
                 throw AkittyError.core("The helper returned a different layout.")
             }
-            let attachment = WorkspaceAttachment(target, data: data, local: reviewed, allowRequests: reviewed, workspaceID: identity)
+            let attachment = WorkspaceAttachment(target, data: data, local: reviewed, allowRequests: reviewed,
+                                                 workspaceID: identity, supportsStacks: supportsStacks)
             let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
             return WorkspaceOpening(layout: value.layout, sessions: sessions)
         } catch {
@@ -252,31 +360,36 @@ final class WorkspaceAttachment: @unchecked Sendable {
 
     func save(_ layout: WorkspaceLayout) throws {
         try layout.validate()
+        guard supportsStacks || !layout.hasStacks else { throw AkittyError.core("This helper cannot save stacked panes.") }
         let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))
         _ = try data.payload(["op": "save_layout", "layout": fields], limit: Self.limit)
     }
 
-    func add(relativeTo source: UInt32, split: Bool, layout: WorkspaceLayout) throws ->
+    func add(relativeTo source: UInt32, placement: WorkspacePlacement, layout: WorkspaceLayout) throws ->
         (session: TerminalSession, layout: WorkspaceLayout) {
-        var groups = layout.tabs.map(\.panes)
-        guard let tab = groups.firstIndex(where: { $0.contains(source) }) else {
+        guard supportsStacks || placement != .below else {
+            throw AkittyError.core("This helper cannot split a pane below. Use a newer workspace helper.")
+        }
+        guard layout.ids.contains(source) else {
             throw AkittyError.core("Choose an existing workspace pane.")
         }
         try save(layout)
-        let raw = try data.addPaneReply(relativeTo: source, split: split, limit: Self.limit)
+        let raw = try data.addPaneReply(relativeTo: source, placement: placement, limit: Self.limit)
         let reply = try? JSONDecoder().decode(Creation.self, from: raw)
         // Capacity or launch failures leave the original writer usable.
-        if let reply, reply.version == 1, !reply.ok, reply.data == nil, let reason = reply.error {
+        if let reply, reply.version == 1, !reply.ok, reply.data == nil, let reason = reply.error, !reason.isEmpty {
             throw AkittyError.core(reason)
         }
         do {
             guard let reply, reply.version == 1, reply.ok, reply.error == nil, let response = reply.data,
+                  response.workspace_id == nil || response.workspace_id == workspaceID,
                   let id = response.pane, response.layout.selected == id else {
                 throw AkittyError.core("Cannot verify whether the pane opened. Attach again to check.")
             }
             try response.layout.validate()
-            if split { groups[tab].append(id) } else { groups.insert([id], at: tab + 1) }
-            guard response.layout.tabs.map(\.panes) == groups else {
+            guard let expected = layout.addingPane(id, relativeTo: source, placement: placement),
+                  response.layout.tabs.map(\.panes) == expected.tabs.map(\.panes),
+                  supportsStacks ? response.layout == expected : !response.layout.hasStacks else {
                 throw AkittyError.core("The workspace changed while opening a pane. Attach again.")
             }
             return (try install(ids: [id], controls: response.controls)[0], response.layout)
@@ -290,7 +403,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
 
     func end(_ sessions: [TerminalSession], layout: WorkspaceLayout) throws -> (WorkspaceLayout, String?) {
         let ids = sessions.compactMap { $0.workspacePane?.id }
-        guard !ids.isEmpty, ids.count == sessions.count, ids.count < layout.ids.count,
+        guard ids.count == sessions.count, let expected = layout.removingPanes(ids),
               sessions.allSatisfy({ $0.workspacePane?.attachment === self }) else {
             throw AkittyError.core("Choose panes in this workspace and leave one open.")
         }
@@ -300,7 +413,9 @@ final class WorkspaceAttachment: @unchecked Sendable {
         do {
             let payload = try data.payload(["op": "end_panes", "panes": ids], limit: Self.limit)
             let response = try Self.decode(payload)
-            guard Set(response.layout.ids) == Set(layout.ids).subtracting(ids), response.controls == nil else {
+            guard response.pane == nil, response.workspace_id == nil || response.workspace_id == workspaceID,
+                  response.layout.tabs.map(\.panes) == expected.tabs.map(\.panes), response.controls == nil,
+                  supportsStacks ? response.layout == expected : !response.layout.hasStacks else {
                 throw AkittyError.core("The remaining workspace panes could not be verified. Attach again.")
             }
             return (response.layout, response.cleanup_warning)

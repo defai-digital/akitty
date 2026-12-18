@@ -414,6 +414,43 @@ fn starter_binds_each_local_pane_separately_and_starts_without_a_decision() {
 }
 
 #[test]
+fn reviewed_stacks_keep_their_pane_bindings_and_require_a_compatible_attachment() {
+    let daemon = local_daemon();
+    let mut data = daemon.connect();
+    let opened = ok(control(&mut data, json!({"op":"create_layout","name":"local","cwd":daemon.path,
+        "shell":"/bin/bash","scrollback":50,"folder_history":false})));
+    let first = pane_binding(&opened["controls"][0]);
+    let added = data.add(1, "below");
+    let second = pane_binding(&added["controls"][0]);
+    assert_eq!(added["layout"]["tabs"][0]["row_weights"], json!([[1,1]]));
+    let mut lower = bind(&daemon, &second);
+    wait(|| (data.pane_screen(2)["shell"]["ready"] == true).then_some(()));
+    let pending = ok(control(&mut lower, review("stacked")));
+    drop(data);
+    let mut probe = daemon.connect();
+    wait(|| (ok(probe.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
+    let mut request = json!({"op":"attach_layout","name":"local","instance":first["instance"],
+        "workspace_id":opened["workspace_id"]});
+    let old = control(&mut daemon.connect(), request.clone());
+    assert_eq!(old["ok"], false);
+    assert!(old["error"].as_str().unwrap().contains("stacked panes"));
+    assert_eq!(ok(probe.rpc(json!({"op":"list"})))[0]["attached"], false);
+    request["supports_stacks"] = json!(true);
+    let mut data = daemon.connect();
+    let fresh = ok(control(&mut data, request));
+    assert_eq!(fresh["layout"], added["layout"]);
+    assert_eq!(fresh["controls"][0]["instance"], first["instance"]);
+    assert_eq!(fresh["controls"][1]["instance"], second["instance"]);
+    let mut upper = bind(&daemon, &pane_binding(&fresh["controls"][0]));
+    let mut lower = bind(&daemon, &pane_binding(&fresh["controls"][1]));
+    let receipt = json!({"op":"receipt","request_id":"stacked"});
+    assert_eq!(control(&mut lower, decide(&pending, "allow"))["ok"], false);
+    assert_eq!(ok(control(&mut upper, receipt.clone()))["state"], "unknown");
+    assert_eq!(ok(control(&mut lower, receipt))["state"], "cancelled");
+    ok(data.rpc(json!({"op":"end"})));
+}
+
+#[test]
 fn reviews_and_receipts_stay_with_the_original_pane_when_a_sibling_closes() {
     let daemon = local_daemon();
     let mut data = daemon.connect();

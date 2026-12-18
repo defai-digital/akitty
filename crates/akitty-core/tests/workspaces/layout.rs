@@ -39,6 +39,88 @@ fn reattach(daemon: &Daemon) -> (Client, Value) {
 }
 
 #[test]
+fn stacked_columns_require_an_aware_client_and_keep_each_original_shell() {
+    let daemon = Daemon::start();
+    let mut data = layout(&daemon);
+    assert_eq!(ok(daemon.connect().rpc(json!({"op":"hello"})))["workspace_stacks"], true);
+    data.add(1, "split");
+    let first = data.add(1, "below");
+    assert_eq!(first["layout"]["tabs"][0], json!({
+        "panes":[1,3,2], "focused":3, "weights":[1,1], "row_weights":[[1,1],[1]]
+    }));
+    let mut layout = data.add(2, "below")["layout"].clone();
+    assert_eq!(layout["tabs"][0]["panes"], json!([1,3,2,4]));
+    layout["tabs"][0]["weights"] = json!([2,5]);
+    layout["tabs"][0]["row_weights"] = json!([[5,2],[3,7]]);
+    ok(data.rpc(json!({"op":"save_layout","layout":layout})));
+    for rows in [json!([[1],[1]]), json!([[1,2,3],[]]), json!([[1,2],[1,0]]), json!([[1,1],[1,1],[1]])] {
+        let mut invalid = layout.clone();
+        invalid["tabs"][0]["row_weights"] = rows;
+        assert_eq!(data.rpc(json!({"op":"save_layout","layout":invalid}))["ok"], false);
+    }
+    let mut pids = Vec::new();
+    for id in 1..=4 {
+        data.pane_call(id, json!({"op":"input","text":"printf '\\nPID=%s\\n' \"$$\"\r"}));
+        let pid = wait(|| line_with(&data.pane_screen(id), "PID=")?.parse::<u32>().ok());
+        assert!(!pids.contains(&pid));
+        pids.push(pid);
+    }
+    drop(data);
+    let mut picker = daemon.connect();
+    let group = wait(|| {
+        let list = ok(picker.rpc(json!({"op":"list"})));
+        (list[0]["attached"] == false).then(|| list[0]["workspace_id"].clone())
+    });
+    let mut request = json!({"op":"attach_listed","name":"group","workspace_id":group});
+    for unsupported in [json!({"op":"attach_layout","name":"group"}), request.clone()] {
+        let error = picker.rpc(unsupported);
+        assert_eq!(error["ok"], false);
+        assert!(error["error"].as_str().unwrap().contains("stacked panes"));
+        assert_eq!(ok(picker.rpc(json!({"op":"list"})))[0]["attached"], false);
+    }
+    request["supports_stacks"] = json!(true);
+    assert_eq!(ok(picker.rpc(request))["layout"], layout);
+    for id in 1..=4 {
+        picker.pane_call(id, json!({"op":"input","text":"printf '\\nAFTER=%s\\n' \"$$\"\r"}));
+        let pid = wait(|| line_with(&picker.pane_screen(id), "AFTER=")?.parse::<u32>().ok());
+        assert_eq!(pid, pids[id as usize - 1]);
+    }
+    let flat = ok(picker.rpc(json!({"op":"end_panes","panes":[3,4]})));
+    assert_eq!(flat["layout"], json!({"selected":2,"tabs":[{"panes":[1,2],"weights":[2,5],"focused":2}]}));
+    drop(picker);
+    let (mut older, saved) = reattach(&daemon);
+    assert_eq!(saved, flat["layout"]);
+    ok(older.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn ending_a_whole_column_then_splitting_keeps_proportions_canonical() {
+    let daemon = Daemon::start();
+    let mut data = layout(&daemon);
+    data.add(1, "split");
+    data.add(2, "below");
+    let mut saved = data.add(1, "below")["layout"].clone();
+    saved["tabs"][0]["weights"] = json!([2,5]);
+    saved["tabs"][0]["row_weights"] = json!([[5,2],[3,7]]);
+    ok(data.rpc(json!({"op":"save_layout","layout":saved})));
+    let single = ok(data.rpc(json!({"op":"end_panes","panes":[1,4]})));
+    assert_eq!(single["layout"]["tabs"][0], json!({
+        "panes":[2,3],"weights":[1],"row_weights":[[3,7]],"focused":2
+    }));
+    let split = data.add(2, "split");
+    assert_eq!(split["layout"]["tabs"][0], json!({
+        "panes":[2,3,5],"weights":[1,1],"row_weights":[[3,7],[1]],"focused":5
+    }));
+    ok(data.rpc(json!({"op":"end_panes","panes":[3]})));
+    let mut flat = split["layout"].clone();
+    flat["tabs"][0] = json!({"panes":[2,5],"focused":5,"weights":[4,9]});
+    ok(data.rpc(json!({"op":"save_layout","layout":flat})));
+    let last = ok(data.rpc(json!({"op":"end_panes","panes":[2]})));
+    assert_eq!(last["layout"]["tabs"][0], json!({"panes":[5],"weights":[1],"focused":5}));
+    ok(data.rpc(json!({"op":"end"})));
+}
+
+#[test]
 fn starter_is_one_creation_and_retains_every_shell_after_a_lost_reply() {
     let daemon = Daemon::start();
     let mut data = daemon.connect();
