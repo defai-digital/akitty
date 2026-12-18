@@ -428,7 +428,7 @@ extension AkittyApplication {
             DispatchQueue.main.async {
                 do {
                     let warning = try result.get()
-                    self?.workspacePaneLabels.remove(session, entireWorkspace: true)
+                    self?.forgetEndedPane(session, entireWorkspace: true)
                     controller?.window?.close()
                     if let warning {
                         let alert = NSAlert()

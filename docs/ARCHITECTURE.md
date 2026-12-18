@@ -221,6 +221,25 @@ Only the tab chip, workspace bar and Agent Overview consume them. The
 window title, session identity, approval dialogs, history, Shortcuts,
 diagnostics and helper protocol remain independent of these labels.
 
+An explicit choice in the label editor saves one label to the Mac.
+The lookup key combines a SHA-256 digest of the host, workspace name
+and lifetime ID with the pane number. The digest provides no authority.
+The snapshot includes the user-entered text in plain text and an expiry
+30 days after saving. It holds up to 256 entries and 128 KiB. Reads
+ignore expired entries. Launch, edits and the running app's 30-second
+maintenance timer remove them. The timer only schedules file work when
+a saved label expires.
+
+The label store and request archive share the bounded file primitives
+in [PrivateMetadataFiles](../macos/Sources/AkittyKit/PrivateMetadataFiles.swift).
+The label store uses a separate serial queue, writer lock and owner-only
+directory under Application Support/Akitty/pane-labels. Neither loading an
+empty store nor editing a temporary label creates a file. A committed
+change replaces the snapshot atomically. A pending file left by an
+interruption is discarded. Confirmed removal and edits share queue order.
+Quit waits asynchronously for up to two seconds for user changes and
+cancels before terminal shutdown if they stall.
+
 Each workspace tab summarizes the host's pending review queues and
 screen states by pane number. The same counts feed the workspace bar.
 The hint has no action of its own and stays separate from program

@@ -163,6 +163,8 @@ extension WorkspaceTests {
         defer { app.windows.forEach { $0.window?.close() } }
         let target = WorkspaceTarget(host: nil, name: "project")
         let roles = ["ax-code", "claude", "codex", "tests", "gate"]
+        let labelDirectory = project.deletingLastPathComponent().appendingPathComponent("private-labels")
+        let saved = "Project tests", temporary = "Temporary editor"
         func detached(_ identity: String) async throws -> Bool {
             let entries = try await client.list(host: nil)
             return app.windows.isEmpty && entries.count == 1 && entries.contains {
@@ -211,7 +213,11 @@ extension WorkspaceTests {
         let checkpoint: ProjectCheckpoint
         if mode == "interrupt" {
             checkpoint = try await interruptProjectHost(project, client: client, helper: helper, environment: env, daemon: daemon)
+            app.loadPaneLabels(directory: labelDirectory)
+            try await settleLabels(app)
         } else {
+            app.loadPaneLabels(directory: labelDirectory)
+            try await settleLabels(app)
             let opening = try await client.open(target, create: true, directory: path, instance: nil,
                                                 allowRequests: false, preferences: .init(), starter: .five)
             let first = try app.showWorkspaceTerminal(opening)
@@ -232,6 +238,15 @@ extension WorkspaceTests {
             }
             first.selectTab(at: 1)
             first.focus(try XCTUnwrap(first.panes.first { $0.terminal.session.workspacePane?.id == 4 }?.terminal))
+            for view in first.panes.map(\.terminal) {
+                let key = try XCTUnwrap(WorkspacePaneLabels.Key(view.session))
+                if key.pane == 3 { try app.setPaneLabel(temporary, for: key, remember: false) }
+                if key.pane == 4 { try app.setPaneLabel(saved, for: key, remember: true) }
+            }
+            try await settleLabels(app)
+            let snapshot = try Data(contentsOf: labelDirectory.appendingPathComponent("pane-labels.json"))
+            XCTAssertFalse(String(decoding: snapshot, as: UTF8.self).contains(temporary))
+            XCTAssertTrue(first.tabChips[1].label.contains("[\(saved)]"))
             checkpoint = ProjectCheckpoint(identity: identity, writer: getpid(), shells: shells)
             try await wait("held-1")
             try release(1)
@@ -260,6 +275,12 @@ extension WorkspaceTests {
         try await waitForLayout(restored, count: 5)
         XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [3, 4], [5]])
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 4)
+        XCTAssertTrue(restored.tabChips[1].label.contains("[\(saved)]"))
+        for view in restored.panes.map(\.terminal) {
+            let pane = try XCTUnwrap(view.session.workspacePane)
+            let expected = pane.id == 4 ? saved : (mode == "detach" && pane.id == 3 ? temporary : nil)
+            XCTAssertEqual(app.workspacePaneLabels.label(for: view.session), expected)
+        }
         try await check(restored, checkpoint, through: 2)
         try release(3)
         for id in 1...5 { try await wait("done-\(id)") }

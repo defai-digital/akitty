@@ -1410,7 +1410,7 @@ import AppKit
             guard confirmed, let self, !self.closing, !self.workspaceEditing, let controller else { return }
             controller.edit({ try $0.end(sessions, layout: $1) }) { window, result in
                 for terminal in terminals {
-                    window.app?.workspacePaneLabels.remove(terminal.session)
+                    window.app?.forgetEndedPane(terminal.session)
                     window.remove(terminal)
                 }
                 window.applyWorkspaceLayout(result.0)

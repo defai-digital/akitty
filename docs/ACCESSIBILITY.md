@@ -18,7 +18,10 @@ For a persistent pane on a current helper, use **Shell → Label Workspace
 Pane…**. The text field explains invalid labels and **Save Label** stays
 disabled until the text is valid. The label appears in the tab's accessible
 name, the workspace bar's pane description and the Terminal column of
-Agent Overview. Search by label or by the actual pane number.
+Agent Overview. Search by label or by the actual pane number. The
+**Remember this label on this Mac** checkbox starts off for new labels.
+Its help explains storage and expiry. **Shell → Clear Saved Pane Labels…**
+defaults to **Cancel**.
 Workspace creation and the search fields in Find, Agent Overview and
 Request History expose their names while the text editor is active.
 The **Starting layout** pop-up announces the shell and tab counts.

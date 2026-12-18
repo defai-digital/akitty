@@ -31,6 +31,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     let intentInstance = UUID().uuidString
     let workspaceClient: WorkspaceClient
     var workspacePaneLabels = WorkspacePaneLabels()
+    var paneLabelStorage: PaneLabelStorage?
     private let eventStore: AgentEventStore?
     var choosingWorkspace = false
     public override init() {
@@ -194,7 +195,9 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private func startWorkspaceAutosave() {
         agentRequests.onAgentSessionReport = { [weak self] in self?.saveWorkspace() }
         // A crash or forced quit keeps what was saved most recently.
-        workspaceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.saveWorkspace() } }
+        workspaceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveWorkspace(); self?.expirePaneLabels() }
+        }
     }
     @objc private func toggleWorkspaceRestore(_ sender: NSMenuItem) {
         WorkspaceStore.setEnabled(!WorkspaceStore.isEnabled(workspaceDefaults), workspaceDefaults)
@@ -293,6 +296,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     public func applicationDidFinishLaunching(_ notification: Notification) {
         launched = true
         agentRequests.startRecording()
+        loadPaneLabels()
         updates.onReminderChanged = { [weak self] version in self?.windows.forEach { $0.refreshUpdateReminder(version) } }
         makeMenu()
         startWorkspaceAutosave()
@@ -669,13 +673,30 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     func requestTermination(terminals: [TerminalView], window: NSWindow?, reply: @escaping (Bool) -> Void) -> NSApplication.TerminateReply {
         guard terminationState == .idle else { return .terminateLater }
-        guard !terminals.isEmpty else { return .terminateNow }
-        let shutdown = { [self] in
+        guard !terminals.isEmpty || paneLabelStorage?.writing == true else { return .terminateNow }
+        let stopTerminals = { [self] in
             terminationState = .closing
             for window in windows where window.workspace != nil { window.prepareWorkspaceDetach() }
             let group = DispatchGroup()
             for terminal in terminals { group.enter(); terminal.shutdown { group.leave() } }
             group.notify(queue: .main) { reply(true) }
+        }
+        let shutdown = { [self] in
+            guard let store = paneLabelStorage, store.writing else { stopTerminals(); return }
+            terminationState = .confirming
+            store.finish { [self] success in
+                guard success else {
+                    terminationState = .idle
+                    reply(false)
+                    let alert = NSAlert()
+                    alert.messageText = "Quit cancelled"
+                    alert.window.identifier = NSUserInterfaceItemIdentifier("pane-label-quit-cancelled")
+                    alert.informativeText = store.warning ?? "A change to saved pane labels is still pending. Try quitting again shortly."
+                    alert.runModal()
+                    return
+                }
+                stopTerminals()
+            }
         }
         if terminals.contains(where: { $0.session.workspace == nil && $0.snapshot?.exited != true }) {
             guard let window else { return .terminateCancel }
@@ -930,6 +951,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         for (title, action) in [("New Workspace…", #selector(newPersistentWorkspace(_:))),
                                 ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
                                 ("Label Workspace Pane…", #selector(labelWorkspacePane(_:))),
+                                ("Clear Saved Pane Labels…", #selector(clearSavedPaneLabels(_:))),
                                 ("Review SSH Agent Requests…", #selector(toggleSSHReview(_:))),
                                 ("Export Workspace Diagnostics…", #selector(exportWorkspaceDiagnostics(_:))),
                                 ("Detach Workspace", #selector(detachPersistentWorkspace(_:))),
@@ -997,6 +1019,10 @@ extension AkittyApplication: NSMenuItemValidation {
         }
         if item.action == #selector(labelWorkspacePane(_:)) {
             return (NSApp.keyWindow?.windowController as? TerminalWindow)?.labelTarget != nil
+        }
+        if item.action == #selector(clearSavedPaneLabels(_:)) {
+            item.toolTip = paneLabelStorage?.warning
+            return canClearSavedPaneLabels
         }
         if item.action == #selector(toggleSSHReview(_:)) {
             let window = NSApp.keyWindow?.windowController as? TerminalWindow

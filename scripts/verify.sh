@@ -68,6 +68,8 @@ strict_tests=(
     'WorkspaceApprovalTests/testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest$'
     'WorkspaceApprovalTests/testCancellingTheHeadLeavesTheWindowAndNextWorkspaceRequestAlone$'
     'WorkspaceApprovalTests/testCancellingAQueuedPermissionReturnsNoHookAnswer$'
+    'WorkspaceTests/testWorkspacePaneLabelAcceptsSaveDuringUnrelatedWriteAndDrainsOnQuit$'
+    'WorkspaceTests/testWorkspacePaneLabelClearStillCommitsWhenAWriteStartsDuringConfirmation$'
 )
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
     --filter "$(IFS='|'; echo "${strict_tests[*]}")"
