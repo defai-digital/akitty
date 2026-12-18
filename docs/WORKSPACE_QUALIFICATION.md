@@ -17,6 +17,37 @@ Process identity, file contents and the absence of leftover children are
 runtime assertions in the harnesses. They cannot be reconstructed from
 the summary counts.
 
+## Workspace release checks
+
+The proposed gates below apply to the persistent terminal. Check each
+report's source revision, hardware and build configuration. Some
+observations cover only a single machine or one development revision.
+A command review records the human decision and delivery state. The
+tests verify execution separately with files written by private shells.
+
+| Check | Available evidence | Remaining work |
+| --- | --- | --- |
+| Q1. Two workspaces and eight active panes | [Native reattachment](#repeated-detach-in-one-appkit-process), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Repeat ordinary typing, scrolling, focus and layout changes with visible windows on a low-memory Mac. |
+| Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
+| Q3. 1,000 detach and attach cycles | [Fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) with the original 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
+| Q4. 100 SSH interruptions | [OpenSSH reconnects](#reattachment-and-resource-recovery) use the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
+| Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
+| Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
+| Q7. Visible output P95 ≤ 50 ms | [Presentation timings](PERFORMANCE.md#persistent-workspace-presentation) include successful 120 Hz runs and misses at 30 Hz. | The 30 Hz result remains outside the target. |
+| Q8. Foreground input P95 ≤ 100 ms | [Input under output](PERFORMANCE.md#persistent-workspace-presentation) uses eight continuously updating background panes. | Check performance on the second Mac. The probe excludes hardware keyboard and panel response time. |
+| Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment) and [interactive workloads](PERFORMANCE.md#persistent-workspace-presentation) cover different costs. | Review both the combined process totals and individual increases above 10%. Inspect long-run trends separately from startup. |
+| Q10. Paired throughput | [Real PTY and headless checks](PERFORMANCE.md#workspace-pty-and-headless-checks) preserve the samples and paired changes. | Investigate any reproducible decline over 5% on the candidate. |
+| Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, graphics and input regressions. | Exercise real input methods and third-party programs interactively. |
+| Q12. Local decisions | [Approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) cover concurrent decisions under sustained output, cancellation, expiry, detach and uncertain delivery. | Confirm the target and one-shot decision in the packaged app. Keep SSH preview assessment separate. |
+| Q13. Wake and helper loss | [Delayed screens](../macos/Tests/AkittyKitTests/WorkspaceDelayTests.swift) use simulated wake. [Reconnection](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) checks replacement and removal. | Put a test Mac through actual sleep and wake with both local and SSH workspaces. |
+| Q14. Accessibility | [System accessibility audit](../macos/Tests/AkittyKitTests/WorkspaceAccessibilityTests.swift) and keyboard tests exercise review controls and workspace selection. | Have a person complete the [VoiceOver and keyboard walkthrough](ACCESSIBILITY.md) and record the outcome. |
+
+[Remote Bash permission review](USER_GUIDE.md#review-a-remote-bash-permission-request)
+remains an opt-in preview pending separate host and security review.
+[Web distribution](../packages/akitty-web/README.md#build-a-standalone-browser-module)
+has its own compatibility and publication decisions. The Web host owns
+the PTY and authorization. Public distribution requires approval.
+
 ## Repeat checks for the persistent workspace build
 
 The following runs started on 18 December. The Mac helper at `bc36199`

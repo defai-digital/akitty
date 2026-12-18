@@ -102,7 +102,9 @@ The current source build includes output notifications and persistent tabs
 and splits for local and SSH helpers. Each pane owns its PTY, scrollback and
 input lease. Reattaching restores the layout and original shells. Shortcuts
 can open the attachment picker, list, inspect and focus panes. Older helpers retain the
-single-pane polling path.
+single-pane polling path. The [workspace release checks](WORKSPACE_QUALIFICATION.md#workspace-release-checks)
+list the proposed targets, measured limitations and outstanding hardware
+and human verification for this build.
 
 1. Extend the [workspace results](WORKSPACE_QUALIFICATION.md) to more
    environments using the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).
