@@ -272,6 +272,10 @@ For older data, see the [2.7.1 pooling instructions](https://github.com/defai-di
 
 ## Workspace output and input
 
+The [workspace presentation results](../docs/PERFORMANCE.md#persistent-workspace-presentation)
+include the raw sample sequences and the separate outcomes on two display modes.
+Run `python3 scripts/test_workspace_benchmarks.py` to check those measurements.
+
 Use an unlocked Apple Silicon Mac and the pinned build tools. Leave the
 temporary window in focus. Select a screen by its zero-based index in
 `NSScreen.screens`. The default is the primary screen. The window must

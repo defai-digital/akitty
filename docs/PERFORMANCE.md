@@ -7,6 +7,9 @@ Native Mac app and browser rendering need separate measurements.
 
 **Current headline results**
 
+- [Persistent workspace presentation](#persistent-workspace-presentation)
+  measures local output and foreground input with eight busy panes on
+  120 Hz and 30 Hz displays.
 - [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
   with four other terminals. [Paired release checks](#paired-release-checks)
   measure the effect of upgrading with and without scrollback.
@@ -24,6 +27,73 @@ Native Mac app and browser rendering need separate measurements.
 Rejected experiments are kept with their measurements so they are not retried
 without new evidence, for example the
 [rejected Unicode scroll experiment](#rejected-unicode-scroll-experiment).
+
+## Persistent workspace presentation
+
+On 18 December 2026 UTC, an Apple M3 Max with 128 GiB of memory ran
+macOS 27.2.1, Xcode 27.3, Swift 6.4.4 and Rust 1.100.1. The
+[raw traces](../benchmarks/results/workspace-macos-2026-12-18.json)
+cover all 13 runs in order. Each sample follows `sample_columns`.
+There are 2,080 measured presentations and 78 warmups, all matched to
+the marker's snapshot revision. None was missing. The machine also ran a
+separate 32-PTY endurance test throughout. These are local measurements
+on one machine with five displays connected.
+
+The [benchmark](../benchmarks/README.md#workspace-output-and-input) used
+the same 1,200 × 800 point window, 2× scale, Menlo 13 and 512 lines of
+history on both builds. **Output** measures a single PTY from the
+producer's timestamp to Metal presentation. **Input** starts with a
+synthetic Return at the foreground window while eight visible background
+PTYs emit output. The foreground grid was 148 × 23, each background
+grid 35 × 7. This excludes the physical keyboard and panel response.
+
+- `base` is 2.7.3 at `62e5da1` with the current measurement code.
+- `single` is `dbdf123` with one PTY per workspace. Four 120 Hz pairs
+  alternated which version ran first.
+- `grouped` is the same candidate. In the input scene, seven producers
+  share the foreground workspace. One uses a second workspace. The
+  single-PTY output scene stays unchanged.
+
+Each table entry is the median of the per-run values. Each run retained
+80 measured samples per scene after three warmups. Latencies are
+nearest-rank percentiles in milliseconds. CPU uses one logical core as
+100% and excludes relays and producers. RSS adds the host and daemon
+readings at the end of the timed interval. It can count shared pages twice.
+
+| Hz | Build | Scene | Runs | P50 | P95 | P99 | Host CPU % | Daemon CPU % | End RSS MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120 | base | Output | 4 | 35.85 | 40.63 | 43.18 | 9.43 | 0.94 | 94.63 |
+| 120 | single | Output | 4 | 22.97 | 27.28 | 30.22 | 4.86 | 0.34 | 94.10 |
+| 120 | grouped | Output | 2 | 22.94 | 27.66 | 32.52 | 5.05 | 0.35 | 94.15 |
+| 120 | base | Input | 4 | 29.10 | 37.10 | 40.88 | 37.77 | 9.18 | 111.15 |
+| 120 | single | Input | 4 | 23.06 | 31.74 | 36.05 | 38.42 | 9.59 | 112.80 |
+| 120 | grouped | Input | 2 | 24.51 | 32.85 | 46.25 | 38.32 | 8.72 | 111.97 |
+| 30 | base | Output | 1 | 84.17 | 98.57 | 99.25 | 8.65 | 0.43 | 94.83 |
+| 30 | single | Output | 1 | 52.49 | 66.78 | 68.77 | 6.74 | 0.34 | 94.50 |
+| 30 | grouped | Output | 1 | 47.95 | 65.06 | 81.32 | 5.92 | 0.33 | 94.66 |
+| 30 | base | Input | 1 | 55.74 | 85.75 | 100.39 | 35.30 | 8.33 | 111.31 |
+| 30 | single | Input | 1 | 53.69 | 68.80 | 73.82 | 38.06 | 9.48 | 113.77 |
+| 30 | grouped | Input | 1 | 50.08 | 66.85 | 69.24 | 32.57 | 6.96 | 113.38 |
+
+Across the four 120 Hz pairs, output P95 fell by 32.2–33.2% and input
+P95 fell by 5.3–21.8%. The median paired change in combined CPU was
+−49.4% for output and +1.8% for input. Input CPU increased by up to
+6.4% combined and 11.8% for the daemon alone. Median paired end RSS
+changed by −0.3% for output and +1.5% for input. These short windows
+cannot establish long-term memory behavior or energy consumption.
+Candidate counters recorded no fallback transitions, snapshot failures
+or queue rejections in these intervals.
+
+The proposed P95 targets of 50 ms for output and 100 ms for input
+held in all six 120 Hz candidate runs. **Both 30 Hz output runs missed
+50 ms.** On the external display the grouped output run had a 5.4 ms
+P95 to GPU completion from dispatch. The gap from GPU completion to
+presentation alone had a 62.3 ms P95. These are separate distributions.
+A single run per configuration on this display is insufficient to
+establish a regression or a general display guarantee.
+
+Run `python3 scripts/test_workspace_benchmarks.py` to verify the sample
+counts, presentation times, CPU ratios and table against the raw values.
 
 ## First throughput pass
 
