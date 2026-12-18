@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -94,6 +95,30 @@ class SSHReconnectTests(unittest.TestCase):
 
 
 class WorkspaceSoakTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "The CPU probe uses libproc")
+    def test_task_counters_measure_process_cpu_in_nanoseconds(self):
+        with tempfile.TemporaryDirectory() as temp:
+            binary = Path(temp) / "usage"
+            subprocess.run(["clang", "-Wall", "-Wextra", "-Werror", "-O2",
+                            ROOT / "benchmarks/workspace-retained.c", "-o", binary], check=True, timeout=60)
+
+            def read(*options):
+                return list(map(int, subprocess.check_output([binary, str(os.getpid()), *options], timeout=5).split()))
+
+            legacy = read()
+            before = read("--cpu")
+            start = time.process_time_ns()
+            while time.process_time_ns() - start < 100_000_000:
+                pass
+            elapsed = time.process_time_ns() - start
+            after = read("--cpu")
+            self.assertEqual((len(legacy), len(before), len(after)), (5, 7, 7))
+            self.assertEqual(legacy[0], before[0])
+            self.assertEqual(before[0], after[0])
+            # The child process samples its parent just outside the timed loop.
+            measured = sum(after[-2:]) - sum(before[-2:])
+            self.assertAlmostEqual(measured, elapsed, delta=elapsed * .15)
+
     def test_overlap_uses_latest_first_reply_and_earliest_final_send(self):
         summarize = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))["overlap_report"]
         a = dict(first_complete_ns=1_000_000, released_ns=8_000_000, first_live_send_ns=9_000_000,

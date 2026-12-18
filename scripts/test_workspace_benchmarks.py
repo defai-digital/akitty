@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 import math
+from operator import setitem
 from pathlib import Path
 import runpy
 from statistics import median
@@ -16,6 +17,7 @@ RESULTS = ROOT / "benchmarks/results"
 validate_report = runpy.run_path(str(ROOT / "scripts/check-workspace-resources.py"))["validate_report"]
 reporter = runpy.run_path(str(ROOT / "scripts/report-workspace-resources.py"))
 compare = reporter["compare"]
+frames = runpy.run_path(str(ROOT / "scripts/pair-workspace-frames.py"))
 
 
 def performance_section(title):
@@ -38,6 +40,56 @@ def resource_fixture():
                                  footprint_bytes=2**20, rss_bytes=(2 + i) * 2**20)
             rows.append(sample)
     return report
+
+
+def frame_fixture(early):
+    step = frames["PERIOD"]
+    trials = []
+    for role in frames["order"](0):
+        samples = []
+        for i in range(29):
+            start = (i + 1) * step
+            queued = i * step + 3_000_000 if early else start + 10_000
+            samples.append([0 if role == "poll" else queued, start - step // 2, start, start + 2_000_000, 33888])
+        stamp = 1000 + len(trials)
+        trials.append(dict(role=role, pair=1, samples=samples, hashes=[str(i) * 64 for i in range(8)],
+                           elapsed_ns=1_003_000_000, daemon_start=[stamp, stamp],
+                           before=[100, 120, 40, 10, 500_000, 200_000], after=[104, 122, 40, 10, 17_900_000, 6_000_000]))
+    return dict(schema=1, panes=8, rate=29, warmup=20, rounds=1, seconds=1, early=early,
+                counters=frames["COUNTERS"], columns=frames["COLUMNS"], trials=trials,
+                helpers=dict(before="1" * 64, after="2" * 64, poll="3" * 64, repeat="1" * 64))
+
+
+class FrameAnalysis(unittest.TestCase):
+    def test_cpu_includes_user_and_kernel_time_per_measured_snapshot(self):
+        for early in (True, False):
+            self.assertEqual(frames["analyze"](frame_fixture(early)),
+                             dict(before=[100.0], after=[100.0], repeat=[100.0], poll=[100.0]))
+
+    def test_rejects_incomplete_or_incomparable_trials(self):
+        for case, edit in [
+            ("missing role", lambda r: r["trials"].pop()),
+            ("wrong repeat", lambda r: r["helpers"].update(repeat="3" * 64)),
+            ("same build", lambda r: r["helpers"].update(after="1" * 64)),
+            ("trial order", lambda r: r["trials"].reverse()),
+            ("sample count", lambda r: r["trials"][1]["samples"].pop()),
+            ("different screen", lambda r: setitem(r["trials"][1]["hashes"], 7, "b" * 64)),
+            ("repeated screen", lambda r: setitem(r["trials"][0]["hashes"], 1, "0" * 64)),
+            ("replaced daemon", lambda r: setitem(r["trials"][0]["daemon_start"], 1, 9000)),
+            ("duration", lambda r: r["trials"][2].update(elapsed_ns=1_000_000_000)),
+            ("changed fds", lambda r: setitem(r["trials"][1]["after"], 2, 41)),
+            ("changed threads", lambda r: setitem(r["trials"][1]["after"], 3, 11)),
+            ("counter reset", lambda r: setitem(r["trials"][0]["after"], -1, 0)),
+            ("wrong wait phase", lambda r: r.update(early=False)),
+            ("overlapping waits", lambda r: setitem(r["trials"][0]["samples"][1], 0, frames["PERIOD"] + 1)),
+            ("wait during polling", lambda r: setitem(r["trials"][2]["samples"][0], 0, 10)),
+            ("late collection", lambda r: setitem(r["trials"][0]["samples"][1], 3, 3 * frames["PERIOD"])),
+        ]:
+            with self.subTest(case=case):
+                report = frame_fixture(True)
+                edit(report)
+                with self.assertRaises(ValueError):
+                    frames["analyze"](report)
 
 
 class WorkspaceResources(unittest.TestCase):

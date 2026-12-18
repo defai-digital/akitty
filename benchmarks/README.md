@@ -367,6 +367,69 @@ an isolated 2.7.3 checkout. Run `--workspace-single` on both revisions.
 Alternate the version run first. Compare the same display, grid sizes,
 grouping and sample counts. Keep grouped results separate.
 
+## Workspace frame CPU
+
+Use `scripts/pair-workspace-frames.py` on macOS to isolate daemon work
+with identical screen content. The host and the eight synthetic writers
+run in separate processes. Each writer uses a private FIFO for triggers
+and emits sixteen numbered lines per batch with a distinct pane prefix.
+The driver requests eight compact 35 × 7 screens with binary cells
+at 29 batches per second. It
+checks the expected rows, sequence, revisions and encoding, hashes each
+screen stream including the warmup and requires each pane to match
+the same pane in every trial. The eight streams must remain distinct.
+These measurements exclude AppKit, visible presentation and human input.
+
+Build the three helper binaries in a fresh local clone. Run from the
+repository root on a revision containing the driver.
+
+```sh
+lab=$(mktemp -d)
+git clone --quiet --no-hardlinks . "$lab/src"
+(
+  set -eu
+  source scripts/rust-toolchain.sh
+  export MACOSX_DEPLOYMENT_TARGET=27.2 CARGO_BUILD_JOBS=3
+  cd "$lab/src"
+  for rev in 683897e 995b788 62e5da1; do
+    git switch -q --detach "$rev"
+    git rev-parse HEAD
+    cargo build --release --locked -p akitty-core --bin akitty-workspace
+    cp target/release/akitty-workspace "$lab/$rev"
+  done
+)
+python3 -IB scripts/pair-workspace-frames.py "$lab/683897e" "$lab/995b788" "$lab/62e5da1" "$lab/ready"
+python3 -IB scripts/pair-workspace-frames.py "$lab/683897e" "$lab/995b788" "$lab/62e5da1" "$lab/early" --early
+python3 -IB scripts/pair-workspace-frames.py --report "$lab/early/paired.json"
+```
+
+Each comparison has eight rounds by default. Each round uses the
+preceding revision (`before`), the frame I/O change (`after`), 2.7.3
+without notification requests (`poll`), and a second run of the
+`before` binary (`repeat`). Trial order rotates and reverses so each
+role appears twice in each position. The poll control fetches screens
+at the same fixed rate, unlike the older app's timer.
+
+The default schedule sends `wait_update` after the trigger at collection
+time. The `--early` schedule sends it before the trigger. Both schedules
+consume the setup notification first. In the early case the driver
+fails if a reply is already readable just before the trigger. These labels
+describe the client's send order. They do not establish the instant a
+worker entered or left a wait. A missing notification, missed cadence
+or inconsistent screen fails the comparison. Each trial also checks that
+the same daemon is alive with the same descriptor and thread counts.
+Preserve failed attempts and rerun the complete comparison in a new
+directory. The driver writes each completed trial to a separate file.
+It writes `paired.json` only when the full schedule completes.
+
+Each trial discards twenty warmup batches from CPU timing. It reads
+the daemon's cumulative user and kernel counters around the next ten
+seconds, converts the difference to microseconds and divides by the
+number of measured screens. Samples record nanoseconds relative to the
+trial's monotonic start and the sum of the eight response payload sizes.
+Inspect all pairs, including the repeated control, before attributing
+any difference to frame handling.
+
 ## Hidden workspace resources
 
 Use this probe to compare a fully attached app during silence and
