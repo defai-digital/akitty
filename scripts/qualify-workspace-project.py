@@ -16,7 +16,26 @@ AX_SHA256 = "17d1f46196e54457197ce3d61e15a291e29a02a9aeee4c94f2bf9219c0419dce"
 CLIENTS = {"ax-code": "/v1/chat/completions", "claude": "/v1/messages", "codex": "/v1/responses"}
 ROOT = Path.home() / "trial"
 ROUNDS = range(1, 4)
+INTERVAL = 0
 VERSIONS = Path("/fixture/versions.json")
+
+
+def parse_cycles(values):
+    """Validate optional --cycles COUNT INTERVAL values."""
+    if values is None:
+        return 1, 0
+    count, seconds = values
+    for value in (count, seconds):
+        if len(value) > 5 or not value.isascii() or not value.isdecimal() or value.startswith("0"):
+            raise ValueError("Expected two canonical positive decimal integers")
+    cycles, interval = int(count), int(seconds)
+    if not 1 <= cycles <= 100:
+        raise ValueError("Cycles must be between 1 and 100")
+    if not 1 <= interval <= 14400:
+        raise ValueError("Interval must be between 1 and 14400")
+    if cycles * interval > 172800:
+        raise ValueError("Cycles times interval must not exceed 172800")
+    return cycles, interval
 
 
 def install():
@@ -34,12 +53,13 @@ def install():
     VERSIONS.write_text(json.dumps(versions))
 
 
-def wait(path):
-    deadline = time.monotonic() + 45
+def wait(path, delay=0, timeout=45):
+    deadline = time.monotonic() + delay + timeout
     while not path.exists():
-        if time.monotonic() > deadline or (ROOT / "failed").exists():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or (ROOT / "failed").exists():
             raise RuntimeError(f"Did not reach {path.name}")
-        time.sleep(0.05)
+        time.sleep(min(5, max(0.05, remaining - timeout)))
 
 
 def chat(text, model):
@@ -55,6 +75,23 @@ def chat(text, model):
     return data + b"data: [DONE]\n\n"
 
 
+def record(name):
+    with (ROOT / name).open("x") as marker:
+        marker.write(str(time.monotonic_ns()))
+
+
+def detached_gaps(client, cycles, seconds):
+    """The container monotonic clock is shared by the clients and offline server."""
+    gaps = []
+    for turn in range(2, 2 * cycles + 1, 2):
+        receipt = int((ROOT / f"receipt-{client}-{turn}").read_text())
+        following = int((ROOT / f"request-{client}-{turn + 1}").read_text())
+        if following - receipt < seconds * 1_000_000_000:
+            raise RuntimeError(f"Short {client} pause after turn {turn}")
+        gaps.append((following - receipt) // 1_000_000)
+    return gaps
+
+
 def answer(endpoint, request):
     if endpoint == "/v1/chat/completions" and request["model"] == "title":
         return chat("Project", "title")  # AX Code also generates a session title.
@@ -64,7 +101,7 @@ def answer(endpoint, request):
     [(client, turn)] = [(c, i) for c, route in CLIENTS.items() for i in ROUNDS
                         if endpoint == route and f"Return plain text for project-{c}-{i}." in prompts]
     # A repeated main turn would otherwise look just like a successful retry.
-    (ROOT / f"request-{client}-{turn}").touch(exist_ok=False)
+    record(f"request-{client}-{turn}")
     wait(ROOT / f"release-{turn}")
     text = f"OK-{client}-{turn}"
     if client == "ax-code":
@@ -164,14 +201,47 @@ def run(client):
         if output != f"OK-{client}-{turn}".encode():
             raise RuntimeError(f"Unexpected {client} response in round {turn}")
         print(output.decode(), flush=True)
-        (ROOT / f"receipt-{client}-{turn}").touch(exist_ok=False)
+        record(f"receipt-{client}-{turn}")
+        if INTERVAL and turn % 2 == 0:
+            wait(ROOT / f"resume-{turn}", delay=INTERVAL, timeout=90)
+
+
+def gate(action, turn):
+    paused = INTERVAL and turn % 2 == 0
+    if action == "resume":
+        if not paused or not (ROOT / f"paused-{turn}").exists():
+            raise RuntimeError("Expected a completed detached turn")
+        (ROOT / f"resume-{turn}").touch(exist_ok=False)
+        return
+    for client in CLIENTS:
+        wait(ROOT / f"request-{client}-{turn}")
+    if action == "release":
+        (ROOT / f"release-{turn}").touch(exist_ok=False)
+        if paused:
+            for client in CLIENTS:
+                # A slower peer has up to 65 seconds to finish its invocation.
+                wait(ROOT / f"receipt-{client}-{turn}", timeout=75)
+            (ROOT / f"paused-{turn}").touch(exist_ok=False)
 
 
 def main():
+    global ROUNDS, INTERVAL
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["install", "serve", "report", *CLIENTS, "wait", "release"])
-    parser.add_argument("turn", nargs="?", choices=ROUNDS, type=int)
+    parser.add_argument("--cycles", nargs=2, metavar=("COUNT", "INTERVAL"))
+    actions = ("wait", "release", "resume")
+    parser.add_argument("action", choices=["install", "serve", "report", *CLIENTS, *actions])
+    parser.add_argument("turn", nargs="?", type=int)
     args = parser.parse_args()
+    try:
+        cycles, interval = parse_cycles(args.cycles)
+    except ValueError as error:
+        parser.error(str(error))
+    ROUNDS = range(1, 2 * cycles + 2)
+    INTERVAL = interval
+    if args.turn is not None and args.turn not in ROUNDS:
+        parser.error("Invalid round")
+    if (args.turn is not None) != (args.action in actions):
+        parser.error("Specify a round for wait, release or resume only")
     if args.action == "install":
         install()
         return
@@ -185,21 +255,25 @@ def main():
             server.serve_forever()
     elif args.action in CLIENTS:
         run(args.action)
-    elif args.action in ("wait", "release"):
-        if args.turn is None:
-            parser.error("Specify the round")
-        for client in CLIENTS:
-            wait(ROOT / f"request-{client}-{args.turn}")
-        if args.action == "release":
-            (ROOT / f"release-{args.turn}").touch(exist_ok=False)
+    elif args.action in actions:
+        gate(args.action, args.turn)
     else:
         for turn in ROUNDS:
+            wait(ROOT / f"release-{turn}")
+            if INTERVAL and turn % 2 == 0:
+                wait(ROOT / f"paused-{turn}")
+                wait(ROOT / f"resume-{turn}")
             for client in CLIENTS:
+                wait(ROOT / f"request-{client}-{turn}")
                 wait(ROOT / f"receipt-{client}-{turn}")
         if (ROOT / "failed").exists():
             raise RuntimeError("Unexpected client interaction")
-        print(json.dumps(dict(versions=json.loads(VERSIONS.read_bytes()),
-                              rounds=len(ROUNDS), receipts=len(CLIENTS) * len(ROUNDS)), sort_keys=True))
+        report = dict(versions=json.loads(VERSIONS.read_bytes()),
+                      rounds=len(ROUNDS), receipts=len(CLIENTS) * len(ROUNDS))
+        if args.cycles is not None:
+            report.update(cycles=cycles, interval_seconds=interval)
+            report["client_pauses_ms"] = {client: detached_gaps(client, cycles, interval) for client in CLIENTS}
+        print(json.dumps(report, sort_keys=True))
 
 
 if __name__ == "__main__":

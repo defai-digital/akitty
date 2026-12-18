@@ -37,17 +37,17 @@ private struct ProjectCheckpoint: Codable {
         }
     }
 
-    func beforeInterruption(in project: URL) async throws -> Never {
+    func beforeInterruption(in project: URL, turn: Int) async throws -> Never {
         let root = project.deletingLastPathComponent()
         let data = try JSONEncoder().encode(self)
         guard data.count <= 1024 else { throw AkittyError.core("Oversized project checkpoint") }
-        try data.write(to: root.appendingPathComponent("live.json"), options: .atomic)
+        try data.write(to: root.appendingPathComponent("live-\(turn).json"), options: .atomic)
         let environment = ProcessInfo.processInfo.environment
         for _ in 0..<600 {
             guard writer == getpid(), environment["AKITTY_TEST_PROJECT_MODE"] == "writer",
                   environment["AKITTY_TEST_PROJECT_PARENT"] == String(getppid()),
                   URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent == "xctest" else { break }
-            if FileManager.default.fileExists(atPath: root.appendingPathComponent("interrupt").path) {
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent("interrupt-\(turn)").path) {
                 // Only this extra test process can interrupt itself. No normal
                 // teardown, window close, detach or writer shutdown may run.
                 Darwin.kill(getpid(), SIGKILL)
@@ -70,14 +70,17 @@ private struct ProjectCheckpoint: Codable {
 
 extension WorkspaceTests {
     /// Keep the daemon in this parent. The child is the sole owner of the
-    /// first window, with the second turn held open by the offline server.
+    /// current window, with an even turn held open by the offline server.
     @MainActor private func interruptProjectHost(_ project: URL, client: WorkspaceClient, helper: URL,
-                                                environment: [String: String], daemon: pid_t) async throws -> ProjectCheckpoint {
-        let root = project.deletingLastPathComponent(), ready = root.appendingPathComponent("live.json")
+                                                environment: [String: String], daemon: pid_t, turn: Int,
+                                                cycles: Int, interval: Int) async throws -> ProjectCheckpoint {
+        let root = project.deletingLastPathComponent(), ready = root.appendingPathComponent("live-\(turn).json")
+        let signal = root.appendingPathComponent("interrupt-\(turn)")
         let runner = URL(fileURLWithPath: CommandLine.arguments[0])
         let bundle = Bundle(for: WorkspaceTests.self).bundleURL
         guard runner.lastPathComponent == "xctest", bundle.lastPathComponent == "AkittyKitTests.xctest",
-              let directory = environment["AKITTY_WORKSPACE_DIR"], !FileManager.default.fileExists(atPath: ready.path) else {
+              let directory = environment["AKITTY_WORKSPACE_DIR"], !FileManager.default.fileExists(atPath: ready.path),
+              !FileManager.default.fileExists(atPath: signal.path) else {
             throw AkittyError.core("Use a fresh standalone XCTest project fixture")
         }
         let child = Process()
@@ -89,6 +92,8 @@ extension WorkspaceTests {
             "AKITTY_TEST_PROJECT": project.path, "AKITTY_TEST_PROJECT_MODE": "writer",
             "AKITTY_TEST_PROJECT_PARENT": String(getpid()), "AKITTY_TEST_PROJECT_HELPER": helper.path,
             "AKITTY_TEST_PROJECT_DAEMON": String(daemon),
+            "AKITTY_TEST_PROJECT_TURN": String(turn), "AKITTY_TEST_PROJECT_CYCLES": String(cycles),
+            "AKITTY_TEST_PROJECT_INTERVAL": String(interval),
             "AKITTY_WORKSPACE_DIR": directory, "LIBDISPATCH_COOPERATIVE_POOL_STRICT": "1",
         ]
         child.standardInput = FileHandle.nullDevice
@@ -100,13 +105,15 @@ extension WorkspaceTests {
             if child.isRunning { child.terminate() }
             child.waitUntilExit()
         }
-        for _ in 0..<1200 {
+        // The first writer has two separate 45-second client barriers, in
+        // addition to startup, layout changes and transcript verification.
+        for _ in 0..<2400 {
             if !child.isRunning || FileManager.default.fileExists(atPath: ready.path) { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        guard child.isRunning else { throw AkittyError.core("First project host exited before interruption") }
+        guard child.isRunning else { throw AkittyError.core("Project host exited before interruption at turn \(turn)") }
         guard FileManager.default.fileExists(atPath: ready.path) else {
-            throw AkittyError.core("Timed out waiting for the first project host's live checkpoint")
+            throw AkittyError.core("Missing live project checkpoint for turn \(turn)")
         }
         let checkpoint = try ProjectCheckpoint.read(ready)
         guard checkpoint.writer == child.processIdentifier else { throw AkittyError.core("Unexpected project writer") }
@@ -114,14 +121,14 @@ extension WorkspaceTests {
         let listed = try await client.list(host: nil)
         guard listed.count == 1, let group = listed.first, group.name == "project", group.attached,
               group.workspace_id == checkpoint.identity, group.pane_count == 5, !group.exited,
-              FileManager.default.fileExists(atPath: project.appendingPathComponent("held-2").path),
-              !FileManager.default.fileExists(atPath: project.appendingPathComponent("run-2").path) else {
-            throw AkittyError.core("The project was not attached with the second turn held")
+              FileManager.default.fileExists(atPath: project.appendingPathComponent("held-\(turn)").path),
+              !FileManager.default.fileExists(atPath: project.appendingPathComponent("run-\(turn)").path) else {
+            throw AkittyError.core("The project was not attached with turn \(turn) held")
         }
-        try Data().write(to: root.appendingPathComponent("interrupt"), options: .withoutOverwriting)
+        try Data().write(to: signal, options: .withoutOverwriting)
         for _ in 0..<200 where child.isRunning { try await Task.sleep(for: .milliseconds(50)) }
         guard !child.isRunning, child.terminationReason == .uncaughtSignal, child.terminationStatus == SIGKILL else {
-            throw AkittyError.core("Expected the first project host to exit by SIGKILL")
+            throw AkittyError.core("Expected the project host to exit by SIGKILL")
         }
         return checkpoint
     }
@@ -137,10 +144,18 @@ extension WorkspaceTests {
         let project = URL(fileURLWithPath: path)
         let variables = ProcessInfo.processInfo.environment
         let mode = variables["AKITTY_TEST_PROJECT_MODE"] ?? "detach"
+        guard let cycles = Int(variables["AKITTY_TEST_PROJECT_CYCLES"] ?? ""), (1...100).contains(cycles),
+              let interval = Int(variables["AKITTY_TEST_PROJECT_INTERVAL"] ?? ""), (0...14400).contains(interval),
+              (interval > 0 || cycles == 1), cycles * interval <= 172800 else {
+            throw AkittyError.core("Invalid project duration")
+        }
+        let total = 2 * cycles + 1
+        let writerTurn = Int(variables["AKITTY_TEST_PROJECT_TURN"] ?? "") ?? 0
         let helper: URL, env: [String: String], daemon: pid_t
         if mode == "writer" {
             // The parent owns the private helper, including its teardown.
-            guard variables["AKITTY_TEST_PROJECT_PARENT"] == String(getppid()),
+            guard writerTurn >= 2, writerTurn < total, writerTurn.isMultiple(of: 2),
+                  variables["AKITTY_TEST_PROJECT_PARENT"] == String(getppid()),
                   let directory = variables["AKITTY_WORKSPACE_DIR"], directory == variables["HOME"],
                   let owner = pid_t(variables["AKITTY_TEST_PROJECT_DAEMON"] ?? ""), owner > 1,
                   directory.range(of: #"^/(private/)?tmp/ak-swift-[A-Fa-f0-9-]{36}$"#, options: .regularExpression) != nil,
@@ -171,15 +186,17 @@ extension WorkspaceTests {
                 $0.workspace_id == identity && !$0.attached && !$0.exited && $0.pane_count == 5
             }
         }
-        func wait(_ filename: String, whileDetached identity: String? = nil) async throws {
-            for _ in 0..<900 {
+        func checkFailures(before filename: String) throws {
+            for id in 1...5 where FileManager.default.fileExists(atPath: path + "/failed-\(id)") {
+                throw AkittyError.core("The \(roles[id - 1]) pane failed before \(filename)")
+            }
+        }
+        func wait(_ filename: String, whileDetached identity: String? = nil, seconds: Int = 45) async throws {
+            for _ in 0..<(seconds * 20) {
                 if let identity {
                     guard try await detached(identity) else { throw AkittyError.core("Unexpected project writer") }
                 }
-                for id in 1...5 where FileManager.default.fileExists(atPath: path + "/failed-\(id)") {
-                    XCTFail("The \(roles[id - 1]) pane failed before \(filename)")
-                    throw AkittyError.core("Project client or shell failed")
-                }
+                try checkFailures(before: filename)
                 if FileManager.default.fileExists(atPath: path + "/" + filename) { return }
                 try await Task.sleep(for: .milliseconds(50))
             }
@@ -190,6 +207,7 @@ extension WorkspaceTests {
         }
         func check(_ owner: TerminalWindow, _ checkpoint: ProjectCheckpoint, through turn: Int) async throws {
             try checkpoint.verify(daemon: daemon)
+            XCTAssertEqual(owner.panes.compactMap { $0.terminal.session.workspacePane?.id }.sorted(), [1, 2, 3, 4, 5])
             for view in owner.panes.map(\.terminal) {
                 let pane = try XCTUnwrap(view.session.workspacePane)
                 let pid = try XCTUnwrap(checkpoint.shells[pane.id]).pid
@@ -198,26 +216,30 @@ extension WorkspaceTests {
                 let expected = (1...turn).map { "OK-\(roles[Int(pane.id) - 1])-\($0)" }
                 let last = try XCTUnwrap(expected.last)
                 let screen = try await waitForScreen(view) {
-                    $0.text.contains(last) && (turn != 3 || $0.text.contains("END-\(pane.id)-\(pid)"))
+                    $0.lines.contains { $0.trimmingCharacters(in: .whitespaces) == last }
+                        && (turn != total || $0.text.contains("END-\(pane.id)-\(pid)"))
                 }
-                let actual = screen.lines.map { $0.trimmingCharacters(in: .whitespaces) }
-                XCTAssertEqual(actual.filter { $0.hasPrefix("OK-") }, expected)
-                XCTAssertEqual(actual.filter { $0.hasPrefix("BEGIN-") }, ["BEGIN-\(pane.id)-\(pid)"])
-                XCTAssertEqual(actual.filter { $0.hasPrefix("END-") }, turn == 3 ? ["END-\(pane.id)-\(pid)"] : [])
+                let lines = screen.history > 0 ? try await readWorkspacePages(view, from: screen.history) : screen.lines
+                let actual = lines.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                let begin = "BEGIN-\(pane.id)-\(pid)", end = "END-\(pane.id)-\(pid)"
+                XCTAssertEqual(actual.filter { $0.hasPrefix("BEGIN-") }, [begin])
+                XCTAssertEqual(actual.filter { $0.hasPrefix("END-") }, turn == total ? [end] : [])
+                let start = try XCTUnwrap(actual.firstIndex(of: begin))
+                let finish = actual.firstIndex(of: end) ?? actual.endIndex
+                let body = start < finish ? Array(actual[(start + 1)..<finish]) : []
+                guard body == expected, actual.filter({ $0.hasPrefix("OK-") }) == expected else {
+                    let mismatch = zip(body, expected).prefix { $0 == $1 }.count
+                    let length = mismatch < body.count ? String(body[mismatch].utf8.count) : "missing"
+                    XCTFail("Pane \(pane.id) through turn \(turn) had \(body.count) rows, first mismatch at \(mismatch + 1) (\(length) bytes)")
+                    throw AkittyError.core("Unexpected project transcript in pane \(pane.id) through turn \(turn)")
+                }
             }
             let data = try Data(contentsOf: project.appendingPathComponent("report-\(turn)"))
             let result = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
             XCTAssertEqual(result["rounds"] as? Int, 1000)
             XCTAssertEqual(result["assessment"] as? String, "within budget")
         }
-        let checkpoint: ProjectCheckpoint
-        if mode == "interrupt" {
-            checkpoint = try await interruptProjectHost(project, client: client, helper: helper, environment: env, daemon: daemon)
-            app.loadPaneLabels(directory: labelDirectory)
-            try await settleLabels(app)
-        } else {
-            app.loadPaneLabels(directory: labelDirectory)
-            try await settleLabels(app)
+        func startProject() async throws -> ProjectCheckpoint {
             let opening = try await client.open(target, create: true, directory: path, instance: nil,
                                                 allowRequests: false, preferences: .init(), starter: .five)
             let first = try app.showWorkspaceTerminal(opening)
@@ -247,7 +269,7 @@ extension WorkspaceTests {
             let snapshot = try Data(contentsOf: labelDirectory.appendingPathComponent("pane-labels.json"))
             XCTAssertFalse(String(decoding: snapshot, as: UTF8.self).contains(temporary))
             XCTAssertTrue(first.tabChips[1].label.contains("[\(saved)]"))
-            checkpoint = ProjectCheckpoint(identity: identity, writer: getpid(), shells: shells)
+            let checkpoint = ProjectCheckpoint(identity: identity, writer: getpid(), shells: shells)
             try await wait("held-1")
             // The Codex request is still in flight. Make the test runner the
             // leftmost split without restarting either of its neighbours.
@@ -271,43 +293,126 @@ extension WorkspaceTests {
             try await check(first, checkpoint, through: 1)
             if mode == "writer" {
                 guard testRun?.failureCount == 0 else { throw AkittyError.core("First round failed") }
-                try await checkpoint.beforeInterruption(in: project)
+                try await checkpoint.beforeInterruption(in: project, turn: 2)
             }
             first.window?.close()
+            return checkpoint
         }
-        let identity = checkpoint.identity
-        for _ in 0..<200 {
-            if try await detached(identity) { break }
-            try await Task.sleep(for: .milliseconds(50))
+        func restore(_ checkpoint: ProjectCheckpoint, through turn: Int) async throws -> TerminalWindow {
+            try checkpoint.verify(daemon: daemon)
+            let group = try await client.open(target, create: false, directory: nil, instance: nil,
+                                              workspaceID: checkpoint.identity, allowRequests: false, preferences: .init())
+            let restored = try app.showWorkspaceTerminal(group)
+            try await waitForLayout(restored, count: 5)
+            XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [4, 3], [5]])
+            XCTAssertEqual(restored.active?.session.workspacePane?.id, 4)
+            XCTAssertTrue(restored.tabChips[1].label.contains("[\(saved)]"))
+            for view in restored.panes.map(\.terminal) {
+                let pane = try XCTUnwrap(view.session.workspacePane)
+                let expected = pane.id == 4 ? saved : (mode == "detach" && pane.id == 3 ? temporary : nil)
+                XCTAssertEqual(app.workspacePaneLabels.label(for: view.session), expected)
+            }
+            try await check(restored, checkpoint, through: turn)
+            return restored
         }
-        guard try await detached(identity) else { throw AkittyError.core("Project still attached") }
-        try checkpoint.verify(daemon: daemon)
-        try release(2)
-        try await wait("held-3", whileDetached: identity)
-        guard try await detached(identity) else { throw AkittyError.core("Unexpected project writer") }
-        try checkpoint.verify(daemon: daemon)
-        let group = try await client.open(target, create: false, directory: nil, instance: nil,
-                                          workspaceID: identity, allowRequests: false, preferences: .init())
-        let restored = try app.showWorkspaceTerminal(group)
-        try await waitForLayout(restored, count: 5)
-        XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), [[1, 2], [4, 3], [5]])
-        XCTAssertEqual(restored.active?.session.workspacePane?.id, 4)
-        XCTAssertTrue(restored.tabChips[1].label.contains("[\(saved)]"))
-        for view in restored.panes.map(\.terminal) {
-            let pane = try XCTUnwrap(view.session.workspacePane)
-            let expected = pane.id == 4 ? saved : (mode == "detach" && pane.id == 3 ? temporary : nil)
-            XCTAssertEqual(app.workspacePaneLabels.label(for: view.session), expected)
+        func interrupt(_ turn: Int) async throws -> ProjectCheckpoint {
+            try await interruptProjectHost(project, client: client, helper: helper, environment: env, daemon: daemon,
+                                           turn: turn, cycles: cycles, interval: interval)
         }
-        try await check(restored, checkpoint, through: 2)
-        try release(3)
-        for id in 1...5 { try await wait("done-\(id)") }
-        try await check(restored, checkpoint, through: 3)
-        let session = try XCTUnwrap(restored.active).session
-        let warning = try await Task.detached { try session.endWorkspace() }.value
-        XCTAssertNil(warning)
-        let remaining = try await client.list(host: nil)
-        XCTAssertTrue(remaining.isEmpty)
-        print("Verified five project shells across \(mode), three turns and the original workspace identity.")
+        func finishAttachedTurn(_ owner: TerminalWindow, _ checkpoint: ProjectCheckpoint, turn: Int) async throws {
+            try release(turn)
+            if turn == total {
+                for id in 1...5 { try await wait("done-\(id)") }
+            } else {
+                try await wait("held-\(turn + 1)")
+            }
+            try await check(owner, checkpoint, through: turn)
+            guard testRun?.failureCount == 0 else { throw AkittyError.core("Project check failed at turn \(turn)") }
+        }
+
+        // Only the first host creates a workspace. Later hosts must resume the
+        // original identity and check the complete transcript before proceeding.
+        let initial = mode == "interrupt" ? try await interrupt(2) : nil
+        // The label directory is single-owner. In interrupt mode the
+        // coordinator must not take the lock from a subsequent test host.
+        if mode != "interrupt" {
+            app.loadPaneLabels(directory: labelDirectory)
+            try await settleLabels(app)
+        }
+        if mode == "writer", writerTurn > 2 {
+            do {
+                let original = try ProjectCheckpoint.read(project.deletingLastPathComponent().appendingPathComponent("live-2.json"))
+                let restored = try await restore(original, through: writerTurn - 2)
+                try await finishAttachedTurn(restored, original, turn: writerTurn - 1)
+                let current = ProjectCheckpoint(identity: original.identity, writer: getpid(), shells: original.shells)
+                try await current.beforeInterruption(in: project, turn: writerTurn)
+            } catch {
+                XCTFail("Could not prepare the interrupted host for turn \(writerTurn): \(error.localizedDescription.prefix(128))")
+                return
+            }
+        }
+        let checkpoint: ProjectCheckpoint
+        if let initial { checkpoint = initial } else { checkpoint = try await startProject() }
+        let identity = checkpoint.identity, clock = ContinuousClock()
+        for cycle in 1...cycles {
+            let even = 2 * cycle
+            for _ in 0..<200 {
+                if try await detached(identity) { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard try await detached(identity) else { throw AkittyError.core("Project still attached") }
+            try checkpoint.verify(daemon: daemon)
+            let detachedAt = clock.now
+            try release(even)
+            // The gate reports a pause only when all three CLI processes have
+            // returned exact replies. No HTTP request spans the idle delay.
+            if interval > 0 { try await wait("paused-\(even)", whileDetached: identity, seconds: 75) }
+            let deadline = clock.now.advanced(by: .seconds(interval))
+            while clock.now < deadline {
+                try await clock.sleep(until: min(deadline, clock.now.advanced(by: .seconds(30))))
+                try checkFailures(before: "held-\(even + 1)")
+                try checkpoint.verify(daemon: daemon)
+                guard try await detached(identity) else { throw AkittyError.core("Unexpected project writer") }
+            }
+            if interval > 0 {
+                guard !FileManager.default.fileExists(atPath: path + "/held-\(even + 1)") else {
+                    throw AkittyError.core("A project turn started before the detached pause ended")
+                }
+                try Data().write(to: project.appendingPathComponent("resume-\(even)"), options: .withoutOverwriting)
+            }
+            try await wait("held-\(even + 1)", whileDetached: identity)
+            guard try await detached(identity) else { throw AkittyError.core("Unexpected project writer") }
+            try checkpoint.verify(daemon: daemon)
+            let elapsed = detachedAt.duration(to: clock.now)
+            guard elapsed >= .seconds(interval) else { throw AkittyError.core("Short project interval") }
+            print("Verified detached project cycle \(cycle)/\(cycles) for \(elapsed) with five original shells.")
+            fflush(stdout)
+
+            if mode == "interrupt", cycle < cycles {
+                let next = try await interrupt(even + 2)
+                guard next.identity == identity, next.shells == checkpoint.shells else {
+                    throw AkittyError.core("Resumed a different project")
+                }
+                continue
+            }
+            if mode == "interrupt" {
+                app.loadPaneLabels(directory: labelDirectory)
+                try await settleLabels(app)
+            }
+            let restored = try await restore(checkpoint, through: even)
+            try await finishAttachedTurn(restored, checkpoint, turn: even + 1)
+            if cycle < cycles {
+                restored.window?.close()
+                continue
+            }
+            let session = try XCTUnwrap(restored.active).session
+            let warning = try await Task.detached { try session.endWorkspace() }.value
+            XCTAssertNil(warning)
+            let remaining = try await client.list(host: nil)
+            XCTAssertTrue(remaining.isEmpty)
+        }
+        let turns = total == 3 ? "three" : String(total)
+        print("Verified five project shells across \(mode), \(turns) turns and the original workspace identity.")
     }
 }
 #endif

@@ -16,6 +16,76 @@ spec.loader.exec_module(project)
 
 
 class ProjectReplies(unittest.TestCase):
+    def test_detached_cycles_are_bounded_before_build_or_container_start(self):
+        self.assertEqual(project.parse_cycles(None), (1, 0))
+        self.assertEqual(project.parse_cycles(["100", "1"]), (100, 1))
+        self.assertEqual(project.parse_cycles(["12", "14400"]), (12, 14400))
+        script = Path(__file__).with_name("test-workspace-project.sh")
+        for pair in (["0", "1"], ["1", "0"], ["01", "2"], ["١", "4"], ["100", "1729"],
+                     ["-1", "1"], ["101", "1"], ["1", "14401"], ["1", "1" * 100]):
+            with self.subTest(pair=pair):
+                with self.assertRaises(ValueError):
+                    project.parse_cycles(pair)
+                result = subprocess.run(["bash", script, "--interrupt", "--cycles", *pair], capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"Usage:", result.stderr)
+
+    def test_long_pauses_only_follow_completed_detached_replies(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)):
+            versions = Path(root) / "versions"
+            versions.write_text('{"codex":{"version":"expected"}}')
+            (Path(root) / "url").write_text("http://127.0.0.1")
+            turns = range(1, 8)
+            responses = [b"codex-cli expected", *(f"OK-codex-{i}".encode() for i in turns)]
+            pauses = []
+
+            def pause(path, delay, timeout):
+                self.assertGreater(timeout, 75)
+                pauses.append((path.name, delay, len(list(Path(root).glob("receipt-*")))))
+
+            with patch.object(project, "VERSIONS", versions), patch.object(project, "ROUNDS", turns), \
+                    patch.object(project, "INTERVAL", 90), patch.object(project, "wait", side_effect=pause), \
+                    patch.object(project, "invoke", side_effect=responses) as run, patch("builtins.print"):
+                project.run("codex")
+                self.assertEqual(run.call_count, 8)
+                self.assertEqual(pauses, [(f"resume-{n}", 90, n) for n in (2, 4, 6)])
+            self.assertEqual(len(list(Path(root).glob("receipt-*"))), 7)
+
+    def test_gate_requires_every_receipt_before_a_single_resume(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)), \
+                patch.object(project, "INTERVAL", 90):
+            with self.assertRaisesRegex(RuntimeError, "completed detached turn"):
+                project.gate("resume", 2)
+            markers = []
+
+            def arrive(path, timeout=45):
+                self.assertFalse((Path(root) / "paused-2").exists())
+                markers.append(path.name)
+                if path.name.startswith("receipt-"):
+                    self.assertGreater(timeout, 65)
+                    self.assertTrue((Path(root) / "release-2").exists())
+
+            with patch.object(project, "wait", side_effect=arrive):
+                project.gate("release", 2)
+            self.assertEqual(markers, [f"{kind}-{client}-2" for kind in ("request", "receipt") for client in project.CLIENTS])
+            project.gate("resume", 2)
+            with self.assertRaises(FileExistsError):
+                project.gate("resume", 2)
+            with self.assertRaisesRegex(RuntimeError, "completed detached turn"):
+                project.gate("resume", 3)
+
+    def test_each_client_pause_is_measured_from_the_receipt_to_the_next_request(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)):
+            with patch.object(project.time, "monotonic_ns", side_effect=[1, 2_001_234_001, 3_000_000_001, 5_000_000_000]):
+                for turn in (2, 4):
+                    project.record(f"receipt-claude-{turn}")
+                    project.record(f"request-claude-{turn + 1}")
+            self.assertEqual(project.detached_gaps("claude", 1, 2), [2001])
+            with self.assertRaisesRegex(RuntimeError, "Short claude pause after turn 4"):
+                project.detached_gaps("claude", 2, 2)
+            with self.assertRaises(FileNotFoundError):
+                project.detached_gaps("codex", 1, 2)
+
     def test_title_and_main_turns_are_separate_and_main_replies_require_their_own_gate(self):
         with tempfile.TemporaryDirectory() as root, patch.object(project, "ROOT", Path(root)):
             endpoint = project.CLIENTS["ax-code"]

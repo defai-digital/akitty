@@ -161,6 +161,26 @@ Both modes label two panes. Only the label explicitly saved on this
 Mac may appear in a different host process. The temporary label must
 survive a normal window close in the same process.
 
+Append `--cycles COUNT DETACHED_SECONDS` to either project command
+to repeat the interruption or window close. For example, `--interrupt
+--cycles 3 2` uses three separate window hosts before the final restore,
+seven turns and 21 client replies. Count must be 1–100, the delay must
+be 1–14,400 seconds and their product must be at most 172,800 seconds.
+Allow extra time for setup, each CLI invocation and reattachment.
+
+Each even turn finishes with no attached window. Each client then waits
+for a single resume signal from the Mac. The timer starts once all three
+clients have received their expected replies. The server holds the
+next odd turn until the new window has checked all earlier responses,
+including scrolled lines. No HTTP connection has to span the idle delay.
+The Mac samples the detached state and shell identities at 30-second
+intervals and at the end of the delay. The container reports each pause
+from receipt to the next request in milliseconds using its own clock.
+The shell in each pane runs the recipe as one foreground job and
+prints its own PID before and after. This avoids creating a separate
+job for each short timer in interactive macOS `sh`. Unexpected
+nonempty output inside the recipe fails the test.
+
 For a continuous workspace soak, build the release helper and run the
 following commands. The harness starts a daemon in an isolated socket
 directory, drives deterministic shell output in parallel, and verifies
