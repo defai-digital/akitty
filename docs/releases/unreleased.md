@@ -1,5 +1,9 @@
 # Unreleased
 
+- In New Workspace on this Mac, choose a three- or five-shell layout
+  with **Labels** to start with names for agents, tests and logs.
+  These names last until you quit unless you choose to keep one.
+  Start each program yourself.
 - Workspace text areas now identify the pane, workspace and local or SSH
   destination for screen readers. Only visible workspace panes announce
   status changes, with the pane number first. If the connection ends before

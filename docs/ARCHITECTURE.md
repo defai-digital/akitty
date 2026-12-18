@@ -237,6 +237,12 @@ Only the tab chip, workspace bar and Agent Overview consume them. The
 window title, session identity, approval dialogs, history, Shortcuts,
 diagnostics and helper protocol remain independent of these labels.
 
+The two optional named layouts reuse the same three- and five-shell
+creation requests. The app checks temporary label capacity before launch,
+then assigns all names together by stable pane number after a successful
+mount. A concurrent edit or a change in capacity leaves the labels alone
+and the shells open. A label failure cannot retry workspace creation.
+
 An explicit choice in the label editor saves one label to the Mac.
 The lookup key combines a SHA-256 digest of the host, workspace name
 and lifetime ID with the pane number. The digest provides no authority.

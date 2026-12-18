@@ -49,7 +49,10 @@ editor, SSH and concurrent CLI runs with their build identities and measurements
 
 The [creation tests](../macos/Tests/AkittyKitTests/WorkspaceStarterTests.swift)
 operate the actual dialog and check distinct process IDs, project directory,
-focus and reattachment for both local starter layouts. A relay fixture
+focus and reattachment for both local starter layouts with and without
+temporary names. They check that each shell starts without injected input,
+label capacity is checked before creation, and selecting one label to save
+leaves the others temporary. A relay fixture
 counts requests when helpers are older, over their advertised limits,
 silent after receiving a create or returning the wrong layout. Cancelling
 after a relay records the request still presents recovery instructions

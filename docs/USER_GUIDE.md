@@ -134,6 +134,20 @@ files. AkiTTY sends no commands. Changing the layout clears the local
 review checkbox. Select it separately if you want requests in all panes.
 Switching to SSH resets the layout to one shell.
 
+**Start with named panes.** In **Layout**, choose one of the entries with
+**Labels** to give each shell a temporary name. The names help you find
+panes in Agent Overview. Each tab shows the focused pane's name in brackets.
+
+| Shells | Tab 1 | Tab 2 | Tab 3 |
+| --- | --- | --- | --- |
+| 3 | Agent and Tests | Logs | — |
+| 5 | Agent 1 and Agent 2 | Agent 3 and Tests | Logs |
+
+All panes open as shells. Start your agents, tests and logs yourself. A name
+does not identify a running process or grant permission. To change or keep
+one name after quitting, use **Shell → Label Workspace Pane…**. If you run
+out of temporary labels, you can still choose the plain layout.
+
 The helper checks capacity for the whole layout before opening a shell.
 If an older helper cannot create that layout, choose **1 shell** and
 press **Create** again. If the connection drops during creation, check

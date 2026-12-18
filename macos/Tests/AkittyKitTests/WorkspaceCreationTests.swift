@@ -28,16 +28,25 @@ extension WorkspaceTests {
         form.name.stringValue = "app"
         XCTAssertNil(try form.selection().directory)
         XCTAssertNil(try form.selection().starter)
-        XCTAssertEqual(form.layout.numberOfItems, 3)
+        let layouts: [(WorkspaceStarter?, Bool)] = [(nil, false), (.three, false), (.five, false), (.three, true), (.five, true)]
+        XCTAssertEqual(form.layout.numberOfItems, layouts.count)
         XCTAssertEqual(form.layout.accessibilityLabel(), "Starting layout")
         try checkVisible(form.layout)
         XCTAssertGreaterThanOrEqual(form.layout.frame.width, form.layout.fittingSize.width)
-        for (index, starter) in WorkspaceStarter.allCases.enumerated() {
+        for (index, expected) in layouts.enumerated() {
             form.approval.state = .on
-            form.layout.selectItem(at: index + 1)
+            form.layout.selectItem(at: index)
             XCTAssertTrue(form.layout.sendAction(form.layout.action, to: form.layout.target))
-            XCTAssertEqual(try form.selection().starter, starter)
-            XCTAssertFalse(try form.selection().allowRequests)
+            let selection = try form.selection()
+            XCTAssertEqual(selection.starter, expected.0)
+            XCTAssertEqual(selection.labelPanes, expected.1)
+            XCTAssertFalse(selection.allowRequests)
+            if expected.1 {
+                let title = try XCTUnwrap(form.layout.titleOfSelectedItem)
+                XCTAssertTrue(title.contains("Labels") && title.contains("Tests") && title.contains("Logs"))
+                XCTAssertTrue(form.layout.accessibilityHelp()?.contains("No commands") == true)
+                try checkVisible(form.layout)
+            }
         }
         form.host.stringValue = "dev"
         XCTAssertThrowsError(try form.selection())
@@ -60,6 +69,7 @@ extension WorkspaceTests {
         XCTAssertFalse(form.choose.isEnabled)
         XCTAssertFalse(form.layout.isEnabled)
         XCTAssertNil(try form.selection().starter)
+        XCTAssertFalse(try form.selection().labelPanes)
         XCTAssertFalse(form.approval.isEnabled)
         XCTAssertFalse(try form.selection().allowRequests)
         XCTAssertNil(try form.selection().directory)

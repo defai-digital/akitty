@@ -2,7 +2,14 @@ import AppKit
 
 extension AkittyApplication {
     @MainActor final class WorkspaceCreationForm: NSObject, NSTextFieldDelegate {
-        typealias Selection = (target: WorkspaceTarget, directory: String?, starter: WorkspaceStarter?, allowRequests: Bool)
+        typealias Selection = (target: WorkspaceTarget, directory: String?, starter: WorkspaceStarter?, labelPanes: Bool, allowRequests: Bool)
+        private static let layouts: [(title: String, starter: WorkspaceStarter?, labelPanes: Bool)] = [
+            ("1 shell", nil, false),
+            (WorkspaceStarter.three.title, .three, false),
+            (WorkspaceStarter.five.title, .five, false),
+            ("3 shells · Labels for Agent, Tests, Logs", .three, true),
+            ("5 shells · Labels for Agents 1–3, Tests, Logs", .five, true),
+        ]
         let prompt = NSAlert()
         let name = AkittyApplication.workspaceField("Workspace name", identifier: "workspace-name")
         let host = AkittyApplication.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
@@ -23,13 +30,12 @@ extension AkittyApplication {
             localRow.orientation = .horizontal
             localRow.addArrangedSubview(folder)
             localRow.addArrangedSubview(choose)
-            layout.addItem(withTitle: "1 shell")
-            for starter in WorkspaceStarter.allCases { layout.addItem(withTitle: starter.title) }
+            layout.addItems(withTitles: Self.layouts.map(\.title))
             layout.target = self
             layout.action = #selector(layoutChanged)
             layout.setAccessibilityLabel("Starting layout")
             layout.setAccessibilityIdentifier("workspace-starter")
-            layout.toolTip = "Multiple shells are available on this Mac with a current helper. Each uses the same starting folder."
+            layout.toolTip = "On this Mac, 3 shells open in two tabs (2 + 1) and 5 in three tabs (2 + 2 + 1). Labels are temporary names. No commands are sent."
             layout.setAccessibilityHelp(layout.toolTip)
             let layoutRow = NSStackView(views: [NSTextField(labelWithString: "Layout"), layout])
             layoutRow.orientation = .horizontal
@@ -37,7 +43,7 @@ extension AkittyApplication {
             prompt.messageText = "New Workspace"
             prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-create-dialog")
             prompt.informativeText = """
-                Each shell starts in the same folder and runs its usual startup files. Closing the window keeps the shells running. Use ⌘D to split or ⌘T for a tab.
+                Shells start in the same folder and run their usual startup files. Optional labels are temporary names only. AkiTTY sends no commands. Use ⌘D to split or ⌘T for a tab. Closing the window keeps shells running.
 
                 Local review applies to all panes and requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → \(AkittyApplication.sshReviewTitle) after connecting.
                 """
@@ -87,22 +93,23 @@ extension AkittyApplication {
                 throw AkittyError.core("Use 1–64 letters, digits, dots, hyphens, or underscores, starting with a letter or digit.")
             }
             let index = layout.indexOfSelectedItem
-            guard (0...WorkspaceStarter.allCases.count).contains(index) else {
+            guard Self.layouts.indices.contains(index) else {
                 throw AkittyError.core("Choose a starting layout.")
             }
-            let starter = index == 0 ? nil : WorkspaceStarter.allCases[index - 1]
+            let layout = Self.layouts[index]
             if let machine {
                 guard WorkspaceTarget.validHost(machine) else {
                     throw AkittyError.core("Enter an SSH host alias or user@host. Put ports and IPv6 addresses in your SSH configuration.")
                 }
                 guard approval.state == .off else { throw AkittyError.core("Local approval is unavailable for SSH.") }
-                guard starter == nil else { throw AkittyError.core("Choose 1 shell for SSH.") }
+                guard layout.starter == nil else { throw AkittyError.core("Choose 1 shell for SSH.") }
             }
             // Read the field for the chosen host even when AppKit coalesces
             // change notifications. A Mac path must never become an SSH path.
             let path = (machine == nil ? folder : remoteFolder).stringValue
             if !path.isEmpty { try WorkspaceClient.validateStartingPath(path) }
-            return (WorkspaceTarget(host: machine, name: name.stringValue), path.isEmpty ? nil : path, starter, approval.state == .on)
+            return (WorkspaceTarget(host: machine, name: name.stringValue), path.isEmpty ? nil : path,
+                    layout.starter, layout.labelPanes, approval.state == .on)
         }
     }
 
@@ -118,9 +125,26 @@ extension AkittyApplication {
             let choice: WorkspaceCreationForm.Selection
             do { choice = try form.selection() }
             catch { form.prompt.informativeText = error.localizedDescription; continue }
+            if choice.labelPanes, let starter = choice.starter {
+                do { try workspacePaneLabels.checkSpace(for: starter) }
+                catch {
+                    form.correct(AkittyError.core("\(error.localizedDescription) Choose a layout without labels or clear some temporary labels."), in: form.layout)
+                    continue
+                }
+            }
             do {
-                _ = try await openWorkspace(choice.target, create: true, directory: choice.directory,
-                                            allowRequests: choice.allowRequests, starter: choice.starter)
+                let window = try await openWorkspace(choice.target, create: true, directory: choice.directory,
+                                                     allowRequests: choice.allowRequests, starter: choice.starter)
+                if choice.labelPanes, let starter = choice.starter {
+                    do { try labelStarter(starter, in: window) }
+                    catch {
+                        // A manual edit may have used the final slots while the helper opened the shells.
+                        let alert = NSAlert()
+                        alert.messageText = "Workspace \(choice.target.name) opened without automatic labels."
+                        alert.informativeText = "\(error.localizedDescription) Your shells are already open. Use Shell → Label Workspace Pane… to edit individual names."
+                        alert.runModal()
+                    }
+                }
                 return
             } catch let issue as WorkspaceClient.StartingFolderError {
                 // Only preflight failures are known to precede any helper

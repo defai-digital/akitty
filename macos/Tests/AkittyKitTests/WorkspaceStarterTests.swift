@@ -3,7 +3,7 @@ import XCTest
 @testable import AkittyKit
 
 extension WorkspaceTests {
-    private enum ExpectedDialog { case none, layout, review, interrupted }
+    private enum ExpectedDialog { case none, layout, review, interrupted, labelLimit }
 
     /// A real modal alert in the test application. Fail a surprise alert
     /// immediately so a missing helper cannot stall the suite.
@@ -36,13 +36,13 @@ extension WorkspaceTests {
                     form.prompt.buttons[0].performClick(nil)
                 } else {
                     let control: NSView = expected == .review ? form.approval : form.layout
-                    XCTAssertTrue(expected == .layout || expected == .review)
-                    XCTAssertTrue(form.prompt.informativeText.contains(expected == .review ? "local reviews" : "Choose 1 shell"))
+                    let message = expected == .labelLimit ? "free temporary labels" : expected == .review ? "local reviews" : "Choose 1 shell"
+                    XCTAssertTrue(form.prompt.informativeText.contains(message))
                     XCTAssertFalse(form.prompt.informativeText.contains("startup files"))
                     XCTAssertTrue(window.initialFirstResponder === control)
                     if control.acceptsFirstResponder { XCTAssertTrue(window.firstResponder === control) }
                     XCTAssertEqual(form.approval.state, expected == .review ? .on : .off)
-                    XCTAssertEqual(form.layout.indexOfSelectedItem, 2)
+                    XCTAssertEqual(form.layout.indexOfSelectedItem, expected == .labelLimit ? 4 : 2)
                     XCTAssertEqual(form.name.stringValue, "project")
                     XCTAssertEqual(form.folder.stringValue, "/tmp")
                     form.prompt.buttons[1].performClick(nil)
@@ -54,6 +54,61 @@ extension WorkspaceTests {
         await app.createWorkspace(using: form)
         XCTAssertEqual(visits, expected == .none ? 1 : 2)
         XCTAssertFalse(app.choosingWorkspace)
+    }
+
+    @MainActor func testInsufficientLabelSpaceKeepsTheDraftBeforeLaunchingAnyShell() async throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(workspaceClient: WorkspaceClient(helper: URL(fileURLWithPath: "/usr/bin/false"), environment: [:]))
+        let form = AkittyApplication.WorkspaceCreationForm()
+        form.name.stringValue = "project"
+        form.folder.stringValue = "/tmp"
+        form.layout.selectItem(at: 4)
+        for n in 0..<(WorkspacePaneLabels.limit - 4) {
+            let key = WorkspacePaneLabels.Key(host: nil, name: "old-\(n)", workspaceID: String(repeating: "a", count: 64), pane: 1)
+            try app.workspacePaneLabels.set("Busy", for: key)
+        }
+        XCTAssertNoThrow(try app.workspacePaneLabels.checkSpace(for: .three))
+        await submit(form, to: app, then: .labelLimit)
+        XCTAssertTrue(app.windows.isEmpty)
+    }
+
+    @MainActor func testStarterNamesAreTemporaryUntilRememberedIndividually() async throws {
+        let (fixture, helper, env) = try await newWorkspace(layouts: true)
+        let app = AkittyApplication(workspaceClient: WorkspaceClient(helper: helper, environment: env))
+        let fresh = AkittyApplication()
+        let suite = "StarterLabels.\(UUID())"
+        app.workspaceDefaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            for owner in [fixture, app, fresh] { owner.windows.forEach { $0.window?.close() } }
+            app.workspaceDefaults.removePersistentDomain(forName: suite)
+        }
+        let directory = URL(fileURLWithPath: try XCTUnwrap(env["HOME"])).appendingPathComponent("labels")
+        app.loadPaneLabels(directory: directory)
+        try await settleLabels(app)
+        let form = AkittyApplication.WorkspaceCreationForm()
+        form.name.stringValue = "project"
+        form.layout.selectItem(at: 3)
+        await submit(form, to: app)
+        let owner = try XCTUnwrap(app.windows.last)
+        try await waitForLayout(owner, count: 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        let target = try XCTUnwrap(owner.workspace)
+        owner.editWorkspacePaneLabel()
+        let editor = try XCTUnwrap(owner.paneLabelEditor)
+        XCTAssertEqual(editor.field.stringValue, "Agent")
+        XCTAssertEqual(editor.remember.state, .off)
+        editor.remember.performClick(nil)
+        editor.save.performClick(nil)
+        try await settleLabels(app)
+        XCTAssertEqual(app.workspacePaneLabels.saved.count, 1)
+        owner.window?.close()
+        app.paneLabelStorage = nil
+        fresh.loadPaneLabels(directory: directory)
+        try await settleLabels(fresh)
+        let restored = try await reattach(fresh, helper: helper, env: env, target: target)
+        XCTAssertEqual(restored.panes.map { fresh.workspacePaneLabels.label(for: $0.terminal.session) }, ["Agent", nil, nil])
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     @MainActor func testStarterDialogLaunchesOnlyTheChosenShellsAndAttachesToTheSameProject() async throws {
@@ -69,7 +124,12 @@ extension WorkspaceTests {
             UserDefaults.standard.set(host, forKey: "lastWorkspaceHost")
             app.windows.forEach { $0.window?.close() }
         }
-        for (index, starter) in WorkspaceStarter.allCases.enumerated() {
+        let choices: [(WorkspaceStarter, [String])] = [
+            (.three, []), (.five, []), (.three, ["Agent", "Tests", "Logs"]),
+            (.five, ["Agent 1", "Agent 2", "Agent 3", "Tests", "Logs"]),
+        ]
+        for (index, choice) in choices.enumerated() {
+            let (starter, labels) = choice
             let form = AkittyApplication.WorkspaceCreationForm()
             form.name.stringValue = "project"
             form.folder.stringValue = project.path
@@ -83,6 +143,27 @@ extension WorkspaceTests {
             XCTAssertEqual(owner.focusedTerminal?.session.workspacePane?.id, 1)
             let target = try XCTUnwrap(owner.workspace)
             let identity = try XCTUnwrap(owner.active?.session.workspacePane?.attachment.workspaceID)
+            let sessions = owner.panes.map(\.terminal.session)
+            XCTAssertEqual(sessions.compactMap(app.workspacePaneLabels.label), labels)
+            XCTAssertTrue(sessions.compactMap(WorkspacePaneLabels().label).isEmpty)
+            XCTAssertEqual(app.workspacePaneLabels.saved.count, 0)
+            if let first = labels.first {
+                XCTAssertTrue(owner.tabChips.first?.accessibilityLabel()?.contains("[\(first)]") == true)
+                XCTAssertTrue(owner.workspaceBar?.identity.toolTip?.contains(first) == true)
+                XCTAssertFalse(try XCTUnwrap(owner.window).title.contains(first))
+                XCTAssertFalse(sessions.contains { $0.workspaceLabel?.contains("[") == true })
+                let diagnostics = try XCTUnwrap(WorkspaceDiagnostics(window: owner)).encoded()
+                XCTAssertFalse(String(decoding: diagnostics, as: UTF8.self).contains("Logs"))
+                var copy = WorkspacePaneLabels()
+                let last = try XCTUnwrap(sessions.last)
+                try copy.set("Custom", for: XCTUnwrap(WorkspacePaneLabels.Key(last)))
+                XCTAssertThrowsError(try copy.apply(starter, to: sessions))
+                XCTAssertEqual(sessions.compactMap(copy.label), ["Custom"], "No partial labels after a concurrent edit")
+                copy = WorkspacePaneLabels()
+                XCTAssertThrowsError(try copy.apply(starter, to: Array(repeating: last, count: starter.count)))
+                try copy.apply(starter, to: sessions.reversed())
+                XCTAssertEqual(sessions.compactMap(copy.label), labels, "Map by pane identity, independent of traversal order")
+            }
             func pid(_ screen: Snapshot) -> Int? {
                 guard let line = screen.lines.first(where: { $0.hasPrefix("STARTER=") }) else { return nil }
                 return Int(line.dropFirst(8).prefix { $0.isNumber })
@@ -107,6 +188,7 @@ extension WorkspaceTests {
             try await waitForLayout(restored, count: starter.count)
             XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), layout.tabs.map(\.panes))
             XCTAssertEqual(restored.focusedTerminal?.session.workspacePane?.id, 1)
+            XCTAssertEqual(restored.panes.compactMap { app.workspacePaneLabels.label(for: $0.terminal.session) }, labels)
             for view in restored.panes.map(\.terminal) {
                 let id = try XCTUnwrap(view.session.workspacePane?.id)
                 let output = try await waitForScreen(view) { pid($0) != nil }

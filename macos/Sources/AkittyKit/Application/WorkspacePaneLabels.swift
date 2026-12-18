@@ -57,6 +57,26 @@ struct WorkspacePaneLabels {
         labels[key] = value
     }
 
+    func checkSpace(for starter: WorkspaceStarter) throws {
+        guard labels.count + starter.count <= Self.limit else {
+            throw AkittyError.core("This layout needs \(starter.count) free temporary labels. \(Self.limit - labels.count) of \(Self.limit) are available.")
+        }
+    }
+
+    mutating func apply(_ starter: WorkspaceStarter, to sessions: [TerminalSession]) throws {
+        try checkSpace(for: starter)
+        let names = starter == .three ? ["Agent", "Tests", "Logs"] : ["Agent 1", "Agent 2", "Agent 3", "Tests", "Logs"]
+        let keys = sessions.compactMap(Key.init)
+        guard let first = keys.first, first.host == nil, sessions.count == names.count,
+              keys.count == names.count, Set(keys.map(\.pane)) == Set((1...names.count).map(UInt32.init)),
+              keys.allSatisfy({ $0.host == nil && $0.name == first.name && $0.workspaceID == first.workspaceID
+                                && labels[$0] == nil && saved.label(for: $0) == nil }) else {
+            throw AkittyError.core("The panes or their labels changed before setup finished.")
+        }
+        // Pane numbers are assigned during creation. Window traversal order can change.
+        for key in keys { labels[key] = names[Int(key.pane) - 1] }
+    }
+
     mutating func clearTemporary(_ key: Key) { labels[key] = nil }
 
     mutating func remove(_ session: TerminalSession, entireWorkspace: Bool = false) {
@@ -163,6 +183,12 @@ extension AkittyApplication {
 
     private func refreshPaneLabels() {
         for window in windows where window.workspace != nil { window.refreshWorkspaceLabels() }
+        agentOverview?.refresh()
+    }
+
+    func labelStarter(_ starter: WorkspaceStarter, in window: TerminalWindow) throws {
+        try workspacePaneLabels.apply(starter, to: window.panes.map(\.terminal.session))
+        window.refreshWorkspaceLabels()
         agentOverview?.refresh()
     }
 
