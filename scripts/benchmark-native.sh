@@ -26,6 +26,11 @@ export MACOSX_DEPLOYMENT_TARGET=27.2
 probe_sources=(benchmarks/native-pipeline.swift benchmarks/native-input-trace.swift)
 if [[ -n $workspace ]]; then
   probe_sources+=(-D PROBE_WORKSPACE benchmarks/workspace-trace.swift benchmarks/workspace-pipeline.swift)
+  # The same sources are copied onto earlier revisions for paired runs.
+  if [[ -f macos/Sources/AkittyKit/WorkspaceLayout.swift ]] &&
+      grep -q 'enum WorkspacePlacement:' macos/Sources/AkittyKit/WorkspaceLayout.swift; then
+    probe_sources+=(-D PROBE_PLACEMENT)
+  fi
   if [[ $workspace == --workspace ]]; then probe_sources+=(-D PROBE_GROUPED); fi
   if grep -q workspaceCounters macos/Sources/AkittyKit/TerminalView.swift; then
     probe_sources+=(-D PROBE_HAS_UPDATES)

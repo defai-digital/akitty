@@ -76,7 +76,11 @@ import QuartzCore
         }
         var group = first.sessions
         while group.count < count {
+            #if PROBE_PLACEMENT
+            let addition = try pane.attachment.add(relativeTo: layout.selected, placement: .split, layout: layout)
+            #else
             let addition = try pane.attachment.add(relativeTo: layout.selected, split: true, layout: layout)
+            #endif
             layout = addition.layout
             group.append(addition.session)
         }
