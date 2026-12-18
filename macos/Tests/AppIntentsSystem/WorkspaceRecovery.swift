@@ -14,10 +14,17 @@ import AppKit
                     hold: Int = 0, tracker: WorkspaceRemount? = nil) async throws {
         let data = try Data(contentsOf: root.appendingPathComponent("expected.json"))
         let groups = try JSONDecoder().decode([Group].self, from: data)
-        guard (1...8).contains(groups.count), groups.allSatisfy({
+        for group in groups { try group.layout.validate() }
+        let uniform = groups.allSatisfy {
             $0.pids.count == 4 && $0.layout.tabs.map(\.panes) == [[1, 2], [3, 4]]
-        }), Set(groups.flatMap(\.pids)).count == 4 * groups.count else {
-            throw AkittyError.core("Expected two tabs and four distinct shells in each test workspace.")
+        }
+        let starters = groups.count.isMultiple(of: 2) && groups.enumerated().allSatisfy { index, group in
+            let starter: WorkspaceStarter = index.isMultiple(of: 2) ? .three : .five
+            return group.pids.count == starter.count && starter.accepts(group.layout)
+        }
+        guard (1...8).contains(groups.count), uniform || starters,
+              Set(groups.flatMap(\.pids)).count == 4 * groups.count else {
+            throw AkittyError.core("Expected four shells per group or pairs of three and five distinct shells.")
         }
         var windows: [TerminalWindow] = []
         var panes: [(view: TerminalView, pid: Int)] = []
@@ -41,21 +48,22 @@ import AppKit
                 throw AkittyError.core("The mounted tabs, pane order or focus changed.")
             }
             // A hidden tab can report its saved weights while its actual
-            // bounds are zero. Select both tabs and check the mounted views.
+            // bounds are zero. Select every tab and check the mounted views.
             for (index, tab) in group.layout.tabs.enumerated() {
                 window.selectTab(at: index)
                 window.window?.layoutIfNeeded()
                 guard let split = window.tabs.selectedTabViewItem?.view as? NSSplitView,
-                      split.arrangedSubviews.count == 2, split.bounds.width > split.dividerThickness else {
+                      split.arrangedSubviews.count == tab.panes.count, split.bounds.width > split.dividerThickness else {
                     throw AkittyError.core("Missing or unmeasurable test tab \(index).")
                 }
                 guard window.active?.session.workspacePane?.id == tab.focused,
                       window.window?.firstResponder === window.active else {
                     throw AkittyError.core("Tab \(index) expected focus on \(tab.focused), got \(window.active?.session.workspacePane?.id ?? 0).")
                 }
-                let available = split.bounds.width - split.dividerThickness
+                let available = split.bounds.width - split.dividerThickness * CGFloat(tab.panes.count - 1)
+                let total = CGFloat(tab.weights.reduce(0, +))
                 for (view, weight) in zip(split.arrangedSubviews, tab.weights) {
-                    guard abs(view.frame.width - available * CGFloat(weight) / 1_000_000) <= 1 else {
+                    guard abs(view.frame.width - available * CGFloat(weight) / total) <= 1 else {
                         throw AkittyError.core("A restored divider is more than one point out of position.")
                     }
                 }

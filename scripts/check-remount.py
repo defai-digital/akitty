@@ -14,13 +14,24 @@ def analyze(report):
     rounds, groups, hold = (report[k] for k in ("rounds", "workspaces", "hold_seconds"))
     samples = report["samples"]
     if (any(type(report[key]) is not int for key in ("schema", "rounds", "workspaces", "hold_seconds",
-                                                     "panes_per_workspace", "verified_shells", "verified_host_mounts"))
+                                                     "verified_shells", "verified_host_mounts"))
             or not 1 <= rounds <= 2000
             or not 1 <= groups <= 8 or not (hold == 0 or 2 <= hold <= 600) or hold * rounds > 259200
-            or report["schema"] != 1 or report["result"] != "pass" or report["panes_per_workspace"] != 4
+            or report["result"] != "pass"
             or report["verified_shells"] != groups * 4 or report["verified_host_mounts"] != rounds * groups * 4
             or not isinstance(samples, list) or len(samples) != rounds):
         raise ValueError("Unexpected workload or incomplete report")
+    # Each pair of starters also has eight shells. Check the actual
+    # per-workspace counts before applying the common totals and budgets.
+    sizes = report.get("starter_pane_counts")
+    if report["schema"] == 1:
+        if ("starter_pane_counts" in report or type(report.get("panes_per_workspace")) is not int
+                or report["panes_per_workspace"] != 4):
+            raise ValueError("Expected four panes in each workspace")
+    elif (report["schema"] != 2 or "panes_per_workspace" in report or groups % 2
+          or not isinstance(sizes, list) or sizes != [3, 5] * (groups // 2)
+          or any(type(n) is not int for n in sizes)):
+        raise ValueError("Expected pairs of three-shell and five-shell starters")
     previous = None
     for number, row in enumerate(samples, 1):
         check_sample(row, number, groups, hold, previous, clock="elapsed_seconds")

@@ -105,6 +105,19 @@ class WorkspaceReports(unittest.TestCase):
     def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
+    def test_remount_distinguishes_uniform_and_mixed_workspaces_with_identical_totals(self):
+        uniform = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
+        mixed = dict(uniform, schema=2, starter_pane_counts=[3, 5] * 4)
+        del mixed["panes_per_workspace"]
+        self.assertEqual(analyze_remount(mixed), analyze_remount(uniform))
+        for report in (dict(uniform, panes_per_workspace=4.0), dict(uniform, starter_pane_counts=None),
+                       dict(mixed, schema=1), dict(mixed, schema=3), dict(mixed, panes_per_workspace=4),
+                       dict(mixed, starter_pane_counts=[3.0, 5] * 4), dict(mixed, starter_pane_counts=[5, 3] * 4),
+                       dict(mixed, starter_pane_counts=[4] * 8), dict(mixed, starter_pane_counts=None),
+                       dict(mixed, starter_pane_counts=[3, 5]), dict(mixed, workspaces=10**10)):
+            with self.assertRaises(ValueError):
+                analyze_remount(report)
+
     def check_remount(self, filename, rounds, groups, hold):
         data = json.loads((DOCS / "qualification" / filename).read_bytes())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()

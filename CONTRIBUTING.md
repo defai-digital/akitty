@@ -224,11 +224,16 @@ for setup, mounting and teardown each round. For example, run
 ```sh
 scripts/test-app-intents.sh --check-release --check-reattach 1000 8 0 >build/remount.json
 scripts/test-app-intents.sh --check-release --check-reattach 1200 2 57 >build/remount-long.json
+scripts/test-app-intents.sh --check-release --check-starters 1000 8 60 >build/remount-starters.json
 ```
 
-Each group has four PTYs running local Python counters, two split tabs
-with the second pane focused, and an alternating selected tab across
-groups. The driver checks the original process ID, window registry,
+With `--check-reattach`, each group has four PTYs, two split tabs with
+the second pane focused, and an alternating selected tab across groups.
+With `--check-starters`, supply an even number of groups. The driver
+requests alternating three-shell and five-shell layouts directly from
+the helper and checks each tab, including the last single-pane tab.
+Both workloads run local Python counters on the same total number of
+PTYs. The driver checks the original process ID, window registry,
 first responder and saved geometry before and after live output. A
 nonzero hold requires progress every 2–6 seconds and a fresh marker
 after the hold. On detach it checks the independent daemon listing and

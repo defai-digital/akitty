@@ -191,11 +191,25 @@ def list_workspaces(path):
         return rpc(listing, "list")
 
 
-def run(root, bundle, daemon, rounds, count, hold=None):
+def open_starter(data, name, fixture, count):
+    if rpc(data, "hello").get("workspace_starters") is not True:
+        raise RuntimeError("The helper did not advertise workspace starters")
+    response = rpc(data, "create_starter", name=name, shell=str(fixture), scrollback=100,
+                   starter={3: "three", 5: "five"}[count])
+    panes = list(range(1, count + 1))
+    tabs = [panes[index:index+2] for index in range(0, count, 2)]
+    expected = dict(selected=1, tabs=[dict(panes=tab, weights=[1] * len(tab), focused=tab[0]) for tab in tabs])
+    if response.get("layout") != expected or "controls" in response:
+        raise RuntimeError("The helper returned an unexpected starter layout or review channels")
+    return panes, expected, response["workspace_id"]
+
+
+def run(root, bundle, daemon, rounds, count, hold=None, starters=0):
     if (not re.fullmatch(r"/private/tmp/ak-intents\.[A-Za-z0-9]{8}", str(root)) or root.resolve() != root
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077
             or not re.fullmatch(r"com\.defai\.akitty\.tests\.host-[a-f0-9-]{36}", bundle)
             or not 1 <= rounds <= (2000 if hold is not None else 100) or not 1 <= count <= 8
+            or starters not in (0, 1) or starters and (count % 2 or hold is None)
             or hold is not None and ((hold != 0 and not 2 <= hold <= 600) or hold * rounds > 259200)):
         raise ValueError("Expected a private fixture with bounded rounds, groups and hold time")
     path = root / "runtime/session.sock"
@@ -209,18 +223,24 @@ def run(root, bundle, daemon, rounds, count, hold=None):
     started = time.monotonic()
     if list_workspaces(path):
         raise RuntimeError("Expected a fresh daemon")
-    for i in range(count):
+    sizes = [3, 5] * (count // 2) if starters else [4] * count
+    for i, size in enumerate(sizes):
         name = f"recover-{i}"
         with connect(path) as data:
-            panes, layout = soak["open_workspace"](data, name, fixture, 4)
-            layout["tabs"][0].update(weights=[350000, 650000], focused=2)
-            layout["tabs"][1].update(weights=[620000, 380000], focused=4)
-            layout["selected"] = 2 if i % 2 == 0 else 4
-            rpc(data, "save_layout", layout=layout)
+            if starters:
+                panes, layout, created = open_starter(data, name, fixture, size)
+            else:
+                panes, layout = soak["open_workspace"](data, name, fixture, 4)
+                layout["tabs"][0].update(weights=[350000, 650000], focused=2)
+                layout["tabs"][1].update(weights=[620000, 380000], focused=4)
+                layout["selected"] = 2 if i % 2 == 0 else 4
+                rpc(data, "save_layout", layout=layout)
             pids = soak["agent_pids"](data, panes, threading.Event(), "ready")
             identity = next(r["workspace_id"] for r in list_workspaces(path) if r["name"] == name)
+            if starters and identity != created:
+                raise RuntimeError("The listing does not match the new starter identity")
             groups.append(dict(name=name, identity=identity, layout=layout, pids=[pids[p] for p in panes]))
-    members = {group["identity"] for group in groups}
+    members = {group["identity"]: len(group["pids"]) for group in groups}
     shells = {pid for group in groups for pid in group["pids"]}
     if len(shells) != count * 4 or len(members) != count:
         raise RuntimeError("Shell or workspace IDs are not distinct")
@@ -228,8 +248,9 @@ def run(root, bundle, daemon, rounds, count, hold=None):
 
     def detached():
         entries = list_workspaces(path)
-        return ({entry["workspace_id"] for entry in entries} == members and
-                all(not e["attached"] and not e["exited"] and e["pane_count"] == 4 for e in entries))
+        return (len(entries) == len(members) and
+                {e["workspace_id"]: e["pane_count"] for e in entries} == members and
+                all(not e["attached"] and not e["exited"] and not e.get("unavailable") for e in entries))
 
     def prepare(number):
         wait_for(detached, timeout=15)
@@ -263,9 +284,10 @@ def run(root, bundle, daemon, rounds, count, hold=None):
             shutdown.append(round(time.monotonic() - end_started, 3))
     after = soak["settled_resources"](daemon, path, before)
     executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
-    return dict(schema=1, result="pass", macos=platform.mac_ver()[0], architecture=platform.machine(),
+    geometry = dict(schema=2, starter_pane_counts=sizes) if starters else dict(schema=1, panes_per_workspace=4)
+    return dict(**geometry, result="pass", macos=platform.mac_ver()[0], architecture=platform.machine(),
                 fixture_sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
-                workspaces=count, panes_per_workspace=4, **details,
+                workspaces=count, **details,
                 verified_shells=len(shells), verified_host_mounts=mounts * len(shells),
                 elapsed_seconds=round(time.monotonic() - started, 3),
                 end_workspace_seconds=shutdown, daemon_before=before, daemon_after=after,

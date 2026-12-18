@@ -91,7 +91,9 @@ private struct WorkspaceSample: Encodable {
         mountedWindows = windows.allObjects.count
         mountedViews = views.allObjects.count
         guard controllers.allObjects.count == owners.count, mountedWindows == owners.count,
-              mountedViews == owners.count * 4 else { throw AkittyError.core("Incomplete native attachment.") }
+              mountedViews == owners.reduce(0, { $0 + $1.panes.count }) else {
+            throw AkittyError.core("Incomplete native attachment.")
+        }
         mounted = try Point(daemon: daemon)
     }
 
