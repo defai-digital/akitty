@@ -57,8 +57,20 @@ for group in "${window_groups[@]}"; do
 done
 swift test --skip-build --package-path macos --filter "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
+strict_tests=(
+    'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$'
+    'AgentRequestTests/testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget$'
+    'AgentEventStoreTests/testRestartAcceptsRequestsWhileOldHandlerIsStillSuspended$'
+    'WorkspaceApprovalTests/testReclaimAndServiceStopCancelPendingAndQueuedCommands$'
+    'WorkspaceApprovalTests/testAttachIntentInterruptsAStalledListAndAttach$'
+    'WorkspaceApprovalTests/testDaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName$'
+    'WorkspaceApprovalTests/testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput$'
+    'WorkspaceApprovalTests/testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest$'
+    'WorkspaceApprovalTests/testCancellingTheHeadLeavesTheWindowAndNextWorkspaceRequestAlone$'
+    'WorkspaceApprovalTests/testCancellingAQueuedPermissionReturnsNoHookAnswer$'
+)
 LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
-    --filter 'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$|AgentRequestTests/testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget$|AgentEventStoreTests/testRestartAcceptsRequestsWhileOldHandlerIsStillSuspended$|WorkspaceApprovalTests/test(ReclaimAndServiceStopCancelPendingAndQueuedCommands|AttachIntentInterruptsAStalledListAndAttach|DaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName|UnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput)$'
+    --filter "$(IFS='|'; echo "${strict_tests[*]}")"
 bash scripts/test-native-trace.sh
 native_bin=$(swift build --package-path macos --show-bin-path)
 # Build and link both sides, including the intent metadata, without

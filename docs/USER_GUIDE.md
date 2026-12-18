@@ -375,9 +375,15 @@ from receipt. The agent menu selects permission requests by the name
 reported during this launch. The name is unverified. Command requests
 and saved summaries carry no reported agent.
 
-Pending requests come first, with their remaining time. Select one
-and choose **Show Approval** to bring its existing sheet forward. Only the
-sheet can answer it. The list includes the last 256 finished requests from
+Pending requests come first, with their remaining time. In a local
+workspace, select a waiting request and choose **Cancel Request** to
+remove just that item before review. A permission hook receives no answer
+when you cancel. The agent may ask again in its own interface. To deny
+permission explicitly, use **Deny** on the approval sheet.
+
+Once review begins, **Cancel Request** becomes unavailable. Choose
+**Show Approval** to bring an existing sheet forward. Only that sheet can
+answer the request. The list includes the last 256 finished requests from
 this launch. It omits command text.
 
 To keep a record across launches, choose **Save Summaries…** and confirm.

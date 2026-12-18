@@ -122,6 +122,8 @@ final class AgentAcceptanceTests: XCTestCase {
         history.showWindow(nil)
         XCTAssertTrue(history.refreshTimerActive)
         XCTAssertEqual(history.rows.map(\.key.id), ["job-1", "job-2"])
+        XCTAssertTrue(history.rows.allSatisfy { !$0.canCancel })
+        XCTAssertFalse(service.cancelQueued(for: try XCTUnwrap(history.rows.last).key))
         XCTAssertFalse(String(describing: history.rows).contains("private-"))
         history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
         let column = history.table.column(withIdentifier: .init("phase"))

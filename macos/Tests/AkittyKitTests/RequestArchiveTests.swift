@@ -114,7 +114,7 @@ final class RequestArchiveTests: XCTestCase {
         let row = AgentRequestHistoryRow(first)
         XCTAssertEqual(row.phase, .receipt)
         XCTAssertTrue(row.initiallyUnknown && row.archived)
-        XCTAssertFalse(row.pending || row.canShow || row.canCheck)
+        XCTAssertFalse(row.pending || row.canShow || row.canCheck || row.canCancel)
         XCTAssertFalse(restored.saved.contains { $0.id == "old" })
     }
 

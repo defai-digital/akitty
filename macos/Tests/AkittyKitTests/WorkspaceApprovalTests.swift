@@ -814,6 +814,144 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
 
+    func testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let service = fixture.service
+        let first = try await fixture.open(layouts: true)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        let listing = try await fixture.list()
+        let pane = try XCTUnwrap(listing.first?["pane"] as? String)
+        controller.perform(.newTab)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        let selected = try XCTUnwrap(controller.active)
+        func ask(_ id: String) async throws -> [String: Any] {
+            try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
+        }
+        let kept = Task { try await ask("keep-first") }
+        try await fixture.wait { service.historyRows().first?.canCancel == true }
+        let cancelled = Task { try await ask("cancel-second") }
+        try await fixture.wait { service.historyRows().count(where: \.canCancel) == 2 }
+        let history = AgentRequestHistoryController(service: service)
+        defer { history.close() }
+        history.refresh()
+        XCTAssertEqual(history.rows.map(\.key.id), ["keep-first", "cancel-second"])
+        history.table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
+        let key = try XCTUnwrap(history.selected?.key)
+        XCTAssertTrue(history.cancelButton.isEnabled)
+        XCTAssertFalse(history.showButton.isEnabled || history.checkButton.isEnabled)
+        XCTAssertFalse(service.cancelQueued(for: .init(id: key.id, generation: UUID())))
+        history.cancelSelected(nil)
+        XCTAssertEqual(history.selected?.phase, .cancelling)
+        XCTAssertFalse(history.cancelButton.isEnabled)
+        XCTAssertFalse(service.cancelQueued(for: key))
+        let reply = try await cancelled.value
+        XCTAssertEqual(reply["error_code"] as? String, "cancelled")
+        XCTAssertFalse(service.cancelQueued(for: key))
+        XCTAssertEqual(service.pendingCount, 1)
+        XCTAssertEqual(service.status(of: "keep-first")?["queue_position"] as? Int, 0)
+        XCTAssertTrue(controller.active === selected)
+        XCTAssertNil(selected.window?.attachedSheet)
+        first.poll()
+        XCTAssertEqual(first.snapshot?.control?.agent, false)
+        history.refresh()
+        XCTAssertEqual(history.selected?.key, key)
+        XCTAssertEqual(history.selected?.phase, .cancelled)
+        let events = String(decoding: try service.store.export(), as: UTF8.self)
+            .split(separator: "\n").filter { $0.contains("cancel-second") }
+        XCTAssertEqual(events.count, 1)
+        XCTAssertTrue(events.first?.contains("request_cancelled") == true)
+
+        // The cached row must be powerless once the request is presented.
+        history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertTrue(history.cancelButton.isEnabled)
+        controller.selectTab(at: 0)
+        try await fixture.wait { first.window?.attachedSheet != nil }
+        history.cancelSelected(nil)
+        XCTAssertEqual(history.selected?.phase, .review)
+        XCTAssertFalse(history.cancelButton.isEnabled)
+        XCTAssertTrue(history.showButton.isEnabled)
+        try await fixture.answer(first, allow: false)
+        let denied = try await kept.value
+        XCTAssertEqual(denied["error_code"] as? String, "denied")
+        XCTAssertEqual(service.pendingCount, 0)
+        let duplicate = try await ask("cancel-second")
+        XCTAssertEqual(duplicate["error_code"] as? String, "duplicate_request")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
+    func testCancellingTheHeadLeavesTheWindowAndNextWorkspaceRequestAlone() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let service = fixture.service
+        service.cooldownInterval = 60
+        let terminal = try await fixture.open()
+        let window = try XCTUnwrap(terminal.window)
+        let listing = try await fixture.list()
+        let pane = try XCTUnwrap(listing.first?["pane"] as? String)
+        let unrelated = NSAlert()
+        unrelated.messageText = "Other sheet"
+        unrelated.beginSheetModal(for: window) { _ in }
+        defer { if window.attachedSheet === unrelated.window { window.endSheet(unrelated.window) } }
+        func ask(_ id: String) async throws -> [String: Any] {
+            try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
+        }
+        let head = Task { try await ask("head") }
+        try await fixture.wait { service.historyRows().first?.canCancel == true }
+        let next = Task { try await ask("next") }
+        try await fixture.wait { service.historyRows().count(where: \.canCancel) == 2 }
+        let history = AgentRequestHistoryController(service: service)
+        defer { history.close() }
+        let panel = try XCTUnwrap(history.window)
+        panel.setContentSize(panel.minSize)
+        history.showWindow(nil)
+        history.table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        panel.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertTrue(history.checkButton.nextKeyView === history.cancelButton)
+        XCTAssertTrue(history.cancelButton.nextKeyView === history.showButton)
+        XCTAssertGreaterThanOrEqual(history.cancelButton.frame.width, history.cancelButton.fittingSize.width)
+        XCTAssertEqual(history.selected?.key.id, "head")
+        history.cancelButton.performClick(nil)
+        let result = try await head.value
+        XCTAssertEqual(result["error_code"] as? String, "cancelled")
+        try await fixture.wait { history.selected?.phase == .cancelled }
+        XCTAssertEqual(history.selected?.key.id, "head")
+        XCTAssertFalse(history.cancelButton.isEnabled)
+        XCTAssertEqual(service.status(of: "next")?["queue_position"] as? Int, 0)
+        XCTAssertTrue(window.attachedSheet === unrelated.window)
+        terminal.poll()
+        XCTAssertEqual(terminal.snapshot?.control?.agent, false)
+        window.endSheet(unrelated.window)
+        try await fixture.wait { window.attachedSheet !== unrelated.window && window.attachedSheet != nil }
+        try await fixture.answer(terminal, allow: false)
+        let response = try await next.value
+        XCTAssertEqual(response["error_code"] as? String, "denied")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
+    func testCancellingAQueuedPermissionReturnsNoHookAnswer() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let first = try await fixture.open(layouts: true)
+        let controller = try XCTUnwrap(fixture.app.windows.last)
+        controller.perform(.newTab)
+        try await fixture.wait { !controller.workspaceEditing && controller.panes.count == 2 }
+        let cli = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("akitty-agent").path
+        let input: [String: Any] = ["hook_event_name": "PermissionRequest", "tool_name": "Bash",
+                                    "tool_input": ["command": "touch wrong"]]
+        try JSONSerialization.data(withJSONObject: input).write(to: fixture.root.appendingPathComponent("prompt"))
+        first.send("'\(cli)' --socket '\(fixture.socket)' claude-hook < prompt > answer; touch done\r")
+        try await fixture.wait { fixture.service.historyRows().first?.canCancel == true }
+        let row = try XCTUnwrap(fixture.service.historyRows().first)
+        XCTAssertEqual(row.kind, "Permission")
+        XCTAssertTrue(fixture.service.cancelQueued(for: row.key))
+        try await fixture.wait { FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("done").path) }
+        XCTAssertEqual(try Data(contentsOf: fixture.root.appendingPathComponent("answer")), Data())
+        XCTAssertEqual(fixture.service.historyRows().first?.phase, .cancelled)
+        XCTAssertNil(controller.window?.attachedSheet)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
     func testDaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }
@@ -897,7 +1035,10 @@ import XCTest
         let current = try XCTUnwrap(available.first?["pane"] as? String)
         XCTAssertNotEqual(current, oldPane)
         for id in intents { XCTAssertThrowsError(try fixture.app.resolveWorkspaceIntent(id)) }
-        for row in requests { XCTAssertFalse(fixture.service.showApproval(for: row.key)) }
+        for row in requests {
+            XCTAssertFalse(fixture.service.showApproval(for: row.key))
+            XCTAssertFalse(fixture.service.cancelQueued(for: row.key))
+        }
         let stale = try await ask(oldPane, "stale")
         XCTAssertEqual(stale["ok"] as? Bool, false)
         XCTAssertNil(fresh.window?.attachedSheet)

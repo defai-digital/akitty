@@ -90,8 +90,14 @@ names, conversation IDs and activity remain untrusted reports.
 Command requests share the ordinary per-pane queue and deadline. A request
 for an unselected local workspace tab waits for the user to reveal it.
 Waiting neither selects the tab nor acquires an input lease. The deadline
-keeps running. A review already on screen is cancelled if its target leaves
-the window. Before the sheet opens the daemon acquires the lease. The sheet distinguishes the
+keeps running. **Cancel Request** in Request History applies to just one
+waiting local workspace command or permission request. It stops being
+available before the app reserves the window. A cancelled hook returns no
+answer, leaving the agent's own prompt in place. A review already on screen
+is cancelled if its target leaves the window.
+
+For a command, the daemon acquires the lease before the sheet opens.
+The sheet distinguishes the
 kernel-reported shell directory from the shell's own report. The app records
 the command fingerprint and approval before asking the daemon to dispatch.
 Reclaim, detachment, loss of either channel or stopping requests invalidates

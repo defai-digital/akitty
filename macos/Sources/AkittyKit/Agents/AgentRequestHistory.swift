@@ -7,7 +7,7 @@ struct AgentRequestHistoryRow: Equatable {
         let generation: UUID
     }
     enum Phase: String {
-        case queued = "Queued", review = "Awaiting approval", finishing = "Finalizing"
+        case queued = "Queued", cancelling = "Cancelling", review = "Awaiting approval", finishing = "Finalizing"
         case dispatched = "Input queued", allowed = "Permission allowed", denied = "Denied"
         case expired = "Expired", cancelled = "Cancelled", failed = "Failed"
         case unknown = "Outcome unknown", receipt = "Input queued (receipt)"
@@ -20,10 +20,10 @@ struct AgentRequestHistoryRow: Equatable {
     let received: Date
     let enqueued: TimeInterval
     let remaining: Int?
-    let canShow, canCheck: Bool
+    let canShow, canCheck, canCancel: Bool
     let archived: Bool
     let detail: String
-    var pending: Bool { phase == .queued || phase == .review || phase == .finishing }
+    var pending: Bool { phase == .queued || phase == .cancelling || phase == .review || phase == .finishing }
     var needsCheck: Bool { phase == .unknown }
     var initiallyUnknown: Bool { needsCheck || phase == .receipt || phase == .answerSent || phase == .withdrawn }
 
@@ -46,7 +46,7 @@ struct AgentRequestHistoryRow: Equatable {
         key = Key(id: saved.id, generation: saved.generation)
         reportedAgent = nil
         received = Date(timeIntervalSince1970: Double(saved.receivedMS) / 1000)
-        archived = true; canShow = false; canCheck = false; remaining = nil; enqueued = 0
+        archived = true; canShow = false; canCheck = false; canCancel = false; remaining = nil; enqueued = 0
         switch saved.target {
         case .terminal: target = "Saved · Terminal"
         case .workspace: target = "Saved · Local workspace"
@@ -70,7 +70,7 @@ struct AgentRequestHistoryRow: Equatable {
             : "Saved summary only. No approval or receipt is available. Execution is unverified."
     }
 
-    init(_ record: AgentRequests.RequestRecord, now: TimeInterval, canShow: Bool, canCheck: Bool) {
+    init(_ record: AgentRequests.RequestRecord, now: TimeInterval, canShow: Bool, canCheck: Bool, canCancel: Bool = false) {
         key = record.historyKey
         reportedAgent = record.reportedAgent
         received = record.received
@@ -82,6 +82,7 @@ struct AgentRequestHistoryRow: Equatable {
         switch record.state {
         case "queued", "awaiting_approval":
             if record.approval != nil { phase = .finishing }
+            else if record.localQueue == .cancelling { phase = .cancelling }
             else if now >= record.deadline { phase = .expired }
             else { phase = record.state == "queued" ? .queued : .review }
         case "dispatched": phase = .dispatched
@@ -97,6 +98,7 @@ struct AgentRequestHistoryRow: Equatable {
         remaining = phase == .review || phase == .queued ? Int(ceil(record.deadline - now)) : nil
         self.canShow = phase == .review && canShow
         self.canCheck = phase == .unknown && canCheck
+        self.canCancel = phase == .queued && canCancel
         switch phase {
         case .unknown where record.sshReference != nil:
             detail = canCheck ? "Check whether the SSH helper sent the answer. Do not retry."
@@ -115,8 +117,15 @@ struct AgentRequestHistoryRow: Equatable {
         case .dispatched: detail = "The terminal accepted input. Check the terminal for completion and reclaim input when ready."
         case .failed where record.errorCode == "shell_not_ready": detail = "The target shell was not at an idle, integrated prompt."
         case .cancelled where record.errorCode == "trust_revoked": detail = "The trusted client was revoked."
+        case .cancelled where record.decision && record.workspaceScope != nil:
+            detail = "No permission answer was sent. Check the agent’s own prompt."
         case .review: detail = "Show Approval brings the existing sheet forward. Only that sheet can answer this request."
+        case .queued where self.canCancel && record.decision:
+            detail = "Cancelling leaves the permission prompt with the agent. Open the approval sheet to deny it."
+        case .queued where self.canCancel:
+            detail = "Cancel this request before review or show its terminal in Agent Overview to review it."
         case .queued: detail = "Time left includes waiting in the queue. A request can expire before its sheet opens."
+        case .cancelling: detail = "Waiting for the queue to confirm cancellation."
         case .finishing: detail = "A decision was made. The final request status is pending."
         default: detail = record.decision ? "The agent handles execution. A permission request never sends terminal input."
             : "The history covers requests admitted during this app launch."
@@ -185,6 +194,7 @@ struct AgentRequestHistoryRow: Equatable {
     let search = NSSearchField()
     let showButton = NSButton(title: "Show Approval", target: nil, action: nil)
     let checkButton = NSButton(title: "Check Receipt", target: nil, action: nil)
+    let cancelButton = NSButton(title: "Cancel Request", target: nil, action: nil)
     let saveButton = NSButton(title: "Save Summaries…", target: nil, action: nil)
     let reloadButton = NSButton(title: "Reload", target: nil, action: nil)
     let retention = NSTextField(labelWithString: "")
@@ -245,7 +255,9 @@ struct AgentRequestHistoryRow: Equatable {
         showButton.setAccessibilityHelp("Go to this request's existing approval sheet without answering.")
         checkButton.target = self; checkButton.action = #selector(checkSelected(_:))
         checkButton.setAccessibilityHelp("Ask the original workspace whether it queued input or sent a permission answer. No command is sent.")
-        let footer = NSStackView(views: [detail, checkButton, showButton])
+        cancelButton.target = self; cancelButton.action = #selector(cancelSelected(_:))
+        cancelButton.setAccessibilityHelp("Cancel only the selected local workspace request before review.")
+        let footer = NSStackView(views: [detail, checkButton, cancelButton, showButton])
         footer.orientation = .horizontal; footer.spacing = 10
         saveButton.target = self; saveButton.action = #selector(changeSaving(_:))
         reloadButton.target = self; reloadButton.action = #selector(reloadSummaries(_:))
@@ -274,7 +286,8 @@ struct AgentRequestHistoryRow: Equatable {
         window.contentView = content; window.initialFirstResponder = table
         filter.nextKeyView = agent; agent.nextKeyView = timeRange; timeRange.nextKeyView = search
         search.nextKeyView = table; table.nextKeyView = identifier
-        identifier.nextKeyView = checkButton; checkButton.nextKeyView = showButton
+        identifier.nextKeyView = checkButton; checkButton.nextKeyView = cancelButton
+        cancelButton.nextKeyView = showButton
         showButton.nextKeyView = reloadButton; reloadButton.nextKeyView = saveButton; saveButton.nextKeyView = filter
         refresh()
     }
@@ -382,6 +395,7 @@ struct AgentRequestHistoryRow: Equatable {
         let row = selected
         showButton.isEnabled = row?.canShow == true
         checkButton.isEnabled = checking == nil && row?.canCheck == true
+        cancelButton.isEnabled = row?.canCancel == true
         let id = row.map { "Request ID  \($0.key.id)" } ?? "This launch · Up to \(AgentRequests.finishedHistoryLimit) detailed results"
         if identifier.stringValue != id { identifier.stringValue = id }
         let message: String
@@ -411,6 +425,11 @@ struct AgentRequestHistoryRow: Equatable {
             self.unconfirmed = confirmed ? nil : row.key
             self.refresh()
         }
+    }
+    @objc func cancelSelected(_ sender: Any?) {
+        guard let row = selected, row.canCancel else { return }
+        _ = service.cancelQueued(for: row.key)
+        refresh()
     }
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {

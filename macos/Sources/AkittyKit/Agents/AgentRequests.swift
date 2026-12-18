@@ -78,6 +78,7 @@ import AgentIPC
     static let appLimit = 64
     static let finishedHistoryLimit = 256
     struct RequestRecord {
+        enum LocalQueue { case waiting, cancelling }
         let id: String
         let generation = UUID()
         let received = Date()
@@ -96,6 +97,9 @@ import AgentIPC
         /// A permission decision can pass command requests that wait only for the pane's lease.
         var decision = false
         var reportedAgent: String?
+        // The public "queued" state also covers audit writes and lease preparation.
+        // Only the waiting loop can acknowledge a cancellation before those begin.
+        var localQueue: LocalQueue?
         var workspaceScope: WorkspaceApproval.Scope?
         var workspaceInstance: String?
         var observedWorkspaceReceipt = false
@@ -435,8 +439,15 @@ import AgentIPC
     /// Waits until this request is its pane's oldest and its window can show a sheet. No lease is held while queued,
     /// so a waiting request never blocks human input. Returns the window that will carry the sheet.
     private func waitForTurn(id: String, terminal: TerminalView, origin: Origin, deadline: TimeInterval, requireUnleased: Bool, client: TrustedAgents.Client? = nil) async throws -> NSWindow {
+        if records[id]?.workspaceScope != nil, case .localProcess = origin {
+            records[id]?.localQueue = .waiting
+        }
+        defer { records[id]?.localQueue = nil }
         var round = 0
         while true {
+            if records[id]?.localQueue == .cancelling {
+                throw QueueEnd(message: "Cancelled in Request History before review. Nothing was dispatched.", state: "cancelled")
+            }
             if let client { try checkTrust(client) }
             try Task.checkCancellation()
             guard !stopped, origin.isValid(enabled: enabled), currentAttachment(id, terminal) else {
@@ -1633,12 +1644,34 @@ extension AgentRequests {
         let panes = reviewPanes().filter { !$0.isShutdown }
         let current = records.values.map { record in
             AgentRequestHistoryRow(record, now: now, canShow: activeSheet(record, panes: panes, now: now) != nil,
-                                   canCheck: receiptChannel(record, panes: panes) != nil || sshReceiptChannel(record, panes: panes) != nil)
+                                   canCheck: receiptChannel(record, panes: panes) != nil || sshReceiptChannel(record, panes: panes) != nil,
+                                   canCancel: canCancelQueued(record, panes: panes, now: now))
         }.sorted(by: AgentRequestHistoryRow.ordered)
         let saved = archive.saved
         guard !saved.isEmpty else { return current }
         let visible = Set(current.map { $0.key.generation })
         return current + saved.reversed().compactMap { visible.contains($0.generation) ? nil : AgentRequestHistoryRow($0) }
+    }
+
+    private func canCancelQueued(_ record: RequestRecord, panes: [TerminalView], now: TimeInterval) -> Bool {
+        guard !stopped, enabled, record.localQueue == .waiting, record.state == "queued",
+              record.workspaceScope != nil, record.sshReference == nil, record.approval == nil,
+              now < record.deadline, record.deadline - now >= minimumReviewTime,
+              queues[record.paneSession]?.contains(record.id) == true else { return false }
+        return panes.contains { terminal in
+            terminal.session.id == record.paneSession && !terminal.isShutdown &&
+                terminal.session.acceptsLocalAgentRequests && terminal.session.workspace?.host == nil &&
+                terminal.session.workspaceApproval != nil && currentAttachment(record.id, terminal)
+        }
+    }
+
+    /// Review can start between a table refresh and the click. Revalidate and mark
+    /// just this generation in one main-actor turn, without touching the pane lease.
+    func cancelQueued(for key: AgentRequestHistoryRow.Key) -> Bool {
+        guard let record = records[key.id], record.historyKey == key,
+              canCancelQueued(record, panes: reviewPanes(), now: ProcessInfo.processInfo.systemUptime) else { return false }
+        records[key.id]?.localQueue = .cancelling
+        return true
     }
 
     private func activeSheet(_ record: RequestRecord, panes: [TerminalView], now: TimeInterval) -> Presented? {

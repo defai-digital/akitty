@@ -16,7 +16,8 @@
   Diagnostics…** saves aggregate counts without workspace names or output.
 - Local workspace requests for an unselected tab wait without taking focus
   or input. Select the tab or use **Show Terminal** in Agent Overview to
-  review a request before it expires.
+  review a request before it expires. In Request History, **Cancel Request**
+  removes a single waiting local workspace request before review begins.
 - Search Agent Overview by workspace, pane or reported agent. The
   **Next Needing Attention** button stays within the results. The global
   shortcut still reaches every pane. Request History filters by status,
