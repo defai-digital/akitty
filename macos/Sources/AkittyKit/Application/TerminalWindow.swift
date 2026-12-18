@@ -371,16 +371,24 @@ import AppKit
     /// Places each divider at the running total of `shares`, normalized so they need not sum to one.
     private func setShares(_ shares: [Double], of split: NSSplitView) {
         let total = shares.reduce(0, +)
-        guard shares.count == split.arrangedSubviews.count, shares.count > 1, total > 0 else { return }
+        let views = split.arrangedSubviews
+        guard shares.count == views.count, shares.count > 1, total > 0 else { return }
         // Shares describe the panes alone. Counting the divider pixels as
         // content causes the left pane to grow on each successive reattach.
         let available = split.bounds.width - split.dividerThickness * CGFloat(shares.count - 1)
         guard available > 0 else { return }
+        // AppKit clamps each divider against its current neighbors. Move
+        // left from the leading edge and right from the trailing edge so a
+        // wide pane can extend past the next divider's initial position.
+        var rightward: [(Int, CGFloat)] = []
         var position = 0.0
         for divider in 0..<(shares.count - 1) {
             position += shares[divider] / total
-            split.setPosition(available * CGFloat(position) + split.dividerThickness * CGFloat(divider), ofDividerAt: divider)
+            let x = available * CGFloat(position) + split.dividerThickness * CGFloat(divider)
+            if x > views[divider].frame.maxX { rightward.append((divider, x)) }
+            else { split.setPosition(x, ofDividerAt: divider) }
         }
+        for (divider, x) in rightward.reversed() { split.setPosition(x, ofDividerAt: divider) }
         if let workspace = split as? WorkspaceSplitView {
             workspace.appliedWidths = workspace.arrangedSubviews.map { $0.frame.width }
         }

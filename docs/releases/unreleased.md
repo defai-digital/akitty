@@ -6,6 +6,9 @@
   checkbox and sends no commands.
 - Adding a workspace split keeps the existing panes' relative widths,
   including after you detach and reattach with a current helper.
+- Restoring a tab with three or more panes now gives a wide pane its
+  saved width even when its divider must move past another divider's
+  starting position.
 - Use **Shell → Label Workspace Pane…** to name a test runner, server or
   agent pane and find it in Agent Overview. Labels follow the same pane
   across detach and reattach until you quit. Reviews keep their original

@@ -51,7 +51,12 @@ and sends no second request.
 The [daemon tests](../crates/akitty-core/src/workspace.rs) inject a launch
 failure at each position. [Local review tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
 check five distinct control channels, cancellation and a terminal-only
-reattachment. These tests cannot determine what custom shell startup files do.
+reattachment. The five-shell test also changes both split positions and
+per-tab focus before detaching with the final, single-pane tab selected.
+The [divider tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift)
+compare the actual widths of four restored views to their saved ratios,
+including a leading or trailing pane spanning 70 percent of the row.
+These tests cannot determine what custom shell startup files do.
 
 ## Reading a disconnected workspace
 

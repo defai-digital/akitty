@@ -207,4 +207,70 @@ extension WorkspaceTests {
             }
         }
     }
+
+    @MainActor func testFivePaneStarterRestoresEditedFocusDividersAndOrder() async throws {
+        let (fixture, helper, env) = try await newWorkspace(layouts: true)
+        defer { fixture.windows.forEach { $0.window?.close() } }
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let app = AkittyApplication(workspaceClient: client)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let target = WorkspaceTarget(host: nil, name: "edited")
+        let group = try await client.open(target, create: true, directory: nil, instance: nil,
+                                          allowRequests: false, preferences: .init(), starter: .five)
+        let owner = try app.showWorkspaceTerminal(group)
+        try await waitForLayout(owner, count: 5)
+        let initial = try XCTUnwrap(owner.workspaceLayout())
+        XCTAssertEqual(initial.selected, 1)
+        XCTAssertEqual(initial.tabs.map(\.panes), [[1, 2], [3, 4], [5]])
+        let identity = try XCTUnwrap(owner.active?.session.workspacePane?.attachment.workspaceID)
+        let edits: [(tab: Int, focus: UInt32, ratio: CGFloat?)] = [(0, 2, 0.37), (1, 4, 0.65), (2, 5, nil)]
+        for edit in edits {
+            owner.selectTab(at: edit.tab)
+            owner.window?.layoutIfNeeded()
+            if let ratio = edit.ratio {
+                let split = try XCTUnwrap(owner.tabs.selectedTabViewItem?.view as? NSSplitView)
+                let available = split.bounds.width - split.dividerThickness
+                split.setPosition(available * ratio, ofDividerAt: 0)
+                owner.window?.layoutIfNeeded()
+            }
+            let focus = try XCTUnwrap(owner.panes.first { $0.terminal.session.workspacePane?.id == edit.focus }?.terminal)
+            owner.focus(focus)
+            XCTAssertEqual(owner.active?.session.workspacePane?.id, edit.focus)
+        }
+        let edited = try XCTUnwrap(owner.workspaceLayout())
+        XCTAssertEqual(edited.selected, 5)
+        XCTAssertEqual(edited.tabs.map(\.focused), [2, 4, 5])
+        owner.window?.close()
+        var detached = false
+        for _ in 0..<200 where !detached {
+            detached = try await client.list(host: nil).contains { $0.workspace_id == identity && !$0.attached }
+            if !detached { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        XCTAssertTrue(detached)
+        let opening = try await client.open(target, create: false, directory: nil, instance: nil,
+                                            workspaceID: identity, allowRequests: false, preferences: .init())
+        let restored = try app.showWorkspaceTerminal(opening)
+        try await waitForLayout(restored, count: 5)
+        let layout = try XCTUnwrap(restored.workspaceLayout())
+        XCTAssertEqual(layout.selected, 5)
+        XCTAssertEqual(layout.tabs.map(\.focused), [2, 4, 5])
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
+        for edit in edits {
+            restored.selectTab(at: edit.tab)
+            restored.window?.layoutIfNeeded()
+            XCTAssertEqual(restored.active?.session.workspacePane?.id, edit.focus)
+            let current = try XCTUnwrap(restored.workspaceLayout())
+            XCTAssertEqual(current.selected, edit.focus)
+            XCTAssertEqual(current.tabs.map(\.panes), [[1, 2], [3, 4], [5]])
+            XCTAssertEqual(current.tabs.map(\.focused), [2, 4, 5])
+            if let ratio = edit.ratio {
+                let split = try XCTUnwrap(restored.tabs.selectedTabViewItem?.view as? NSSplitView)
+                let available = split.bounds.width - split.dividerThickness
+                XCTAssertGreaterThan(available, 100)
+                XCTAssertEqual(split.arrangedSubviews[0].frame.width, available * ratio, accuracy: 1)
+            }
+        }
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
 }
