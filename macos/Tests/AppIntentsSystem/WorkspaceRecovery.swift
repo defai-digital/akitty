@@ -10,7 +10,8 @@ import AppKit
         let pids: [Int]
     }
 
-    static func run(_ app: AkittyApplication, root: URL, round: Int, finish: Bool) async throws {
+    static func run(_ app: AkittyApplication, root: URL, round: Int, finish: Bool,
+                    hold: Int = 0, tracker: WorkspaceRemount? = nil) async throws {
         let data = try Data(contentsOf: root.appendingPathComponent("expected.json"))
         let groups = try JSONDecoder().decode([Group].self, from: data)
         guard (1...8).contains(groups.count), groups.allSatisfy({
@@ -24,17 +25,18 @@ import AppKit
         for group in groups {
             let opening = try await app.workspaceClient.open(.init(host: nil, name: group.name), create: false,
                 directory: nil, instance: nil, workspaceID: group.identity, allowRequests: false, preferences: .load())
-            guard let first = opening.sessions.first, opening.layout == group.layout else {
+            guard opening.layout == group.layout else {
+                opening.discard()
                 throw AkittyError.core("The reattached layout changed during host interruption \(round).")
             }
             // Assemble the native views without putting these repeated test
             // windows in front of the user's work.
-            let window = try TerminalWindow(app: app, workspaceSession: first)
+            let window = try app.mountWorkspace(opening)
             windows.append(window)
-            try window.restoreWorkspace(opening)
             window.window?.layoutIfNeeded()
             guard window.workspaceLayout() == group.layout,
                   window.active?.session.workspacePane?.id == group.layout.selected,
+                  window.window?.firstResponder === window.active,
                   window.panes.compactMap({ $0.terminal.session.workspacePane?.id }) == group.layout.ids else {
                 throw AkittyError.core("The mounted tabs, pane order or focus changed.")
             }
@@ -47,7 +49,8 @@ import AppKit
                       split.arrangedSubviews.count == 2, split.bounds.width > split.dividerThickness else {
                     throw AkittyError.core("Missing or unmeasurable test tab \(index).")
                 }
-                guard window.active?.session.workspacePane?.id == tab.focused else {
+                guard window.active?.session.workspacePane?.id == tab.focused,
+                      window.window?.firstResponder === window.active else {
                     throw AkittyError.core("Tab \(index) expected focus on \(tab.focused), got \(window.active?.session.workspacePane?.id ?? 0).")
                 }
                 let available = split.bounds.width - split.dividerThickness
@@ -57,6 +60,10 @@ import AppKit
                     }
                 }
             }
+            guard let selected = group.layout.tabs.firstIndex(where: { $0.focused == group.layout.selected }) else {
+                throw AkittyError.core("Missing selected pane.")
+            }
+            window.selectTab(at: selected)
             guard window.workspaceLayout() == group.layout else {
                 throw AkittyError.core("Selecting the restored tabs changed the saved layout.")
             }
@@ -69,11 +76,19 @@ import AppKit
                 panes.append((view, pid))
             }
         }
+        func tick(_ view: TerminalView) -> Int? {
+            let lines = view.snapshot?.lines.map { $0.trimmingCharacters(in: .whitespaces) }
+            guard let line = lines?.last(where: { $0.hasPrefix("count=") }),
+                  let value = Int(line.dropFirst(6)), value >= 0 else { return nil }
+            return value
+        }
         func check(_ phase: String) async throws {
             let clock = ContinuousClock()
             let deadline = clock.now + .seconds(12)
             while !panes.allSatisfy({ view, pid in
-                view.hasWorkspaceUpdateSource && view.snapshot?.lines.contains(where: {
+                view.hasWorkspaceUpdateSource && (tracker == nil || phase != "live"
+                    || (view.workspaceCounters.notifications > 0 && tick(view) != nil))
+                    && view.snapshot?.lines.contains(where: {
                     $0.trimmingCharacters(in: .whitespaces) == "\(phase)=\(round)-\(pid)!"
                 }) == true
             }) {
@@ -91,11 +106,41 @@ import AppKit
         let revisions = panes.map { $0.view.snapshot?.revision }
         try Data().write(to: root.appendingPathComponent("live-\(round)"), options: .withoutOverwriting)
         try await check("live")
+        guard app.windows.count == groups.count,
+              app.workspaceEntities().map(\.id) == panes.map({ app.workspaceIntentID(for: $0.view) }) else {
+            throw AkittyError.core("The mounted panes do not match the application registry.")
+        }
+        try tracker?.start()
+        if hold > 0 {
+            var remaining = hold
+            while remaining > 0 {
+                // Avoid leaving a one-second interval for a hidden pane.
+                let interval = remaining > 6 ? 5 : remaining
+                let live = panes.map { tick($0.view) }
+                try await Task.sleep(for: .seconds(interval))
+                try await check("live")
+                for (pane, previous) in zip(panes, live) {
+                    guard let previous, let current = tick(pane.view), current > previous else {
+                        throw AkittyError.core("A reattached pane stopped receiving updates.")
+                    }
+                }
+                remaining -= interval
+            }
+            try Data().write(to: root.appendingPathComponent("confirm-\(round)"), options: .withoutOverwriting)
+            try await check("confirmed")
+        }
+        for (window, group) in zip(windows, groups) {
+            guard window.workspaceLayout() == group.layout, window.window?.firstResponder === window.active,
+                  window.active?.session.workspacePane?.id == group.layout.selected else {
+                throw AkittyError.core("Layout or keyboard focus changed under live output.")
+            }
+        }
         guard zip(panes, revisions).allSatisfy({ pane, previous in
             guard let previous, let current = pane.view.snapshot?.revision else { return false }
             return current > previous
         }) else { throw AkittyError.core("Live output did not advance every restored screen.") }
         try IntentHostChecks.checkPreferences()
+        try tracker?.observe(windows)
         if !finish {
             try Data().write(to: root.appendingPathComponent("observed-\(round)"), options: .withoutOverwriting)
             try await Task.sleep(for: .seconds(20))

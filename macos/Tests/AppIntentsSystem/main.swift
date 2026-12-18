@@ -29,6 +29,15 @@ import Darwin
         NSApp.delegate = app
         Task {
             do {
+                if CommandLine.arguments.dropFirst().first == "--remount-host" {
+                    guard CommandLine.arguments.count == 5, let rounds = Int(CommandLine.arguments[2]),
+                          let hold = Int(CommandLine.arguments[3]), let daemon = Int32(CommandLine.arguments[4]),
+                          (1...2000).contains(rounds), hold == 0 || (2...600).contains(hold),
+                          rounds * hold <= 259200, daemon > 1 else { exit(2) }
+                    try IntentHostChecks.configure(root, timeout: rounds * (hold + 70) + 60)
+                    try await WorkspaceRemount.run(app, root: root, daemon: daemon, rounds: rounds, hold: hold)
+                    exit(0)
+                }
                 if CommandLine.arguments.dropFirst().first == "--recovery-host" {
                     guard CommandLine.arguments.count == 4, let round = Int(CommandLine.arguments[2]),
                           (1...101).contains(round), ["interrupt", "finish"].contains(CommandLine.arguments[3]) else { exit(2) }

@@ -216,6 +216,33 @@ process exit. These timings do not measure visible launch latency.
 Drop `--check-release` for a debug run. Neither mode launches the installed
 app or invokes the system Shortcuts runner.
 
+To keep **one** AppKit process alive across repeated attachments, specify
+the round count (1–2,000), workspace count (1–8) and seconds to hold each
+attachment (0 or 2–600, up to 72 hours of holds in total). Allow extra time
+for setup, mounting and teardown each round. For example, run
+
+```sh
+scripts/test-app-intents.sh --check-release --check-reattach 1000 8 0 >build/remount.json
+scripts/test-app-intents.sh --check-release --check-reattach 1200 2 57 >build/remount-long.json
+```
+
+Each group has four PTYs running local Python counters, two split tabs
+with the second pane focused, and an alternating selected tab across
+groups. The driver checks the original process ID, window registry,
+first responder and saved geometry before and after live output. A
+nonzero hold requires progress every 2–6 seconds and a fresh marker
+after the hold. On detach it checks the independent daemon listing and
+waits for weak references to all windows, controllers and views to clear.
+
+Each sample records cumulative CPU seconds, resident KiB, file descriptors
+and threads for the host and daemon at three points. **Ready** follows
+the first live marker. **Mounted** follows the hold and its verification.
+**Detached** follows both ownership checks. Elapsed times are relative to
+the first ready sample. Derive CPU as the difference in process seconds
+divided by the elapsed interval, with 100% equal to one logical core.
+Producers and relays are excluded. These hidden windows exercise the
+native view lifecycle without measuring on-screen rendering.
+
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
 temporary home, an ordinary shell pane and one extra pane per named tool.

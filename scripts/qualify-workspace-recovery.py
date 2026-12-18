@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Repeatedly interrupt only the disposable AppKit host created by test-app-intents.sh."""
+"""Reattach one disposable AppKit host or interrupt a succession of test hosts."""
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -44,9 +45,44 @@ while [ "$ticks" -lt 72000 ]; do
 done
 """
 
+# Keep the long run independent of the rate at which /bin/sh can start
+# sleep processes. One test program per PTY emits a changing counter on
+# the same line. A new round must first echo its ID while *detached*.
+PRODUCER = r"""#!/usr/bin/python3 -I
+import os, time
+from pathlib import Path
+root = Path(os.environ["HOME"])
+pid = os.getpid()
+print(f"ready={pid}", flush=True)
+phase = 0
+tick = 0
+until = time.monotonic() + 432000
+while time.monotonic() < until:
+    requested = int((root / "phase").read_text())
+    if phase != requested:
+        phase, tick = requested, 0
+        print(f"\033[2J\033[Hdetached={phase}-{pid}!", flush=True)
+        (root / f"ack-{phase}-{pid}").touch(exist_ok=False)
+    if phase and tick >= 0 and (root / f"live-{phase}").exists():
+        if tick and (root / f"confirm-{phase}").exists():
+            print(f"\nconfirmed={phase}-{pid}!", flush=True)
+            tick = -1
+            continue
+        if tick == 0:
+            print(f"live={phase}-{pid}!\ncount=0", end="", flush=True)
+        else:
+            print(f"\rcount={tick}", end="", flush=True)
+        tick += 1
+    time.sleep(0.15)
+"""
+
+
+def environment(root, bundle):
+    return {"HOME": str(root), "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh", "AKITTY_TEST_FIXTURE_ID": bundle}
+
 
 def launch(root, bundle, number, final):
-    env = {"HOME": str(root), "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh", "AKITTY_TEST_FIXTURE_ID": bundle}
+    env = environment(root, bundle)
     mode = "finish" if final else "interrupt"
     executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
     started = time.monotonic()
@@ -71,16 +107,92 @@ def launch(root, bundle, number, final):
     return round(time.monotonic() - started, 3)
 
 
-def run(root, bundle, daemon, interruptions, count):
+def check_sample(record, number, count, hold, previous=None):
+    """Reject partial or out-of-order measurements before reporting a run."""
+    def positive(value):
+        return type(value) in (int, float) and 0 < value < 1e12 and math.isfinite(value)
+
+    if (not isinstance(record, dict)
+            or set(record) != {"round", "released_windows", "released_views", "ready", "mounted", "detached", "updates"}
+            or any(type(record[k]) is not int or record[k] != n for k, n in
+                   [("round", number), ("released_windows", count), ("released_views", count * 4)])):
+        raise RuntimeError("Host release count did not match attached panes")
+    updates = record["updates"]
+    if (not isinstance(updates, dict)
+            or set(updates) != {"snapshotFailures", "fallbackTransitions", "queueRejections", "notifications",
+                                "timerTicks", "snapshotReplies"}
+            or any(type(v) is not int or not 0 <= v < 2**64 for v in updates.values())
+            or any(updates[k] for k in ("fallbackTransitions", "queueRejections", "snapshotFailures"))
+            or min(updates["snapshotReplies"], updates["notifications"]) < count * 4):
+        raise RuntimeError("Incomplete native pane updates")
+    for phase in ("ready", "mounted", "detached"):
+        point = record[phase]
+        if (not isinstance(point, dict) or set(point) != {"uptime", "host", "helper"} or not positive(point["uptime"])
+                or previous and point["uptime"] < previous["uptime"]):
+            raise RuntimeError("Invalid sample order")
+        for name in ("host", "helper"):
+            item = point[name]
+            if (not isinstance(item, dict) or set(item) != {"rss_kib", "threads", "descriptors", "cpu_seconds"}
+                    or not positive(item["cpu_seconds"])
+                    or any(type(item[k]) is not int or item[k] <= 0 for k in ("rss_kib", "threads", "descriptors"))
+                    or previous and item["cpu_seconds"] < previous[name]["cpu_seconds"]):
+                raise RuntimeError(f"Invalid process measurement for {name}")
+        previous = point
+    if record["mounted"]["uptime"] - record["ready"]["uptime"] < hold:
+        raise RuntimeError("Active window observation ended early")
+
+
+def remount(root, bundle, daemon, rounds, hold, prepare, detached, count):
+    executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
+    samples = []
+    command = [executable, "--remount-host", str(rounds), str(hold), str(daemon.pid)]
+    with subprocess.Popen(command, cwd=root, env=environment(root, bundle),
+                          stdin=subprocess.DEVNULL, stdout=sys.stderr) as host:
+        try:
+            for number in range(1, rounds + 1):
+                prepare(number)
+                (root / f"attach-{number}").touch(exist_ok=False)
+                closed = root / f"closed-{number}"
+                wait_for(lambda: closed.exists() or host.poll() is not None, timeout=hold + 60)
+                if not closed.exists():
+                    raise RuntimeError(f"Host stopped before closing its windows in round {number}")
+                wait_for(detached, timeout=15)
+                (root / f"detached-{number}").touch(exist_ok=False)
+                sample = root / f"sample-{number}"
+                wait_for(lambda: sample.exists() or host.poll() is not None, timeout=15)
+                if not sample.exists() or sample.stat().st_size > 8192:
+                    raise RuntimeError(f"Missing or excessive sample in native round {number}")
+                record = json.loads(sample.read_bytes())
+                check_sample(record, number, count, hold, samples[-1]["detached"] if samples else None)
+                samples.append(record)
+                if number == 1 or number % 10 == 0 or number == rounds:
+                    print(f"Verified remount {number}/{rounds}, after detach {record['detached']}", file=sys.stderr, flush=True)
+            if host.wait(timeout=10) != 0:
+                raise RuntimeError("Test host failed after releasing the last views")
+        finally:
+            if host.poll() is None:
+                host.kill()
+                host.wait(timeout=10)
+    # Keep relative times without publishing the machine's boot time.
+    start = samples[0]["ready"]["uptime"]
+    for sample in samples:
+        for phase in ("ready", "mounted", "detached"):
+            point = sample[phase]
+            point["elapsed_seconds"] = round(point.pop("uptime") - start, 6)
+    return samples
+
+
+def run(root, bundle, daemon, rounds, count, hold=None):
     if (not re.fullmatch(r"/private/tmp/ak-intents\.[A-Za-z0-9]{8}", str(root)) or root.resolve() != root
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077
             or not re.fullmatch(r"com\.defai\.akitty\.tests\.host-[a-f0-9-]{36}", bundle)
-            or not 1 <= interruptions <= 100 or not 1 <= count <= 8):
-        raise ValueError("Expected a private fixture, 1–100 interruptions and 1–8 groups")
+            or not 1 <= rounds <= (2000 if hold is not None else 100) or not 1 <= count <= 8
+            or hold is not None and ((hold != 0 and not 2 <= hold <= 600) or hold * rounds > 259200)):
+        raise ValueError("Expected a private fixture with bounded rounds, groups and hold time")
     path = root / "runtime/session.sock"
     fixture = root / "fixture-shell"
     with fixture.open("x") as script:
-        script.write(SHELL)
+        script.write(SHELL if hold is None else PRODUCER)
     fixture.chmod(0o700)
     (root / "phase").write_text("0\n")
     before = soak["resources"](daemon.pid)
@@ -93,9 +205,9 @@ def run(root, bundle, daemon, interruptions, count):
             name = f"recover-{i}"
             with connect(path) as data:
                 panes, layout = soak["open_workspace"](data, name, fixture, 4)
-                layout["tabs"][0].update(weights=[350000, 650000], focused=1)
-                layout["tabs"][1].update(weights=[620000, 380000], focused=3)
-                layout["selected"] = 3
+                layout["tabs"][0].update(weights=[350000, 650000], focused=2)
+                layout["tabs"][1].update(weights=[620000, 380000], focused=4)
+                layout["selected"] = 2 if i % 2 == 0 else 4
                 rpc(data, "save_layout", layout=layout)
                 pids = soak["agent_pids"](data, panes, threading.Event(), "ready")
                 identity = next(r["workspace_id"] for r in rpc(listing, "list") if r["name"] == name)
@@ -111,15 +223,25 @@ def run(root, bundle, daemon, interruptions, count):
             return ({entry["workspace_id"] for entry in entries} == members and
                     all(not e["attached"] and not e["exited"] and e["pane_count"] == 4 for e in entries))
 
-        for number in range(1, interruptions + 2):
+        def prepare(number):
             wait_for(detached, timeout=15)
             phase = root / "next"
             phase.write_text(f"{number}\n")
             phase.replace(root / "phase")
             wait_for(lambda: all((root / f"ack-{number}-{pid}").exists() for pid in shells), timeout=15)
-            durations.append(launch(root, bundle, number, number > interruptions))
-            if number == 1 or number % 10 == 0 or number > interruptions:
-                print(f"Verified AppKit host {number}/{interruptions + 1}", file=sys.stderr, flush=True)
+
+        if hold is None:
+            for number in range(1, rounds + 2):
+                prepare(number)
+                durations.append(launch(root, bundle, number, number > rounds))
+                if number == 1 or number % 10 == 0 or number > rounds:
+                    print(f"Verified AppKit host {number}/{rounds + 1}", file=sys.stderr, flush=True)
+            details = dict(interruptions=rounds, host_lifetime_seconds=durations)
+            mounts = len(durations)
+        else:
+            samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count)
+            details = dict(rounds=rounds, hold_seconds=hold, samples=samples)
+            mounts = len(samples)
         wait_for(detached, timeout=15)
         shutdown = []
         for group in groups:
@@ -135,19 +257,19 @@ def run(root, bundle, daemon, interruptions, count):
     executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
     return dict(schema=1, result="pass", macos=platform.mac_ver()[0], architecture=platform.machine(),
                 fixture_sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
-                workspaces=count, panes_per_workspace=4, interruptions=interruptions,
-                verified_shells=len(shells), verified_host_mounts=len(durations) * len(shells),
-                elapsed_seconds=round(time.monotonic() - started, 3), host_lifetime_seconds=durations,
+                workspaces=count, panes_per_workspace=4, **details,
+                verified_shells=len(shells), verified_host_mounts=mounts * len(shells),
+                elapsed_seconds=round(time.monotonic() - started, 3),
                 end_workspace_seconds=shutdown, daemon_before=before, daemon_after=after,
                 helper_sha256=hashlib.sha256((root / "akitty-workspace").read_bytes()).hexdigest())
 
 
 if __name__ == "__main__":
-    directory, identifier, pid, rounds, groups, configuration = sys.argv[1:]
+    directory, identifier, pid, rounds, groups, configuration, *options = sys.argv[1:]
     work = Path(directory)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     dirty = bool(subprocess.check_output(["git", "status", "--porcelain"]))
-    result = run(work, identifier, SimpleNamespace(pid=int(pid)), int(rounds), int(groups))
+    result = run(work, identifier, SimpleNamespace(pid=int(pid)), int(rounds), int(groups), *map(int, options))
     dirty = (dirty or bool(subprocess.check_output(["git", "status", "--porcelain"]))
              or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != revision)
     result.update(source=revision, modified_source=dirty, configuration=configuration)

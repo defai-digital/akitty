@@ -568,6 +568,15 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         try showWorkspaceTerminal(WorkspaceOpening(single: session))
     }
     @discardableResult func showWorkspaceTerminal(_ opening: WorkspaceOpening) throws -> TerminalWindow {
+        let controller = try mountWorkspace(opening)
+        controller.showWindow(nil)
+        controller.window?.makeKeyAndOrderFront(nil)
+        controller.active?.poll()
+        return controller
+    }
+    /// Register only a fully restored window. Showing it is a separate step
+    /// so the private recovery host can exercise the same lifecycle offscreen.
+    func mountWorkspace(_ opening: WorkspaceOpening) throws -> TerminalWindow {
         guard let session = opening.sessions.first else { throw AkittyError.core("No panes in this workspace.") }
         var mounted = false
         defer { if !mounted { opening.discard() } }
@@ -577,9 +586,6 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         mounted = true
         windows.append(controller)
         if !launched { openedFolderAtLaunch = true }
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-        controller.active?.poll()
         return controller
     }
     func launchAgentCLI(_ path: String, in terminal: TerminalView) throws {

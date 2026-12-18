@@ -83,6 +83,40 @@ class WorkspaceSoakTests(unittest.TestCase):
                     self.assertFalse(result.stdout)
                     self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
 
+    def test_invalid_native_reattachment_arguments_fail_before_building_the_host(self):
+        check = str(ROOT / "scripts/test-app-intents.sh")
+        for prefix in [[], ["--check-release"]]:
+            for arguments in [[], ["1", "1"], ["1", "1", "2", "1"], ["0", "1", "0"], ["-1", "1", "0"],
+                              ["01", "1", "0"], ["2001", "1", "2"], ["1", "0", "2"], ["1", "9", "2"],
+                              ["1", "1", "-1"], ["1", "1", "1"], ["1", "1", "601"], ["433", "1", "600"]]:
+                with self.subTest(prefix=prefix, arguments=arguments):
+                    result = subprocess.run(["bash", check, *prefix, "--check-reattach", *arguments],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(result.stdout)
+                    self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
+
+    def test_remount_rejects_missing_panes_short_holds_and_backwards_measurements(self):
+        check = runpy.run_path(str(ROOT / "scripts/qualify-workspace-recovery.py"))["check_sample"]
+        stats = dict(rss_kib=18, threads=7, descriptors=6, cpu_seconds=2.0)
+        point = dict(uptime=10.0, host=stats, helper=stats)
+        updates = dict(notifications=8, snapshotReplies=25, timerTicks=1, fallbackTransitions=0,
+                       snapshotFailures=0, queueRejections=0)
+        record = dict(round=1, released_windows=2, released_views=8, ready=point, updates=updates,
+                      mounted=dict(point, uptime=12.0), detached=dict(point, uptime=12.1))
+        check(record, 1, 2, 2)
+        for invalid in (None, [], dict(record, round=True), dict(record, released_views=7),
+                        dict(record, updates=dict(updates, notifications=7)),
+                        dict(record, updates=dict(updates, queueRejections=1)),
+                        dict(record, mounted=dict(point, uptime=11.99)),
+                        dict(record, mounted=dict(point, uptime=float("nan"))),
+                        dict(record, detached=dict(point, uptime=12.1, helper=dict(stats, cpu_seconds=1.8))),
+                        dict(record, detached=dict(point, uptime=12.1, host=dict(stats, descriptors=0)))):
+            with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
+                check(invalid, 1, 2, 2)
+        with self.assertRaises(RuntimeError):
+            check(record, 1, 2, 2, previous=record["detached"])
+
     def test_invalid_duration_or_capacity_is_rejected_before_startup(self):
         for options in [
             ["--cycles", "0"], ["--cycles", "101"], ["--cycles", "2", "--seconds", "129601"],

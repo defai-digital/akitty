@@ -5,17 +5,30 @@ mode=${1:---build-only}
 previous=
 soak=
 interruptions=
+remount=
 config=debug
 if [[ $mode == --check-release ]]; then
     config=release
     if [[ $# == 1 ]]; then
         mode=--check-host
-    elif [[ ( $# == 3 && $2 == --check-upgrade ) || ( $# == 4 && ( $2 == --soak-muse || $2 == --check-interruptions ) ) ]]; then
+    elif [[ ( $# == 3 && $2 == --check-upgrade ) || ( $# == 4 && ( $2 == --soak-muse || $2 == --check-interruptions ) )
+            || ( $# == 5 && $2 == --check-reattach ) ]]; then
         shift
         mode=$1
     fi
 fi
-if [[ $mode == --check-interruptions && $# == 3 ]]; then
+if [[ $mode == --check-reattach && $# == 4 ]]; then
+    if [[ ! $2 =~ ^[1-9][0-9]{0,3}$ || ! $3 =~ ^[1-8]$ || ! $4 =~ ^(0|[1-9][0-9]{0,2})$ ]] ||
+            (( $2 > 2000 || $4 == 1 || $4 > 600 || $2 * $4 > 259200 )); then
+        echo 'Expected 1–2000 rounds, 1–8 workspaces, and a hold of 0 or 2–600 seconds (at most 72 hours of holds).' >&2
+        exit 2
+    fi
+    remount=$2
+    groups=$3
+    hold=$4
+    exec 3>&1 1>&2
+    mode=--check-host
+elif [[ $mode == --check-interruptions && $# == 3 ]]; then
     if [[ ! $2 =~ ^([1-9][0-9]?|100)$ || ! $3 =~ ^[1-8]$ ]]; then
         echo 'Expected 1–100 host interruptions and 1–8 workspaces.' >&2
         exit 2
@@ -47,6 +60,7 @@ elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode !=
     echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-release | --run]
        scripts/test-app-intents.sh [--check-release] --check-upgrade path/to/v2.7.3/Akitty.app
        scripts/test-app-intents.sh [--check-release] --check-interruptions COUNT WORKSPACES
+       scripts/test-app-intents.sh [--check-release] --check-reattach COUNT WORKSPACES HOLD_SECONDS
        scripts/test-app-intents.sh [--check-release] --soak-muse SECONDS /path/to/muse' >&2
     exit 2
 fi
@@ -148,7 +162,7 @@ swiftc "$optimization" -module-name Akitty -target arm64-apple-macos27.2 -swift-
     -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
     -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
     -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    "$src/main.swift" "$src/IntentHostChecks.swift" "$src/WorkspaceIntentSoak.swift" "$src/WorkspaceRecovery.swift" \
+    "$src/main.swift" "$src/IntentHostChecks.swift" "$src/WorkspaceIntentSoak.swift" "$src/WorkspaceRecovery.swift" "$src/WorkspaceRemount.swift" \
     macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
     -o "$app/Contents/MacOS/IntentFixture"
 ditto "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
@@ -203,7 +217,9 @@ for ((n=0; n<250; n++)); do
     sleep 0.02
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
-if [[ -n $interruptions ]]; then
+if [[ -n $remount ]]; then
+    python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$remount" "$groups" "$config" "$hold"
+elif [[ -n $interruptions ]]; then
     python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$interruptions" "$groups" "$config"
 elif [[ -n $soak ]]; then
     python3 -IB scripts/qualify-intent-workspace.py "$root" "$id" "$daemon" "$soak" "$muse" "$config"
@@ -252,8 +268,8 @@ if [[ $config == release ]]; then
     codesign --verify --deep --strict "$candidate"
     cmp "$root/akitty-workspace" "$helper"
     cmp "$AKITTY_RUST_LIB_DIR/libakitty_core.a" "$native/release/libakitty_core.a"
-    if [[ -z $soak && -z $interruptions ]]; then cmp "$root/akitty.zsh" "$resources/shell-integration/akitty.zsh"; fi
+    if [[ -z $soak && -z $interruptions && -z $remount ]]; then cmp "$root/akitty.zsh" "$resources/shell-integration/akitty.zsh"; fi
     cmp "$root/metadata/Resources/$actions" "$resources/$actions"
 fi
 if [[ -n $soak ]]; then cat "$root/intent-soak.json" >&3; fi
-if [[ -n $interruptions ]]; then cat "$root/recovery.json" >&3; fi
+if [[ -n $interruptions || -n $remount ]]; then cat "$root/recovery.json" >&3; fi
