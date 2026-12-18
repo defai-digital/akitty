@@ -76,12 +76,9 @@ import QuartzCore
         }
         var group = first.sessions
         while group.count < count {
-            let session = try pane.attachment.add(relativeTo: layout.selected, split: true, layout: layout)
-            guard let next = session.workspacePane else { throw AkittyError.core("workspace pane missing") }
-            let ids = layout.ids + [next.id]
-            layout = WorkspaceLayout(selected: next.id, tabs: [.init(panes: ids, focused: next.id,
-                                    weights: Array(repeating: 1, count: ids.count))])
-            group.append(session)
+            let addition = try pane.attachment.add(relativeTo: layout.selected, split: true, layout: layout)
+            layout = addition.layout
+            group.append(addition.session)
         }
         return group
         #else
