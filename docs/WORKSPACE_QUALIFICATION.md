@@ -488,6 +488,61 @@ scripts/test-app-intents.sh --check-release --soak-muse 54000 "$(command -v muse
 scripts/test-app-intents.sh --check-release --soak-muse 3600 "$(command -v muse)"
 ```
 
+### Review a 72-hour run
+
+Use a fresh private daemon for each run. Keep the 32 single-shell
+workspaces separate from the eight four-pane workspaces. These workloads
+have different attachment schedules. Their results cannot isolate the
+effect of changing the schedule.
+
+```sh
+python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 259200 --interval 4 --reattach-every 15 --verify-overlap > build/single.json
+python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 259200 --interval 3 --reattach-every 10 --verify-overlap > build/grouped.json
+scripts/test-app-intents.sh --check-release --check-stacks 1200 8 216 > build/stacks.json
+python3 scripts/check-workspace-duration.py build/grouped.json
+```
+
+Run the last command on each report. The shell tests require 72 hours
+of common coverage. Each worker reattaches after the initial detach
+and once every 15 or 10 batches, respectively. The AppKit test holds
+the views open for 216 seconds in each of 1,200 rounds. Mounting,
+releasing and checking the views add to the total duration. All three
+workloads require the original shells to survive. A missing marker,
+changed PID, incorrect layout or early exit fails the corresponding run.
+
+The following review rules were set before completing the long runs.
+
+- Split the first 72 hours into twelve six-hour blocks. Keep the first
+  day in the report. Use elapsed time since the daemon baseline for
+  shell samples. For AppKit each block includes 100 complete holds, so
+  time between holds never excludes the final rounds. Check sampling
+  gaps using elapsed time in both cases. Compare each process separately.
+  AppKit has two series for each process, one
+  just before detaching and one after releasing the views. The shell
+  harness samples at about 30-second intervals without synchronizing to
+  reattachments, so its series can include reconnects.
+- Compare the median for hours 24–30 with the median for hours 66–72.
+  Flag RSS growth above 10% and any increase in the median descriptor
+  or thread count. Also flag a rise in at least six of the seven changes
+  between consecutive medians from hour 24 onward. Inspect peaks and
+  early growth separately. Keep the existing round-based AppKit checks.
+- A missing block invalidates the comparison. Flag a block with under
+  90% of its nominal sample count, any sampling gap longer than three
+  periods, and a maximum shell send gap above five input intervals.
+  The maximum send gap includes startup and reattachment. The separate
+  startup interval is a lower bound on the first gap. The report cannot
+  tell whether a long first gap was followed by another long gap.
+- Check descriptors against the original count. The first PTY
+  starts one [process-wide child reaper](../crates/akitty-agent-core/src/child.rs).
+  Retain both cleanup readings. A daemon starting with a single thread
+  may retain a second one. Flag any additional threads. The harness
+  also checks that all child processes exited.
+
+The checker prints the medians and exits unsuccessfully on a flag
+from either the six-hour comparison or the separate round-based check.
+A flag calls for inspection. A single run cannot establish the cause
+of growth or quantify run-to-run variance.
+
 ## Build identities
 
 Use the helper source and harness revisions below for historical comparisons.

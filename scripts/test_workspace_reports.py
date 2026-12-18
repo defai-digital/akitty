@@ -12,6 +12,100 @@ import unittest
 
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 analyze_remount = runpy.run_path(str(Path(__file__).with_name("check-remount.py")))["analyze"]
+duration = runpy.run_path(str(Path(__file__).with_name("check-workspace-duration.py")))
+
+
+class WorkspaceDuration(unittest.TestCase):
+    def test_window_origin_barrier_bounds_and_counts_are_verifiable_without_a_long_run(self):
+        def window(first, release, live, final, rounds, moves):
+            return dict(first_complete_ns=first * 10**9, released_ns=release * 10**9,
+                        first_live_send_ns=live * 10**9, final_send_ns=final * 10**9,
+                        max_send_gap_ns=3 * 10**9, rounds=rounds, reattachments=moves)
+
+        report = dict(workspaces=2, panes_per_workspace=1, requested_seconds=10, reattach_every=4,
+                      elapsed_seconds=13, interval_seconds=1, result="pass", verified_output_samples=11,
+                      verified_reattachments=3, verified_overlap_ns=10 * 10**9,
+                      workspace_windows=[window(0, 1, 2, 11, 6, 2), window(1, 2, 3, 12, 5, 1)])
+        check = duration["check_windows"]
+        check(report)
+        for field in ("verified_overlap_ns", "workspace_windows"):
+            with self.subTest(field=field), self.assertRaises((KeyError, ValueError)):
+                check({k: v for k, v in report.items() if k != field})
+        for changes in (dict(verified_overlap_ns=10e9), dict(verified_overlap_ns=10**10 + 1),
+                        dict(verified_output_samples=12), dict(verified_reattachments=4),
+                        dict(cycles=2), dict(elapsed_seconds=11)):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                check({**report, **changes})
+        for field, value in (("released_ns", True), ("first_complete_ns", 1), ("first_live_send_ns", 11 * 10**9),
+                             ("max_send_gap_ns", 0), ("rounds", 2), ("reattachments", 1)):
+            damaged = deepcopy(report)
+            damaged["workspace_windows"][0][field] = value
+            with self.subTest(field=field), self.assertRaises((RuntimeError, ValueError)):
+                check(damaged)
+
+    def test_day_one_is_retained_and_slow_drift_and_sparse_windows_are_flagged(self):
+        def measure(values, omit=()):
+            samples = ((i * 1800, dict(rss_kib=values[i // 12], descriptors=5, threads=2))
+                       for i in range(144) if i not in omit)
+            flags = []
+            result = duration["summarize"](samples, 1800, "host", flags)
+            return flags, result["rss_kib"]
+
+        values = [50, 80, 90, 95] + [100] * 7 + [110]
+        flags, result = measure(values)
+        self.assertEqual(flags, [])
+        self.assertEqual(result, dict(medians=values, increases=1, change_percent=10))
+        self.assertEqual(measure(values[:-1] + [111])[0], ["host.rss_kib.growth"])
+        self.assertEqual(measure(values[:4] + list(range(100, 108)))[0], ["host.rss_kib.trend"])
+        self.assertEqual(measure(values, (5, 6))[0], ["host.coverage"])
+        with self.assertRaises(ValueError):
+            measure(values, range(12, 24))
+
+    def test_shell_checks_preserve_the_peak_and_allow_only_the_single_child_reaper(self):
+        seconds = duration["SECONDS"]
+        window = dict(first_complete_ns=0, released_ns=10**6, first_live_send_ns=2 * 10**6,
+                      final_send_ns=seconds * 10**9 + 2 * 10**6, max_send_gap_ns=3 * 10**9,
+                      rounds=86402, reattachments=8641)
+        base = dict(rss_kib=100, descriptors=5, threads=1)
+        live = dict(rss_kib=230, descriptors=300, threads=140)
+        report = dict(workspaces=8, panes_per_workspace=4, requested_seconds=seconds, interval_seconds=3,
+                      reattach_every=10, elapsed_seconds=seconds + 1, result="pass",
+                      verified_output_samples=86402 * 32, verified_reattachments=8641 * 8,
+                      verified_overlap_ns=window["final_send_ns"], workspace_windows=[window.copy() for _ in range(8)],
+                      input_to_snapshot_histogram_upper_ms={"10": 86402 * 32}, daemon_baseline=base,
+                      daemon_peak=dict(live, rss_kib=350), daemon_after=dict(base, threads=2),
+                      daemon_samples=[dict(seconds=0, **base)] +
+                                     [dict(seconds=s, **live) for s in range(30, seconds + 1, 30)])
+        analyze = duration["analyze"]
+        self.assertEqual(analyze(report)["flags"], [])
+        report["daemon_after"]["threads"] = 3
+        report["workspace_windows"][1]["max_send_gap_ns"] = 15_000_000_001
+        self.assertEqual(analyze(report)["flags"], ["shell.send_gap_including_setup", "cleanup.threads"])
+        report["daemon_samples"][500]["rss_kib"] = 351
+        with self.assertRaises(ValueError):
+            analyze(report)
+
+    def test_mounted_duration_includes_last_hold_even_after_72_elapsed_hours(self):
+        report = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
+        prototype = report["samples"][0]
+        report.update(rounds=1200, hold_seconds=216, elapsed_seconds=1200 * 219, verified_host_mounts=38400)
+        report["samples"] = []
+        for i in range(1200):
+            sample = deepcopy(prototype)
+            sample["round"] = i + 1
+            for name, offset in (("ready", 0), ("mounted", 216), ("detached", 217)):
+                sample[name]["elapsed_seconds"] = i * 219 + offset
+                for process in ("host", "helper"):
+                    sample[name][process]["cpu_seconds"] += i
+            if i >= 1100:
+                sample["mounted"]["host"]["rss_kib"] *= 2
+            report["samples"].append(sample)
+        measured = duration["analyze"](report)
+        self.assertEqual(measured["flags"], ["mounted.host.rss_kib.growth"])
+        self.assertEqual(measured["remount"]["flags"], [])
+        for phase in ("mounted", "detached"):
+            for process in ("host", "helper"):
+                self.assertEqual(measured[f"{phase}.{process}"]["counts"], [100] * 12)
 
 
 class WorkspaceReports(unittest.TestCase):
@@ -359,9 +453,12 @@ class WorkspaceReports(unittest.TestCase):
         rounds, remainder = divmod(total, panes)
         self.assertEqual(remainder, 0)
         every = data["reattach_every"]
-        # Each worker can end a cycle partway through a reattachment interval.
-        partial = rounds - every * data["verified_reattachments"]
-        self.assertTrue(0 <= partial <= (every - 1) * cycles * workspaces)
+        if "verified_overlap_ns" in data or "workspace_windows" in data:
+            duration["check_windows"](data)
+        else:
+            # Each worker can end a cycle partway through a reattachment interval.
+            partial = rounds - every * data["verified_reattachments"]
+            self.assertTrue(0 <= partial <= (every - 1) * cycles * workspaces)
         samples = data["daemon_samples"]
         self.assertEqual(samples[0], {"seconds": 0, **data["daemon_baseline"]})
         self.assertEqual([s["seconds"] for s in samples], sorted({s["seconds"] for s in samples}))
