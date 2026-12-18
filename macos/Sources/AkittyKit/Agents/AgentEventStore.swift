@@ -12,29 +12,13 @@ final class AgentEventStore: @unchecked Sendable {
     let segmentLimit: Int
     private let instance = UUID().uuidString
     private var sequence: UInt64 = 0
-    private var writerLock: FileHandle?
-    private let queue = DispatchQueue(label: "com.defai.akitty.agent-events")
+    private let files: PrivateMetadataFiles
+    private var queue: DispatchQueue { files.queue }
     init(directory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Akitty/agent-events"), segmentLimit: Int = 4 * 1_048_576) {
         self.directory = directory; self.segmentLimit = max(4096, segmentLimit)
+        files = PrivateMetadataFiles(directory: directory, kind: .requests, byteLimit: RequestArchive.byteLimit)
     }
     static func digest(_ text: String) -> String { SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined() }
-    private func prepare() throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var info = stat()
-        guard lstat(directory.path, &info) == 0, info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFDIR,
-              info.st_mode & 0o777 == 0o700 else { throw AkittyError.core("Event directory must be owned by you with mode 0700 and cannot be a symlink.") }
-    }
-    private func openFile(_ url: URL, writing: Bool, limit: Int? = nil) throws -> (Int32, Int) {
-        // Reject FIFOs at fstat without first blocking in open waiting for a peer.
-        let fd = Darwin.open(url.path, (writing ? O_RDWR | O_CREAT | O_APPEND : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
-        guard fd >= 0 else { throw AkittyError.core("Cannot open private event file.") }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFREG,
-              info.st_mode & 0o777 == 0o600, info.st_nlink == 1, info.st_size <= (limit ?? segmentLimit) else {
-            Darwin.close(fd); throw AkittyError.core("Unsafe or oversized event file.")
-        }
-        return (fd, Int(info.st_size))
-    }
     func append(event: String, session: String, provenance: String, fields: [String: Any] = [:], synchronize: Bool = false) throws {
         try queue.sync { try write(event: event, session: session, provenance: provenance, fields: fields, synchronize: synchronize) }
     }
@@ -60,17 +44,8 @@ final class AgentEventStore: @unchecked Sendable {
         }
     }
     private struct UncheckedFields: @unchecked Sendable { let value: [String: Any] }
-    private func claimWriter() throws {
-        dispatchPrecondition(condition: .onQueue(queue))
-        try prepare()
-        if writerLock == nil {
-            let (lock, _) = try openFile(directory.appendingPathComponent("writer.lock"), writing: true)
-            guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { Darwin.close(lock); throw AkittyError.core("Another AkiTTY instance owns event recording.") }
-            writerLock = FileHandle(fileDescriptor: lock, closeOnDealloc: true)
-        }
-    }
     private func write(event: String, session: String, provenance: String, fields: [String: Any], synchronize: Bool) throws {
-        try claimWriter()
+        try files.claimWriter()
         sequence += 1
         let object: [String: Any] = ["version": 1, "instance": instance, "sequence": sequence,
             "time_ms": Int64(Date().timeIntervalSince1970 * 1000), "session": session,
@@ -78,7 +53,7 @@ final class AgentEventStore: @unchecked Sendable {
         var data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]); data.append(10)
         guard data.count <= 8192, data.count + 512 <= segmentLimit else { throw AkittyError.core("Event exceeds its storage limit.") }
         let current = directory.appendingPathComponent("events.jsonl"), previous = directory.appendingPathComponent("previous.jsonl")
-        let (fd, size) = try openFile(current, writing: true)
+        let (fd, size) = try files.openFile(current, writing: true, limit: segmentLimit)
         if size > 0 {
             var last: UInt8 = 0
             guard pread(fd, &last, 1, off_t(size - 1)) == 1 else { Darwin.close(fd); throw AkittyError.core("Cannot inspect event tail.") }
@@ -100,7 +75,7 @@ final class AgentEventStore: @unchecked Sendable {
         // after the marker is written, eventually overflowing the recorder's stack.
         if size + data.count > segmentLimit {
             if FileManager.default.fileExists(atPath: previous.path) {
-                let (old, _) = try openFile(previous, writing: false); Darwin.close(old)
+                let (old, _) = try files.openFile(previous, writing: false, limit: segmentLimit); Darwin.close(old)
                 try FileManager.default.removeItem(at: previous)
             }
             try FileManager.default.moveItem(at: current, to: previous)
@@ -108,32 +83,26 @@ final class AgentEventStore: @unchecked Sendable {
             try write(event: "retention_rotated", session: "host", provenance: "host", fields: ["older_segments_may_be_missing": true], synchronize: false)
             return try write(event: event, session: session, provenance: provenance, fields: fields, synchronize: synchronize)
         }
-        let (output, _) = try openFile(current, writing: true)
+        let (output, _) = try files.openFile(current, writing: true, limit: segmentLimit)
         let handle = FileHandle(fileDescriptor: output, closeOnDealloc: true)
         try handle.write(contentsOf: data)
         if synchronize { try handle.synchronize() }
         try handle.close()
         if synchronize {
             // File fsync alone does not commit a newly created or rotated directory entry.
-            try synchronizeDirectory()
+            try files.synchronizeDirectory()
         }
-    }
-    private func synchronizeDirectory() throws {
-        let directoryFD = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-        guard directoryFD >= 0 else { throw AkittyError.core("Cannot open event directory for synchronization.") }
-        defer { Darwin.close(directoryFD) }
-        guard fsync(directoryFD) == 0 else { throw AkittyError.core("Cannot synchronize event directory.") }
     }
     func export() throws -> Data {
         try queue.sync(execute: read)
     }
     private func read() throws -> Data {
-        try prepare()
+        try files.prepare()
         var result = Data()
         for name in ["previous.jsonl", "events.jsonl"] {
             let file = directory.appendingPathComponent(name)
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
-            let (fd, _) = try openFile(file, writing: false)
+            let (fd, _) = try files.openFile(file, writing: false, limit: segmentLimit)
             let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             var bytes = Data()
             while bytes.count <= segmentLimit {
@@ -151,69 +120,13 @@ final class AgentEventStore: @unchecked Sendable {
 /// A separate, opt-in snapshot. Never include this file in the event stream or exports.
 /// The same writer lock orders replacements and removal across app instances.
 extension AgentEventStore {
-    private var historyFile: URL { directory.appendingPathComponent("request-summaries.json") }
-    private var pendingFile: URL { directory.appendingPathComponent("request-summaries.pending") }
-    private func exists(_ file: URL) throws -> Bool {
-        var info = stat()
-        if lstat(file.path, &info) == 0 { return true }
-        guard errno == ENOENT else { throw AkittyError.core("Cannot inspect saved request summaries.") }
-        return false
-    }
-    private func removeSummaryFile(_ file: URL) throws {
-        guard try exists(file) else { return }
-        // Allow explicit deletion of a corrupt, oversized file without reading it.
-        let (fd, _) = try openFile(file, writing: false, limit: Int.max)
-        Darwin.close(fd)
-        guard unlink(file.path) == 0 else { throw AkittyError.core("Cannot remove saved request summaries.") }
-    }
     func readRequestSummaries() throws -> Data? {
-        try queue.sync {
-            guard try exists(historyFile) || exists(pendingFile) else { return nil }
-            try claimWriter()
-            try removeSummaryFile(pendingFile)
-            guard try exists(historyFile) else { return nil }
-            let (fd, size) = try openFile(historyFile, writing: false, limit: RequestArchive.byteLimit)
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            let data = try handle.read(upToCount: size + 1) ?? Data()
-            try handle.close()
-            guard data.count == size else { throw AkittyError.core("Cannot read saved request summaries.") }
-            return data
-        }
+        try queue.sync { try files.readSnapshot() }
     }
     func writeRequestSummaries(_ data: Data, creating: Bool) throws {
-        try queue.sync {
-            guard data.count <= RequestArchive.byteLimit else { throw AkittyError.core("Saved request summaries are too large.") }
-            try claimWriter()
-            if !creating {
-                // A missing snapshot means saving has been switched off. Never recreate it on an update.
-                let (fd, _) = try openFile(historyFile, writing: false, limit: RequestArchive.byteLimit)
-                Darwin.close(fd)
-            }
-            try removeSummaryFile(pendingFile)
-            let fd = Darwin.open(pendingFile.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-            guard fd >= 0 else { throw AkittyError.core("Cannot create private request summaries.") }
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            do {
-                try handle.write(contentsOf: data)
-                try handle.synchronize()
-                try handle.close()
-                let flags = creating ? UInt32(RENAME_EXCL) : 0
-                guard renamex_np(pendingFile.path, historyFile.path, flags) == 0 else {
-                    throw AkittyError.core("Cannot replace saved request summaries.")
-                }
-            } catch {
-                try removeSummaryFile(pendingFile)
-                throw error
-            }
-            try synchronizeDirectory()
-        }
+        try queue.sync { try files.writeSnapshot(data, creating: creating) }
     }
     func deleteRequestSummaries() throws {
-        try queue.sync {
-            try claimWriter()
-            try removeSummaryFile(pendingFile)
-            try removeSummaryFile(historyFile)
-            try synchronizeDirectory()
-        }
+        try queue.sync { try files.deleteSnapshot() }
     }
 }
