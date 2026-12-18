@@ -27,4 +27,13 @@ struct WorkspaceCounters: Codable, Equatable {
     var snapshotReplies: UInt64 = 0
     var snapshotFailures: UInt64 = 0
     var queueRejections: UInt64 = 0
+
+    mutating func include(_ other: WorkspaceCounters) {
+        notifications &+= other.notifications
+        fallbackTransitions &+= other.fallbackTransitions
+        timerTicks &+= other.timerTicks
+        snapshotReplies &+= other.snapshotReplies
+        snapshotFailures &+= other.snapshotFailures
+        queueRejections &+= other.queueRejections
+    }
 }

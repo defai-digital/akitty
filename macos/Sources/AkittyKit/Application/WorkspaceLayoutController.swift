@@ -51,11 +51,12 @@ import AppKit
         guard let window, !editing, !finishing, let layout = window.workspaceLayout(),
               window.active?.session.workspaceDisconnected == false else { return }
         editing = true
+        window.refreshWorkspaceBar()
         attachment.changes.async { [weak self, attachment] in
             let result = Result { try change(attachment, layout) }
             DispatchQueue.main.async {
                 guard let self, let window = self.window, !self.finishing else { return }
-                defer { self.editing = false; self.changed() }
+                defer { self.editing = false; window.refreshWorkspaceBar(); self.changed() }
                 do {
                     let value = try result.get()
                     do { try apply(window, value) }

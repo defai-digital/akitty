@@ -129,6 +129,14 @@ starting folder and scrollback setting. You can have eight panes across
 all tabs in a workspace and 32 panes in total per account on that machine.
 Reorder tabs in the same window and drag the dividers to resize the panes.
 
+The bottom bar identifies **Local** or **SSH**, the workspace and the
+focused pane. For example, **2/8** means this workspace holds two of its
+eight possible panes. Choose the pending count to open Agent Overview.
+**Live updates** means the helper is sending change notifications.
+**Polling** means AkiTTY is checking periodically instead. **Stale screen**
+means the last refresh failed. **Disconnected** leaves a read-only copy
+of the last screen. Choose **Attach…** to select a live workspace again.
+
 **Attach Workspace…** shows the selected machine, listed pane count,
 attachment state and whether every shell exited. Current helpers also show
 the account limit and the approximate time since the last pane opened or
@@ -139,16 +147,24 @@ and host before attaching.
 
 | What you want to keep | What to do |
 | --- | --- |
-| All shells and jobs | Close the window or quit AkiTTY. Closing the last pane or the only tab also detaches the workspace. |
+| All shells and jobs | Choose **Detach**, close the window or quit AkiTTY. Closing the last pane or the only tab also detaches the workspace. |
 | The same layout after a disconnect | Choose **Shell → Attach Workspace…** and select the machine and workspace. The app restores tab order, split widths and focus. Only one client can attach at a time. |
 | Only the other panes | Use **⌘W** on a pane or close a tab. If other panes remain, review the pane numbers and confirm **End Pane** or **End Panes**. This stops the selected shells and removes their output. Cancel keeps them. |
 | Output from a shell that exited | Reattach and resize the pane to review it. The shell stays stopped. |
-| Nothing in that workspace | Choose **Shell → End Workspace…** to stop all its shells and remove the workspace. AkiTTY closes the window and shows a warning if cleanup needs more time. |
+| Nothing in that workspace | Choose **End…** or **Shell → End Workspace…**. Check the host, name and number of shells in the confirmation. Ending removes the workspace and its output. AkiTTY shows a warning if cleanup needs more time. |
 
 The host and daemon must stay running. Restarting either ends live sessions.
 Scrollback comes from **Settings → Sessions** at creation, with a default of
 5,000 lines and a range of 0–20,000 per pane. Exited panes count toward the
 limits until removed.
+
+For a local troubleshooting report, choose **Shell → Export Workspace
+Diagnostics…**. The JSON file records local or SSH mode, tab and pane
+counts, display states, software rendering fallbacks, notification and
+timer counts, snapshot replies and failures, and queue rejections. Counts
+cover the remaining panes since this attachment began. AkiTTY omits
+names, addresses, IDs, paths, commands and terminal content. You choose
+where to save it. AkiTTY does not send the file anywhere.
 
 AkiTTY 2.7.3 and older helpers support a single pane per workspace. The
 current app can still attach to these helpers. For multiple panes, update

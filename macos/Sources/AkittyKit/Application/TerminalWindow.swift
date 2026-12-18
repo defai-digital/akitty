@@ -99,6 +99,7 @@ import AppKit
     /// so a foreground action reads the pane it created even before focus settles.
     var selectedPane: TerminalView? { (tabs.selectedTabViewItem?.view as? NSSplitView)?.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal }.first }
     let workspace: WorkspaceTarget?
+    private(set) var workspaceBar: WorkspaceBar?
     private var workspaceController: WorkspaceLayoutController?
     private var endingWorkspace = false
     private var searchRequest = 0
@@ -145,6 +146,16 @@ import AppKit
         findBar.onStep = { [weak self] previous in self?.runSearch(previous ? "previous" : "next") }
         findBar.onCancel = { [weak self] in self?.closeFind() }
         for view in [bar, findBar, tabs] { view.translatesAutoresizingMaskIntoConstraints = false; content.addSubview(view) }
+        if workspace != nil {
+            let strip = WorkspaceBar(owner: self)
+            workspaceBar = strip
+            strip.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(strip)
+            NSLayoutConstraint.activate([
+                strip.leadingAnchor.constraint(equalTo: content.leadingAnchor), strip.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                strip.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            ])
+        }
         findBarHeight = findBar.heightAnchor.constraint(equalToConstant: 0)
         // A hidden bar adds nothing between the tab strip and the terminals.
         findBarGap = tabs.topAnchor.constraint(equalTo: findBar.bottomAnchor)
@@ -157,7 +168,7 @@ import AppKit
             findBar.topAnchor.constraint(equalTo: bar.bottomAnchor), findBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 8),
             findBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -8), findBarHeight, findBarGap,
             tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor), tabs.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+            tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor), tabs.bottomAnchor.constraint(equalTo: workspaceBar?.topAnchor ?? content.bottomAnchor)
         ])
         window.contentView = content
         layoutTitlebar()
@@ -216,6 +227,7 @@ import AppKit
         // Focus moving to another pane of the tab moves the tab's title with it.
         if syncTabTitles() { refreshTabLabels() }
         refreshChrome()
+        refreshWorkspaceBar()
         workspaceController?.changed()
     }
     /// The window takes the focused pane's background and the matching light or dark appearance, so labels, the
@@ -747,6 +759,7 @@ import AppKit
         tabs.selectTabViewItem(item)
         showWindow(nil); window?.makeKeyAndOrderFront(nil)
         window?.makeFirstResponder(terminal)
+        if workspace != nil { refreshPaneFocus() }
     }
     /// Moves to the tab `step` places away, wrapping at either end, as Safari and Terminal do.
     func selectAdjacentTab(_ step: Int) {
@@ -1056,13 +1069,49 @@ import AppKit
 
     var workspaceEditing: Bool { endingWorkspace || workspaceController?.editing == true }
 
-    func beginEndingWorkspace() -> Bool {
-        guard !closing, !workspaceEditing, workspace != nil else { return false }
-        endingWorkspace = true
-        return true
+    func refreshWorkspaceBar() {
+        guard let workspace, let workspaceBar, let terminal = focusedTerminal,
+              let state = terminal.workspaceDisplayState else { return }
+        let all = panes
+        let waiting = all.reduce(0) { count, pane in
+            count + (app?.agentRequests.pendingSummary(for: pane.terminal.session.id)?.count ?? 0)
+        }
+        workspaceBar.update(target: workspace, pane: terminal.session.workspacePane?.id,
+                            count: all.count, state: state, exit: terminal.snapshot?.exit_code,
+                            waiting: waiting, editing: workspaceEditing)
     }
 
-    func finishEndingWorkspace() { endingWorkspace = false }
+    var allowsWorkspaceAction: Bool {
+        workspace != nil && !closing && !workspaceEditing && window != nil && window?.attachedSheet == nil
+            && NSApp.modalWindow == nil && app?.allowsTabTransfer == true
+    }
+
+    func detachWorkspace() {
+        guard allowsWorkspaceAction else { return }
+        window?.performClose(nil)
+    }
+
+    func confirmWorkspaceEnd() {
+        guard allowsWorkspaceAction, let window, let workspace, let terminal = focusedTerminal,
+              !terminal.session.workspaceDisconnected else { return }
+        let sessions = panes.map(\.terminal.session.id)
+        let scope = workspace.host == nil ? "local" : "SSH"
+        let message = sessions.count == 1
+            ? "This stops the shell and its terminal processes and removes its retained output."
+            : "This stops all \(sessions.count) shells and their terminal processes and removes their retained output."
+        closeConfirmation.present(in: window, title: "End \(scope) workspace \(workspace.title)?",
+                                  message: message, action: "End Workspace", destructive: true) { [weak self, weak terminal] confirmed in
+            // Another window may have become key while the sheet was open.
+            guard confirmed, let self, let terminal, let app = self.app, self.allowsWorkspaceAction,
+                  app.windows.contains(where: { $0 === self }), self.panes.map(\.terminal.session.id) == sessions,
+                  !terminal.session.workspaceDisconnected else { return }
+            self.endingWorkspace = true
+            self.refreshWorkspaceBar()
+            app.endWorkspace(in: self, session: terminal.session)
+        }
+    }
+
+    func finishEndingWorkspace() { endingWorkspace = false; refreshWorkspaceBar() }
 
     func prepareWorkspaceDetach() {
         for pane in panes { pane.terminal.sshReview?.stop() }

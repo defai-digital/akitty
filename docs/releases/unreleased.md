@@ -6,6 +6,10 @@
 - A disconnected workspace keeps the last screen visible and clears live
   activity and approval badges, including those on hidden tabs. Waking the
   Mac checks the current screen again without resending input.
+- Check the focused pane, capacity, pending requests and update mode in the
+  workspace bar. **Detach** keeps shells running. **End…** requires a
+  separate confirmation in that window. **Shell → Export Workspace
+  Diagnostics…** saves aggregate counts without workspace names or output.
 - Choose **Save Summaries** in Request History to keep up to 1,024
   completed requests on this Mac across launches. Saving starts off.
   Summaries omit command text and cannot be used to authorize an action.

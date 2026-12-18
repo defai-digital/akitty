@@ -1,0 +1,137 @@
+import AppKit
+
+/// The bar lives outside the PTY surface. Only host state supplies its
+/// labels and targets, including while a program is changing its title.
+@MainActor final class WorkspaceBar: NSView {
+    let location = NSTextField(labelWithString: "")
+    let identity = NSTextField(labelWithString: "")
+    let status = NSTextField(labelWithString: "")
+    let pending = NSButton(title: "", target: nil, action: nil)
+    let detach = NSButton(title: "Detach", target: nil, action: nil)
+    let end = NSButton(title: "End…", target: nil, action: nil)
+    let attach = NSButton(title: "Attach…", target: nil, action: nil)
+    private weak var owner: TerminalWindow?
+    private var wide: [NSLayoutConstraint] = []
+    private var narrow: [NSLayoutConstraint] = []
+    private var compact = false
+
+    init(owner: TerminalWindow) {
+        self.owner = owner
+        super.init(frame: .zero)
+        setAccessibilityIdentifier("workspace-bar")
+        let rule = NSBox()
+        rule.boxType = .separator
+        let heading = NSStackView(views: [location, identity])
+        let actions = NSStackView(views: [status, pending, detach, end, attach])
+        for row in [heading, actions] {
+            row.orientation = .horizontal
+            row.alignment = .centerY
+            row.spacing = 8
+        }
+        for view in [rule, heading, actions] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        wide = [
+            heading.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actions.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actions.leadingAnchor.constraint(equalTo: heading.trailingAnchor, constant: 12),
+            heightAnchor.constraint(equalToConstant: 32),
+        ]
+        narrow = [
+            heading.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            heading.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            actions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            actions.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+            heightAnchor.constraint(equalToConstant: 52),
+        ]
+        NSLayoutConstraint.activate([
+            rule.leadingAnchor.constraint(equalTo: leadingAnchor), rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+            rule.topAnchor.constraint(equalTo: topAnchor),
+            heading.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+        ] + wide)
+        location.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        location.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for field in [identity, status] {
+            field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            field.maximumNumberOfLines = 1
+            field.lineBreakMode = .byTruncatingMiddle
+            field.cell?.usesSingleLineMode = true
+        }
+        identity.setContentHuggingPriority(.init(1), for: .horizontal)
+        identity.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        status.setContentHuggingPriority(.init(100), for: .horizontal)
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        identity.setAccessibilityIdentifier("workspace-location")
+        status.setAccessibilityIdentifier("workspace-update-state")
+        for (button, action, label) in [
+            (pending, #selector(showOverview), "Show pending requests in Agent Overview"),
+            (detach, #selector(detachWorkspace), "Detach workspace"),
+            (end, #selector(endWorkspace), "End workspace"),
+            (attach, #selector(attachWorkspace), "Choose a workspace to attach"),
+        ] {
+            button.target = self
+            button.action = action
+            button.controlSize = .small
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.setAccessibilityLabel(label)
+        }
+        pending.isHidden = true
+        attach.isHidden = true
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResizeNotification, object: nil)
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateWidth),
+                                                name: NSWindow.didResizeNotification, object: window)
+        updateWidth()
+    }
+
+    @objc private func updateWidth() {
+        // At the minimum window width the controls need their own line so
+        // the SSH destination and pane number stay together above them.
+        guard let window else { return }
+        let next = window.contentLayoutRect.width < 600
+        guard next != compact else { return }
+        compact = next
+        NSLayoutConstraint.deactivate(next ? wide : narrow)
+        NSLayoutConstraint.activate(next ? narrow : wide)
+    }
+
+    func update(target: WorkspaceTarget, pane: UInt32?, count: Int, state: WorkspaceDisplayState,
+                exit: UInt32?, waiting: Int, editing: Bool) {
+        let lost = state == .disconnected
+        location.stringValue = target.host == nil ? "Local" : "SSH"
+        location.textColor = target.host == nil ? .secondaryLabelColor : .labelColor
+        let capacity = pane == nil ? 1 : WorkspaceLayout.limit
+        let label = "\(target.title) · Pane \(pane ?? 1) · \(count)/\(capacity)"
+        identity.stringValue = label
+        identity.toolTip = "\(location.stringValue) · \(label) panes"
+        identity.setAccessibilityLabel("\(location.stringValue) workspace \(target.title), pane \(pane ?? 1), \(count) of \(capacity) panes")
+        status.stringValue = state == .exited ? exit.map { "Exited (\($0))" } ?? state.label : state.label
+        status.textColor = lost || state == .stale || state == .failed ? .labelColor : .secondaryLabelColor
+        status.toolTip = state == .polling ? "Updates use periodic snapshots while notifications are unavailable." : status.stringValue
+        pending.title = "\(waiting) pending"
+        pending.isHidden = lost || waiting == 0
+        pending.setAccessibilityLabel("Show \(waiting) pending requests for \(target.title) in Agent Overview")
+        detach.title = lost ? "Close" : "Detach"
+        detach.toolTip = lost ? "Close this copy of the last screen." : "Close this window and leave the workspace running."
+        detach.setAccessibilityLabel(lost ? "Close last screen of \(target.title)" : "Detach workspace \(target.title)")
+        end.toolTip = "Stop every shell in \(target.title) after confirmation."
+        end.setAccessibilityLabel("End workspace \(target.title)")
+        end.isHidden = lost
+        attach.isHidden = !lost
+        detach.isEnabled = !editing
+        end.isEnabled = !editing && !lost
+        attach.isEnabled = !editing && lost
+    }
+
+    @objc private func showOverview() { owner?.app?.showAgentOverview(nil) }
+    @objc private func detachWorkspace() { owner?.detachWorkspace() }
+    @objc private func endWorkspace() { owner?.confirmWorkspaceEnd() }
+    @objc private func attachWorkspace() {
+        guard let owner, let target = owner.workspace, owner.active?.session.workspaceDisconnected == true else { return }
+        owner.app?.showWorkspacePicker(suggestedHost: target.host ?? "")
+    }
+}

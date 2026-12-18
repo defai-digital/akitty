@@ -272,6 +272,14 @@ final class WorkspaceTests: XCTestCase {
         for _ in 0..<50 where !view.workspaceDisconnectReported { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(foreground.workspaceDisplayState, .disconnected)
         XCTAssertEqual(view.workspaceDisplayState, .disconnected)
+        let bar = try XCTUnwrap(window.workspaceBar)
+        XCTAssertEqual(bar.status.stringValue, "Disconnected · Last screen")
+        XCTAssertEqual(bar.detach.title, "Close")
+        XCTAssertTrue(bar.end.isHidden)
+        XCTAssertFalse(bar.end.isEnabled)
+        XCTAssertFalse(bar.attach.isHidden)
+        window.confirmWorkspaceEnd()
+        XCTAssertNil(window.window?.attachedSheet)
         XCTAssertFalse(foreground.hasWorkspaceUpdateSource)
         XCTAssertNil(view.agentActivity)
         XCTAssertNil(view.agentAttention.kind)
@@ -295,6 +303,141 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(after.lines.contains { $0.contains("SHOULD_NOT_REPLAY") })
         let session = replacement.session
         _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testWorkspaceBarAtNarrowWidthsKeepsHostKindAndActionsVisible() throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication()
+        let window = try TerminalWindow(app: app, headless: true, createInitialTab: false)
+        let host = try XCTUnwrap(window.window)
+        defer { host.close() }
+        let strip = WorkspaceBar(owner: window)
+        let container = NSView()
+        host.contentView = container
+        strip.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(strip)
+        NSLayoutConstraint.activate([
+            strip.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            strip.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            strip.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+        ])
+        host.makeKeyAndOrderFront(nil)
+        for (i, state) in [WorkspaceDisplayState.notifications, .polling, .stale, .exited, .disconnected, .connecting].enumerated() {
+            let wide = i == 0 || i == 5
+            host.setContentSize(NSSize(width: wide ? 960 : 400, height: 300))
+            strip.update(target: .init(host: "user@build-server.shared.example", name: "application"),
+                         pane: 4, count: 5, state: state, exit: 7, waiting: i < 3 ? 12 : 0, editing: false)
+            host.layoutIfNeeded()
+            let buttons = [strip.detach, state == .disconnected ? strip.attach : strip.end]
+            for control in buttons {
+                XCTAssertTrue(control.isEnabled)
+                XCTAssertNotNil(control.superview)
+                XCTAssertTrue(strip.bounds.contains(strip.convert(control.bounds, from: control)))
+                XCTAssertNotNil(control.accessibilityLabel())
+            }
+            XCTAssertEqual(strip.location.stringValue, "SSH")
+            XCTAssertGreaterThan(strip.location.bounds.width, 10)
+            XCTAssertGreaterThan(strip.identity.bounds.width, 300)
+            XCTAssertEqual(strip.frame.height, wide ? 32 : 52)
+            XCTAssertGreaterThan(strip.status.bounds.width, 10)
+            XCTAssertEqual(strip.pending.isHidden, i >= 3)
+            if state == .exited { XCTAssertEqual(strip.status.stringValue, "Exited (7)") }
+        }
+    }
+
+    @MainActor func testWorkspaceBarTargetsItsOwnWindowAndEndDefaultsToCancel() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let owner = try XCTUnwrap(app.windows.first)
+        let target = try XCTUnwrap(owner.workspace)
+        try await waitForLayout(owner, count: 1)
+        let first = try XCTUnwrap(owner.active)
+        first.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        let before = try await waitForScreen(first) { Self.pid($0) != nil }
+        let pid = try XCTUnwrap(Self.pid(before))
+        let bar = try XCTUnwrap(owner.workspaceBar)
+        XCTAssertEqual(bar.location.stringValue, "Local")
+        XCTAssertEqual(bar.identity.stringValue, "native · Pane 1 · 1/8")
+        owner.perform(.split)
+        XCTAssertFalse(bar.end.isEnabled)
+        try await waitForLayout(owner, count: 2)
+        XCTAssertEqual(bar.identity.stringValue, "native · Pane 2 · 2/8")
+        XCTAssertTrue(bar.end.isEnabled)
+        owner.focus(first)
+        XCTAssertEqual(bar.identity.stringValue, "native · Pane 1 · 2/8")
+        let ordinary = try app.createTerminalWindow(headless: true)
+        XCTAssertNil(ordinary.workspaceBar)
+        XCTAssertNil(WorkspaceDiagnostics(window: ordinary))
+        let host = try XCTUnwrap(owner.window)
+        bar.end.performClick(nil)
+        let cancel = try XCTUnwrap(host.attachedSheet)
+        XCTAssertNil(ordinary.window?.attachedSheet)
+        XCTAssertEqual(cancel.defaultButtonCell?.title, "Cancel")
+        owner.detachWorkspace()
+        XCTAssertTrue(host.isVisible)
+        host.endSheet(cancel, returnCode: .alertSecondButtonReturn)
+        for _ in 0..<100 where host.attachedSheet != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(first.session.workspaceDisconnected)
+        bar.detach.performClick(nil)
+        XCTAssertTrue(first.session.workspaceDisconnected)
+        XCTAssertTrue(app.windows.first === ordinary)
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let screen = try await waitForScreen(restored.panes[0].terminal) { Self.pid($0) == pid }
+        XCTAssertEqual(Self.pid(screen), pid)
+        let restoredHost = try XCTUnwrap(restored.window)
+        try XCTUnwrap(restored.workspaceBar).end.performClick(nil)
+        let confirm = try XCTUnwrap(restoredHost.attachedSheet)
+        XCTAssertEqual(confirm.defaultButtonCell?.title, "Cancel")
+        ordinary.window?.makeKeyAndOrderFront(nil)
+        restoredHost.endSheet(confirm, returnCode: .alertFirstButtonReturn)
+        for _ in 0..<300 where app.windows.count != 1 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(app.windows.count, 1)
+        XCTAssertTrue(app.windows.first === ordinary)
+        XCTAssertFalse(try XCTUnwrap(ordinary.active).isShutdown)
+        let remaining = try await Task.detached {
+            let connection = try WorkspaceConnection(host: nil, helper: helper, environment: env)
+            defer { connection.disconnect() }
+            return try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"]))
+        }.value
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    @MainActor func testDiagnosticsContainOnlyAnonymousAggregateStateEvenWithUntrustedOutput() async throws {
+        let (app, _, _) = try await newWorkspace(layouts: true, displayHost: "private.example")
+        defer { app.windows.forEach { $0.window?.close() } }
+        let owner = try XCTUnwrap(app.windows.first)
+        try await waitForLayout(owner, count: 1)
+        let first = try XCTUnwrap(owner.active)
+        first.send("printf '\\033]2;PRIVATE_TITLE\\007\\n%s%s\\n' PRIVATE _OUTPUT\r")
+        _ = try await waitForScreen(first) { $0.lines.contains { $0.hasPrefix("PRIVATE_OUTPUT") } }
+        owner.perform(.newTab)
+        try await waitForLayout(owner, count: 2)
+        let bar = try XCTUnwrap(owner.workspaceBar)
+        XCTAssertEqual(bar.location.stringValue, "SSH")
+        XCTAssertTrue(bar.identity.stringValue.contains("private.example"))
+        let current = try XCTUnwrap(owner.active)
+        current.applySnapshot(.failure(AkittyError.core("PRIVATE_ERROR")))
+        XCTAssertEqual(bar.status.stringValue, "Stale screen")
+        let report = try XCTUnwrap(WorkspaceDiagnostics(window: owner))
+        let data = try report.encoded()
+        XCTAssertLessThan(data.count, 1024)
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        for value in ["PRIVATE", "private.example", "native", "printf", "sessionID", "command", "path"] {
+            XCTAssertFalse(text.contains(value))
+        }
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(body.keys), ["schema", "transport", "tabs", "panes", "paneLimit", "displayStates", "softwareFallbacks", "totals"])
+        XCTAssertEqual(body["transport"] as? String, "ssh")
+        XCTAssertEqual(body["tabs"] as? Int, 2)
+        XCTAssertEqual(body["panes"] as? Int, 2)
+        XCTAssertEqual(body["paneLimit"] as? Int, 8)
+        XCTAssertEqual(report.displayStates["stale"], 1)
+        XCTAssertEqual(report.displayStates.values.reduce(0, +), 2)
+        XCTAssertEqual(report.totals.snapshotFailures, 1)
+        XCTAssertGreaterThan(report.totals.snapshotReplies, 0)
+        XCTAssertEqual(report.totals.snapshotReplies, current.workspaceCounters.snapshotReplies + first.workspaceCounters.snapshotReplies)
+        let totals = try XCTUnwrap(body["totals"] as? [String: Any])
+        XCTAssertEqual(Set(totals.keys), ["notifications", "fallbackTransitions", "timerTicks", "snapshotReplies", "snapshotFailures", "queueRejections"])
     }
 
     @MainActor func testStaleWorkspaceSnapshotClearsAfterAConfirmedRefreshAndWakePollsAgain() async throws {
@@ -351,6 +494,8 @@ final class WorkspaceTests: XCTestCase {
                 XCTAssertFalse(pane.hasWorkspaceUpdateSource)
                 XCTAssertFalse(pane.session.workspaceDisconnected)
                 XCTAssertEqual(pane.workspaceDisplayState, .polling)
+                XCTAssertEqual(window.workspaceBar?.status.stringValue, "Polling")
+                XCTAssertTrue(window.workspaceBar?.identity.stringValue.hasSuffix("1/1") == true)
                 XCTAssertGreaterThan(pane.workspaceCounters.timerTicks, 0)
                 return
             }
@@ -454,6 +599,7 @@ final class WorkspaceTests: XCTestCase {
             if case .failure(let error) = result { overflow = error.localizedDescription.contains("queue is full") }
         }
         XCTAssertTrue(overflow, "the input queue must stay bounded")
+        XCTAssertEqual(pane.workspaceCounters.queueRejections, 1)
         pane.changeFont(100)
         pane.changeFont(-6)
         let final = columns()

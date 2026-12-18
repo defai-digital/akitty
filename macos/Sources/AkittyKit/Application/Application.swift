@@ -52,7 +52,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             self?.windows.flatMap(\.panes).map(\.terminal) ?? []
         }, store: eventStore)
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
-        requests.onPendingChange = { count in Self.showPendingApprovals(count, on: NSApp.dockTile) }
+        requests.onPendingChange = { [weak self] count in
+            Self.showPendingApprovals(count, on: NSApp.dockTile)
+            self?.windows.forEach { $0.refreshWorkspaceBar() }
+        }
         requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }
         requests.paneApprovalWindow = { [weak self] in
             guard let self, case .idle = self.terminationState else { return nil }
@@ -915,6 +918,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         for (title, action) in [("New Workspace…", #selector(newPersistentWorkspace(_:))),
                                 ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
                                 ("Review SSH Agent Requests…", #selector(toggleSSHReview(_:))),
+                                ("Export Workspace Diagnostics…", #selector(exportWorkspaceDiagnostics(_:))),
+                                ("Detach Workspace", #selector(detachPersistentWorkspace(_:))),
                                 ("End Workspace…", #selector(endPersistentWorkspace(_:)))] {
             file.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
         }
@@ -977,10 +982,11 @@ extension AkittyApplication: NSMenuItemValidation {
             return reviewing || (window?.workspaceEditing == false && window?.active?.session.sshReviewTransport != nil
                 && window?.active?.snapshot?.exited != true)
         }
-        if item.action == #selector(endPersistentWorkspace(_:)) {
-            return (NSApp.keyWindow?.windowController as? TerminalWindow)?.active.map {
-                $0.session.workspace != nil && !$0.session.workspaceDisconnected
-            } ?? false
+        if item.action == #selector(endPersistentWorkspace(_:)) || item.action == #selector(detachPersistentWorkspace(_:))
+            || item.action == #selector(exportWorkspaceDiagnostics(_:)) {
+            guard let window = NSApp.keyWindow?.windowController as? TerminalWindow,
+                  window.allowsWorkspaceAction else { return false }
+            return item.action != #selector(endPersistentWorkspace(_:)) || window.focusedTerminal?.session.workspaceDisconnected == false
         }
 
         if item.action == #selector(setAsDefaultTerminal(_:)) {

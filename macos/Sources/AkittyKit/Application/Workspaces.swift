@@ -41,8 +41,12 @@ extension AkittyApplication {
     }
 
     @objc func attachPersistentWorkspace(_ sender: Any?) {
+        showWorkspacePicker(suggestedHost: nil)
+    }
+
+    func showWorkspacePicker(suggestedHost: String?) {
         Task {
-            do { _ = try await chooseWorkspace(fromShortcuts: false) }
+            do { _ = try await chooseWorkspace(fromShortcuts: false, suggestedHost: suggestedHost) }
             catch is CancellationError { return }
             catch { presentWorkspaceError(error) }
         }
@@ -50,7 +54,7 @@ extension AkittyApplication {
 
     /// Always ask the person in AkiTTY. A shortcut cannot supply a destination,
     /// choose a workspace by name, or enable a new approval attachment.
-    func chooseWorkspace(fromShortcuts: Bool) async throws -> TerminalWindow {
+    func chooseWorkspace(fromShortcuts: Bool, suggestedHost: String? = nil) async throws -> TerminalWindow {
         try Task.checkCancellation()
         guard allowsTabTransfer, !choosingWorkspace, NSApp.modalWindow == nil else {
             throw AkittyError.core("Finish the current dialog in AkiTTY before attaching a workspace.")
@@ -59,7 +63,7 @@ extension AkittyApplication {
         defer { choosingWorkspace = false }
         let hostField = Self.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
         if !fromShortcuts {
-            hostField.stringValue = UserDefaults.standard.string(forKey: "lastWorkspaceHost") ?? ""
+            hostField.stringValue = suggestedHost ?? UserDefaults.standard.string(forKey: "lastWorkspaceHost") ?? ""
         }
         let prompt = NSAlert()
         prompt.messageText = "Attach Workspace"
@@ -193,21 +197,15 @@ extension AkittyApplication {
         catch { presentWorkspaceError(error) }
     }
 
+    @objc func detachPersistentWorkspace(_ sender: Any?) {
+        (NSApp.keyWindow?.windowController as? TerminalWindow)?.detachWorkspace()
+    }
+
     @objc func endPersistentWorkspace(_ sender: Any?) {
-        guard let controller = NSApp.keyWindow?.windowController as? TerminalWindow,
-              let target = controller.workspace, let terminal = controller.active, !controller.workspaceEditing else { return }
-        let prompt = NSAlert()
-        prompt.messageText = "End \(target.title)?"
-        prompt.informativeText = controller.panes.count == 1
-            ? "The shell and its running terminal processes will be stopped."
-            : "All \(controller.panes.count) shells in this workspace and their running terminal processes will be stopped."
-        prompt.addButton(withTitle: "End Workspace")
-        prompt.buttons.first?.hasDestructiveAction = true
-        prompt.buttons.first?.keyEquivalent = ""
-        prompt.addButton(withTitle: "Cancel")
-        prompt.buttons.last?.keyEquivalent = "\r"
-        guard prompt.runModal() == .alertFirstButtonReturn, controller.beginEndingWorkspace() else { return }
-        let session = terminal.session
+        (NSApp.keyWindow?.windowController as? TerminalWindow)?.confirmWorkspaceEnd()
+    }
+
+    func endWorkspace(in controller: TerminalWindow, session: TerminalSession) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self, weak controller] in
             let result = Result { try session.endWorkspace() }
             DispatchQueue.main.async {
