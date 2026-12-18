@@ -37,13 +37,15 @@ struct AgentOverviewRow: Equatable {
 
     enum SSHReview { case connecting, active }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, disconnected: Bool = false, sshReview: SSHReview? = nil) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, disconnected: Bool = false, stale: Bool = false, sshReview: SSHReview? = nil) {
+        let pending = disconnected ? nil : pending
+        let attention = disconnected ? AgentAttention() : attention
         self.attention = pending == nil ? attention.kind : .approval
         unread = pending != nil || attention.unread
         approvalWait = pending?.oldestWait
         self.taskLabel = taskLabel
         self.sessionID = sessionID
-        self.agentSession = agentSession ?? "—"
+        self.agentSession = disconnected ? "—" : agentSession ?? "—"
         approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
         title = workspace.map { target in
             "Workspace · \(target.title)" + (workspacePane.map { " · Pane \($0)" } ?? "")
@@ -60,8 +62,8 @@ struct AgentOverviewRow: Equatable {
         }
         if let presentation = snapshot?.chrome?.presentation { reported.append(presentation) }
         if let status = snapshot?.program_status?.presentation { reported.insert(status, at: 0) }
-        programStatus = reported.isEmpty ? nil : reported.joined(separator: " · ")
-        shellDirectory = snapshot?.shell?.cwd
+        programStatus = disconnected || stale || reported.isEmpty ? nil : reported.joined(separator: " · ")
+        shellDirectory = disconnected || stale ? nil : snapshot?.shell?.cwd
         if agentControlled { executionEntry = trustedOwner.map { "Auto-approved · \($0)" } ?? "Host input lease" }
         else if workspace?.host != nil {
             if disconnected || snapshot?.exited == true || sshReview == nil { executionEntry = "Observation only" }
@@ -70,6 +72,8 @@ struct AgentOverviewRow: Equatable {
         else if workspace != nil { executionEntry = requestsEnabled && !disconnected && snapshot?.exited != true ? "Review each request" : "Observation only" }
         else { executionEntry = trustedExecution ?? (requestsEnabled && snapshot?.shell?.ready == true ? "Local command requests" : "Observation only") }
         if disconnected { state = "Disconnected" }
+        else if stale { state = WorkspaceDisplayState.stale.label }
+        else if snapshot?.error != nil { state = WorkspaceDisplayState.failed.label }
         else if let snapshot, snapshot.exited { state = "Exited (\(snapshot.exit_code.map(String.init) ?? "closed"))" }
         else { state = snapshot == nil ? "Starting" : "Running" }
     }
@@ -217,6 +221,7 @@ struct AgentOverviewRow: Equatable {
                                            pending: pending(id), agentSession: agentSession(id), trustedExecution: trustedExecution(id),
                                            attention: terminal.agentAttention, taskLabel: terminal.agentTask?.label,
                                            workspace: terminal.session.workspace, workspacePane: terminal.session.workspacePane?.id, disconnected: terminal.session.workspaceDisconnected,
+                                           stale: terminal.workspaceDisplayState == .stale,
                                            sshReview: terminal.sshReview.map { $0.connected ? .active : .connecting })
                 return Entry(window: window, terminal: terminal, sshReview: terminal.sshReview, row: row)
             }

@@ -424,6 +424,10 @@ import AppKit
             guard let self, let split else { return }
             self.refreshActivity(of: split)
         }
+        pane.terminal.onWorkspaceStateChange = { [weak self, weak split] in
+            guard let self, let split else { return }
+            self.refreshActivity(of: split)
+        }
         pane.terminal.onFocusChange = { [weak self, weak terminal = pane.terminal] in
             if let terminal, terminal.window?.isKeyWindow == true, terminal.window?.firstResponder === terminal {
                 terminal.agentAttention.acknowledge()
@@ -772,6 +776,12 @@ import AppKit
     }
     private func refreshActivity(of split: NSSplitView) {
         let id = ObjectIdentifier(split)
+        if workspace != nil && split.arrangedSubviews.contains(where: { ($0 as? TerminalPane)?.terminal.workspaceDisconnectReported == true }) {
+            // Losing the writer is not a completed turn, even in an unseen tab.
+            workingTabs.remove(id); finishedTabs.remove(id); belledTabs.remove(id)
+            refreshTabs()
+            return
+        }
         // A failed turn the person is looking at needs no mark.
         if inView(split) { clearAgentErrors(in: split) }
         let agentTurnOpen = agentActivities(in: split).contains { $0 != .error }
@@ -781,6 +791,10 @@ import AppKit
     }
     private func activity(of item: NSTabViewItem) -> TabActivity {
         guard let split = item.view as? NSSplitView else { return .none }
+        if workspace != nil && split.arrangedSubviews.contains(where: {
+            let state = ($0 as? TerminalPane)?.terminal.workspaceDisplayState
+            return state == .disconnected || state == .stale
+        }) { return .none }
         // A bell asks for the user, so it outranks the sprite until the tab is shown.
         if belledTabs.contains(ObjectIdentifier(split)) { return .bell }
         let reports = split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.snapshot?.program_status?.active }

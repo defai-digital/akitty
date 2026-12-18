@@ -200,6 +200,76 @@ final class WorkspaceTests: XCTestCase {
         return (app, helper, testEnv)
     }
 
+    @MainActor func testLostWriterRetiresUpdatesAndLeavesOnlyTheLastScreen() async throws {
+        let (app, helper, env) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let window = try XCTUnwrap(app.windows.first)
+        let view = try XCTUnwrap(window.active)
+        let target = try XCTUnwrap(window.workspace)
+        try await waitForLayout(window, count: 1)
+        for _ in 0..<150 where !view.hasWorkspaceUpdateSource { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(view.hasWorkspaceUpdateSource)
+        view.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        let snapshot = try await waitForScreen(view) { Self.pid($0) != nil }
+        let pid = try XCTUnwrap(Self.pid(snapshot))
+        window.perform(.newTab)
+        try await waitForLayout(window, count: 2)
+        let foreground = try XCTUnwrap(window.active)
+        XCTAssertFalse(foreground === view)
+        _ = try await waitForScreen(foreground) { _ in true }
+        view.agentAttention.report("waiting", visible: false)
+        view.setAgentActivity(.init(agent: "codex", sessionID: "old", state: .waiting))
+        let attachment = try XCTUnwrap(view.session.workspacePane?.attachment)
+        attachment.disconnect()
+        // Only the active tab polls. A hidden tab must not keep stale badges
+        // until its next safety timer.
+        foreground.poll()
+        for _ in 0..<50 where !view.workspaceDisconnectReported { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(foreground.workspaceDisplayState, .disconnected)
+        XCTAssertEqual(view.workspaceDisplayState, .disconnected)
+        XCTAssertFalse(foreground.hasWorkspaceUpdateSource)
+        XCTAssertNil(view.agentActivity)
+        XCTAssertNil(view.agentAttention.kind)
+        XCTAssertFalse(view.hasWorkspaceUpdateSource)
+        XCTAssertFalse(view.pollsAtDisplayRate)
+        XCTAssertEqual(Self.pid(try XCTUnwrap(view.snapshot)), pid)
+        XCTAssertEqual(window.panes.first?.status.stringValue, "Disconnected · Last screen")
+        view.send("printf '\\n%s%s\\n' SHOULD_NOT _REPLAY\r")
+        view.applySnapshot(.success(snapshot))
+        view.setAgentActivity(.init(agent: "codex", sessionID: "late", state: .waiting))
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(view.agentActivity)
+        XCTAssertFalse(view.pollsAtDisplayRate)
+        XCTAssertFalse(view.hasWorkspaceUpdateSource)
+        XCTAssertEqual(window.panes.first?.status.stringValue, "Disconnected · Last screen")
+        window.window?.close()
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let replacement = try XCTUnwrap(restored.panes.first?.terminal)
+        let after = try await waitForScreen(replacement) { Self.pid($0) == pid }
+        XCTAssertFalse(after.lines.contains { $0.contains("SHOULD_NOT_REPLAY") })
+        let session = replacement.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
+    @MainActor func testStaleWorkspaceSnapshotClearsAfterAConfirmedRefreshAndWakePollsAgain() async throws {
+        let (app, _, _) = try await newWorkspace()
+        let window = try XCTUnwrap(app.windows.last)
+        defer { window.window?.close() }
+        let view = try XCTUnwrap(window.active)
+        let screen = try await waitForScreen(view) { _ in true }
+        view.applySnapshot(.failure(AkittyError.core("Unexpected snapshot data")))
+        XCTAssertEqual(view.workspaceDisplayState, .stale)
+        XCTAssertEqual(view.snapshot?.revision, screen.revision)
+        XCTAssertEqual(view.workspaceCounters.snapshotFailures, 1)
+        view.applySnapshot(.success(nil))
+        XCTAssertEqual(view.workspaceDisplayState, view.hasWorkspaceUpdateSource ? .notifications : .polling)
+        let replies = view.workspaceCounters.snapshotReplies
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        for _ in 0..<100 where view.workspaceCounters.snapshotReplies == replies { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThan(view.workspaceCounters.snapshotReplies, replies)
+    }
+
     @MainActor func testIdleWorkspaceRefreshesWhenItsShellWritesWithoutLocalInput() async throws {
         let (app, _, environment) = try await newWorkspace()
         let window = try XCTUnwrap(app.windows.last)
@@ -235,6 +305,8 @@ final class WorkspaceTests: XCTestCase {
             if pane.snapshot?.lines.contains(where: { $0.hasPrefix("POLL_FALLBACK") }) == true {
                 XCTAssertFalse(pane.hasWorkspaceUpdateSource)
                 XCTAssertFalse(pane.session.workspaceDisconnected)
+                XCTAssertEqual(pane.workspaceDisplayState, .polling)
+                XCTAssertGreaterThan(pane.workspaceCounters.timerTicks, 0)
                 return
             }
             try await Task.sleep(for: .milliseconds(10))

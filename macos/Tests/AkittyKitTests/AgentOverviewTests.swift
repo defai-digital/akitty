@@ -4,6 +4,22 @@ import AppKit
 
 /// The overview shows host control apart from what programs and shells report, and never reads terminal text.
 final class AgentOverviewTests: XCTestCase {
+    func testDisconnectedWorkspaceCannotLookLikeAnActiveTurnOrApproval() {
+        var attention = AgentAttention()
+        attention.report("waiting", visible: false)
+        let target = WorkspaceTarget(host: "lab", name: "tests")
+        let row = AgentOverviewRow(sessionID: 1, snapshot: nil, requestsEnabled: true,
+                                   pending: (count: 1, oldestWait: 4), agentSession: "Claude Code",
+                                   attention: attention, workspace: target, workspacePane: 2, disconnected: true)
+        XCTAssertEqual(row.state, "Disconnected")
+        XCTAssertEqual(row.executionEntry, "Observation only")
+        XCTAssertNil(row.attention)
+        XCTAssertFalse(row.unread)
+        XCTAssertEqual(row.agentSession, "—")
+        XCTAssertEqual(row.approvals, "None")
+        XCTAssertNil(row.approvalWait)
+        XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil, workspace: target, stale: true).state, "Stale screen")
+    }
     func testApprovalsColumnShowsHostQueueOnly() {
         XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil).approvals, "None")
         XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil, pending: (count: 2, oldestWait: 14.7)).approvals, "2 waiting · oldest 14 s")

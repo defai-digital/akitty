@@ -246,6 +246,14 @@ data poll is a backstop on an active subscription. Older helpers, or a
 failed notification connection, use the existing 250 ms timer. The app
 tries once to restore a subscription that had been active.
 
+All panes observe the lifetime of the same data connection. A failed
+snapshot marks the view stale until the next successful revision check.
+Loss of the writer retires refresh sources and review activity across
+every tab. The last snapshot remains visible with a disconnected label.
+Late callbacks cannot restart polling or turn a lost connection into a
+completed turn. Waking the Mac requests a fresh snapshot of each attached
+pane and never resends input.
+
 The app discards workspace clipboard escape requests and ignores control claims
 in snapshots outside an authenticated, review-enabled attachment.
 [Open and attach workspaces](USER_GUIDE.md#keep-a-workspace-running)

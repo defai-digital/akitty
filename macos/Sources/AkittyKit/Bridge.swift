@@ -617,6 +617,7 @@ public final class TerminalSession: @unchecked Sendable {
         return workspacePane.map { "\(workspace.title) · Pane \($0.id)" } ?? workspace.title
     }
     private let connection: WorkspaceConnection?
+    var workspaceWriterLifetime: WorkspaceConnection.WriterLifetime? { connection?.writerLifetime }
     private static let workspaceIDs = NSLock()
     nonisolated(unsafe) private static var nextWorkspaceID = UInt64.max
     var workspaceDisconnected: Bool { connection != nil && (isClosed || connection?.isConnected == false || workspaceApproval?.connected == false) }

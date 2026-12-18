@@ -82,6 +82,19 @@ final class WorkspaceConnection: @unchecked Sendable {
     private let io = NSLock()
     private let state = NSLock()
     private var socket: FileHandle?
+    // One writer can have several views. Notify all of them when any one
+    // observes a transport failure, including hidden tabs with quiet PTYs.
+    final class WriterLifetime: NSObject, @unchecked Sendable {}
+    static let writerEnded = Notification.Name("AkittyWorkspaceWriterEnded")
+    private var lifetime: WriterLifetime?
+    var writerLifetime: WriterLifetime {
+        state.withLock {
+            if let lifetime { return lifetime }
+            let token = WriterLifetime()
+            lifetime = token
+            return token
+        }
+    }
     private let process: Process?
     let sshHost: String?
     private var isRemote: Bool { sshHost != nil }
@@ -230,6 +243,11 @@ final class WorkspaceConnection: @unchecked Sendable {
         _ = Darwin.shutdown(socket.fileDescriptor, SHUT_RDWR)
         self.socket = nil
         if let process, process.isRunning { process.terminate() }
+        if let lifetime {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Self.writerEnded, object: lifetime)
+            }
+        }
     }
 
     struct Features: Decodable, Sendable {

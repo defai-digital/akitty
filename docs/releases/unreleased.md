@@ -3,6 +3,9 @@
 - The workspace picker shows attached, detached and exited states. With
   a current helper it also shows recent activity and account capacity,
   and asks you to choose again if a workspace was replaced under the same name.
+- A disconnected workspace keeps the last screen visible and clears live
+  activity and approval badges, including those on hidden tabs. Waking the
+  Mac checks the current screen again without resending input.
 - Choose **Save Summaries** in Request History to keep up to 1,024
   completed requests on this Mac across launches. Saving starts off.
   Summaries omit command text and cannot be used to authorize an action.

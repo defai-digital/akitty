@@ -72,6 +72,7 @@ struct RenderReuse: Equatable {
     /// The agent activity changed; the tab may need a different mark.
     var onAgentActivity: (() -> Void)?
     func setAgentActivity(_ value: AgentActivityReport?) {
+        guard !workspaceDisconnectReported || value == nil else { return }
         agentActivityRevision &+= 1
         updateAgentActivity(value)
     }
@@ -139,7 +140,19 @@ struct RenderReuse: Equatable {
     private var workspaceResizePending = false
     private var workspaceResizeDeferred = false
     private var workspaceRequests = 0
-    private var workspaceDisconnectReported = false
+    private(set) var workspaceDisconnectReported = false
+    private var workspaceSnapshotStale = false
+    private(set) var workspaceCounters = WorkspaceCounters()
+    var onWorkspaceStateChange: (() -> Void)?
+    var workspaceDisplayState: WorkspaceDisplayState? {
+        guard session.workspace != nil else { return nil }
+        if workspaceDisconnectReported { return .disconnected }
+        if workspaceSnapshotStale { return .stale }
+        guard let snapshot else { return .connecting }
+        if snapshot.error != nil { return .failed }
+        if snapshot.exited { return .exited }
+        return usesWorkspaceUpdates ? .notifications : .polling
+    }
     private var selectionRequest = 0
     private var selectionInFlight = false
     private var selectionMarksHidden = false
@@ -292,6 +305,11 @@ struct RenderReuse: Equatable {
             workspaceUpdates = updates
             updates.start { [weak self] active in self?.receiveWorkspaceUpdates(active) }
         }
+        if let lifetime = session.workspaceWriterLifetime {
+            NotificationCenter.default.addObserver(self, selector: #selector(writerDidEnd), name: WorkspaceConnection.writerEnded, object: lifetime)
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(workspaceDidWake),
+                                                              name: NSWorkspace.didWakeNotification, object: nil)
+        }
         // Un-occluding or un-hiding must not wait for the safety tick.
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSApplication.didHideNotification, object: nil)
@@ -308,6 +326,7 @@ struct RenderReuse: Equatable {
         timer?.invalidate(); refreshLink?.invalidate()
         workspaceUpdates?.cancel()
         NotificationCenter.default.removeObserver(self)
+        if sessionStorage?.workspace != nil { NSWorkspace.shared.notificationCenter.removeObserver(self) }
     }
     @objc private func preferencesChanged() {
         // A stopped terminal has no session behind it; a late notification must not surface an error.
@@ -353,10 +372,12 @@ struct RenderReuse: Equatable {
             stopRefreshLink()
             releaseRetainedFrames()
             renderingWasVisible = false
-        } else { updatePolling() }
+            return
+        }
+        updatePolling()
         resizeTerminal(); poll(); showClipboardRequest()
         // A pane whose snapshot did not change (the poll answers "unchanged") still gets its bitmap back here.
-        if window != nil { redraw() }
+        redraw()
     }
     private func releaseRetainedFrames() {
         // In-flight commands retain their Metal resources; queued raster work checks visibility before publishing again.
@@ -447,7 +468,7 @@ struct RenderReuse: Equatable {
     }
     /// The link is only created for a pane that is actually on screen; the safety timer keeps polling otherwise.
     private func setFastPolling(_ fast: Bool) {
-        guard fast, !stopped, paneVisible else { refreshLink?.isPaused = true; return }
+        guard fast, !stopped, !workspaceDisconnectReported, paneVisible else { refreshLink?.isPaused = true; return }
         if refreshLink == nil {
             // The link retains its target, so it targets a weak proxy rather than the view itself.
             let link = displayLink(target: DisplayLinkProxy(self), selector: #selector(DisplayLinkProxy.tick(_:)))
@@ -480,7 +501,7 @@ struct RenderReuse: Equatable {
         return focused || recentInput ? 0 : 1.0 / 30
     }
     func requestAutomaticRefresh() {
-        guard !stopped else { return }
+        guard !stopped, !workspaceDisconnectReported else { return }
         automaticRefresh.request()
     }
     private func scheduleRefreshTimer() {
@@ -496,17 +517,54 @@ struct RenderReuse: Equatable {
         timer = next
     }
     private func receiveWorkspaceUpdates(_ active: Bool) {
-        guard !stopped else { return }
+        guard !stopped, !workspaceDisconnectReported else { return }
+        if active { workspaceCounters.notifications &+= 1 }
         if usesWorkspaceUpdates != active {
+            if !active { workspaceCounters.fallbackTransitions &+= 1 }
             usesWorkspaceUpdates = active
             scheduleRefreshTimer()
             updatePolling()
+            onWorkspaceStateChange?()
         }
         requestAutomaticRefresh()
     }
     private func timerTick() {
-        if paneVisible, refreshLink?.isPaused == true { updatePolling() }
+        guard !stopped, !workspaceDisconnectReported else { return }
+        if session.workspace != nil { workspaceCounters.timerTicks &+= 1 }
+        if paneVisible {
+            // Occlusion notifications can be coalesced. Redraw the retained
+            // snapshot even if the safety poll reports an unchanged revision.
+            let needsRedraw = !renderingWasVisible
+            if needsRedraw || refreshLink?.isPaused == true { updatePolling() }
+            if needsRedraw { redraw() }
+        }
         requestAutomaticRefresh()
+    }
+    @objc private func workspaceDidWake(_ note: Notification) {
+        guard !stopped, !workspaceDisconnectReported else { return }
+        poll()
+        if paneVisible { redraw() }
+    }
+    @objc private func writerDidEnd(_ note: Notification) {
+        // The notification is a hint. Only the transport can end a session.
+        if !stopped && session.workspaceDisconnected { reportWorkspaceDisconnect() }
+    }
+    private func reportWorkspaceDisconnect() {
+        guard !stopped, !workspaceDisconnectReported else { return }
+        workspaceDisconnectReported = true
+        sshReview?.stop()
+        onWillShutdown?(); onWillShutdown = nil
+        workspaceUpdates?.cancel(); workspaceUpdates = nil
+        usesWorkspaceUpdates = false
+        timer?.invalidate(); timer = nil
+        automaticRefresh.invalidate()
+        stopRefreshLink()
+        pendingClipboard.removeAll()
+        agentAttention = AgentAttention()
+        setAgentActivity(nil)
+        publishStatus("Workspace disconnected. The last screen is read-only. Attach again from Workspaces.",
+                      kind: .problem, display: WorkspaceDisplayState.disconnected.label, force: true)
+        onWorkspaceStateChange?()
     }
     /// Reads the core's "model changed" pipe on the main queue through a duplicate descriptor that the
     /// source's cancel handler closes; the core still owns and closes its own ends with the session.
@@ -559,20 +617,13 @@ struct RenderReuse: Equatable {
         } catch { show(error) }
     }
     public func poll() {
-        guard !stopped else { return }
+        guard !stopped, !workspaceDisconnectReported else { return }
         // Include changes made during the pause in this snapshot. A change
         // after the drain leaves a fresh wake, even if this poll is deferred.
         if let source = wakeSource, source.paused {
             if source.drain() { source.resume() } else { wakeSource = nil }
         }
-        if session.workspaceDisconnected {
-            sshReview?.stop()
-            if !workspaceDisconnectReported {
-                workspaceDisconnectReported = true
-                show(AkittyError.core("Workspace disconnected. Attach again from the Shell menu."))
-            }
-            return
-        }
+        if session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
         // Without the old 30 Hz timer nothing else would pick up a change that landed after this poll's build.
         if pollInFlight { pollAgain = true; return }
         // Under heavy output every vsync would build a snapshot a newer raster immediately drops. Defer it
@@ -630,8 +681,18 @@ struct RenderReuse: Equatable {
         presenter?.clearColor = MetalPresenter.clearColor(for: renderAppearance.backgroundColor)
     }
     func applySnapshot(_ result: Result<Snapshot?, Error>) {
+        guard !workspaceDisconnectReported else { return }
+        let before = workspaceDisplayState
+        defer {
+            if before != nil, !workspaceDisconnectReported, before != workspaceDisplayState { onWorkspaceStateChange?() }
+        }
         do {
-            if let next = try result.get() {
+            let next = try result.get()
+            if before != nil {
+                workspaceCounters.snapshotReplies &+= 1
+                workspaceSnapshotStale = false
+            }
+            if let next {
                 let previous = snapshot
                 if previous?.mouse_mode == true, !next.mouse_mode {
                     mousePressReports = mousePressReports.mapValues { _ in .suppressed }
@@ -690,7 +751,11 @@ struct RenderReuse: Equatable {
             }
             showClipboardRequest()
         } catch {
-            if session.workspaceDisconnected { sshReview?.stop(); workspaceDisconnectReported = true }
+            if before != nil {
+                workspaceCounters.snapshotFailures &+= 1
+                if session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
+                workspaceSnapshotStale = true
+            }
             show(error)
         }
     }
@@ -714,7 +779,7 @@ struct RenderReuse: Equatable {
     private func publishStatus(_ text: String, kind: PaneStatus.Kind, display: String? = nil, force: Bool = false) {
         // Nothing was delivered before the host installed its callback, so a later identical message must still go out.
         let status: PaneStatus
-        if let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
+        if !workspaceDisconnectReported, let control = snapshot?.control, control.agent, kind == .agent || kind == .problem {
             let label = control.trustedAgentName.map { "Trusted agent · \($0)" } ?? "Agent controls input"
             let message = (control.trustedAgentName.map { "Auto-approved for \($0). Trusted agent controls input." } ?? "Agent controls input (\(control.owner)).")
                 + " Reclaim returns input while the process keeps running."
@@ -890,6 +955,7 @@ struct RenderReuse: Equatable {
     /// Reports a failure. The beep is rate-limited like the bell: a snapshot that keeps failing (an oversized
     /// screen, too many image fragments) fails on every display-rate poll and must not beep continuously.
     func show(_ error: Error) {
+        if !stopped && session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
         publishStatus(error.localizedDescription, kind: .failure, force: true)
         playErrorSound()
     }
@@ -907,7 +973,7 @@ struct RenderReuse: Equatable {
     }
     /// `report` marks bytes the terminal reports on its own (focus changes, key and modifier releases), not typed input.
     public func send(_ text: String, paste: Bool = false, report: Bool = false) {
-        guard !stopped, session.workspace == nil || snapshot != nil else { return }
+        guard !stopped, !workspaceDisconnectReported, session.workspace == nil || snapshot != nil else { return }
         if !report { inputCount &+= 1 }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
@@ -949,8 +1015,10 @@ struct RenderReuse: Equatable {
         _ action: @escaping @Sendable () throws -> Value,
         completion: @escaping @MainActor @Sendable (Result<Value, Error>) -> Void
     ) {
-        guard !session.workspaceDisconnected, workspaceRequests < Self.workspaceRequestLimit else {
-            completion(.failure(AkittyError.core(session.workspaceDisconnected
+        let disconnected = workspaceDisconnectReported || session.workspaceDisconnected
+        guard !disconnected, workspaceRequests < Self.workspaceRequestLimit else {
+            if !disconnected { workspaceCounters.queueRejections &+= 1 }
+            completion(.failure(AkittyError.core(disconnected
                 ? "Workspace disconnected. Attach again from the Shell menu."
                 : "Workspace input queue is full.")))
             return
@@ -1460,7 +1528,7 @@ struct RenderReuse: Equatable {
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             self.clipboardPromptOpen = false
-            if response == .alertFirstButtonReturn && !self.stopped {
+            if response == .alertFirstButtonReturn && !self.stopped && !self.session.workspaceDisconnected {
                 if suppression?.state == .on {
                     var saved = TerminalPreferences.load(from: self.preferenceDefaults)
                     saved.confirmClipboardWrite = false

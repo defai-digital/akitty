@@ -307,6 +307,9 @@ import AgentIPC
     }
     private func record(_ terminal: TerminalView, drain: Bool = false) {
         let id = terminal.session.id, after = cursors[id] ?? 0
+        // A disconnected workspace can remain on screen for inspection.
+        // Its last report must not reopen an observation after session_closed.
+        guard terminal.session.workspace == nil || sessions[id] != nil else { return }
         let control = terminal.snapshot?.control
         if drain || !Self.canSkipAuditRead(agent: control?.agent, auditSeq: control?.audit_seq, cursor: after) {
             if let approval = terminal.session.workspaceApproval {
