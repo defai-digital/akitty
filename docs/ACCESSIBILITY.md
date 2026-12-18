@@ -21,6 +21,9 @@ name, the workspace bar's pane description and the Terminal column of
 Agent Overview. Search by label or by the actual pane number.
 Workspace creation and the search fields in Find, Agent Overview and
 Request History expose their names while the text editor is active.
+The **Starting layout** pop-up announces the shell and tab counts.
+It defaults to one shell. Changing layouts clears the separate review
+checkbox. A helper compatibility error returns focus to the pop-up.
 
 The **Control (host)** column describes enforced input ownership. **Program reports
 (unverified)** and **Shell directory (unverified)** are information supplied by terminal

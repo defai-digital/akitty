@@ -126,6 +126,21 @@ Leave the starting directory empty to use the helper's default. On this
 Mac, a non-empty shell from Settings is sent. Otherwise, and on an SSH
 host, the helper uses its `SHELL`, or `/bin/sh`.
 
+**Choose a starting layout.** The default is **1 shell**. With a current
+helper on this Mac, choose **3 shells in 2 tabs (2 + 1)** or **5 shells in
+3 tabs (2 + 2 + 1)**. The first tab opens with its left pane focused.
+All shells start in the same project folder and run their normal startup
+files. AkiTTY sends no commands. Changing the layout clears the local
+review checkbox. Select it separately if you want requests in all panes.
+Switching to SSH resets the layout to one shell.
+
+The helper checks capacity for the whole layout before opening a shell.
+If an older helper cannot create that layout, choose **1 shell** and
+press **Create** again. If the connection drops during creation, check
+**Shell → Attach Workspace…** before trying again. The group may already be
+running. Even if a later shell failed to launch, the earlier shells'
+startup files may have run.
+
 **Tabs and splits in the current source build.** With a matching helper,
 use **⌘T** for a new tab or **⌘D** for a side-by-side pane. Each starts its
 own shell on the same machine, using the original workspace's shell,
@@ -133,9 +148,8 @@ starting folder and scrollback setting. You can have eight panes across
 all tabs in a workspace and 32 panes in total per account on that machine.
 Reorder tabs in the same window and drag the dividers to resize the panes.
 
-**Try a three-pane project.** Open your project folder and press **⌘D**
-for a second shell alongside the first. Press **⌘T** for a third shell
-in a new tab. For example, start a coding agent and tests side by side
+**Try a three-pane project.** Use the three-shell layout or start with one
+shell and press **⌘D**, then **⌘T**. Start a coding agent and tests side by side
 and use the other tab for a server. Split that tab once or twice to add
 logs or another agent. Each new shell starts in the original folder,
 even after you change directories in a pane. Opening a pane starts no

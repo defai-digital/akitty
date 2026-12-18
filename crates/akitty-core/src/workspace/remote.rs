@@ -4,7 +4,7 @@ mod hook;
 mod origin;
 
 use self::origin::Origin;
-use super::{Attachment, Sessions, TimedFd, random_id, read_frame, uid, write_frame};
+use super::{Attachment, Sessions, Slot, TimedFd, random_id, read_frame, uid, write_frame};
 use crate::session::Session;
 use crate::{Reply, response_bytes};
 use serde::{Deserialize, Serialize};
@@ -370,7 +370,7 @@ pub(super) fn serve(stream: &UnixStream, bytes: &[u8], sessions: &Sessions) -> i
     match decode(bytes) {
         Ok(Operation::Bind { name, pane, key }) => {
             let channel = sessions.lock().unwrap().get(&name)
-                .and_then(Option::as_ref).filter(|entry| entry.attached)
+                .and_then(Slot::ready).filter(|entry| entry.attached)
                 .and_then(|entry| entry.panes.get(&pane)?.remote.clone());
             match channel {
                 Some(channel) => control(stream, &channel, key),

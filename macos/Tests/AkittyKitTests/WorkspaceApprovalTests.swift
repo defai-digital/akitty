@@ -809,6 +809,60 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
 
+    func testStarterCreatesDistinctLocalReviewBindingsAndReattachmentDefaultsToOff() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let client = fixture.app.workspaceClient
+        var preferences = TerminalPreferences()
+        preferences.shell = "/bin/bash"
+        preferences.shellIntegration = true
+        try await fixture.wait { FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("daemon/session.sock").path) }
+        let opening = try await client.open(fixture.target, create: true, directory: fixture.root.path, instance: nil,
+            allowRequests: true, preferences: preferences, starter: .five)
+        let owner = try fixture.app.showWorkspaceTerminal(opening)
+        let views = owner.panes.map(\.terminal)
+        XCTAssertEqual(views.count, 5)
+        try await fixture.wait {
+            views.forEach { $0.poll() }
+            return views.allSatisfy { $0.snapshot?.shell?.ready == true }
+        }
+        let bindings = views.compactMap(\.session.workspaceApproval)
+        XCTAssertEqual(Set(bindings.map(\.instance)).count, 5)
+        XCTAssertEqual(Set(bindings.map(\.device)).count, 5)
+        XCTAssertTrue(views.allSatisfy { $0.session.acceptsLocalAgentRequests && $0.inputCount == 0 })
+        XCTAssertTrue(views.allSatisfy { $0.snapshot?.control?.agent == false })
+        let listing = try await fixture.list()
+        XCTAssertEqual(listing.count, 5)
+        let pane = try XCTUnwrap(listing.first?["pane"] as? String)
+        let request = Task {
+            try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": "starter-awaiting"])
+        }
+        try await fixture.wait { fixture.service.pendingCount == 1 }
+        owner.window?.close()
+        let cancelled = try await request.value
+        XCTAssertEqual(cancelled["error_code"] as? String, "cancelled")
+        XCTAssertTrue(bindings.allSatisfy { !$0.connected })
+        var row: WorkspaceListing?
+        for _ in 0..<200 {
+            row = try await client.list(host: nil).first
+            if row?.attached == false { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let saved = try XCTUnwrap(row)
+        XCTAssertEqual(saved.pane_count, 5)
+        let fresh = try await client.open(fixture.target, create: false, directory: nil, instance: saved.approval_instance,
+            workspaceID: saved.workspace_id, allowRequests: false, preferences: preferences)
+        let restored = try fixture.app.showWorkspaceTerminal(fresh)
+        XCTAssertEqual(restored.panes.count, 5)
+        XCTAssertTrue(fresh.sessions.allSatisfy { !$0.acceptsLocalAgentRequests && !$0.workspaceDisconnected })
+        let after = try await fixture.list()
+        XCTAssertTrue(after.isEmpty)
+        XCTAssertEqual(fixture.service.pendingCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+        let session = try XCTUnwrap(restored.active?.session)
+        _ = try await Task.detached { try session.endWorkspace() }.value
+    }
+
     func testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }

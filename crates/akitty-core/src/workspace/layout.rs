@@ -41,7 +41,8 @@ impl Layout {
     /// Saving geometry cannot add, hide, duplicate or delete a live shell.
     pub(super) fn validate(&self, ids: impl Iterator<Item = u32>) -> Result<(), String> {
         let mut missing: BTreeSet<_> = ids.collect();
-        if !(1..=MAX_PANES).contains(&self.tabs.len())
+        if !(1..=MAX_PANES).contains(&missing.len())
+            || !(1..=MAX_PANES).contains(&self.tabs.len())
             || !self.tabs.iter().any(|tab| tab.focused == self.selected)
             || self.tabs.iter().any(|tab| {
                 !(1..=MAX_PANES).contains(&tab.panes.len())
@@ -112,9 +113,80 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
+pub(super) enum Starter {
+    Three,
+    Five,
+}
+
+impl TryFrom<String> for Starter {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "three" => Ok(Self::Three),
+            "five" => Ok(Self::Five),
+            _ => Err("Unknown workspace starter."),
+        }
+    }
+}
+
+impl Starter {
+    pub(super) fn count(self) -> usize {
+        match self { Self::Three => 3, Self::Five => 5 }
+    }
+
+    pub(super) fn layout(self) -> Layout {
+        let ids: Vec<_> = (1..=self.count() as u32).collect();
+        let tabs = ids.chunks(2).map(|panes| Tab {
+            panes: panes.to_vec(), focused: panes[0], weights: vec![1; panes.len()],
+        }).collect();
+        Layout { selected: 1, tabs }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn starter_has_equal_width_pairs_and_an_editable_last_tab() {
+        for (starter, count) in [(Starter::Three, 3), (Starter::Five, 5)] {
+            let layout = starter.layout();
+            assert_eq!(layout.selected, 1);
+            assert_eq!(starter.count(), count as usize);
+            layout.validate(1..=count).unwrap();
+            assert!(layout.validate(1..count).is_err());
+            assert_eq!(layout.tabs.len(), (count as usize).div_ceil(2));
+            for (tab, left) in layout.tabs.iter().zip((1..=count).step_by(2)) {
+                let ids = if left < count { vec![left, left + 1] } else { vec![left] };
+                assert_eq!(tab.panes, ids);
+                assert_eq!(tab.focused, left);
+                assert_eq!(tab.weights, vec![1; ids.len()]);
+            }
+            let next = layout.adding(count + 1, count, Placement::Split).unwrap();
+            assert_eq!(next.selected, count + 1);
+            next.validate(1..=count + 1).unwrap();
+            let restored = next.removing(&[count + 1]).unwrap();
+            assert_eq!(restored.selected, count);
+            restored.validate(1..=count).unwrap();
+        }
+    }
+
+    #[test]
+    fn layout_limit_applies_across_tabs() {
+        let mut layout = Starter::Five.layout();
+        for id in 6..=8 {
+            layout = layout.adding(id, id - 1, Placement::Tab).unwrap();
+            layout.validate(1..=id).unwrap();
+        }
+        let overflow = layout.adding(9, 8, Placement::Split).unwrap();
+        assert!(overflow.validate(1..=9).is_err());
+        let trimmed = layout.removing(&[1, 2, 3, 4, 5, 6, 7]).unwrap();
+        assert_eq!(trimmed.selected, 8);
+        trimmed.validate([8].into_iter()).unwrap();
+    }
 
     #[test]
     fn removing_several_tabs_and_splits_selects_the_nearest_surviving_neighbour() {

@@ -1,5 +1,5 @@
 //! Resolve the waiting Linux hook from kernel process information only.
-use super::{Channel, Sessions, session_id, uid};
+use super::{Channel, Sessions, Slot, session_id, uid};
 use std::fs::File;
 use std::os::unix::fs::FileExt;
 use std::sync::Arc;
@@ -61,7 +61,7 @@ impl Origin {
         let sid = session_id(pid)?;
         // Snapshot at most 32 panes. A direct match takes precedence even
         // when detached or opted out. Never look up procfs under the lock.
-        let panes: Vec<_> = sessions.lock().unwrap().values().flatten()
+        let panes: Vec<_> = sessions.lock().unwrap().values().filter_map(Slot::ready)
             .flat_map(|entry| entry.panes.values().map(move |pane| {
                 (pane.session.shell_pid, if entry.attached { pane.remote.clone() } else { None })
             })).collect();

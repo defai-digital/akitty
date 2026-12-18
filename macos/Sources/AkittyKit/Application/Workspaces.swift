@@ -2,13 +2,14 @@ import AppKit
 
 extension AkittyApplication {
     @MainActor final class WorkspaceCreationForm: NSObject, NSTextFieldDelegate {
-        typealias Selection = (target: WorkspaceTarget, directory: String?, allowRequests: Bool)
+        typealias Selection = (target: WorkspaceTarget, directory: String?, starter: WorkspaceStarter?, allowRequests: Bool)
         let prompt = NSAlert()
         let name = AkittyApplication.workspaceField("Workspace name", identifier: "workspace-name")
         let host = AkittyApplication.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
         let folder = AkittyApplication.workspaceField("Starting folder (optional)", identifier: "workspace-folder", width: 220)
         let remoteFolder = AkittyApplication.workspaceField("Remote starting directory (optional)", identifier: "workspace-ssh-folder")
         let choose = NSButton(title: "Choose…", target: nil, action: nil)
+        let layout = NSPopUpButton(frame: .zero, pullsDown: false)
         let approval = AkittyApplication.workspaceApprovalCheckbox()
         private let localRow = NSStackView()
 
@@ -22,18 +23,39 @@ extension AkittyApplication {
             localRow.orientation = .horizontal
             localRow.addArrangedSubview(folder)
             localRow.addArrangedSubview(choose)
+            layout.addItem(withTitle: "1 shell")
+            for starter in WorkspaceStarter.allCases { layout.addItem(withTitle: starter.title) }
+            layout.target = self
+            layout.action = #selector(layoutChanged)
+            layout.setAccessibilityLabel("Starting layout")
+            layout.setAccessibilityIdentifier("workspace-starter")
+            layout.toolTip = "Multiple shells are available on this Mac with a current helper. Each uses the same starting folder."
+            layout.setAccessibilityHelp(layout.toolTip)
+            let layoutRow = NSStackView(views: [NSTextField(labelWithString: "Layout"), layout])
+            layoutRow.orientation = .horizontal
             remoteFolder.isHidden = true
             prompt.messageText = "New Workspace"
             prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-create-dialog")
             prompt.informativeText = """
-                Closing the window keeps the shell running. With a current helper, use ⌘D to split or ⌘T for a tab in the same starting folder.
+                Each shell starts in the same folder and runs its usual startup files. Closing the window keeps the shells running. Use ⌘D to split or ⌘T for a tab.
 
-                Local review requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → Review SSH Agent Requests after connecting.
+                Local review applies to all panes and requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → Review SSH Agent Requests after connecting.
                 """
-            AkittyApplication.workspaceFields([name, host, localRow, remoteFolder, approval], in: prompt)
+            AkittyApplication.workspaceFields([name, host, localRow, remoteFolder, layoutRow, approval], in: prompt)
             prompt.window.initialFirstResponder = name
             prompt.addButton(withTitle: "Create")
             prompt.addButton(withTitle: "Cancel")
+        }
+
+        @objc private func layoutChanged() {
+            // A change in scope requires the person to opt in again.
+            approval.state = .off
+        }
+
+        func correct(_ error: Error, in control: NSView) {
+            prompt.informativeText = error.localizedDescription
+            prompt.window.initialFirstResponder = control
+            prompt.window.makeFirstResponder(control)
         }
 
         func controlTextDidChange(_ notification: Notification) {
@@ -41,8 +63,9 @@ extension AkittyApplication {
             localRow.isHidden = !local
             remoteFolder.isHidden = local
             choose.isEnabled = local
+            layout.isEnabled = local
             approval.isEnabled = local
-            if !local { approval.state = .off }
+            if !local { approval.state = .off; layout.selectItem(at: 0) }
         }
 
         @objc private func chooseFolder() {
@@ -63,17 +86,23 @@ extension AkittyApplication {
             guard WorkspaceTarget.validName(name.stringValue) else {
                 throw AkittyError.core("Use 1–64 letters, digits, dots, hyphens, or underscores, starting with a letter or digit.")
             }
+            let index = layout.indexOfSelectedItem
+            guard (0...WorkspaceStarter.allCases.count).contains(index) else {
+                throw AkittyError.core("Choose a starting layout.")
+            }
+            let starter = index == 0 ? nil : WorkspaceStarter.allCases[index - 1]
             if let machine {
                 guard WorkspaceTarget.validHost(machine) else {
                     throw AkittyError.core("Enter an SSH host alias or user@host. Put ports and IPv6 addresses in your SSH configuration.")
                 }
                 guard approval.state == .off else { throw AkittyError.core("Local approval is unavailable for SSH.") }
+                guard starter == nil else { throw AkittyError.core("Choose 1 shell for SSH.") }
             }
             // Read the field for the chosen host even when AppKit coalesces
             // change notifications. A Mac path must never become an SSH path.
             let path = (machine == nil ? folder : remoteFolder).stringValue
             if !path.isEmpty { try WorkspaceClient.validateStartingPath(path) }
-            return (WorkspaceTarget(host: machine, name: name.stringValue), path.isEmpty ? nil : path, approval.state == .on)
+            return (WorkspaceTarget(host: machine, name: name.stringValue), path.isEmpty ? nil : path, starter, approval.state == .on)
         }
     }
 
@@ -91,13 +120,19 @@ extension AkittyApplication {
             catch { form.prompt.informativeText = error.localizedDescription; continue }
             do {
                 _ = try await openWorkspace(choice.target, create: true, directory: choice.directory,
-                                            allowRequests: choice.allowRequests)
+                                            allowRequests: choice.allowRequests, starter: choice.starter)
                 return
             } catch let issue as WorkspaceClient.StartingFolderError {
                 // Only preflight failures are known to precede any helper
                 // request. Preserve the values and require a fresh Create.
-                form.prompt.informativeText = issue.localizedDescription
-                form.prompt.window.initialFirstResponder = form.folder
+                form.correct(issue, in: form.folder)
+            } catch let issue as WorkspaceClient.UnsupportedStarter {
+                form.correct(issue, in: issue == .review ? form.approval : form.layout)
+            } catch let issue as WorkspaceAttachment.StarterInterrupted {
+                let alert = NSAlert(error: issue)
+                alert.window.identifier = NSUserInterfaceItemIdentifier("workspace-creation-interrupted")
+                alert.runModal()
+                return
             } catch is CancellationError { return }
             catch { presentWorkspaceError(error); return }
         }
@@ -201,7 +236,7 @@ extension AkittyApplication {
 
     private func openWorkspace(_ target: WorkspaceTarget, create: Bool = false, directory: String? = nil,
                                instance: String? = nil, workspaceID: String? = nil, allowRequests: Bool = false,
-                               rememberHost: Bool = true) async throws -> TerminalWindow {
+                               rememberHost: Bool = true, starter: WorkspaceStarter? = nil) async throws -> TerminalWindow {
         try Task.checkCancellation()
         guard allowsTabTransfer else { throw CancellationError() }
         if !create, let current = windows.first(where: {
@@ -216,7 +251,7 @@ extension AkittyApplication {
             return current
         }
         let opening = try await workspaceClient.open(target, create: create, directory: directory, instance: instance, workspaceID: workspaceID,
-                                                     allowRequests: allowRequests, preferences: .load())
+                                                     allowRequests: allowRequests, preferences: .load(), starter: starter)
         guard allowsTabTransfer, !Task.isCancelled else {
             opening.discard()
             throw CancellationError()

@@ -386,6 +386,34 @@ fn pane_binding(record: &Value) -> Value {
 }
 
 #[test]
+fn starter_binds_each_local_pane_separately_and_starts_without_a_decision() {
+    let daemon = local_daemon();
+    let mut data = daemon.connect();
+    let opened = ok(control(&mut data, json!({"op":"create_starter","name":"local","starter":"five",
+        "shell":"/bin/bash","cwd":daemon.path,"scrollback":50,"folder_history":false})));
+    let records = opened["controls"].as_array().unwrap();
+    assert_eq!(records.len(), 5);
+    let mut channels = Vec::new();
+    for pane in 1..=5 {
+        let record = &records[pane as usize - 1];
+        assert_eq!(record["pane"], pane);
+        let channel = bind(&daemon, &pane_binding(record));
+        wait(|| (data.pane_screen(pane)["shell"]["ready"] == true).then_some(()));
+        assert_eq!(data.pane_screen(pane)["control"]["agent"], false);
+        channels.push(channel);
+    }
+    let tickets: Vec<_> = channels.iter_mut().map(|channel| ok(control(channel, review("same")))).collect();
+    assert!(!daemon.path.join("proof").exists());
+    assert_eq!(control(&mut channels[4], decide(&tickets[0], "allow"))["ok"], false);
+    for (index, (channel, ticket)) in channels.iter_mut().zip(&tickets).enumerate() {
+        ok(control(channel, decide(ticket, if index == 2 { "allow" } else { "deny" })));
+    }
+    wait(|| (fs::read(daemon.path.join("proof")).ok()?.as_slice() == b"x").then_some(()));
+    ok(data.rpc(json!({"op":"end"})));
+    assert_eq!(fs::read(daemon.path.join("proof")).unwrap(), b"x");
+}
+
+#[test]
 fn reviews_and_receipts_stay_with_the_original_pane_when_a_sibling_closes() {
     let daemon = local_daemon();
     let mut data = daemon.connect();

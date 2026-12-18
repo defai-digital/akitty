@@ -27,6 +27,21 @@ extension WorkspaceTests {
         XCTAssertThrowsError(try form.selection())
         form.name.stringValue = "app"
         XCTAssertNil(try form.selection().directory)
+        XCTAssertNil(try form.selection().starter)
+        XCTAssertEqual(form.layout.numberOfItems, 3)
+        XCTAssertEqual(form.layout.accessibilityLabel(), "Starting layout")
+        try checkVisible(form.layout)
+        XCTAssertGreaterThanOrEqual(form.layout.frame.width, form.layout.fittingSize.width)
+        for (index, starter) in WorkspaceStarter.allCases.enumerated() {
+            form.approval.state = .on
+            form.layout.selectItem(at: index + 1)
+            XCTAssertTrue(form.layout.sendAction(form.layout.action, to: form.layout.target))
+            XCTAssertEqual(try form.selection().starter, starter)
+            XCTAssertFalse(try form.selection().allowRequests)
+        }
+        form.host.stringValue = "dev"
+        XCTAssertThrowsError(try form.selection())
+        form.host.stringValue = ""
         XCTAssertFalse(try form.selection().allowRequests)
         XCTAssertTrue(form.choose.isEnabled)
         XCTAssertEqual(form.choose.accessibilityIdentifier(), "workspace-choose-folder")
@@ -43,6 +58,8 @@ extension WorkspaceTests {
         enterHost("tester@dev")
         XCTAssertEqual(names(), ["Workspace name", "SSH host (blank for this Mac)", "Remote starting directory (optional)"])
         XCTAssertFalse(form.choose.isEnabled)
+        XCTAssertFalse(form.layout.isEnabled)
+        XCTAssertNil(try form.selection().starter)
         XCTAssertFalse(form.approval.isEnabled)
         XCTAssertFalse(try form.selection().allowRequests)
         XCTAssertNil(try form.selection().directory)
@@ -55,6 +72,8 @@ extension WorkspaceTests {
         XCTAssertThrowsError(try form.selection())
         enterHost("")
         XCTAssertTrue(form.choose.isEnabled)
+        XCTAssertTrue(form.layout.isEnabled)
+        XCTAssertNil(try form.selection().starter)
         XCTAssertTrue(form.approval.isEnabled)
         XCTAssertFalse(try form.selection().allowRequests)
         XCTAssertEqual(try form.selection().directory, "/tmp/專案 ⭐️")
@@ -71,6 +90,7 @@ extension WorkspaceTests {
         let form = AkittyApplication.WorkspaceCreationForm()
         form.name.stringValue = "mac-draft"
         form.folder.stringValue = missing.path
+        form.layout.selectItem(at: 2)
         form.approval.state = .on
         var visits = 0
         let timer = Timer(timeInterval: 0.04, repeats: true) { _ in
@@ -88,6 +108,7 @@ extension WorkspaceTests {
                     XCTAssertTrue(form.prompt.informativeText.contains("unavailable"))
                     XCTAssertEqual(form.name.stringValue, "mac-draft")
                     XCTAssertEqual(form.folder.stringValue, missing.path)
+                    XCTAssertEqual(form.layout.indexOfSelectedItem, 2)
                     XCTAssertEqual(form.approval.state, .on)
                     NSApp.stopModal(withCode: .alertSecondButtonReturn)
                 }

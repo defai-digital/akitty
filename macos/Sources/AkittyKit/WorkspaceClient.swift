@@ -130,12 +130,35 @@ struct WorkspaceClient: Sendable {
         }
     }
 
+    enum UnsupportedStarter: LocalizedError {
+        case layout, review
+        var errorDescription: String? {
+            switch self {
+            case .layout: return "The running helper cannot create this layout. Choose 1 shell or try again with a compatible helper."
+            case .review: return "The running helper does not support local reviews. Use a compatible helper or turn off review for this workspace."
+            }
+        }
+    }
+
     func open(_ target: WorkspaceTarget, create: Bool, directory: String?, instance: String?, workspaceID: String? = nil,
-              allowRequests: Bool, preferences: TerminalPreferences) async throws -> WorkspaceOpening {
-        try await exchange(host: target.host, startingPath: create ? directory : nil) { connection, pending in
+              allowRequests: Bool, preferences: TerminalPreferences, starter: WorkspaceStarter? = nil) async throws -> WorkspaceOpening {
+        guard starter == nil || (create && target.host == nil && workspaceID == nil && instance == nil) else {
+            throw AkittyError.core("Starter layouts are available only when creating a workspace on this Mac.")
+        }
+        return try await exchange(host: target.host, startingPath: create ? directory : nil) { connection, pending in
             let features = try connection.features()
             let layouts = features.workspace_layouts == true
             let identified = features.workspace_ids == true
+            if let starter {
+                // Match WorkspaceCatalog's bounds. Never start a group that
+                // this client would then refuse to list for attachment.
+                guard features.workspace_starters == true, layouts, identified,
+                      let panes = features.pane_limit, (starter.count...WorkspaceLayout.limit).contains(panes),
+                      let account = features.pty_limit, (starter.count...32).contains(account) else {
+                    throw UnsupportedStarter.layout
+                }
+                if allowRequests && features.local_approval != true { throw UnsupportedStarter.review }
+            }
             guard (!identified || layouts),
                   create ? (workspaceID == nil && instance == nil) : (workspaceID != nil) == identified,
                   workspaceID.map(WorkspaceTarget.validID) ?? true,
@@ -151,7 +174,7 @@ struct WorkspaceClient: Sendable {
                 return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
                                                   preferences: preferences, directory: directory, helper: helper,
                                                   environment: environment ?? ProcessInfo.processInfo.environment, layouts: layouts,
-                                                  workspaceID: workspaceID, requireID: identified,
+                                                  workspaceID: workspaceID, requireID: identified, starter: starter,
                                                   onConnect: pending.track)
             }
             let operation = create ? "create" : "attach"
@@ -160,6 +183,9 @@ struct WorkspaceClient: Sendable {
                 if let directory { command["cwd"] = directory }
                 if target.host == nil, !preferences.shell.isEmpty { command["shell"] = preferences.shell }
                 command["scrollback"] = preferences.scrollback
+                if let starter {
+                    return try WorkspaceAttachment.start(starter, target: target, data: connection, settings: command, reviewed: false)
+                }
             } else if let workspaceID {
                 command["op"] = "attach_listed"
                 command["workspace_id"] = workspaceID

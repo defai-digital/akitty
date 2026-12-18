@@ -1,0 +1,194 @@
+import AppKit
+import XCTest
+@testable import AkittyKit
+
+extension WorkspaceTests {
+    private enum ExpectedDialog { case none, layout, review, interrupted }
+
+    /// A real modal alert in the test application. Fail a surprise alert
+    /// immediately so a missing helper cannot stall the suite.
+    @MainActor private func submit(_ form: AkittyApplication.WorkspaceCreationForm, to app: AkittyApplication,
+                                   then expected: ExpectedDialog = .none) async {
+        var visits = 0, responding = false
+        let timer = Timer(timeInterval: 0.04, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard !responding, let window = NSApp.modalWindow else { return }
+                responding = true
+                defer { responding = false }
+                visits += 1
+                if window.identifier?.rawValue == "workspace-creation-interrupted" {
+                    XCTAssertEqual(expected, .interrupted)
+                    let labels = AgentAccessibilityAuditTests.elements(of: window).map { $0.label + " " + $0.value }
+                    XCTAssertTrue(labels.contains { $0.contains("Attach Workspace") })
+                    NSApp.stopModal(withCode: .alertFirstButtonReturn)
+                    return
+                }
+                guard window === form.prompt.window else {
+                    XCTFail("Unexpected error opening the workspace.")
+                    NSApp.abortModal()
+                    return
+                }
+                if visits == 1 {
+                    let index = form.layout.indexOfSelectedItem
+                    form.layout.selectItem(at: index)
+                    XCTAssertTrue(form.layout.sendAction(form.layout.action, to: form.layout.target))
+                    if expected == .review { form.approval.state = .on }
+                    form.prompt.buttons[0].performClick(nil)
+                } else {
+                    let control: NSView = expected == .review ? form.approval : form.layout
+                    XCTAssertTrue(expected == .layout || expected == .review)
+                    XCTAssertTrue(form.prompt.informativeText.contains(expected == .review ? "local reviews" : "Choose 1 shell"))
+                    XCTAssertFalse(form.prompt.informativeText.contains("startup files"))
+                    XCTAssertTrue(window.initialFirstResponder === control)
+                    if control.acceptsFirstResponder { XCTAssertTrue(window.firstResponder === control) }
+                    XCTAssertEqual(form.approval.state, expected == .review ? .on : .off)
+                    XCTAssertEqual(form.layout.indexOfSelectedItem, 2)
+                    XCTAssertEqual(form.name.stringValue, "project")
+                    XCTAssertEqual(form.folder.stringValue, "/tmp")
+                    form.prompt.buttons[1].performClick(nil)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        await app.createWorkspace(using: form)
+        XCTAssertEqual(visits, expected == .none ? 1 : 2)
+        XCTAssertFalse(app.choosingWorkspace)
+    }
+
+    @MainActor func testStarterDialogLaunchesOnlyTheChosenShellsAndAttachesToTheSameProject() async throws {
+        let (fixture, helper, env) = try await newWorkspace(layouts: true)
+        defer { fixture.windows.forEach { $0.window?.close() } }
+        let project = URL(fileURLWithPath: try XCTUnwrap(env["AKITTY_WORKSPACE_DIR"])).appendingPathComponent("測試 Project")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+        try Data().write(to: project.appendingPathComponent("starter-marker"))
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let app = AkittyApplication(workspaceClient: client)
+        let host = UserDefaults.standard.string(forKey: "lastWorkspaceHost")
+        defer {
+            UserDefaults.standard.set(host, forKey: "lastWorkspaceHost")
+            app.windows.forEach { $0.window?.close() }
+        }
+        for (index, starter) in WorkspaceStarter.allCases.enumerated() {
+            let form = AkittyApplication.WorkspaceCreationForm()
+            form.name.stringValue = "project"
+            form.folder.stringValue = project.path
+            form.layout.selectItem(at: index + 1)
+            await submit(form, to: app)
+            let owner = try XCTUnwrap(app.windows.last)
+            try await waitForLayout(owner, count: starter.count)
+            let layout = try XCTUnwrap(owner.workspaceLayout())
+            XCTAssertEqual(layout.tabs.map(\.panes.count), starter == .three ? [2, 1] : [2, 2, 1])
+            XCTAssertEqual(layout.selected, 1)
+            XCTAssertEqual(owner.focusedTerminal?.session.workspacePane?.id, 1)
+            let target = try XCTUnwrap(owner.workspace)
+            let identity = try XCTUnwrap(owner.active?.session.workspacePane?.attachment.workspaceID)
+            func pid(_ screen: Snapshot) -> Int? {
+                guard let line = screen.lines.first(where: { $0.hasPrefix("STARTER=") }) else { return nil }
+                return Int(line.dropFirst(8).prefix { $0.isNumber })
+            }
+            var processes = [UInt32: Int]()
+            for view in owner.panes.map(\.terminal) {
+                XCTAssertFalse(view.session.acceptsLocalAgentRequests)
+                XCTAssertEqual(view.inputCount, 0)
+                view.send("test -f starter-marker && printf '\\nSTARTER=%d\\n' \"$$\"\r")
+                let output = try await waitForScreen(view) { pid($0) != nil }
+                processes[try XCTUnwrap(view.session.workspacePane?.id)] = try XCTUnwrap(pid(output))
+            }
+            XCTAssertEqual(Set(processes.values).count, starter.count)
+            owner.window?.close()
+            for _ in 0..<200 {
+                if try await client.list(host: nil).contains(where: { $0.workspace_id == identity && !$0.attached }) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let opening = try await client.open(target, create: false, directory: nil, instance: nil,
+                                                workspaceID: identity, allowRequests: false, preferences: .init())
+            let restored = try app.showWorkspaceTerminal(opening)
+            try await waitForLayout(restored, count: starter.count)
+            XCTAssertEqual(restored.workspaceLayout()?.tabs.map(\.panes), layout.tabs.map(\.panes))
+            XCTAssertEqual(restored.focusedTerminal?.session.workspacePane?.id, 1)
+            for view in restored.panes.map(\.terminal) {
+                let id = try XCTUnwrap(view.session.workspacePane?.id)
+                let output = try await waitForScreen(view) { pid($0) != nil }
+                XCTAssertEqual(pid(output), processes[id])
+            }
+            let session = try XCTUnwrap(restored.active?.session)
+            _ = try await Task.detached { try session.endWorkspace() }.value
+            restored.window?.close()
+        }
+    }
+
+    @MainActor func testStarterRejectsIncompatibleHelpersBeforeLaunchAndNeverRetriesAnUnknownCreation() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appendingPathComponent("relay"), log = root.appendingPathComponent("operations")
+        let source = #"""
+        #!/usr/bin/env python3
+        import json, os, struct, sys
+        mode = os.environ["SCENARIO"]
+        while header := sys.stdin.buffer.read(4):
+            request = json.loads(sys.stdin.buffer.read(struct.unpack(">I", header)[0]))
+            op = request["op"]
+            with open(os.environ["LOG"], "a") as log:
+                print(op, request.get("starter", "-"), file=log)
+            if op == "hello":
+                data = dict(protocol=1, workspace_layouts=True, workspace_ids=True, local_approval=False,
+                            pane_limit=2 if mode == "small" else 8,
+                            pty_limit=4 if mode == "account" else 64 if mode == "newer" else 32)
+                if mode != "old":
+                    data["workspace_starters"] = True
+            elif mode == "lost":
+                break
+            elif mode == "refused":
+                data = None
+            else:
+                data = dict(workspace_id="a" * 64, layout=dict(selected=1,
+                            tabs=[dict(panes=[1], focused=1, weights=[1])]))
+            reply = dict(version=1, ok=True, data=data) if data else dict(version=1, ok=False, error="Limit reached.")
+            payload = json.dumps(reply).encode()
+            sys.stdout.buffer.write(struct.pack(">I", len(payload)) + payload)
+            sys.stdout.buffer.flush()
+        """#
+        try source.write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        let target = WorkspaceTarget(host: nil, name: "project")
+        for scenario in ["old", "small", "account", "newer", "review", "refused", "lost", "wrong-layout", "attach", "ssh"] {
+            try Data().write(to: log)
+            var env = ProcessInfo.processInfo.environment
+            env["LOG"] = log.path; env["SCENARIO"] = scenario
+            let client = WorkspaceClient(helper: helper, environment: env)
+            if ["old", "review", "lost", "wrong-layout"].contains(scenario) {
+                let form = AkittyApplication.WorkspaceCreationForm()
+                form.name.stringValue = target.name
+                form.folder.stringValue = "/tmp"
+                form.layout.selectItem(at: 2)
+                let app = AkittyApplication(workspaceClient: client)
+                let expected: ExpectedDialog = scenario == "old" ? .layout : scenario == "review" ? .review : .interrupted
+                await submit(form, to: app, then: expected)
+                XCTAssertTrue(app.windows.isEmpty)
+            } else {
+                let remote = WorkspaceTarget(host: "test.invalid", name: "project")
+                do {
+                    let opening = try await client.open(scenario == "ssh" ? remote : target, create: scenario != "attach",
+                        directory: nil, instance: nil, allowRequests: false, preferences: .init(), starter: .five)
+                    opening.discard()
+                    XCTFail("Unexpected success for \(scenario)")
+                } catch {
+                    if ["small", "account", "newer"].contains(scenario) { XCTAssertTrue(error is WorkspaceClient.UnsupportedStarter) }
+                    if scenario == "refused" { XCTAssertEqual(error.localizedDescription, "Limit reached.") }
+                    if scenario == "attach" || scenario == "ssh" {
+                        XCTAssertTrue(error.localizedDescription.contains("only when creating"))
+                    }
+                }
+            }
+            let operations = try String(contentsOf: log, encoding: .utf8)
+            switch scenario {
+            case "attach", "ssh": XCTAssertEqual(operations, "")
+            case "small", "account", "newer", "old", "review": XCTAssertEqual(operations, "hello -\n")
+            default: XCTAssertEqual(operations, "hello -\ncreate_starter five\n")
+            }
+        }
+    }
+}

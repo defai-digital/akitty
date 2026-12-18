@@ -1,5 +1,9 @@
 # Unreleased
 
+- **New Workspace** on this Mac can open 3 shells in 2 tabs or 5 shells
+  in 3 tabs. A current helper checks capacity for the whole group first.
+  One shell remains the default. Changing layouts clears the local review
+  checkbox and sends no commands.
 - Use **Shell → Label Workspace Pane…** to name a test runner, server or
   agent pane and find it in Agent Overview. Labels follow the same pane
   across detach and reattach until you quit. Reviews keep their original

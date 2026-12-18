@@ -215,6 +215,11 @@ final class WorkspaceTests: XCTestCase {
         let directory = "/tmp/ak-swift-" + UUID().uuidString
         var environment = ProcessInfo.processInfo.environment
         environment["AKITTY_WORKSPACE_DIR"] = directory
+        environment["SHELL"] = "/bin/sh"
+        environment["HOME"] = directory
+        environment["ZDOTDIR"] = directory
+        environment.removeValue(forKey: "ENV")
+        environment.removeValue(forKey: "BASH_ENV")
         let testEnv = environment
         let daemon = Process()
         daemon.executableURL = helper

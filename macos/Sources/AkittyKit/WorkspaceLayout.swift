@@ -1,5 +1,25 @@
 import Foundation
 
+/// Only the geometry of a new local workspace. Shell settings and the
+/// decision to accept review requests belong to separate controls.
+enum WorkspaceStarter: String, CaseIterable, Sendable {
+    case three, five
+
+    var count: Int { self == .three ? 3 : 5 }
+    var title: String {
+        self == .three ? "3 shells in 2 tabs (2 + 1)" : "5 shells in 3 tabs (2 + 2 + 1)"
+    }
+
+    func accepts(_ layout: WorkspaceLayout) -> Bool {
+        guard layout.selected == 1, layout.tabs.count == (count + 1) / 2,
+              layout.ids == (1...count).map(UInt32.init) else { return false }
+        return layout.tabs.enumerated().allSatisfy { index, tab in
+            tab.panes.count == (index == layout.tabs.count - 1 ? 1 : 2)
+                && tab.focused == tab.panes.first && tab.weights.allSatisfy { $0 == 1 }
+        }
+    }
+}
+
 /// Layout state belongs to the daemon. Saving it can only reorder or resize
 /// existing panes, never launch shells or remove them.
 struct WorkspaceLayout: Codable, Equatable, Sendable {
@@ -101,6 +121,46 @@ final class WorkspaceAttachment: @unchecked Sendable {
         } catch {
             data.disconnect()
             throw error
+        }
+    }
+
+    struct StarterInterrupted: LocalizedError {
+        let cause: String
+        var errorDescription: String? { "Could not confirm the new workspace." }
+        var recoverySuggestion: String? {
+            "\(cause)\n\nCheck Shell → Attach Workspace… before trying again. Shell startup files may already have run."
+        }
+    }
+
+    static func start(_ starter: WorkspaceStarter, target: WorkspaceTarget, data: WorkspaceConnection,
+                      settings: [String: Any], reviewed: Bool) throws -> WorkspaceOpening {
+        guard target.host == nil else { throw WorkspaceClient.UnsupportedStarter.layout }
+        let raw: Data
+        do { raw = try data.starterReply(starter, settings: settings, reviewed: reviewed) }
+        catch {
+            data.disconnect()
+            throw StarterInterrupted(cause: error.localizedDescription)
+        }
+        let reply = raw.count <= limit ? try? JSONDecoder().decode(Creation.self, from: raw) : nil
+        if let reply, reply.version == 1, !reply.ok, reply.data == nil, let reason = reply.error, !reason.isEmpty {
+            data.disconnect()
+            throw AkittyError.core(reason)
+        }
+        do {
+            guard let reply, reply.version == 1, reply.ok, reply.error == nil, let value = reply.data,
+                  value.pane == nil, let identity = value.workspace_id, WorkspaceTarget.validID(identity) else {
+                throw AkittyError.core("Invalid workspace creation reply.")
+            }
+            try value.layout.validate()
+            guard starter.accepts(value.layout) else {
+                throw AkittyError.core("The helper returned a different layout.")
+            }
+            let attachment = WorkspaceAttachment(target, data: data, local: reviewed, allowRequests: reviewed, workspaceID: identity)
+            let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
+            return WorkspaceOpening(layout: value.layout, sessions: sessions)
+        } catch {
+            data.disconnect()
+            throw StarterInterrupted(cause: error.localizedDescription)
         }
     }
 

@@ -1,5 +1,5 @@
 //! Readiness hints on a separate, read-only connection. Snapshots stay on the data socket.
-use super::{Action, Frame, Reply, Sessions, TimedFd, VERSION, read_frame, response_bytes, write_frame};
+use super::{Action, Frame, Reply, Sessions, Slot, TimedFd, VERSION, read_frame, response_bytes, write_frame};
 use crate::session::Session;
 use serde_json::json;
 use std::io;
@@ -60,7 +60,7 @@ pub(super) fn serve(stream: &UnixStream, sessions: &Sessions, name: &str, key: &
     let socket = stream.as_raw_fd();
     let acquired = (|| {
         let entries = sessions.lock().unwrap();
-        let entry = entries.get(name).and_then(Option::as_ref)
+        let entry = entries.get(name).and_then(Slot::ready)
             .filter(|entry| entry.attached).ok_or("Workspace update offer is unavailable.")?;
         let (id, pane, subscription) = entry.panes.iter().find_map(|(&id, pane)| {
             pane.updates.as_ref().filter(|offer| offer.key == key).map(|offer| (id, pane, offer))
@@ -104,7 +104,7 @@ pub(super) fn serve(stream: &UnixStream, sessions: &Sessions, name: &str, key: &
     // may have replaced it after revoking our socket.
     let mut entries = sessions.lock().unwrap();
     subscription.revoke();
-    if let Some(Some(entry)) = entries.get_mut(name)
+    if let Some(Slot::Ready(entry)) = entries.get_mut(name)
         && let Some(pane) = entry.panes.get_mut(&id)
         && pane.updates.as_ref().is_some_and(|active| Arc::ptr_eq(active, &subscription))
     {

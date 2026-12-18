@@ -39,6 +39,18 @@ editor, SSH and concurrent CLI runs with their build identities and measurements
 | ProMotion display timing | [Native refresh policy tests](../macos/Tests/AkittyKitTests/AkittyTests.swift), [renderer architecture](ARCHITECTURE.md) | ProMotion is the display target. Use a physical display to measure presentation cadence and key-to-paint latency. The published PTY benchmark measures write-to-reply throughput with the apps hidden. |
 | Native renderer fallback warning | [Pane status tests](../macos/Tests/AkittyKitTests/CalmChromeTests.swift) | Forced software rendering shows a short warning with full diagnostics in the tooltip and accessibility help. The warning and keyboard reclaim action coexist during an agent input lease. |
 
+## Starting a project
+
+The [creation tests](../macos/Tests/AkittyKitTests/WorkspaceStarterTests.swift)
+operate the actual dialog and check distinct process IDs, project directory,
+focus and reattachment for both local starter layouts. A relay fixture
+counts requests when helpers are older, over their advertised limits,
+silent after receiving a create or returning the wrong layout.
+The [daemon tests](../crates/akitty-core/src/workspace.rs) inject a launch
+failure at each position. [Local review tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
+check five distinct control channels, cancellation and a terminal-only
+reattachment. These tests cannot determine what custom shell startup files do.
+
 ## Reading a disconnected workspace
 
 [Last screen tests](../macos/Tests/AkittyKitTests/WorkspaceLastScreenTests.swift)

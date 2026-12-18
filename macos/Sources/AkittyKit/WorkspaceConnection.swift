@@ -253,6 +253,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     struct Features: Decodable, Sendable {
         let `protocol`: Int
         let workspace_layouts: Bool?
+        let workspace_starters: Bool?
         let workspace_ids: Bool?
         let pane_limit, pty_limit: Int?
         let local_approval: Bool?
@@ -291,6 +292,14 @@ final class WorkspaceConnection: @unchecked Sendable {
 
     func payload(_ request: [String: Any], limit: Int = snapshotLimit) throws -> Data {
         try CoreBridge.payload(exchange(request, limit: limit))
+    }
+
+    func starterReply(_ starter: WorkspaceStarter, settings: [String: Any], reviewed: Bool) throws -> Data {
+        var command = settings
+        command["op"] = "create_starter"
+        command["starter"] = starter.rawValue
+        if reviewed { return try localRequest(command) }
+        return try exchange(command, limit: 32_768)
     }
 
     /// Keep the envelope so the writer can distinguish a definite refusal

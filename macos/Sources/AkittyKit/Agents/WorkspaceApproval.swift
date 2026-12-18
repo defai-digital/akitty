@@ -69,7 +69,10 @@ final class WorkspaceApproval: @unchecked Sendable {
                      preferences: TerminalPreferences, directory: String?, helper: URL? = nil,
                      environment: [String: String] = ProcessInfo.processInfo.environment,
                      layouts: Bool = false, workspaceID: String? = nil, requireID: Bool = false,
-                     onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
+                     starter: WorkspaceStarter? = nil, onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
+        guard starter == nil || (layouts && requireID && instance == nil && workspaceID == nil && allowRequests) else {
+            throw WorkspaceClient.UnsupportedStarter.layout
+        }
         guard target.host == nil, WorkspaceTarget.validName(target.name),
               let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace"),
               let root = environment["AKITTY_WORKSPACE_DIR"] ?? environment["HOME"].map({ $0 + "/.akitty-workspaces-v1" }),
@@ -92,6 +95,9 @@ final class WorkspaceApproval: @unchecked Sendable {
             request["scrollback"] = preferences.scrollback
             request["folder_history"] = preferences.folderHistory
             if let directory { request["cwd"] = directory }
+            if let starter {
+                return try WorkspaceAttachment.start(starter, target: target, data: data, settings: request, reviewed: true)
+            }
         }
         let response = try CoreBridge.payload(data.localRequest(request))
         if layouts {

@@ -39,6 +39,51 @@ fn reattach(daemon: &Daemon) -> (Client, Value) {
 }
 
 #[test]
+fn starter_is_one_creation_and_retains_every_shell_after_a_lost_reply() {
+    let daemon = Daemon::start();
+    let mut data = daemon.connect();
+    assert_eq!(ok(data.rpc(json!({"op":"hello"})))["workspace_starters"], true);
+    let request = json!({"op":"create_starter", "name":"group", "starter":"five", "shell":"/bin/sh", "cwd":daemon.path});
+    for invalid in [json!(null), json!("Three"), json!("six"), json!(5), json!({"three":null}), json!([])] {
+        let mut bad = request.clone();
+        bad["starter"] = invalid;
+        assert_eq!(data.rpc(bad)["ok"], false);
+    }
+    let mut bad = request.clone();
+    bad["command"] = json!("unexpected");
+    assert_eq!(data.rpc(bad)["ok"], false);
+    assert_eq!(ok(data.rpc(json!({"op":"list"}))), json!([]));
+
+    // Lose the reply to a complete request. Only a fresh listing and attach
+    // can establish what happened, never a second create.
+    send_request(&mut data.0, request);
+    drop(data);
+    let mut picker = daemon.connect();
+    let list = wait(|| {
+        let list = ok(picker.rpc(json!({"op":"list"})));
+        (list[0]["attached"] == false).then_some(list)
+    });
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["pane_count"], 5);
+    assert_eq!(picker.rpc(json!({"op":"attach","name":"group"}))["ok"], false);
+    let opened = ok(picker.rpc(json!({"op":"attach_listed","name":"group","workspace_id":list[0]["workspace_id"]})));
+    assert_eq!(opened["layout"], json!({"selected":1,"tabs":[
+        {"panes":[1,2],"weights":[1,1],"focused":1},
+        {"panes":[3,4],"weights":[1,1],"focused":3},
+        {"panes":[5],"weights":[1],"focused":5}
+    ]}));
+    assert!(opened.get("controls").is_none());
+    let mut ids = std::collections::BTreeSet::new();
+    for pane in 1..=5 {
+        picker.pane_call(pane, json!({"op":"input","text":"printf '\\nPID=%s\\n' \"$$\"\r"}));
+        let pid = wait(|| line_with(&picker.pane_screen(pane), "PID=")?.parse::<u32>().ok());
+        assert!(ids.insert(pid));
+    }
+    assert_eq!(picker.add(5, "split")["pane"], 6);
+    ok(picker.rpc(json!({"op":"end"})));
+}
+
+#[test]
 fn listed_identity_survives_pane_replacement_but_not_workspace_recreation() {
     let daemon = Daemon::start();
     let mut data = layout(&daemon);

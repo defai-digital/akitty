@@ -4,7 +4,7 @@
 mod peer;
 mod shell;
 
-use super::{Attachment, Launch, Sessions, TimedFd, attach, create, random_id, read_frame, write_frame};
+use super::{Attachment, Launch, Sessions, Slot, Starter, TimedFd, attach, create, random_id, read_frame, write_frame};
 use crate::session::{Session, ShellIntegration};
 use crate::{Reply, response_bytes};
 use serde::Deserialize;
@@ -37,6 +37,7 @@ enum Start {
     Create { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
     Attach { name: String, instance: String },
     CreateLayout { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool },
+    CreateStarter { name: String, shell: String, cwd: Option<String>, scrollback: usize, folder_history: bool, starter: Starter },
     AttachLayout { name: String, instance: String, workspace_id: Option<String> },
     Bind { name: String, instance: String, attachment: String, secret: String },
 }
@@ -399,7 +400,7 @@ impl Reviews {
 }
 
 fn lookup(sessions: &Sessions, name: &str, instance: &str) -> Result<Arc<Workspace>, String> {
-    sessions.lock().unwrap().get(name).and_then(Option::as_ref)
+    sessions.lock().unwrap().get(name).and_then(Slot::ready)
         .and_then(|entry| entry.panes.values().filter_map(|pane| pane.local.as_ref())
             .find(|workspace| workspace.instance == instance).cloned())
         .ok_or_else(|| STALE.into())
@@ -413,10 +414,12 @@ fn open<'a>(
     attached: &mut Option<Attachment<'a>>,
 ) -> Result<(Value, Option<Binding>), String> {
     let data = stream.try_clone().map_err(|_| STALE)?;
-    let creating = matches!(start, Start::Create { .. } | Start::CreateLayout { .. });
-    let layouts = matches!(start, Start::CreateLayout { .. } | Start::AttachLayout { .. });
+    let starter = match &start { Start::CreateStarter { starter, .. } => Some(*starter), _ => None };
+    let creating = starter.is_some() || matches!(start, Start::Create { .. } | Start::CreateLayout { .. });
+    let layouts = starter.is_some() || matches!(start, Start::CreateLayout { .. } | Start::AttachLayout { .. });
     let mut terminal = match start {
         Start::Create { name, shell, cwd, scrollback, folder_history }
+        | Start::CreateStarter { name, shell, cwd, scrollback, folder_history, .. }
         | Start::CreateLayout { name, shell, cwd, scrollback, folder_history } => {
             // Never accept an integration directory from a wire request.
             let executable = std::env::current_exe().map_err(|_| STALE)?;
@@ -425,7 +428,7 @@ fn open<'a>(
             let integration =
                 ShellIntegration { directory: resources.to_str().ok_or(STALE)?.into(), folder_history };
             let launch = Launch { shell: Some(shell), cwd, scrollback: Some(scrollback) };
-            create(sessions, name, launch, Some(integration), layouts)?
+            create(sessions, name, launch, Some(integration), layouts, starter)?
         }
         Start::Attach { name, instance } => attach(sessions, name, Some(&instance), None, false)?,
         Start::AttachLayout { name, instance, workspace_id } =>
@@ -556,7 +559,7 @@ mod tests {
     fn data_detach_does_not_signal_control_eof_before_freeing_the_writer() {
         let sessions = Sessions::default();
         let launch = Launch { shell: Some("/bin/sh".into()), cwd: Some("/tmp".into()), scrollback: Some(0) };
-        let mut attached = create(&sessions, "handoff".into(), launch, None, false).unwrap();
+        let mut attached = create(&sessions, "handoff".into(), launch, None, false, None).unwrap();
         let session = attached.session(None).unwrap();
         let (data, _data_client) = UnixStream::pair().unwrap();
         let (control, mut client) = UnixStream::pair().unwrap();
@@ -598,7 +601,7 @@ mod tests {
         });
         assert!(matches!(before, Err(ref e) if e.kind() == io::ErrorKind::WouldBlock), "{before:?}");
         assert_eq!(client.read(&mut [0]).unwrap(), 0);
-        assert!(!sessions.lock().unwrap()["handoff"].as_ref().unwrap().attached);
+        assert!(!sessions.lock().unwrap()["handoff"].ready().unwrap().attached);
         // Let the test shell exit normally. The lifecycle suite covers killing
         // live PTY children and verifies that deferred cleanup reaps them.
         workspace.session.input("exit 0\n".into(), false).unwrap();

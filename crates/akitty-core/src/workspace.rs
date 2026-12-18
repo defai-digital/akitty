@@ -34,7 +34,7 @@ mod layout;
 mod remote;
 mod updates;
 
-use layout::{Layout, Placement};
+use layout::{Layout, Placement, Starter};
 
 #[derive(Deserialize)]
 struct Frame {
@@ -64,6 +64,7 @@ enum Action {
         #[serde(flatten)]
         launch: Launch,
     },
+    CreateStarter(StarterRequest),
     AttachLayout { name: String },
     AttachListed(ListedWorkspace),
     SaveLayout { layout: Layout },
@@ -153,7 +154,8 @@ impl Template {
         )?);
         #[cfg(target_os = "macos")]
         let local = self.integration.as_ref()
-            .map(|_| local::Workspace::new(&session, Path::new(&self.shell))).transpose()?;
+            .map(|_| local::Workspace::new(&session, Path::new(&self.shell))).transpose()
+            .map_err(|error| failed_local_launch(&session, error))?;
         Ok(Pane {
             session,
             updates: None,
@@ -163,6 +165,14 @@ impl Template {
             local,
         })
     }
+}
+
+#[cfg(target_os = "macos")]
+fn failed_local_launch(session: &Session, mut error: String) -> String {
+    // Session::drop also stops a live child. Close explicitly here so a
+    // deferred cleanup warning reaches the person who requested the pane.
+    if let Err(warning) = session.close() { error.push('\n'); error.push_str(&warning); }
+    error
 }
 
 struct Entry {
@@ -175,11 +185,30 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(template: Arc<Template>, pane: Pane) -> Self {
-        Self {
-            template, attached: true, starting: false,
-            panes: BTreeMap::from([(1, pane)]), next_id: 2, layout: Layout::new(),
+    fn start(
+        template: Arc<Template>, starter: Option<Starter>,
+        mut launch: impl FnMut(&Template) -> Result<Pane, String>,
+    ) -> Result<Self, String> {
+        let count = starter.map_or(1, Starter::count) as u32;
+        let mut panes = BTreeMap::<u32, Pane>::new();
+        for id in 1..=count {
+            match launch(&template) {
+                Ok(pane) => { panes.insert(id, pane); }
+                Err(error) if panes.is_empty() => return Err(error),
+                Err(error) => {
+                    // Keep every slot reserved through cleanup. Shell startup
+                    // files may have run before a later shell failed.
+                    let warnings = Session::close_group(panes.values().map(|p| p.session.as_ref()));
+                    let mut message = format!("Could not start shell {id} of {count}. {error} No workspace was saved. Earlier shell startup files may have run.");
+                    for warning in warnings { message.push('\n'); message.push_str(&warning); }
+                    return Err(message);
+                }
+            }
         }
+        Ok(Self {
+            template, attached: true, starting: false, panes, next_id: count + 1,
+            layout: starter.map_or_else(Layout::new, Starter::layout),
+        })
     }
 
     // The oldest surviving pane identifies a review-enabled workspace in
@@ -189,32 +218,77 @@ impl Entry {
     }
 }
 
-type Registry = BTreeMap<String, Option<Entry>>;
+enum Slot {
+    Starting(usize),
+    Ready(Entry),
+}
+
+impl Slot {
+    fn ready(&self) -> Option<&Entry> {
+        match self { Self::Starting(_) => None, Self::Ready(entry) => Some(entry) }
+    }
+
+    fn ready_mut(&mut self) -> Option<&mut Entry> {
+        match self { Self::Starting(_) => None, Self::Ready(entry) => Some(entry) }
+    }
+}
+
+type Registry = BTreeMap<String, Slot>;
 type Sessions = Mutex<Registry>;
 
-fn check_capacity(entries: &Registry) -> Result<(), String> {
-    let in_use: usize = entries.values().map(|slot| {
-        slot.as_ref().map_or(1, |entry| entry.panes.len() + usize::from(entry.starting))
+fn check_capacity(entries: &Registry, count: usize) -> Result<(), String> {
+    let in_use: usize = entries.values().map(|slot| match slot {
+        Slot::Starting(reserved) => *reserved,
+        Slot::Ready(entry) => entry.panes.len() + usize::from(entry.starting),
     }).sum();
-    if in_use >= MAX_SESSIONS {
+    if count > MAX_SESSIONS.saturating_sub(in_use) {
         return Err("Workspace limit reached. End a pane or workspace before creating another.".into());
     }
     Ok(())
 }
 
-/// Hold a name and a session slot while opening a PTY off the registry lock.
+/// Hold the name and all requested slots while opening PTYs off the registry lock.
 struct StartingWorkspace<'a> {
     sessions: &'a Sessions,
     name: String,
 }
 
+impl<'a> StartingWorkspace<'a> {
+    fn reserve(sessions: &'a Sessions, name: &str, starter: Option<Starter>) -> Result<Self, String> {
+        workspace_name(name)?;
+        let count = starter.map_or(1, Starter::count);
+        let mut entries = sessions.lock().unwrap();
+        if let Some(slot) = entries.get(name) {
+            return Err(match slot {
+                Slot::Starting(_) => "This workspace is still starting. List workspaces again shortly.",
+                Slot::Ready(_) => "A workspace with this name already exists. Attach to it instead.",
+            }.into());
+        }
+        check_capacity(&entries, count)?;
+        entries.insert(name.into(), Slot::Starting(count));
+        Ok(Self { sessions, name: name.into() })
+    }
+}
+
 impl Drop for StartingWorkspace<'_> {
     fn drop(&mut self) {
         let mut entries = self.sessions.lock().unwrap();
-        if matches!(entries.get(&self.name), Some(None)) {
+        if matches!(entries.get(&self.name), Some(Slot::Starting(_))) {
             entries.remove(&self.name);
         }
     }
+}
+
+// A distinct operation keeps an older daemon from ignoring a layout choice
+// and silently creating one shell. No free-form commands or per-pane options.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StarterRequest {
+    name: String,
+    starter: Starter,
+    cwd: Option<String>,
+    shell: Option<String>,
+    scrollback: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -254,7 +328,7 @@ impl Drop for Attachment<'_> {
 
 impl Attachment<'_> {
     fn entry<'b>(&self, entries: &'b mut Registry) -> Result<&'b mut Entry, String> {
-        entries.get_mut(&self.name).and_then(Option::as_mut)
+        entries.get_mut(&self.name).and_then(Slot::ready_mut)
             .filter(|entry| entry.attached && Arc::ptr_eq(&entry.template, &self.template))
             .ok_or_else(|| "Workspace attachment is unavailable.".into())
     }
@@ -295,7 +369,7 @@ impl Attachment<'_> {
         self.require_layout()?;
         let (id, layout) = {
             let mut entries = self.sessions.lock().unwrap();
-            check_capacity(&entries)?;
+            check_capacity(&entries, 1)?;
             let entry = self.entry(&mut entries)?;
             if entry.panes.len() >= layout::MAX_PANES {
                 return Err("This workspace already has 8 panes.".into());
@@ -313,9 +387,11 @@ impl Attachment<'_> {
             let reply = json!({"pane":id, "layout":layout});
             #[cfg(target_os = "macos")]
             let reply = if let Some(local) = &pane.local {
-                let reviews = self.reviews.as_mut().ok_or("Missing local workspace connection.")?;
+                let control = self.reviews.as_mut().ok_or_else(|| "Missing local workspace connection.".to_owned())
+                    .and_then(|reviews| reviews.open(id, local))
+                    .map_err(|error| failed_local_launch(&pane.session, error))?;
                 let mut reply = reply;
-                reply["controls"] = json!([reviews.open(id, local)?]);
+                reply["controls"] = json!([control]);
                 reply
             } else { reply };
             Ok::<_, String>((pane, reply))
@@ -395,17 +471,9 @@ fn create<'a>(
     launch: Launch,
     integration: Option<ShellIntegration>,
     layouts: bool,
+    starter: Option<Starter>,
 ) -> Result<Attachment<'a>, String> {
-    workspace_name(&name)?;
-    {
-        let mut entries = sessions.lock().unwrap();
-        if entries.contains_key(&name) {
-            return Err("A workspace with this name already exists. Attach to it instead.".into());
-        }
-        check_capacity(&entries)?;
-        entries.insert(name.clone(), None);
-    }
-    let _reservation = StartingWorkspace { sessions, name: name.clone() };
+    let _reservation = StartingWorkspace::reserve(sessions, &name, starter)?;
     let template = Arc::new(Template {
         id: random_id()?,
         shell: launch.shell
@@ -415,8 +483,8 @@ fn create<'a>(
         scrollback: launch.scrollback.unwrap_or(5000),
         integration,
     });
-    let pane = template.launch()?;
-    sessions.lock().unwrap().insert(name.clone(), Some(Entry::new(Arc::clone(&template), pane)));
+    let entry = Entry::start(Arc::clone(&template), starter, Template::launch)?;
+    sessions.lock().unwrap().insert(name.clone(), Slot::Ready(entry));
     Ok(Attachment {
         sessions, name, template, layouts,
         #[cfg(target_os = "macos")]
@@ -436,7 +504,7 @@ fn attach<'a>(
     let entry = entries
         .get_mut(&name)
         .ok_or("Workspace is unavailable. Its daemon may have stopped.")?
-        .as_mut()
+        .ready_mut()
         .ok_or("Workspace is still starting. Try again shortly.")?;
     if workspace_id.is_some_and(|id| id != entry.template.id) {
         return Err("This workspace was replaced. List workspaces again to choose the new one.".into());
@@ -471,13 +539,13 @@ fn handle_action<'a>(
     let data = match action {
         Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
                                 "local_approval": cfg!(target_os = "macos"),
-                                "output_updates": true, "workspace_layouts": true,
+                                "output_updates": true, "workspace_layouts": true, "workspace_starters": true,
                                 "workspace_ids": true, "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
                                 "ssh_permission_protocol": cfg!(target_os = "linux").then_some(3)}),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
             let entries = sessions.lock().unwrap().iter().filter_map(|(name, entry)| {
-                let entry = entry.as_ref()?;
+                let entry = entry.ready()?;
                 let models = entry.panes.values().map(|pane| Arc::clone(&pane.session)).collect::<Vec<_>>();
                 Some((name.clone(), entry.template.id.clone(), entry.attached, models, entry.instance().map(str::to_owned)))
             }).collect::<Vec<_>>();
@@ -503,14 +571,16 @@ fn handle_action<'a>(
             json!(items)
         }
         Action::Create { .. } | Action::Attach { .. } | Action::CreateLayout { .. }
-        | Action::AttachLayout { .. } | Action::AttachListed(_) => {
+        | Action::CreateStarter(_) | Action::AttachLayout { .. } | Action::AttachListed(_) => {
             if attached.is_some() {
                 return Err("Detach before opening another workspace.".into());
             }
-            let layouts = matches!(action, Action::CreateLayout { .. } | Action::AttachLayout { .. } | Action::AttachListed(_));
+            let layouts = !matches!(action, Action::Create { .. } | Action::Attach { .. });
             let owner = match action {
                 Action::Create { name, launch } | Action::CreateLayout { name, launch } =>
-                    create(sessions, name, launch, None, layouts)?,
+                    create(sessions, name, launch, None, layouts, None)?,
+                Action::CreateStarter(StarterRequest { name, starter, shell, cwd, scrollback }) =>
+                    create(sessions, name, Launch { shell, cwd, scrollback }, None, true, Some(starter))?,
                 Action::Attach { name } | Action::AttachLayout { name } => attach(sessions, name, None, None, layouts)?,
                 Action::AttachListed(listed) => attach(sessions, listed.name, None, Some(&listed.workspace_id), true)?,
                 _ => unreachable!(),
@@ -1049,20 +1119,83 @@ pub fn run() -> io::Result<()> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn failed_local_setup_keeps_the_cause_and_cleanup_warning() {
+        let session = Session::new(20, 3, None, None, true, 0, None).unwrap();
+        session.fail_worker_cleanup("cleanup delayed");
+        assert_eq!(failed_local_launch(&session, "control unavailable".into()), "control unavailable\ncleanup delayed");
+    }
+
+    #[test]
+    fn starter_reserves_all_slots_before_launch_and_does_not_hold_the_registry() {
+        let sessions = Sessions::default();
+        let mut held = Vec::new();
+        for n in 0..5 {
+            held.push(StartingWorkspace::reserve(&sessions, &format!("batch-{n}"), Some(Starter::Five)).unwrap());
+        }
+        for n in 0..4 {
+            held.push(StartingWorkspace::reserve(&sessions, &format!("single-{n}"), None).unwrap());
+        }
+        assert!(StartingWorkspace::reserve(&sessions, "excess", Some(Starter::Five)).is_err());
+        let duplicate = StartingWorkspace::reserve(&sessions, "single-3", None).err().unwrap();
+        assert!(duplicate.contains("still starting"));
+        std::thread::scope(|scope| {
+            let last = StartingWorkspace::reserve(&sessions, "last", Some(Starter::Three)).unwrap();
+            scope.spawn(|| {
+                assert!(StartingWorkspace::reserve(&sessions, "another", None).is_err());
+                assert!(attach(&sessions, "last".into(), None, None, true).err().unwrap().contains("starting"));
+                let entries = sessions.lock().unwrap();
+                assert!(entries.values().all(|slot| slot.ready().is_none()));
+                assert!(!entries.contains_key("excess"));
+            }).join().unwrap();
+            drop(last);
+        });
+        drop(held);
+        assert!(sessions.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn failure_at_each_starter_position_releases_prior_pty_sessions_and_the_name() {
+        let sessions = Sessions::default();
+        for failed in 1..=5 {
+            let template = Arc::new(Template {
+                id: random_id().unwrap(), shell: "/bin/sh".into(), cwd: Some("/tmp".into()),
+                scrollback: 0, integration: None,
+            });
+            let mut launched = Vec::new();
+            let reservation = StartingWorkspace::reserve(&sessions, "batch", Some(Starter::Five)).unwrap();
+            let result = Entry::start(template, Some(Starter::Five), |template| {
+                assert!(sessions.lock().unwrap()["batch"].ready().is_none());
+                if launched.len() + 1 == failed { return Err("fixture failure".into()); }
+                let pane = template.launch()?;
+                launched.push(Arc::downgrade(&pane.session));
+                Ok(pane)
+            });
+            let error = result.err().unwrap();
+            assert!(error.contains("fixture failure"));
+            assert_eq!(error.contains("startup files"), failed > 1);
+            assert_eq!(launched.len(), failed - 1);
+            assert!(launched.iter().all(|session| session.upgrade().is_none()));
+            drop(reservation);
+            assert!(sessions.lock().unwrap().is_empty());
+        }
+    }
+
     fn fixture<'a>(sessions: &'a Sessions, name: &str, session: &Arc<Session>) -> Attachment<'a> {
         let template = Arc::new(Template {
             id: random_id().unwrap(),
             shell: "/bin/sh".into(), cwd: None, scrollback: 0, integration: None,
         });
-        let pane = Pane {
+        let entry = Entry::start(Arc::clone(&template), None, |_| Ok(Pane {
             session: Arc::clone(session),
             updates: None,
             #[cfg(target_os = "linux")]
             remote: None,
             #[cfg(target_os = "macos")]
             local: None,
-        };
-        sessions.lock().unwrap().insert(name.into(), Some(Entry::new(Arc::clone(&template), pane)));
+        })).unwrap();
+        sessions.lock().unwrap().insert(name.into(), Slot::Ready(entry));
         Attachment {
             sessions, name: name.into(), template, layouts: false,
             #[cfg(target_os = "macos")]

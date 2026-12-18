@@ -234,6 +234,22 @@ If the queue fills during a resize, the view remembers that a resize is due
 and recomputes the grid and cell pixels when a slot opens. Input rejected
 by the queue still reports an error and is never retried.
 
+New local workspaces default to a single shell. A separate negotiated
+operation offers three or five shells, all from the same trusted launch
+settings. The registry reserves the name and the entire group against
+the account limit in one lock acquisition. Shell launch runs outside
+the lock. Each reservation counts toward the limit for other launches
+and pane additions. A failed launch stops and joins the preceding PTY
+workers before releasing the reservation. Side effects of shell startup
+files cannot be rolled back. A successful launch does not imply an idle
+prompt or even a still-running shell.
+
+The app validates the returned geometry before binding any review
+channels. Each reviewed pane has its own identity. A client that cannot
+mount the complete group drops the writer, leaving any committed shells
+available for manual attachment. The app never creates replacements,
+automatically retries, or implicitly enables review.
+
 Protocol 1 handles terminal rendering, interaction and per-pane find. Its
 allowlist excludes agent control, shell identity, `notify_fd`, `find_matches`,
 and `find_reveal`. SSH and terminal-only workspaces use this protocol.

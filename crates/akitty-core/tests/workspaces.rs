@@ -277,6 +277,13 @@ fn relay_death_drops_writer_and_thirty_sessions_remain_attachable() {
             .len(),
         30
     );
+    // A failed starter must leave both free slots and its name available.
+    let script = daemon.path.join("starter");
+    fs::write(&script, "#!/bin/sh\n: >unexpected\nexec /bin/sh\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let excess = listing.rpc(json!({"op":"create_starter","name":"extra","starter":"three",
+                                    "cwd":daemon.path,"shell":script}));
+    assert!(excess["error"].as_str().unwrap().contains("limit"));
     // One two-pane group fills the last two PTY slots. Both launch paths
     // must count its split, even with fewer than 32 named workspaces.
     let mut group = daemon.connect();
@@ -289,6 +296,7 @@ fn relay_death_drops_writer_and_thirty_sessions_remain_attachable() {
     ok(group.rpc(json!({"op":"end_panes","panes":[second]})));
     assert_ne!(group.add(1, "tab")["pane"], second);
     ok(group.rpc(json!({"op":"end"})));
+    assert!(!daemon.path.join("unexpected").exists());
     for name in
         std::iter::once("relay".to_owned()).chain((1..30).map(|index| format!("build-{index}")))
     {

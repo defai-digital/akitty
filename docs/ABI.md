@@ -381,6 +381,7 @@ operations.
 | --- | --- | --- |
 | `list` | None | Entries include `pane_count` and `exited`, true only when all shells in the group have exited. Current helpers also report `unavailable` for failed status reads and `idle_seconds` since the most recent pane creation or PTY output, measured on the host's monotonic clock. |
 | `create_layout` | `name`, optional `shell`, `cwd`, `scrollback` | Reserve a name and one PTY, then return `layout`. |
+| `create_starter` | `name`, `starter` of `three` or `five`, optional `shell`, `cwd`, `scrollback` | Reserve all slots and create the complete group, returning `layout` and `workspace_id`. |
 | `attach_layout` | `name` | Reserve the group's sole writer and return `layout`. |
 | `attach_listed` | `name`, `workspace_id` | Check both under the registry lock before reserving the writer, then return `layout` and `workspace_id`. |
 | `save_layout` | `layout` | Replace validated geometry and focus, returning an empty object. No PTYs change. |
@@ -390,6 +391,20 @@ operations.
 | `prepare_pane_updates` | `pane` | A single-use update offer for that pane. |
 | `end_panes` | `panes` | End a nonempty, distinct, proper subset of the group's panes and return the remaining `layout` and any `cleanup_warning`. |
 | `end` | None | End the entire attached workspace and return an empty object or `cleanup_warning`. Extra targeting fields are rejected. |
+
+`create_starter` requires `workspace_starters: true`, `workspace_layouts: true`
+and stable workspace IDs. The same operation on the local version 2
+channel takes the required shell settings of `create_layout` plus `starter`
+and returns independent controls for each pane. The two layouts use
+ordered pane IDs from 1, equal weights of 1, and tabs of two panes with
+one pane in the final tab. Each tab focuses its first pane and the first
+tab opens selected. The app offers this choice on this Mac only.
+
+Clients must send a single operation and check the complete response.
+Starting groups occupy capacity but appear in `list` only when all PTYs
+have been created. On connection loss, check again before attempting
+another create. A complete group may already exist. Older helpers cannot
+interpret this operation as a one-pane creation.
 
 An example layout with two tabs and three panes follows.
 
