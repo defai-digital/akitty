@@ -50,6 +50,13 @@ synthetic Return at the foreground window while eight visible background
 PTYs emit output. The foreground grid was 148 × 23, each background
 grid 35 × 7. This excludes the physical keyboard and panel response.
 
+The schema 1 traces in this section match the first visible frame to
+the marked revision. The GPU timestamp comes from the first completion
+callback for that revision. Two draws can share a revision, so the
+difference between these timestamps cannot establish how long a
+specific drawable waited for presentation. The output and input
+percentiles use the presentation timestamp directly.
+
 - `base` is 2.7.3 at `62e5da1` with the current measurement code.
 - `single` is `dbdf123` with one PTY per workspace. Four 120 Hz pairs
   alternated which version ran first.
@@ -90,8 +97,9 @@ or queue rejections in these intervals.
 The proposed P95 targets of 50 ms for output and 100 ms for input
 held in all six 120 Hz candidate runs. **Both 30 Hz output runs missed
 50 ms.** On the external display the grouped output run had a 5.4 ms
-P95 to GPU completion from dispatch. The gap from GPU completion to
-presentation alone had a 62.3 ms P95. These are separate distributions.
+P95 to the first GPU completion callback from dispatch. Its difference
+from the presentation timestamp had a 62.3 ms P95. These are separate
+distributions.
 A single run per configuration on this display is insufficient to
 establish a regression or a general display guarantee.
 
@@ -139,8 +147,8 @@ or queue rejection occurred.
 
 Every 120 Hz candidate run met both proposed P95 targets. At 30 Hz,
 input stayed below 100 ms, but output again exceeded 50 ms in both
-configurations. For grouped output on that display the P95 interval
-from GPU completion to presentation alone was 64.3 ms. One run per
+configurations. For grouped output on that display the P95 difference
+between first completion and presentation was 64.3 ms. One run per
 configuration cannot characterize all displays.
 
 ### Repeat with grouped frame writes
@@ -184,9 +192,82 @@ Several changes separate the candidates in the two series. These
 measurements cannot isolate the effect of any one change.
 
 Both 120 Hz configurations met the proposed P95 targets in each run.
-At 30 Hz the two output results exceeded 50 ms. The grouped run spent
-63.2 ms at P95 between GPU completion and presentation alone. Input
+At 30 Hz the two output results exceeded 50 ms. The grouped run had a
+63.2 ms P95 difference between first completion and presentation. Input
 stayed under 100 ms. Each 30 Hz configuration has only one run.
+
+## Workspace output across displays
+
+On 18 December 2026 UTC the same Apple M3 Max and optimized binaries
+from the [third series](#repeat-with-grouped-frame-writes) repeated
+the [two scenes](../benchmarks/README.md#workspace-output-and-input)
+on two external displays and the built-in display. The
+[full traces](../benchmarks/results/workspace-displays-ed62246-2026-12-18.json)
+retain 6,720 measured presentations and 252 warmups, with no missing
+markers. The machine was also running PTY, AppKit reattachment and
+background resource tests.
+
+Each pair compares v2.7.3 (`62e5da1`, base) with `ed62246` (single)
+using one PTY per workspace. The build running first alternated.
+Each display then ran two grouped checks on the candidate. Only the
+input scene changes layout for grouped runs. The 30 and 120 Hz modes
+used 2× scaling. The 75 Hz mode used 1×. All used a 1,200 × 800 point
+window and a 148 × 23 foreground grid. The input scene adds eight
+35 × 7 background panes. The modes also differ in hardware and test
+order, so the results cannot isolate refresh rate or scale.
+
+Each cell shows the median across runs. Latencies are in milliseconds,
+CPU uses one logical core as 100%, and end RSS sums the host and daemon.
+
+| Hz | Build | Scene | Runs | P50 | P95 | P99 | Host CPU % | Daemon CPU % | End RSS MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 | base | Output | 4 | 83.98 | 98.56 | 99.21 | 8.02 | 0.24 | 93.09 |
+| 30 | single | Output | 4 | 51.37 | 66.39 | 72.93 | 5.77 | 0.17 | 94.08 |
+| 30 | grouped | Output | 2 | 51.37 | 67.96 | 71.29 | 5.65 | 0.16 | 94.12 |
+| 30 | base | Input | 4 | 59.10 | 89.69 | 130.16 | 29.34 | 4.97 | 116.98 |
+| 30 | single | Input | 4 | 54.85 | 73.32 | 155.38 | 28.95 | 5.34 | 118.77 |
+| 30 | grouped | Input | 2 | 56.32 | 85.19 | 178.27 | 30.25 | 4.95 | 121.84 |
+| 75 | base | Output | 4 | 32.78 | 40.81 | 52.06 | 6.63 | 0.41 | 92.88 |
+| 75 | single | Output | 4 | 22.22 | 29.01 | 34.65 | 4.26 | 0.18 | 93.59 |
+| 75 | grouped | Output | 2 | 21.17 | 29.16 | 31.69 | 3.95 | 0.16 | 93.20 |
+| 75 | base | Input | 4 | 26.72 | 57.43 | 119.80 | 29.05 | 5.39 | 117.39 |
+| 75 | single | Input | 4 | 23.66 | 34.46 | 43.30 | 30.62 | 5.46 | 118.16 |
+| 75 | grouped | Input | 2 | 24.02 | 33.40 | 41.27 | 30.52 | 4.79 | 119.99 |
+| 120 | base | Output | 10 | 30.14 | 39.79 | 41.12 | 7.78 | 0.67 | 92.73 |
+| 120 | single | Output | 10 | 21.08 | 26.90 | 35.84 | 4.13 | 0.17 | 93.69 |
+| 120 | grouped | Output | 2 | 20.65 | 27.42 | 38.99 | 4.05 | 0.16 | 93.17 |
+| 120 | base | Input | 10 | 27.94 | 33.87 | 39.86 | 29.94 | 5.73 | 115.04 |
+| 120 | single | Input | 10 | 24.00 | 32.44 | 36.69 | 31.67 | 5.52 | 116.55 |
+| 120 | grouped | Input | 2 | 24.05 | 31.75 | 90.01 | 30.91 | 4.95 | 118.77 |
+
+Changes are relative to the matching baseline trial. Each column
+summarizes changes within pairs. CPU sums host and daemon. The last
+column counts pairs where the daemon alone ended more than 10% above
+the baseline daemon's RSS.
+
+| Hz and scene | Paired P95 | P95 range | Combined CPU | Combined RSS | Daemon RSS | Daemon RSS >10% |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 Hz Output | -32.8% | -33.0% to -31.3% | -28.4% | +1.1% | +1.8% | 0/4 |
+| 30 Hz Input | -21.7% | -40.7% to +24.3% | +1.8% | +1.6% | +3.0% | 1/4 |
+| 75 Hz Output | -30.2% | -34.1% to -24.3% | -36.7% | +0.8% | +2.2% | 0/4 |
+| 75 Hz Input | -35.4% | -70.3% to -4.7% | +3.6% | +1.3% | +5.3% | 0/4 |
+| 120 Hz Output | -32.5% | -34.1% to -30.2% | -49.5% | +1.1% | +1.4% | 0/10 |
+| 120 Hz Input | -4.4% | -14.1% to -0.8% | +3.3% | +1.0% | +0.4% | 0/10 |
+
+- **Output** met the proposed 50 ms P95 in all 18 candidate runs at
+  75 and 120 Hz. All six 30 Hz runs missed it, ranging from 65.93
+  to 68.67 ms.
+- **Input** met the proposed 100 ms P95 in all 24 candidate runs.
+  Some individual Return events still took over 100 ms. The counts
+  were 7/480 at 30 Hz, 2/480 at 75 Hz and 2/960 at 120 Hz, counting
+  both candidate layouts. The slowest took 260.63 ms at 30 Hz.
+  With 80 samples, each trial's nearest-rank P99 is its maximum.
+- **Resources** varied across pairs. For input the combined CPU rose
+  by more than 10% in one 75 Hz pair (+10.77%) and one 120 Hz pair
+  (+10.11%). Daemon RSS rose by more than 10% in one 30 Hz input pair
+  (+10.5%). None of the ten 120 Hz input pairs repeated the earlier
+  daemon increases above 10%. Short runs do not establish long-term
+  memory stability.
 
 ## Hidden workspace CPU and memory
 
