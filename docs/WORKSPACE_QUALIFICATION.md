@@ -80,6 +80,7 @@ cannot rule out slower growth.
 | [Mac AppKit after reconnect changes](qualification/app-intents-ssh-19f1522.json) | All seven turns passed at `19f1522` in 32.117 s of XCTest time. |
 | [Mac AppKit after label storage changes](qualification/app-intents-ssh-b04a815.json) | All seven turns passed at `b04a815` in 32.289 s of XCTest time. |
 | [Mac AppKit with the updated relay](qualification/app-intents-ssh-ed62246.json) | All seven turns passed at `ed62246` in 32.586 s of XCTest time. |
+| [Mac AppKit alongside the repeated project tests](qualification/app-intents-ssh-13e24d2.json) | All seven turns passed at `13e24d2` in 32.401 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -126,6 +127,24 @@ After the frame I/O changes, `ed62246` passed both the
 19.756 s of XCTest time and the [abrupt exit](qualification/appkit-project-interrupt-ed62246.json)
 in 20.532 s of XCTest time. Each run verified nine replies, the five
 original shells and the expected label retention.
+
+With each recipe running as one foreground job, `13e24d2` completed
+the default three turns in both modes. The [window close](qualification/appkit-project-13e24d2.json)
+took 19.420 s of XCTest time and the [abrupt exit](qualification/appkit-project-interrupt-13e24d2.json)
+took 20.620 s of XCTest time. Each run checked nine client receipts
+and every nonempty line between the shell's start and end markers.
+Running the recipe as a single job avoids intermittent process group
+warnings observed when interactive macOS `sh` ran a loop of short
+commands, including in a separate PTY without AkiTTY.
+
+For longer runs, append `--cycles COUNT DETACHED_SECONDS`. Each
+interruption holds three pending replies until the window detaches.
+The requested delay starts after the clients receive those replies.
+The next three prompts must reach the fixture before the host
+reattaches. Each host checks the complete pane history up to that
+point. A timeout, missing receipt, short pause or extra line fails the
+run. The Mac samples the detached state periodically. It cannot
+exclude a brief attachment between observations.
 
 The container had no external network and the test used no provider
 account. Each client invocation received a new text prompt. This
