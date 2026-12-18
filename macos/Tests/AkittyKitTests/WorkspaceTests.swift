@@ -6,6 +6,89 @@ import XCTest
 @testable import AkittyKit
 
 final class WorkspaceTests: XCTestCase {
+    func testPickerValidatesIdentityCapacityAndActivityWithoutGuessingLegacyState() throws {
+        func catalog(_ rows: [[String: Any]], legacy: Bool = false, remote: Bool = false) throws -> WorkspaceCatalog {
+            let hello: [String: Any] = legacy ? ["protocol": 1] : [
+                "protocol": 1, "workspace_layouts": true, "workspace_ids": true, "local_approval": true,
+                "pane_limit": 8, "pty_limit": 32,
+            ]
+            let decoder = JSONDecoder()
+            let features = try decoder.decode(WorkspaceConnection.Features.self, from: JSONSerialization.data(withJSONObject: hello))
+            let entries = try decoder.decode([WorkspaceListing].self, from: JSONSerialization.data(withJSONObject: rows))
+            return try WorkspaceCatalog(entries: entries, features: features, remote: remote)
+        }
+        let old: [String: Any] = ["name": "old", "attached": false, "exited": false]
+        let legacy = try catalog([old], legacy: true)
+        XCTAssertEqual(legacy.entries.first?.pickerTitle, "old · 1 pane · Detached")
+        XCTAssertTrue(legacy.capacity.contains("by name"))
+        let row: [String: Any] = ["name": "work", "attached": true, "exited": true, "pane_count": 3,
+                                  "workspace_id": String(repeating: "a", count: 64), "idle_seconds": 121]
+        let current = try catalog([row])
+        XCTAssertEqual(current.entries.first?.pickerTitle, "work · 3 panes · Exited · Attached · Activity 2m ago")
+        XCTAssertTrue(current.capacity.contains("3 of 32"))
+        var other = row
+        other["name"] = "other"
+        XCTAssertThrowsError(try catalog([row, other]))
+        XCTAssertThrowsError(try catalog([old]))
+        XCTAssertThrowsError(try catalog([row], legacy: true))
+        other["unavailable"] = true
+        XCTAssertEqual(try catalog([other]).entries.first?.pickerTitle, "other · 3 panes · Unavailable")
+        for (key, value) in [("workspace_id", "wrong" as Any), ("approval_instance", "wrong"), ("pane_count", 9),
+                             ("pane_count", 0), ("idle_seconds", -1), ("name", "wrong\nname")] {
+            var invalid = row
+            invalid[key] = value
+            XCTAssertThrowsError(try catalog([invalid]))
+        }
+        other["approval_instance"] = String(repeating: "f", count: 64)
+        XCTAssertThrowsError(try catalog([other], remote: true))
+        XCTAssertThrowsError(try catalog((0...4).map { index in
+            var item = row
+            item["name"] = "test\(index)"
+            item["workspace_id"] = String(repeating: String(index), count: 64)
+            item["pane_count"] = 8
+            return item
+        }))
+    }
+
+    @MainActor func testStalePickerCannotOpenAReplacementOrCreateAReviewWorkspace() async throws {
+        let (app, helper, environment) = try await newWorkspace(layouts: true)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let client = WorkspaceClient(helper: helper, environment: environment)
+        let window = try XCTUnwrap(app.windows.first)
+        let old = try XCTUnwrap(window.active?.session)
+        let target = try XCTUnwrap(window.workspace)
+        let list = try await client.catalog(host: nil)
+        let id = try XCTUnwrap(list.entries.first?.workspace_id)
+        XCTAssertEqual(old.workspacePane?.attachment.workspaceID, id)
+        _ = try await Task.detached { try old.endWorkspace() }.value
+        window.window?.close()
+        var preferences = TerminalPreferences()
+        preferences.shell = "/bin/sh"
+        let replacement = try await client.open(target, create: true, directory: nil, instance: nil,
+                                                allowRequests: false, preferences: preferences)
+        let current = try XCTUnwrap(replacement.sessions.first?.workspacePane?.attachment.workspaceID)
+        XCTAssertNotEqual(current, id)
+        replacement.discard()
+        for _ in 0..<100 {
+            if try await client.list(host: nil).first?.attached == false { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        for (identity, review) in [(id, false), (nil, false), (current, true)] {
+            do {
+                let wrong = try await client.open(target, create: false, directory: nil, instance: nil, workspaceID: identity,
+                                                  allowRequests: review, preferences: preferences)
+                wrong.discard()
+                XCTFail("Re-listing is required before a replacement can open")
+            } catch AkittyError.core(let text) { XCTAssertTrue(text.contains("List workspaces again"), text) }
+        }
+        let restored = try await client.open(target, create: false, directory: nil, instance: nil, workspaceID: current,
+                                             allowRequests: false, preferences: preferences)
+        let live = try XCTUnwrap(restored.sessions.first)
+        XCTAssertEqual(live.workspacePane?.attachment.workspaceID, current)
+        XCTAssertFalse(live.acceptsLocalAgentRequests)
+        _ = try await Task.detached { try live.endWorkspace() }.value
+    }
+
     func testSSHUsesFixedCommandAndNoForwarding() throws {
         let args = try WorkspaceTarget.sshArguments(host: "dev@workbox")
         XCTAssertEqual(Array(args.suffix(3)), ["--", "dev@workbox", "akitty-workspace relay"])

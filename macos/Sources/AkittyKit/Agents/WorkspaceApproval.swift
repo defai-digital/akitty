@@ -10,9 +10,7 @@ final class WorkspaceApproval: @unchecked Sendable {
         let instance, attachment, secret: String
 
         var valid: Bool {
-            [instance, attachment, secret].allSatisfy { value in
-                value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-            }
+            [instance, attachment, secret].allSatisfy(WorkspaceTarget.validID)
         }
     }
     private struct Bound: Decodable {
@@ -70,7 +68,8 @@ final class WorkspaceApproval: @unchecked Sendable {
     static func open(_ target: WorkspaceTarget, instance: String?, allowRequests: Bool,
                      preferences: TerminalPreferences, directory: String?, helper: URL? = nil,
                      environment: [String: String] = ProcessInfo.processInfo.environment,
-                     layouts: Bool = false, onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
+                     layouts: Bool = false, workspaceID: String? = nil, requireID: Bool = false,
+                     onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
         guard target.host == nil, WorkspaceTarget.validName(target.name),
               let binary = helper ?? Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("akitty-workspace"),
               let root = environment["AKITTY_WORKSPACE_DIR"] ?? environment["HOME"].map({ $0 + "/.akitty-workspaces-v1" }),
@@ -82,6 +81,7 @@ final class WorkspaceApproval: @unchecked Sendable {
         if let instance {
             request["op"] = layouts ? "attach_layout" : "attach"
             request["instance"] = instance
+            if let workspaceID { request["workspace_id"] = workspaceID }
         } else {
             let shell = preferences.shell.isEmpty ? environment["SHELL"] ?? "/bin/zsh" : preferences.shell
             guard allowRequests, preferences.shellIntegration, ["bash", "zsh"].contains((shell as NSString).lastPathComponent) else {
@@ -96,7 +96,8 @@ final class WorkspaceApproval: @unchecked Sendable {
         let response = try CoreBridge.payload(data.localRequest(request))
         if layouts {
             return try WorkspaceAttachment.open(target, data: data, response: response, local: true,
-                                                instance: instance, allowRequests: allowRequests)
+                                                instance: instance, allowRequests: allowRequests,
+                                                workspaceID: workspaceID, requireID: requireID)
         }
         let opened = try JSONDecoder().decode(Opened.self, from: response)
         guard instance == nil || instance == opened.instance, opened.valid else {

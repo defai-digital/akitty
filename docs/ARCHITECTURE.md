@@ -194,6 +194,13 @@ directory, integration and scrollback settings. Terminal-reported paths
 cannot change those launch settings. Each session drains its PTY and
 handles terminal replies while detached.
 
+The picker uses a random workspace ID for the lifetime of the group.
+Closing a pane never changes that ID. A fresh group that reuses the name
+must be selected again. The ID is independent of the per-pane identities
+used for local approval and of the app's temporary Shortcuts references.
+The picker reports the age of the last pane creation or output, regardless
+of attachment. Snapshot reads and layout changes do not reset that age.
+
 One data connection owns the entire workspace. Requests name an explicit
 pane after layout negotiation. The daemon validates that every live or
 retained pane occurs exactly once, each tab has a focused pane, and the

@@ -1,5 +1,32 @@
 import Foundation
 
+struct WorkspaceCatalog: Sendable {
+    let entries: [WorkspaceListing]
+    let capacity: String
+
+    init(entries: [WorkspaceListing], features: WorkspaceConnection.Features, remote: Bool) throws {
+        let identified = features.workspace_ids == true
+        let groupLimit = features.pane_limit ?? (features.workspace_layouts == true ? WorkspaceLayout.limit : 1)
+        let accountLimit = features.pty_limit ?? 32
+        guard (1...WorkspaceLayout.limit).contains(groupLimit), (1...32).contains(accountLimit),
+              !identified || (features.workspace_layouts == true && features.pane_limit != nil && features.pty_limit != nil),
+              entries.count <= accountLimit, Set(entries.map(\.name)).count == entries.count,
+              Set(entries.compactMap(\.workspace_id)).count == (identified ? entries.count : 0),
+              entries.allSatisfy({ entry in
+                  WorkspaceTarget.validName(entry.name) && (1...groupLimit).contains(entry.pane_count ?? 1)
+                      && (!identified || entry.pane_count != nil)
+                      && (entry.workspace_id.map(WorkspaceTarget.validID) ?? !identified)
+                      && (entry.approval_instance.map { !remote && features.local_approval == true && WorkspaceTarget.validID($0) } ?? true)
+              }) else { throw AkittyError.core("Invalid workspace list. Check the workspace helper.") }
+        let count = entries.reduce(0) { $0 + ($1.pane_count ?? 1) }
+        guard count <= accountLimit else { throw AkittyError.core("Workspace list exceeds the account limit.") }
+        self.entries = entries
+        capacity = identified
+            ? "\(count) of \(accountLimit) pane slots listed on this account. Up to \(groupLimit) per workspace."
+            : "Older helper. Terminal-only workspaces are selected by name. Verify the name before attaching."
+    }
+}
+
 /// Blocking helper and SSH exchanges run off the main actor. Both the menu
 /// and the interactive Shortcuts picker negotiate the same capabilities.
 struct WorkspaceClient: Sendable {
@@ -56,22 +83,29 @@ struct WorkspaceClient: Sendable {
     }
 
     func list(host: String?) async throws -> [WorkspaceListing] {
+        try await catalog(host: host).entries
+    }
+
+    func catalog(host: String?) async throws -> WorkspaceCatalog {
         try await exchange(host: host) { connection, _ in
-            try connection.hello()
+            let features = try connection.features()
             let entries = try JSONDecoder().decode([WorkspaceListing].self, from: connection.payload(["op": "list"], limit: 32_768))
-            guard entries.count <= 32, Set(entries.map(\.name)).count == entries.count,
-                  entries.allSatisfy({ WorkspaceTarget.validName($0.name) && (1...WorkspaceLayout.limit).contains($0.pane_count ?? 1) }) else {
-                throw AkittyError.core("Invalid workspace list. Check the workspace helper.")
-            }
-            return entries
+            return try WorkspaceCatalog(entries: entries, features: features, remote: host != nil)
         }
     }
 
-    func open(_ target: WorkspaceTarget, create: Bool, directory: String?, instance: String?,
+    func open(_ target: WorkspaceTarget, create: Bool, directory: String?, instance: String?, workspaceID: String? = nil,
               allowRequests: Bool, preferences: TerminalPreferences) async throws -> WorkspaceOpening {
         try await exchange(host: target.host) { connection, pending in
             let features = try connection.features()
             let layouts = features.workspace_layouts == true
+            let identified = features.workspace_ids == true
+            guard (!identified || layouts),
+                  create ? (workspaceID == nil && instance == nil) : (workspaceID != nil) == identified,
+                  workspaceID.map(WorkspaceTarget.validID) ?? true,
+                  !allowRequests || create || instance != nil else {
+                throw AkittyError.core("Workspace identity or helper capabilities changed. List workspaces again.")
+            }
             // A review-capable workspace always requires a verified local
             // attachment. Only allowRequests permits binding a control channel.
             if allowRequests || instance != nil {
@@ -81,6 +115,7 @@ struct WorkspaceClient: Sendable {
                 return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
                                                   preferences: preferences, directory: directory, helper: helper,
                                                   environment: environment ?? ProcessInfo.processInfo.environment, layouts: layouts,
+                                                  workspaceID: workspaceID, requireID: identified,
                                                   onConnect: pending.track)
             }
             let operation = create ? "create" : "attach"
@@ -89,9 +124,15 @@ struct WorkspaceClient: Sendable {
                 if let directory { command["cwd"] = directory }
                 if target.host == nil, !preferences.shell.isEmpty { command["shell"] = preferences.shell }
                 command["scrollback"] = preferences.scrollback
+            } else if let workspaceID {
+                command["op"] = "attach_listed"
+                command["workspace_id"] = workspaceID
             }
             let response = try connection.payload(command, limit: 32_768)
-            if layouts { return try WorkspaceAttachment.open(target, data: connection, response: response) }
+            if layouts {
+                return try WorkspaceAttachment.open(target, data: connection, response: response,
+                                                    workspaceID: workspaceID, requireID: identified)
+            }
             // A new client starts without a snapshot revision and waits for the
             // shell's keyboard and mouse modes before accepting input.
             return WorkspaceOpening(single: TerminalSession(workspace: target, connection: connection))

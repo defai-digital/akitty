@@ -14,6 +14,10 @@ struct WorkspaceTarget: Equatable, Sendable {
         validToken(name, limit: 64, extra: "._-")
     }
 
+    static func validID(_ value: String) -> Bool {
+        value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
     static func validHost(_ host: String) -> Bool {
         let parts = host.split(separator: "@", omittingEmptySubsequences: false)
         return parts.count <= 2 && parts.last.map { validToken(String($0), limit: 253, extra: "._-") } == true
@@ -40,12 +44,36 @@ struct WorkspaceTarget: Equatable, Sendable {
     }
 }
 
-struct WorkspaceListing: Decodable {
+struct WorkspaceListing: Decodable, Sendable {
     let name: String
     let attached: Bool
     let exited: Bool
     let approval_instance: String?
     let pane_count: Int?
+    let workspace_id: String?
+    let idle_seconds: UInt64?
+    let unavailable: Bool?
+
+    var pickerTitle: String {
+        let count = pane_count ?? 1
+        var parts = [name, count == 1 ? "1 pane" : "\(count) panes"]
+        if unavailable == true { parts.append("Unavailable") }
+        else {
+            if exited { parts.append("Exited") }
+            parts.append(attached ? "Attached" : "Detached")
+        }
+        if let seconds = idle_seconds, unavailable != true {
+            let age: String
+            switch seconds {
+            case 0..<60: age = "just now"
+            case 60..<3600: age = "\(seconds / 60)m ago"
+            case 3600..<86400: age = "\(seconds / 3600)h ago"
+            default: age = "\(seconds / 86400)d ago"
+            }
+            parts.append("Activity \(age)")
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 /// A single request/response transport. Every exchange runs off the main thread
@@ -204,9 +232,11 @@ final class WorkspaceConnection: @unchecked Sendable {
         if let process, process.isRunning { process.terminate() }
     }
 
-    struct Features: Decodable {
+    struct Features: Decodable, Sendable {
         let `protocol`: Int
         let workspace_layouts: Bool?
+        let workspace_ids: Bool?
+        let pane_limit, pty_limit: Int?
         let local_approval: Bool?
         let ssh_permission_protocol: Int?
     }

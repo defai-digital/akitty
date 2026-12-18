@@ -71,11 +71,13 @@ extension AkittyApplication {
         prompt.addButton(withTitle: "Cancel")
         try await confirmWorkspaceDialog(prompt)
         let host = hostField.stringValue.isEmpty ? nil : hostField.stringValue
-        let entries = try await workspaceClient.list(host: host)
+        let catalog = try await workspaceClient.catalog(host: host)
         try Task.checkCancellation()
         guard allowsTabTransfer, NSApp.modalWindow == nil else { throw CancellationError() }
-        guard !entries.isEmpty else { throw AkittyError.core("There are no workspaces on this machine.") }
-        return try await pickWorkspace(entries, host: host, fromShortcuts: fromShortcuts)
+        guard !catalog.entries.isEmpty else {
+            throw AkittyError.core("No workspaces found on this machine. If the daemon stopped, its shells are no longer available.")
+        }
+        return try await pickWorkspace(catalog, host: host, fromShortcuts: fromShortcuts)
     }
 
     private func confirmWorkspaceDialog(_ prompt: NSAlert) async throws {
@@ -95,19 +97,17 @@ extension AkittyApplication {
         }
     }
 
-    private func pickWorkspace(_ entries: [WorkspaceListing], host: String?, fromShortcuts: Bool) async throws -> TerminalWindow {
+    private func pickWorkspace(_ catalog: WorkspaceCatalog, host: String?, fromShortcuts: Bool) async throws -> TerminalWindow {
+        let entries = catalog.entries
         let prompt = NSAlert()
         prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-picker-dialog")
         prompt.messageText = host.map { "Workspaces on \($0)" } ?? "Workspaces on This Mac"
-        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 28))
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 460, height: 28))
         picker.setAccessibilityLabel("Workspace")
         picker.setAccessibilityIdentifier("workspace-picker")
         for entry in entries {
-            let state = entry.attached ? " (attached)" : (entry.exited ? " (exited)" : "")
             let local = host == nil && entry.approval_instance != nil ? " · local approvals" : ""
-            let count = entry.pane_count ?? 1
-            let panes = count > 1 ? " · \(count) panes" : ""
-            picker.addItem(withTitle: entry.name + panes + state + local)
+            picker.addItem(withTitle: entry.pickerTitle + local)
         }
         let approval = Self.workspaceApprovalCheckbox()
         if fromShortcuts {
@@ -117,21 +117,23 @@ extension AkittyApplication {
             prompt.informativeText = "Only workspaces marked “local approvals” can receive requests. Select the checkbox for each new attachment. Showing an already attached window keeps its current setting."
             Self.workspaceFields([picker, approval], in: prompt)
         } else { prompt.accessoryView = picker }
+        prompt.informativeText = [catalog.capacity, prompt.informativeText].filter { !$0.isEmpty }.joined(separator: "\n\n")
         prompt.addButton(withTitle: "Attach")
         prompt.addButton(withTitle: "Cancel")
         try await confirmWorkspaceDialog(prompt)
         guard entries.indices.contains(picker.indexOfSelectedItem) else { throw CancellationError() }
         let entry = entries[picker.indexOfSelectedItem]
+        guard entry.unavailable != true else { throw AkittyError.core("This workspace is unavailable. List workspaces again.") }
         let instance = host == nil ? entry.approval_instance : nil
         guard approval.state == .off || instance != nil else {
             throw AkittyError.core("Create a new workspace with local approvals enabled to receive requests.")
         }
-        return try await openWorkspace(WorkspaceTarget(host: host, name: entry.name), instance: instance,
+        return try await openWorkspace(WorkspaceTarget(host: host, name: entry.name), instance: instance, workspaceID: entry.workspace_id,
                                        allowRequests: !fromShortcuts && approval.state == .on, rememberHost: !fromShortcuts)
     }
 
     private func openWorkspace(_ target: WorkspaceTarget, create: Bool = false, directory: String? = nil,
-                               instance: String? = nil, allowRequests: Bool = false,
+                               instance: String? = nil, workspaceID: String? = nil, allowRequests: Bool = false,
                                rememberHost: Bool = true) async throws -> TerminalWindow {
         try Task.checkCancellation()
         guard allowsTabTransfer else { throw CancellationError() }
@@ -139,17 +141,25 @@ extension AkittyApplication {
             $0.workspace == target && $0.active?.session.workspaceDisconnected == false
         }) {
             guard !current.workspaceEditing else { throw AkittyError.core("Wait for the current workspace change to finish.") }
+            guard current.active?.session.workspacePane?.attachment.workspaceID == workspaceID else {
+                throw AkittyError.core("The open window and selected workspace differ. List workspaces again.")
+            }
             current.showWindow(nil)
             current.window?.makeKeyAndOrderFront(nil)
             return current
         }
-        let opening = try await workspaceClient.open(target, create: create, directory: directory, instance: instance,
+        let opening = try await workspaceClient.open(target, create: create, directory: directory, instance: instance, workspaceID: workspaceID,
                                                      allowRequests: allowRequests, preferences: .load())
         guard allowsTabTransfer, !Task.isCancelled else {
             opening.discard()
             throw CancellationError()
         }
-        let stale = windows.filter { $0.workspace == target && $0.active?.session.workspaceDisconnected == true }
+        // A replacement may have reused the name. Preserve the old view so
+        // the person can still inspect its last snapshot.
+        let stale = windows.filter {
+            $0.workspace == target && $0.active?.session.workspaceDisconnected == true &&
+                $0.active?.session.workspacePane?.attachment.workspaceID == workspaceID && !create && workspaceID != nil
+        }
         let controller = try showWorkspaceTerminal(opening)
         stale.forEach { $0.window?.close() }
         if rememberHost { UserDefaults.standard.set(target.host, forKey: "lastWorkspaceHost") }

@@ -51,6 +51,7 @@ struct WorkspaceOpening: Sendable {
 /// pane operations, its own update offer and an optional private control socket.
 final class WorkspaceAttachment: @unchecked Sendable {
     private struct Response: Decodable {
+        let workspace_id: String?
         let layout: WorkspaceLayout
         let pane: UInt32?
         let controls: [WorkspaceApproval.Opened]?
@@ -60,6 +61,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
     private let data: WorkspaceConnection
     private let local: Bool
     private let allowRequests: Bool
+    let workspaceID: String?
     private let lock = NSLock()
     private var live: Set<UInt32> = []
     private var finalLayout: WorkspaceLayout?
@@ -67,22 +69,27 @@ final class WorkspaceAttachment: @unchecked Sendable {
     let changes = DispatchQueue(label: "com.defai.akitty.workspace-layout", qos: .userInitiated)
     private static let limit = 32_768
 
-    private init(_ target: WorkspaceTarget, data: WorkspaceConnection, local: Bool, allowRequests: Bool) {
+    private init(_ target: WorkspaceTarget, data: WorkspaceConnection, local: Bool, allowRequests: Bool, workspaceID: String?) {
         self.target = target
         self.data = data
         self.local = local
         self.allowRequests = allowRequests
+        self.workspaceID = workspaceID
     }
 
     static func open(_ target: WorkspaceTarget, data: WorkspaceConnection, response: Data, local: Bool = false,
-                     instance: String? = nil, allowRequests: Bool = false) throws -> WorkspaceOpening {
-        let attachment = WorkspaceAttachment(target, data: data, local: local, allowRequests: allowRequests)
+                     instance: String? = nil, allowRequests: Bool = false, workspaceID: String? = nil,
+                     requireID: Bool = false) throws -> WorkspaceOpening {
         do {
             let value = try decode(response)
             guard value.pane == nil, !local || target.host == nil, local || !allowRequests,
+                  value.workspace_id.map(WorkspaceTarget.validID) ?? !requireID,
+                  workspaceID == nil || value.workspace_id == workspaceID,
                   instance == nil || value.controls?.min(by: { ($0.pane ?? 0) < ($1.pane ?? 0) })?.instance == instance else {
                 throw AkittyError.core("Workspace identity changed. List workspaces again.")
             }
+            let attachment = WorkspaceAttachment(target, data: data, local: local, allowRequests: allowRequests,
+                                                 workspaceID: value.workspace_id)
             let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
             return WorkspaceOpening(layout: value.layout, sessions: sessions)
         } catch {

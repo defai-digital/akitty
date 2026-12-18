@@ -10,8 +10,10 @@ import AppKit
         guard agents.count == 4, Set(agents).count == 4, agents.allSatisfy({ $0 > 1 }) else {
             throw AkittyError.core("Expected four independent local agents.")
         }
+        let listed = try await app.workspaceClient.list(host: nil).first { $0.name == "intent-soak" }
         let opening = try await app.workspaceClient.open(WorkspaceTarget(host: nil, name: "intent-soak"),
-            create: false, directory: nil, instance: nil, allowRequests: false, preferences: TerminalPreferences())
+            create: false, directory: nil, instance: nil, workspaceID: listed?.workspace_id,
+            allowRequests: false, preferences: TerminalPreferences())
         let window = try app.showWorkspaceTerminal(opening)
         defer { window.window?.close() }
         window.window?.orderOut(nil)

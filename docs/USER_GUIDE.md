@@ -129,6 +129,14 @@ starting folder and scrollback setting. You can have eight panes across
 all tabs in a workspace and 32 panes in total per account on that machine.
 Reorder tabs in the same window and drag the dividers to resize the panes.
 
+**Attach Workspace…** shows the selected machine, listed pane count,
+attachment state and whether every shell exited. Current helpers also show
+the account limit and the approximate time since the last pane opened or
+produced output. A quiet shell can still be working. A listed workspace
+that was ended and recreated under the same name requires a fresh choice.
+Older helpers identify terminal-only workspaces by name. Check the name
+and host before attaching.
+
 | What you want to keep | What to do |
 | --- | --- |
 | All shells and jobs | Close the window or quit AkiTTY. Closing the last pane or the only tab also detaches the workspace. |
