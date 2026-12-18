@@ -48,6 +48,7 @@ cannot rule out slower growth.
 | [Mac AppKit with tab status](qualification/app-intents-ssh-6bd4a64.json) | The same seven turns passed at `6bd4a64` in 30.187 s of XCTest time. |
 | [Mac AppKit after reconnect changes](qualification/app-intents-ssh-19f1522.json) | All seven turns passed at `19f1522` in 32.117 s of XCTest time. |
 | [Mac AppKit after label storage changes](qualification/app-intents-ssh-b04a815.json) | All seven turns passed at `b04a815` in 32.289 s of XCTest time. |
+| [Mac AppKit with the updated relay](qualification/app-intents-ssh-ed62246.json) | All seven turns passed at `ed62246` in 32.586 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -89,6 +90,12 @@ close](qualification/appkit-project-b04a815.json) retained both labels in
 the new host recovered only the saved label in 20.644 s of XCTest time.
 Both runs verified the same three clients and five original shells.
 
+After the frame I/O changes, `ed62246` passed both the
+[window close](qualification/appkit-project-ed62246.json) in
+19.756 s of XCTest time and the [abrupt exit](qualification/appkit-project-interrupt-ed62246.json)
+in 20.532 s of XCTest time. Each run verified nine replies, the five
+original shells and the expected label retention.
+
 The container had no external network and the test used no provider
 account. Each client invocation received a new text prompt. This
 exercise covers shell continuity and response routing. It does not
@@ -124,6 +131,15 @@ passed all 14 actions in process at this revision. A separate optimized
 upgrade check reattached the original single shell and detached output
 from the published 2.7.3 helper. All checks used isolated fixtures. They
 leave the installed application, system Siri and the updater untested.
+
+At `ed62246`, [100 more interruptions](qualification/appkit-recovery-100-ed62246.json)
+preserved all 32 original shells through 3,232 pane mounts in 162.670 s.
+The 101 host lifetimes ranged from 1.295 s to 1.947 s with a median of
+1.412 s. Workspace shutdown took 28–36 ms. The daemon returned to six
+descriptors and two threads. This run used the locally packaged release
+helper. Separate checks passed all 14 in-process actions, attached to
+the released 2.7.3 helper and preserved three shells and read-only
+summaries across a [development upgrade](SIRI.md#test-app-intents-in-a-private-app).
 
 ### Repeated detach in one AppKit process
 
@@ -564,3 +580,4 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Linux editors, SSH and CLI clients, 18 December | `0ae4889` | `0ae4889` | `c0d5c5988cb42d3f627859d17d2e61fdb94a65e39538ec0d2128a7a12a773be6` |
 | Mac packaged helper cycles and repeated host interruptions | `e74733e` | `e74733e` | `46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633` |
 | Mac repeated host interruptions after reconnect changes | `19f1522` | `19f1522` | `ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684` |
+| Mac repeated host interruptions after frame I/O changes | `ed62246` | `ed62246` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |

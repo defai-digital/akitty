@@ -157,10 +157,11 @@ class WorkspaceReports(unittest.TestCase):
         self.check_native_ssh("6bd4a64", "0ae4889")
         self.check_native_ssh("19f1522", "0ae4889")
         self.check_native_ssh("b04a815", "0ae4889")
+        self.check_native_ssh("ed62246", "0ae4889")
 
     def test_project_replies_cover_every_client_before_during_and_after_detach(self):
         self.check_project("6bd4a64")
-        for source in ("19f1522", "b04a815"):
+        for source in ("19f1522", "b04a815", "ed62246"):
             self.check_project(source)
             self.check_project(source, interruption=True)
 
@@ -208,6 +209,7 @@ class WorkspaceReports(unittest.TestCase):
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
         self.check_recovery("19f1522", "appkit-recovery-100-19f1522.json")
+        self.check_recovery("ed62246", "appkit-recovery-100-ed62246.json")
 
     def check_recovery(self, source, filename):
         report = DOCS / "qualification" / filename

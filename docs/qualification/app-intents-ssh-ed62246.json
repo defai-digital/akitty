@@ -1,0 +1,32 @@
+{
+  "source": "ed622460aaf0f1bf8f85608d13b9472c8b90a344",
+  "macos": "27.2.1",
+  "architecture": "arm64",
+  "ssh_client": "OpenSSH_10.5p1, LibreSSL 3.3.6",
+  "transport": "Docker stdio to Linux sshd",
+  "test": "testAppIntentsAndSSHReviewWithLinuxPTY",
+  "xctest_seconds": 32.586,
+  "command": "scripts/test-workspace-ssh-mac.sh --agents",
+  "linux_report": {
+    "result": "pass",
+    "agent_clients": {
+      "claude-code": {
+        "version": "2.1.346",
+        "executable_sha256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb"
+      },
+      "codex": {
+        "version": "0.177.4",
+        "executable_sha256": "8258eb0e4ebc1e36afd199f9f043b3b7c81fd3bbd164f497838d5a3c0566c8a5"
+      }
+    },
+    "verified_native_turns": [
+      "claude-code-deny",
+      "claude-code-allow",
+      "codex-deny",
+      "codex-allow",
+      "reclaim",
+      "detach",
+      "after-attach"
+    ]
+  }
+}
