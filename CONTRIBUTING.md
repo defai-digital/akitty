@@ -405,6 +405,38 @@ Linux independently checks all seven CLI exit statuses, structured results
 and file effects. The fixture never contacts a model service. Use a separate
 host for real network loss, other agent versions and service configuration.
 
+For a longer AppKit transport test, choose a fresh output path and run
+
+```sh
+scripts/test-workspace-ssh-mac.sh --reconnects 2 132 >build/ssh-reconnects.json
+python3 -IB scripts/check-ssh-reconnects.py build/ssh-reconnects.json
+```
+
+Use 1–250 rounds and 6–600 seconds of hold time per round. The fixture
+requires a local Docker context with a Unix socket. Run from a clean,
+unchanged checkout to record a source revision suitable for comparison.
+The driver checks the revision and the Linux helper digest again at exit.
+For a 13-hour run plus setup and reconnect time, use 100 rounds of 480
+seconds. The first half of each hold leaves the connection idle. Test-only
+SSH proxies then close the existing pipes, without an app detach call.
+Only after AppKit and a new Linux listing both report disconnection does
+the driver release the four waiting shells. Linux checks all four writes.
+During the second half of the hold the disconnected views must stay frozen.
+
+An explicit attach must restore both tabs, the splits and focus, the four
+delayed lines and each shell's PID, Linux process start time and private
+shell variable. Each shell must accept fresh input. The timer starts at
+the attach request and stops once all four snapshots contain the expected
+output. It excludes the later input check. It measures offscreen AppKit
+recovery over Docker stdio. It does not measure display latency, a WAN
+outage, SSH server replacement or remote approval policy.
+
+The summary uses nearest-rank percentiles. With at least 100 rounds it
+compares the second and final tenths of the samples and flags a median
+increase of more than two host descriptors or 10% host RSS. Investigate
+flags separately from functional results. No raw PID, shell token,
+terminal text, user or host address belongs in the JSON.
+
 The timing probe includes JSON request overhead and does not measure UI
 latency, GPU behavior, idle power, or long-running stability.
 

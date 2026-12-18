@@ -19,6 +19,78 @@ COMMAND = [sys.executable, str(ROOT / "scripts/workspace-soak.py"),
 SPEC = importlib.util.spec_from_file_location("echo", ROOT / "scripts/workspace-muse-echo.py")
 echo = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(echo)
+ssh_report = runpy.run_path(str(ROOT / "scripts/check-ssh-reconnects.py"))
+
+
+class SSHReconnectTests(unittest.TestCase):
+    def report(self, count=2):
+        return dict(schema=1, result="pass", source="a" * 40, modified_source=False, helper_sha256="b" * 64,
+                    os_version="27.2.1", arch="arm64", panes=4, tabs=2, unique_shells=4,
+                    ssh_reconnects=count, hold_seconds=7, elapsed_seconds=count * 8 + 1,
+                    samples=[dict(round=n, elapsed_seconds=n * 8, connected_seconds=3, detached_seconds=4,
+                                  reconnect_ms=n * 5, host_rss_kib=100000, descriptors=17)
+                             for n in range(1, count + 1)])
+
+    def test_ssh_summary_accounts_for_the_slowest_round_and_resource_growth(self):
+        data = self.report(100)
+        for sample in data["samples"][90:]:
+            sample.update(host_rss_kib=111000, descriptors=20)
+        summary = ssh_report["validate"](data)
+        self.assertEqual(summary["reconnect_ms"], {"p50": 250, "p95": 475, "max": 500})
+        self.assertEqual(summary["flags"], ["descriptors", "host_rss_kib"])
+        self.assertEqual(summary["descriptors"]["warm_median"], 17)
+        self.assertEqual(summary["host_rss_kib"]["final_median"], 111000)
+        self.assertEqual(ssh_report["validate"](self.report())["flags"], [])
+
+    def test_ssh_report_rejects_missing_misordered_and_impossible_samples(self):
+        for changes in ({"result": "failed"}, {"source": "main"}, {"modified_source": 0},
+                        {"helper_sha256": "a" * 63}, {"panes": 3}, {"tabs": 1}, {"unique_shells": 3},
+                        {"elapsed_seconds": float("nan")}, {"elapsed_seconds": 1000}, {"samples": []}, {"ssh_reconnects": 3},
+                        {"hold_seconds": 9}, {"host": "fixture"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                ssh_report["validate"](dict(self.report(), **changes))
+        for changes in ({"round": True}, {"round": 2}, {"elapsed_seconds": 7}, {"connected_seconds": 2.99},
+                        {"connected_seconds": 4, "detached_seconds": 3}, {"reconnect_ms": 1001},
+                        {"reconnect_ms": float("inf")}, {"reconnect_ms": True}, {"host_rss_kib": -1},
+                        {"descriptors": 1024}, {"descriptors": False}, {"pid": 1}):
+            data = self.report()
+            data["samples"][0].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                ssh_report["validate"](data)
+        data = self.report(1)
+        data["elapsed_seconds"] = 101
+        data["samples"][0].update(elapsed_seconds=100, connected_seconds=93)
+        with self.assertRaises(ValueError):
+            ssh_report["validate"](data)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "report.json"
+            for raw in (b'{"schema":1,"schema":2}', b" " * (1024 * 1024) + b"{}"):
+                path.write_bytes(raw)
+                with self.assertRaises(ValueError):
+                    ssh_report["load_report"](path)
+
+    def test_ssh_stamp_checks_the_run_arguments_and_the_original_source(self):
+        raw = {k: v for k, v in self.report().items() if k in ssh_report["RAW_KEYS"]}
+        stamp = ssh_report["stamp_report"]
+        with mock.patch.dict(stamp.__globals__, git_output=lambda command, *_: "a" * 40 if command == "rev-parse" else ""), \
+                mock.patch("platform.mac_ver", return_value=("27.2.1", (), "")), mock.patch("platform.machine", return_value="arm64"):
+            self.assertEqual(stamp(raw, "b" * 64, "2", "7", "a" * 40), self.report())
+            for count, hold, source in (("3", "7", "a" * 40), ("2", "07", "a" * 40),
+                                        ("2", "7", "c" * 40), ("2", "7", "a" * 40 + "-modified")):
+                with self.assertRaises(ValueError):
+                    stamp(raw, "b" * 64, count, hold, source)
+
+    def test_ssh_reconnect_arguments_reject_bad_holds_before_build_or_docker(self):
+        for flags in ([], ["1"], ["251", "6"], ["2", "601"], ["01", "60"], ["1", "5"], ["2", "6", "7"]):
+            result = subprocess.run(["bash", "scripts/test-workspace-ssh-mac.sh", "--reconnects", *flags],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(result.stdout)
+        for flags in (["--native-lifetime", "900"], ["--native-server", "x", "--native-lifetime", "899"],
+                      ["--native-server", "x", "--native-lifetime", "262801"], ["--native-l", "900"]):
+            result = subprocess.run([sys.executable, "-IB", "scripts/workspace-ssh-loopback.py", *flags],
+                                    cwd=ROOT, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2, result.stderr)
 
 
 class WorkspaceSoakTests(unittest.TestCase):

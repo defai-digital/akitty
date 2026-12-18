@@ -387,23 +387,26 @@ def check(root):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--native-server", metavar="ED25519_PUBLIC_KEY")
+    parser.add_argument("--native-lifetime", type=int, metavar="SECONDS")
     modes.add_argument("--permission-soak", nargs=2, type=int, metavar=("ROUNDS", "INTERVAL_SECONDS"))
     args = parser.parse_args()
+    if args.native_lifetime is not None and (args.native_server is None or not 900 <= args.native_lifetime <= 73 * 3600):
+        parser.error("--native-lifetime requires --native-server and a duration of 900 seconds to 73 hours")
     if args.permission_soak:
         rounds, interval = args.permission_soak
         if not 3 <= rounds <= 30_000 or not 1 <= interval <= 10 or (rounds - 1) * interval > 72 * 3600:
             parser.error("Use 3–30000 rounds at 1–10 second intervals for at most 72 hours")
         run_server(lambda root: permission_soak(root, *args.permission_soak))
     elif args.native_server is not None:
-        run_server(None, native_server=args.native_server)
+        run_server(None, native_server=args.native_server, native_lifetime=args.native_lifetime or 900)
     else:
         run_server(check)
 
 
-def run_server(checker, native_server=None):
+def run_server(checker, native_server=None, native_lifetime=900):
     if native_server is not None and not re.fullmatch(r"[A-Za-z0-9+/]{68}", native_server):
         raise SystemExit("Expected the base64 field of a disposable Ed25519 public key")
     if not Path("/.dockerenv").exists() or {p.name for p in Path("/sys/class/net").iterdir()} != {"lo"}:
@@ -438,7 +441,7 @@ PidFile {root}/pid
             Path("/run/akitty-known").symlink_to(root / "known")
             if checker is not None:
                 checker(root)
-            time.sleep(900)  # Upper bound for an interrupted test runner.
+            time.sleep(native_lifetime)  # Upper bound for an interrupted test runner.
             return
         with subprocess.Popen(["/usr/sbin/sshd", "-D", "-f", config]) as server:
             try:
