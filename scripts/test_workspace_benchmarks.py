@@ -6,6 +6,7 @@ import json
 import math
 from operator import setitem
 from pathlib import Path
+import random
 import runpy
 from statistics import median
 import tempfile
@@ -440,10 +441,14 @@ class WorkspaceBenchmarks(unittest.TestCase):
             with self.subTest(candidate=candidate):
                 self.check_presentation(RESULTS / filename, candidate, text)
 
-    def presentation_measurements(self, path, candidate, text, schedule):
+    def presentation_measurements(self, path, candidate, text, schedule, *, frame_harness=None):
         record = json.loads(path.read_bytes())
         self.assertIn(f"(../benchmarks/results/{path.name})", text)
-        self.assertEqual(record["harness"], record["candidate"])
+        if frame_harness:
+            self.assertRegex(record["harness"], rf"^{frame_harness}[0-9a-f]{{33}}$")
+            self.assertIn(frame_harness, text)
+        else:
+            self.assertEqual(record["harness"], record["candidate"])
         self.assertTrue(record["candidate"].startswith(candidate))
         self.assertTrue(record["baseline"].startswith("62e5da1"))
         for key in ["baseline", "candidate"]:
@@ -468,6 +473,7 @@ class WorkspaceBenchmarks(unittest.TestCase):
 
         buckets = {}
         for run in runs:
+            self.assertEqual(run["schema"], 2 if frame_harness else 1)
             variant = run["variant"]
             hz = (120, 30, 75)[run["screen_index"]]
             for key in ["producer_sha256", "helper_sha256", "probe_sha256"]:
@@ -500,9 +506,10 @@ class WorkspaceBenchmarks(unittest.TestCase):
                     cpu = [scene[f"{p}_cpu_percent"] for p in ["host", "daemon"]]
                     rss = sum(scene[f"{p}_rss_bytes"][-1] for p in ["host", "daemon"]) / 2**20
                     buckets.setdefault(key, []).append([*latencies, *cpu, rss, scene["daemon_rss_bytes"][-1]])
-        for (hz, variant, scene), rows in buckets.items():
-            metrics = " | ".join(f"{median(col):.2f}" for col in zip(*(r[:6] for r in rows)))
-            self.assertIn(f"| {hz} | {variant} | {scene} | {len(rows)} | {metrics} |", text)
+        if not frame_harness:
+            for (hz, variant, scene), rows in buckets.items():
+                metrics = " | ".join(f"{median(col):.2f}" for col in zip(*(r[:6] for r in rows)))
+                self.assertIn(f"| {hz} | {variant} | {scene} | {len(rows)} | {metrics} |", text)
         return record, buckets
 
     def check_presentation(self, path, candidate, text):
@@ -540,6 +547,17 @@ class WorkspaceBenchmarks(unittest.TestCase):
         gaps = sorted(r["dispatch_to_presentation_ms"] - r["gpu_ms"] for r in rows)
         self.assertIn(f"{gaps[math.ceil(len(gaps) * .95) - 1]:.1f} ms", text)
 
+    def paired_display_changes(self, buckets, hz, scene):
+        base = buckets[hz, "base", scene]
+        single = buckets[hz, "single", scene]
+        self.assertEqual(len(base), len(single))
+
+        def changes(read):
+            return [100 * (read(b) / read(a) - 1) for a, b in zip(base, single)]
+
+        return (changes(lambda r: r[1]), changes(lambda r: r[3] + r[4]),
+                changes(lambda r: r[5]), changes(lambda r: r[6]))
+
     def test_display_comparisons_keep_the_three_modes_separate(self):
         text = performance_section("Workspace output across displays")
         prose = " ".join(text.split())
@@ -564,21 +582,74 @@ class WorkspaceBenchmarks(unittest.TestCase):
                 self.assertIn(f"{min(output):.2f} to {max(output):.2f} ms", prose)
                 self.assertIn(f"{max(events):.2f} ms at 30 Hz", prose)
             for scene in ("Output", "Input"):
-                base = buckets[hz, "base", scene]
-                single = buckets[hz, "single", scene]
-                self.assertEqual(len(base), len(single))
-                def changes(read):
-                    return [100 * (read(b) / read(a) - 1) for a, b in zip(base, single)]
-                p95 = changes(lambda row: row[1])
-                cpu = changes(lambda row: row[3] + row[4])
-                rss = changes(lambda row: row[5])
-                daemon = changes(lambda row: row[6])
+                p95, cpu, rss, daemon = self.paired_display_changes(buckets, hz, scene)
                 if scene == "Input" and hz in (75, 120):
                     self.assertEqual(sum(d > 10 for d in cpu), 1)
                     self.assertIn(f"{hz} Hz pair ({max(cpu):+.2f}%)", prose)
                 self.assertIn(f"| {hz} Hz {scene} | {median(p95):+.1f}% | {min(p95):+.1f}% to {max(p95):+.1f}% | "
                               f"{median(cpu):+.1f}% | {median(rss):+.1f}% | {median(daemon):+.1f}% | "
                               f"{sum(d > 10 for d in daemon)}/{len(daemon)} |", text)
+
+    def test_frame_timings_follow_the_presented_drawable(self):
+        text = performance_section("Workspace presentation by frame")
+        path = RESULTS / "workspace-frames-visible-ed62246-2026-12-18.json"
+        record, buckets = self.presentation_measurements(
+            path, "ed62246", text, [(1, 8, 2), (2, 4, 2), (0, 4, 2)], frame_harness="0ddcf8a")
+        earlier = json.loads((RESULTS / "workspace-displays-ed62246-2026-12-18.json").read_bytes())
+        stages = {}
+        completions = []
+        clocks = ["producer_ms", "draw_ms", "commit_ms", "gpu_ms", "dispatch_to_presentation_ms"]
+        for run in record["runs"]:
+            variant = run["variant"]
+            previous = next(r for r in earlier["runs"] if r["variant"] == variant)
+            for field in ("helper_sha256", "producer_sha256"):
+                self.assertEqual(run[field], previous[field])
+            self.assertNotEqual(run["probe_sha256"], previous["probe_sha256"])
+            for scene in run["results"]:
+                self.assertEqual(scene["incomplete_frames"], 0)
+                rows = [dict(zip(record["sample_columns"], row)) for row in scene["samples"]]
+                for row in rows:
+                    self.assertIs(row["frame_limit_exceeded"], False)
+                    self.assertIn(row["frame_count"], range(1, 33))
+                    self.assertTrue(row["producer_ms"] <= row["draw_ms"] <= row["commit_ms"] <= row["gpu_ms"])
+                    self.assertLessEqual(row["commit_ms"], row["dispatch_to_presentation_ms"])
+                    self.assertEqual(row["frame"], row["first_draw_frame"])
+                    self.assertEqual(row["frame"], row["first_gpu_frame"])
+                    if not row["warmup"]:
+                        self.assertGreaterEqual(row["dispatch_to_presentation_ms"], row["gpu_ms"])
+                hz = scene["mode_hz"]
+                if scene["scene"] == "output":
+                    parts = [sorted(r[b] - r[a] for r in rows[3:]) for a, b in zip(clocks, clocks[1:])]
+                    stages.setdefault((hz, variant), []).append(parts)
+                    if variant != "base":
+                        self.assertEqual(scene["latency_ms"]["p95"] > 50, hz == 30)
+                    if (hz, variant) == (30, "single"):
+                        completions.append(sorted(r["gpu_ms"] - r["producer_ms"] for r in rows[3:])[75])
+                elif variant != "base":
+                    self.assertLessEqual(scene["latency_ms"]["p99"], 100)
+        self.assertIn(f"{median(completions):.2f} ms", text)
+        for (hz, variant), runs in stages.items():
+            pairs = [f"{median(x[39] for x in series):.2f} / {median(x[75] for x in series):.2f}"
+                     for series in zip(*runs)]
+            over = sum(value > 1000 / hz for run in runs for value in run[-1])
+            p95 = [median(row[1] for row in buckets[hz, variant, label]) for label in ("Output", "Input")]
+            self.assertIn(f"| {hz} | {variant} | {' | '.join(pairs)} | {over}/{len(runs) * 80} | "
+                          f"{p95[0]:.2f} | {p95[1]:.2f} |", text)
+        for hz in (30, 75, 120):
+            for scene in ("Output", "Input"):
+                p95, cpu, rss, daemon = self.paired_display_changes(buckets, hz, scene)
+                interval = "—"
+                self.assertLessEqual(max(cpu + rss), 10)
+                self.assertEqual([i + 1 for i, d in enumerate(daemon) if d > 10],
+                                 [3] if (hz, scene) == (75, "Input") else [])
+                if (hz, scene) == (75, "Input"):
+                    self.assertIn(f"{daemon[2]:.2f}% more end RSS", text)
+                if hz == 30:
+                    rng = random.Random(6242026)
+                    samples = sorted(median(rng.choices(p95, k=8)) for _ in range(20000))
+                    interval = f"{samples[499]:+.1f}% to {samples[19499]:+.1f}%"
+                self.assertIn(f"| {hz} Hz {scene} | {median(p95):+.1f}% | {min(p95):+.1f}% to {max(p95):+.1f}% | "
+                              f"{interval} | {median(cpu):+.1f}% | {median(rss):+.1f}% | {median(daemon):+.1f}% |", text)
 
     def check_samples(self, fields, scene, index):
         self.assertEqual((scene["measured"], scene["missing_presentations"], scene["foreground_changes"]), (80, 0, 80))

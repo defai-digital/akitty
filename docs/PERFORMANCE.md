@@ -269,6 +269,81 @@ the baseline daemon's RSS.
   daemon increases above 10%. Short runs do not establish long-term
   memory stability.
 
+## Workspace presentation by frame
+
+The [follow-up traces](../benchmarks/results/workspace-frames-visible-ed62246-2026-12-18.json)
+use the same M3 Max, display modes, window, grids and concurrent
+endurance tests as the [previous comparison](#workspace-output-across-displays).
+The host objects, helper and producer still come from the paired builds
+of `62e5da1` and `ed62246`. The helper and producer digests match those
+in the earlier records. Only the probe changed. To reproduce, use the
+[workspace benchmark](../benchmarks/README.md#workspace-output-and-input)
+from `0ddcf8a` with `benchmarks/workspace-producer.c` from `ed62246`.
+
+The new probe matches the draw, command submission and GPU completion
+callback to the **same frame ID** as the displayed marker. It waits for
+outstanding callbacks that could change which frame appeared first. A
+callback timestamp includes handler scheduling. It does not measure the
+exact time the GPU finished. A negative difference is retained if the
+callback ran after the reported presentation.
+
+The run order was fixed in advance. There were eight alternating pairs
+at 30 Hz and four pairs each at 75 and 120 Hz. Each set ended with two
+grouped checks. The 38 runs on 18 December 2026 UTC returned 6,080
+measured samples and 228 warmups.
+
+The four stage columns show output P50 / P95 in milliseconds, using
+the median of each run's nearest-rank percentiles. Each row counts how
+often the last stage took longer than one nominal refresh period.
+The final two columns give end-to-end P95 for output and for foreground
+input with eight busy panes. Stage percentiles cannot be added together.
+
+| Hz | Build | Producer → draw | Draw → submit | Submit → callback | Callback → display | Over one period | Output P95 | Input P95 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 | base | 22.87 / 35.11 | 0.03 / 0.05 | 1.29 / 3.75 | 61.84 / 62.78 | 599/640 | 98.55 | 71.60 |
+| 30 | single | 1.57 / 3.31 | 0.03 / 0.05 | 1.05 / 3.14 | 46.66 / 62.32 | 579/640 | 65.82 | 68.15 |
+| 30 | grouped | 1.59 / 3.13 | 0.03 / 0.05 | 1.01 / 2.45 | 47.26 / 62.19 | 149/160 | 65.98 | 69.79 |
+| 75 | base | 12.44 / 20.98 | 0.03 / 0.05 | 1.34 / 3.79 | 17.78 / 22.17 | 304/320 | 38.81 | 36.05 |
+| 75 | single | 1.69 / 3.22 | 0.03 / 0.05 | 1.10 / 2.85 | 18.15 / 24.20 | 277/320 | 27.87 | 31.98 |
+| 75 | grouped | 1.68 / 3.21 | 0.03 / 0.06 | 1.08 / 3.20 | 18.69 / 24.81 | 135/160 | 29.93 | 31.71 |
+| 120 | base | 12.46 / 16.53 | 0.03 / 0.05 | 1.38 / 3.82 | 14.61 / 22.49 | 320/320 | 39.00 | 35.01 |
+| 120 | single | 1.68 / 3.45 | 0.03 / 0.05 | 1.01 / 2.88 | 19.04 / 22.64 | 320/320 | 28.12 | 32.23 |
+| 120 | grouped | 1.73 / 3.19 | 0.03 / 0.05 | 1.08 / 4.57 | 17.98 / 21.95 | 160/160 | 27.13 | 32.26 |
+
+The paired columns compare single with base and exclude grouped checks.
+CPU and RSS combine host and daemon. The last column isolates daemon
+RSS. Changes are medians of within-pair percentages. At 30 Hz only, the
+exploratory interval uses 20,000 bootstrap samples of eight whole pairs
+with replacement. Each scene resets Python's `random.Random(6242026)`,
+uses `choices` in round order and takes the 2.5th and 97.5th percentiles
+of the resampled medians. This describes these pairs on one machine.
+
+| Mode and scene | P95 change | P95 range | 95% interval | CPU | RSS | Daemon RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 30 Hz Output | -33.3% | -34.3% to -31.3% | -33.7% to -31.3% | -27.7% | +1.3% | +2.0% |
+| 30 Hz Input | -4.9% | -15.9% to +4.7% | -11.2% to -1.2% | +6.9% | +2.3% | +3.6% |
+| 75 Hz Output | -27.8% | -32.3% to -22.8% | — | -32.4% | +1.2% | +2.0% |
+| 75 Hz Input | -11.9% | -18.5% to +0.8% | — | +5.0% | +2.0% | +6.6% |
+| 120 Hz Output | -27.8% | -31.8% to -19.9% | — | -49.3% | +1.2% | +1.7% |
+| 120 Hz Input | -7.1% | -14.7% to -3.5% | — | +3.7% | +2.0% | +6.3% |
+
+- In all measured samples, the first observed draw and the first
+  completion callback belonged to the frame displayed. None had a
+  negative completion-to-display difference.
+- **30 Hz still misses the 50 ms output target.** For the single
+  candidate, output to the completion callback had a median P95 of
+  5.83 ms. The callback-to-display interval alone had a median P95 of
+  62.32 ms. This locates the delay after submission on this setup.
+  It does not identify the cause or justify changing display settings.
+- Every candidate run at 75 and 120 Hz met the output target. Input
+  stayed within 100 ms in all candidate samples in this series. The
+  earlier slow samples remain in the previous comparison. The two
+  series ran at different times, so their differences cannot measure
+  the effect of instrumentation alone.
+- Combined CPU and RSS stayed within the proposed 10% increase in each
+  pair. At 75 Hz the daemon alone used 13.43% more end RSS in the
+  third input pair. No other pair exceeded 10% for daemon RSS.
+
 ## Hidden workspace CPU and memory
 
 These local AppKit measurements compare v2.7.3 (`62e5da1`) and development
