@@ -224,7 +224,7 @@ final class AgentDecisionTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.orderFront(nil); defer { window.close() }
         for (code, expected) in [(NSApplication.ModalResponse.alertFirstButtonReturn, AgentRequests.Answer.allow), (.alertSecondButtonReturn, .deny), (.abort, .unanswered)] {
-            let alert = AgentRequests.decisionAlert(Self.bash, pane: 1)
+            let alert = AgentRequests.decisionAlert(Self.bash, target: .terminal(1))
             let pending = Task { await AgentRequests.answer(alert, in: window, timeout: 30) }
             try await waitUntil { window.attachedSheet != nil }
             window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: code)
@@ -233,11 +233,11 @@ final class AgentDecisionTests: XCTestCase {
             try await waitUntil { window.attachedSheet == nil }
         }
         // AkiTTY's own dismissals (timeout, a caller that went away) are never a Deny.
-        let timed = await AgentRequests.answer(AgentRequests.decisionAlert(Self.bash, pane: 1), in: window, timeout: 0.05)
+        let timed = await AgentRequests.answer(AgentRequests.decisionAlert(Self.bash, target: .terminal(1)), in: window, timeout: 0.05)
         XCTAssertEqual(timed, .expired)
         try await waitUntil { window.attachedSheet == nil }
         var alive = true
-        let dropped = Task { await AgentRequests.answer(AgentRequests.decisionAlert(Self.bash, pane: 1), in: window, timeout: 30, valid: { alive }) }
+        let dropped = Task { await AgentRequests.answer(AgentRequests.decisionAlert(Self.bash, target: .terminal(1)), in: window, timeout: 30, valid: { alive }) }
         try await waitUntil { window.attachedSheet != nil }
         alive = false
         let droppedAnswer = await dropped.value

@@ -73,7 +73,7 @@ struct AgentOverviewRow: Equatable {
         if agentControlled { executionEntry = trustedOwner.map { "Auto-approved · \($0)" } ?? "Host input lease" }
         else if workspace?.host != nil {
             if disconnected || snapshot?.exited == true || sshReview == nil { executionEntry = "Observation only" }
-            else { executionEntry = sshReview == .active ? "SSH permission review" : "Connecting SSH review…" }
+            else { executionEntry = sshReview == .active ? "SSH permission review (Preview)" : "Connecting SSH review (Preview)…" }
         }
         else if workspace != nil { executionEntry = requestsEnabled && !disconnected && snapshot?.exited != true ? "Review each request" : "Observation only" }
         else { executionEntry = trustedExecution ?? (requestsEnabled && snapshot?.shell?.ready == true ? "Local command requests" : "Observation only") }

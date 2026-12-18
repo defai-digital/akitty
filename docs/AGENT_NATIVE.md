@@ -118,7 +118,7 @@ Check the terminal before deciding what to do next.
 
 ### Remote Bash permission hooks
 
-In the current source build a user can [enable review for one SSH pane](USER_GUIDE.md#review-a-remote-bash-permission-request).
+The current Preview lets you [enable review for one SSH pane](USER_GUIDE.md#review-a-remote-bash-permission-request).
 It works independently of Local Agent Requests. A remote operator configures
 the matching Linux helper as a Bash `PermissionRequest` hook. The helper reads
 up to 1 MiB of JSON on standard input and accepts only a command with an

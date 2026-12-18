@@ -70,7 +70,7 @@ New request sources need denial, disconnect, timeout, and reclaim regressions,
 and a real PTY test with an observed effect.
 
 Keep decisions scoped to one attachment and verify the signed app and daemon
-together after upgrades. The current source build adds SSH permission review
+together after upgrades. The current source build previews SSH permission review
 for individual remote Bash hooks. The local agent socket stays private to
 this Mac. Remote command dispatch and input leases remain out of scope
 for the permission channel.

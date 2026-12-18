@@ -139,7 +139,7 @@ final class WorkspaceAccessibilityTests: XCTestCase {
                                                       cwd: "/tmp/demo", reason: "read back")
         let target = WorkspaceTarget(host: ssh ? "lab.example" : nil, name: "demo")
         let name = "\(target.title) · Pane 3"
-        let alert = AgentRequests.decisionAlert(request, pane: 91, offerAlwaysAllow: true, workspaceName: name, ssh: ssh)
+        let alert = AgentRequests.decisionAlert(request, target: ssh ? .sshWorkspace(name) : .localWorkspace(name), offerAlwaysAllow: true)
         alert.layout()
         let window = alert.window
         window.title = "Workspace review \(UUID())"
@@ -149,6 +149,7 @@ final class WorkspaceAccessibilityTests: XCTestCase {
         let rows = try await readWindow(window, showing: request.command)
         let spoken = Audit.spoken(rows)
         XCTAssertTrue(spoken.contains(ssh ? "SSH workspace \(name)" : "Local workspace \(name) on this Mac"), spoken)
+        XCTAssertEqual(spoken.contains("Preview"), ssh, spoken)
         XCTAssertTrue(spoken.contains("Allow Codex to run this Bash command?"), spoken)
         XCTAssertTrue(rows.contains { $0.role == kAXTextAreaRole && $0.label == "Complete exact command" &&
                                       $0.value == request.command }, spoken)

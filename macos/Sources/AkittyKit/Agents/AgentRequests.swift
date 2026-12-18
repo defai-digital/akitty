@@ -863,18 +863,27 @@ import AgentIPC
         }
     }
     private static let alwaysAllowButton = NSUserInterfaceItemIdentifier("AgentPermissionAlwaysAllow")
-    static func decisionAlert(_ request: PermissionRequest, pane: UInt64, offerAlwaysAllow: Bool = false,
-                              workspaceName: String? = nil, ssh: Bool = false) -> NSAlert {
-        let offerAlwaysAllow = offerAlwaysAllow && workspaceName == nil && !ssh
+    enum PermissionTarget {
+        case terminal(UInt64), localWorkspace(String), sshWorkspace(String)
+    }
+    static func decisionAlert(_ request: PermissionRequest, target: PermissionTarget, offerAlwaysAllow: Bool = false) -> NSAlert {
+        let location: String, ssh: Bool, canRemember: Bool
+        switch target {
+        case .terminal(let pane):
+            location = "Terminal \(pane)"; ssh = false; canRemember = offerAlwaysAllow
+        case .localWorkspace(let label):
+            location = "Local workspace \(label) on this Mac"; ssh = false; canRemember = false
+        case .sshWorkspace(let label):
+            location = "SSH workspace \(label) · Preview"; ssh = true; canRemember = false
+        }
         let name = agentNames[request.agent] ?? request.agent
         let alert = NSAlert(); alert.messageText = "Allow \(name) to run this \(request.tool) command?"
         let reason = request.reason.map { "\nReason given by \(name): \(ProgramStatusRecord.displayText(String($0.prefix(300))))" } ?? ""
-        let target = workspaceName.map { ssh ? "SSH workspace \($0)" : "Local workspace \($0) on this Mac" } ?? "Terminal \(pane)"
-        alert.informativeText = "\(target)\nDirectory reported by \(name): \(request.cwd.map { ProgramStatusRecord.displayText(String($0.prefix(512))) } ?? "unknown")\(reason)"
+        alert.informativeText = "\(location)\nDirectory reported by \(name): \(request.cwd.map { ProgramStatusRecord.displayText(String($0.prefix(512))) } ?? "unknown")\(reason)"
         let allow = alert.addButton(withTitle: "Allow Once")
         allow.keyEquivalent = ""
         allow.setAccessibilityHelp("Answer \(name)'s permission prompt with allow, once. \(name) runs the command itself.")
-        if offerAlwaysAllow {
+        if canRemember {
             let always = alert.addButton(withTitle: "Always Allow")
             always.identifier = alwaysAllowButton
             always.keyEquivalent = ""
@@ -895,7 +904,7 @@ import AgentIPC
             ? "The remote helper reports a request from this pane. The agent on the SSH host runs the command. AkiTTY only returns your answer to the waiting hook. Agent identity, directory and reason are unverified."
             : "\(name) asked from a process running in this terminal. \(name) runs the command itself, under its own sandbox and permission settings; AkiTTY only returns your answer and sends no input. The agent's identity, directory and reason are not verified.")
         var views: [NSView] = [scroll, note]
-        if offerAlwaysAllow {
+        if canRemember {
             views.append(NSTextField(wrappingLabelWithString: "Always Allow saves this exact command for \(name) in the displayed directory. Clear saved approvals in Settings → Agents."))
         }
         let stack = NSStackView(views: views); stack.orientation = .vertical; stack.alignment = .leading
@@ -909,6 +918,17 @@ import AgentIPC
         try Task.checkCancellation()
         try Self.validateDecisionCommand(request.command)
         if let permission = origin.remote, !permission.matches(request) { throw Self.cancelledApproval }
+        let target: PermissionTarget
+        if origin.remote != nil {
+            guard let label = terminal.session.workspaceLabel, terminal.session.workspace?.host != nil,
+                  terminal.session.workspacePane != nil else { throw Self.cancelledApproval }
+            target = .sshWorkspace(label)
+        } else if let label = terminal.session.workspaceLabel {
+            guard terminal.session.workspace?.host == nil else { throw Self.cancelledApproval }
+            target = .localWorkspace(label)
+        } else {
+            target = .terminal(terminal.session.id)
+        }
         let fingerprint = terminal.session.workspace == nil ? request.approvalFingerprint : nil
         let (id, deadline) = try admit(requestID: requestID, terminal: terminal, origin: origin)
         records[id]?.decision = true
@@ -938,9 +958,8 @@ import AgentIPC
                 if fromSavedRule {
                     answer = .allow
                 } else {
-                    let alert = Self.decisionAlert(request, pane: terminal.session.id,
-                                                   offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit,
-                                                   workspaceName: terminal.session.workspaceLabel, ssh: origin.remote != nil)
+                    let alert = Self.decisionAlert(request, target: target,
+                                                   offerAlwaysAllow: fingerprint != nil && savedApprovals.count < SavedAgentApprovals.limit)
                     answer = try await showSheet(alert, id: id, window: window, terminal: terminal, origin: origin, deadline: deadline) {
                         prompted = true
                         records[id]?.state = "awaiting_approval"

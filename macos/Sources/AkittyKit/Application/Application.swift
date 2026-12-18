@@ -957,7 +957,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
                                 ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
                                 ("Label Workspace Pane…", #selector(labelWorkspacePane(_:))),
                                 ("Clear Saved Pane Labels…", #selector(clearSavedPaneLabels(_:))),
-                                ("Review SSH Agent Requests…", #selector(toggleSSHReview(_:))),
+                                (Self.sshReviewTitle, #selector(toggleSSHReview(_:))),
                                 ("Export Workspace Diagnostics…", #selector(exportWorkspaceDiagnostics(_:))),
                                 ("Detach Workspace", #selector(detachPersistentWorkspace(_:))),
                                 ("End Workspace…", #selector(endPersistentWorkspace(_:)))] {
@@ -1037,7 +1037,7 @@ extension AkittyApplication: NSMenuItemValidation {
         if item.action == #selector(toggleSSHReview(_:)) {
             let window = NSApp.keyWindow?.windowController as? TerminalWindow
             let reviewing = window?.active?.sshReview != nil
-            item.title = reviewing ? "Stop Reviewing SSH Agent Requests" : "Review SSH Agent Requests…"
+            item.title = reviewing ? "Stop Reviewing SSH Agent Requests" : Self.sshReviewTitle
             return reviewing || (window?.workspaceEditing == false && window?.active?.session.sshReviewTransport != nil
                 && window?.active?.snapshot?.exited != true)
         }

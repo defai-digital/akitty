@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 pub(super) use hook::run as hook;
 
-const VERSION: u32 = 3;
+pub(super) const VERSION: u32 = 3;
 const MAX_FRAME: usize = 32_768;
 const OFFER_LIFETIME: Duration = Duration::from_secs(20);
 const REVIEW_LIFETIME: Duration = Duration::from_secs(45);

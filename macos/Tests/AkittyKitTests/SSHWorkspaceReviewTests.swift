@@ -114,6 +114,35 @@ extension WorkspaceTests {
         throw AkittyError.core("Timed out waiting for the SSH permission fixture.")
     }
 
+    @MainActor func testSSHReviewConfirmationHasNoReturnDefaultAndEscapeCancels() {
+        _ = NSApplication.shared
+        let prompt = AkittyApplication.sshReviewPrompt(target: "tools @ ci.example · Pane 3")
+        var step = 0
+        let timer = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                step += 1
+                guard step <= 40, let window = NSApp.modalWindow, window === prompt.window else {
+                    XCTFail("Expected the SSH confirmation to close after Escape")
+                    NSApp.abortModal()
+                    return
+                }
+                guard step <= 2 else { return }
+                XCTAssertNil(window.defaultButtonCell)
+                XCTAssertIdentical(window.initialFirstResponder, prompt.buttons[0])
+                XCTAssertEqual(prompt.buttons.map(\.keyEquivalent), ["\u{1b}", ""])
+                let key = step == 1 ? "\r" : "\u{1b}"
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                             windowNumber: window.windowNumber, context: nil, characters: key,
+                                             charactersIgnoringModifiers: key, isARepeat: false, keyCode: step == 1 ? 36 : 53)!
+                if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        defer { timer.invalidate() }
+        XCTAssertEqual(prompt.runModal(), .alertFirstButtonReturn)
+        XCTAssertGreaterThanOrEqual(step, 2, "Return alone must leave the confirmation open")
+    }
+
     @MainActor func testSSHReviewChecksIdentityAndNeverUsesLocalTransportsOrSavedRules() async throws {
         let (app, helper, env) = try await newWorkspace(layouts: true, displayHost: ReviewLink.host)
         let service = reviewService(app)
@@ -139,12 +168,16 @@ extension WorkspaceTests {
         let label = try XCTUnwrap(terminal.session.workspaceLabel)
         let prompt = AkittyApplication.sshReviewPrompt(target: label)
         XCTAssertEqual(prompt.buttons.map(\.title), ["Cancel", "Review This Pane"])
+        XCTAssertTrue(AkittyApplication.sshReviewTitle.contains("Preview"))
+        XCTAssertTrue(prompt.messageText.contains("Preview"))
+        XCTAssertIdentical(prompt.window.initialFirstResponder, prompt.buttons[0])
         XCTAssertTrue(prompt.messageText.contains("native @ dev@build.example · Pane 1"))
         let alert = AgentRequests.decisionAlert(.init(agent: "codex", tool: "Bash", command: "pwd", cwd: "/", reason: nil),
-                                                pane: 1, offerAlwaysAllow: true, workspaceName: label, ssh: true)
+                                                target: .sshWorkspace(label), offerAlwaysAllow: true)
         XCTAssertEqual(alert.buttons.map(\.title), ["Allow Once", "Deny"])
         XCTAssertEqual(alert.buttons.last?.keyEquivalent, "\r")
         XCTAssertTrue(alert.informativeText.contains("SSH workspace " + label))
+        XCTAssertTrue(alert.informativeText.contains("Preview"))
         XCTAssertFalse(alert.informativeText.contains("on this Mac"))
     }
 
@@ -163,6 +196,9 @@ extension WorkspaceTests {
         for (ticket, allow) in [(ReviewLink.first, false), (ReviewLink.second, true)] {
             link.push(ticket)
             try await waitForReview { window.attachedSheet != nil && service.pendingApprovalCount == 1 }
+            let confirmation = try XCTUnwrap(window.attachedSheet)
+            XCTAssertEqual(confirmation.defaultButtonCell?.title, "Deny")
+            XCTAssertEqual((confirmation.initialFirstResponder as? NSButton)?.title, "Deny")
             let row = try XCTUnwrap(service.historyRows().first)
             XCTAssertEqual(row.kind, "SSH permission")
             XCTAssertTrue(row.canShow)
@@ -186,7 +222,16 @@ extension WorkspaceTests {
                 _ = try await service.request("pwd", in: terminal, origin: .ssh(permission))
                 XCTFail("A permission hook cannot send terminal input")
             } catch {}
-            window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: allow ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+            XCTAssertIdentical(window.attachedSheet, confirmation)
+            if allow {
+                window.endSheet(confirmation, returnCode: .alertFirstButtonReturn)
+            } else {
+                let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                         windowNumber: confirmation.windowNumber, context: nil,
+                                                         characters: "\r", charactersIgnoringModifiers: "\r",
+                                                         isARepeat: false, keyCode: 36))
+                if !confirmation.performKeyEquivalent(with: key) { confirmation.sendEvent(key) }
+            }
             try await waitForReview { !service.hasActiveRequest && window.attachedSheet == nil }
             let answered = try XCTUnwrap(service.historyRows().first { $0.key == row.key })
             XCTAssertEqual(answered.phase, allow ? .allowed : .denied)
@@ -388,7 +433,7 @@ extension WorkspaceTests {
             }
             overview.refresh()
             overview.select(sessionID: pane.session.id)
-            XCTAssertEqual(overview.entries.first?.row.executionEntry, "SSH permission review")
+            XCTAssertEqual(overview.entries.first?.row.executionEntry, "SSH permission review (Preview)")
             XCTAssertEqual(overview.entries.first?.row.controller, "Human")
             XCTAssertEqual(overview.reclaimButton.title, "Stop SSH Review")
             XCTAssertTrue(overview.reclaimButton.isEnabled)

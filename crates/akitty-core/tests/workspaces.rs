@@ -417,6 +417,9 @@ fn workspace_updates_wake_on_output_and_revoke_the_old_offer_on_detach() {
     assert_eq!(new_watcher.0.read(&mut [0]).unwrap(), 0);
 }
 
+#[path = "workspaces/info.rs"]
+mod info;
+
 #[path = "workspaces/layout.rs"]
 mod layout;
 

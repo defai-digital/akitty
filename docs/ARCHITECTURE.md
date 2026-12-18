@@ -190,6 +190,11 @@ a Unix socket in a private user directory. The daemon verifies peer ownership
 and reserves the socket with a process lock. Workspaces use the same VT and
 native renderer as ordinary terminals.
 
+`akitty-workspace --version` and `--capabilities` read the installed build
+without resolving a socket, starting a service or looking up a workspace.
+The latter wraps the same capabilities a new daemon would send in `hello`.
+The app negotiates with the running daemon, which may predate that executable.
+
 The daemon reserves capacity before starting each shell outside the registry
 lock. The 32-pane limit per account includes pending launches and exited
 panes retained for review. New panes use the original shell, starting

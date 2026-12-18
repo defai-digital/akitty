@@ -81,6 +81,7 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         let scroll = try XCTUnwrap(sheet.contentView.flatMap { scrollView(in: $0) })
         XCTAssertGreaterThanOrEqual(scroll.visibleRect.height, 100, "the countdown must leave the command viewport visible")
         XCTAssertEqual(sheet.defaultButtonCell?.title, "Deny")
+        XCTAssertEqual((sheet.initialFirstResponder as? NSButton)?.title, "Deny")
         window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         _ = await task.value
     }
@@ -89,7 +90,7 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         _ = NSApplication.shared
         for agent in ["claude-code", "codex"] {
             let request = AgentRequests.PermissionRequest(agent: agent, tool: "Bash", command: "rm -rf build\nmake", cwd: "/tmp/project", reason: "clean build")
-            let alert = AgentRequests.decisionAlert(request, pane: 4, offerAlwaysAllow: true)
+            let alert = AgentRequests.decisionAlert(request, target: .terminal(4), offerAlwaysAllow: true)
             alert.layout()
             let elements = Self.elements(of: alert.window)
             let spoken = Self.spoken(elements)
@@ -104,7 +105,9 @@ final class AgentAccessibilityAuditTests: XCTestCase {
                 XCTAssertFalse(button?.help.isEmpty ?? true, "\(title) explains what it answers")
             }
             XCTAssertEqual(alert.window.defaultButtonCell?.title, "Deny")
-            let remote = AgentRequests.decisionAlert(request, pane: 4, offerAlwaysAllow: true, ssh: true)
+            XCTAssertEqual((alert.window.initialFirstResponder as? NSButton)?.title, "Deny")
+            let remote = AgentRequests.decisionAlert(request, target: .sshWorkspace("build @ ci.example · Pane 4"), offerAlwaysAllow: true)
+            XCTAssertTrue(remote.informativeText.contains("SSH workspace build @ ci.example · Pane 4 · Preview"))
             XCTAssertEqual(remote.buttons.map(\.title), ["Allow Once", "Deny"])
         }
     }

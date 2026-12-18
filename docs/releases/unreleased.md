@@ -114,7 +114,10 @@
   on the tested Mac.
 - Switching to a restored workspace tab focuses the pane you last used
   there, even if a different pane was created last.
-- Review individual Claude Code and Codex Bash permission requests in an
+- Use `akitty-workspace --version` and `--capabilities` to inspect the
+  installed helper without starting a service. The running daemon may still
+  use an older build.
+- **Preview** lets you review individual Claude Code and Codex Bash permission requests in an
   SSH pane with a matching Linux helper. Enable it for each pane after
   connecting. Both agents can start a separate Linux session for the hook.
   The remote agent runs the command. Check a lost reply in

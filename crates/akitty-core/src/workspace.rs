@@ -543,6 +543,21 @@ fn attach<'a>(
     Ok(attachment)
 }
 
+fn helper_capabilities() -> serde_json::Value {
+    #[cfg(target_os = "linux")]
+    let permission_protocol = Some(remote::VERSION);
+    #[cfg(not(target_os = "linux"))]
+    let permission_protocol = None::<u32>;
+    json!({
+        "protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
+        "local_approval": cfg!(target_os = "macos"),
+        "output_updates": true, "workspace_layouts": true, "workspace_starters": true,
+        "workspace_ids": true, "workspace_stacks": true,
+        "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
+        "ssh_permission_protocol": permission_protocol,
+    })
+}
+
 fn handle_action<'a>(
     action: Action,
     sessions: &'a Sessions,
@@ -550,12 +565,7 @@ fn handle_action<'a>(
     _writer: Option<&Arc<UnixStream>>,
 ) -> Result<Reply, String> {
     let data = match action {
-        Action::Hello => json!({"protocol": VERSION, "helper": env!("CARGO_PKG_VERSION"),
-                                "local_approval": cfg!(target_os = "macos"),
-                                "output_updates": true, "workspace_layouts": true, "workspace_starters": true,
-                                "workspace_ids": true, "workspace_stacks": true,
-                                "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
-                                "ssh_permission_protocol": cfg!(target_os = "linux").then_some(3)}),
+        Action::Hello => helper_capabilities(),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
             let entries = sessions.lock().unwrap().iter().filter_map(|(name, entry)| {
@@ -1103,7 +1113,7 @@ fn relay(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub fn run() -> io::Result<()> {
+fn workspace_directory() -> io::Result<PathBuf> {
     let directory = if let Some(directory) = std::env::var_os("AKITTY_WORKSPACE_DIR") {
         PathBuf::from(directory)
     } else {
@@ -1117,18 +1127,41 @@ pub fn run() -> io::Result<()> {
             "workspace socket directory must be absolute",
         ));
     }
-    match (std::env::args().nth(1).as_deref(), std::env::args().len()) {
-        (Some("serve"), 2) => serve(&directory),
-        (Some("relay"), 2) => relay(&directory),
+    Ok(directory)
+}
+
+pub fn run() -> io::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let command = args.next();
+    match (command.as_ref().and_then(|arg| arg.to_str()), args.len()) {
+        (Some("serve"), 0) => serve(&workspace_directory()?),
+        (Some("relay"), 0) => relay(&workspace_directory()?),
         #[cfg(target_os = "linux")]
-        (Some("permission-hook"), 3) => remote::hook(&directory, &std::env::args().nth(2).unwrap()),
-        (Some("--help"), 2) => {
-            println!("Usage: akitty-workspace serve | relay");
-            #[cfg(target_os = "linux")]
-            println!("       akitty-workspace permission-hook claude-code|codex");
-            Ok(())
+        (Some("permission-hook"), 1) => {
+            let agent = args.next().and_then(|arg| arg.into_string().ok())
+                .ok_or_else(|| io::Error::other("expected claude-code or codex"))?;
+            remote::hook(&workspace_directory()?, &agent)
         }
-        _ => Err(io::Error::other("usage: akitty-workspace serve | relay")),
+        // A newly installed executable can coexist with an older daemon.
+        // These commands inspect only this build, without resolving a socket.
+        (Some("--version"), 0) => writeln!(io::stdout().lock(), "akitty-workspace {}", env!("CARGO_PKG_VERSION")),
+        (Some("--capabilities"), 0) => {
+            let report = json!({
+                "scope": "installed_helper", "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
+                "ssh_permission_review": if cfg!(target_os = "linux") { "preview" } else { "unavailable" },
+                "capabilities": helper_capabilities(),
+            });
+            writeln!(io::stdout().lock(), "{report}")
+        }
+        (Some("--help"), 0) => {
+            let mut out = io::stdout().lock();
+            writeln!(out, "Usage: akitty-workspace serve | relay")?;
+            #[cfg(target_os = "linux")]
+            writeln!(out, "       akitty-workspace permission-hook claude-code|codex  (Preview)")?;
+            writeln!(out, "       akitty-workspace --version | --capabilities | --help")?;
+            writeln!(out, "--capabilities prints installed helper features as JSON without contacting a daemon.")
+        }
+        _ => Err(io::Error::other("usage: run akitty-workspace --help for available commands")),
     }
 }
 

@@ -1314,7 +1314,7 @@ import XCTest
             // A preexisting rule from an ordinary terminal must not authorize this same request.
             let request = AgentRequests.PermissionRequest(agent: agent, tool: "Bash", command: command, cwd: fixture.root.path, reason: nil, canRemember: true)
             try rules.save(XCTUnwrap(request.approvalFingerprint))
-            let alert = AgentRequests.decisionAlert(request, pane: terminal.session.id, offerAlwaysAllow: true, workspaceName: fixture.target.name)
+            let alert = AgentRequests.decisionAlert(request, target: .localWorkspace(fixture.target.name), offerAlwaysAllow: true)
             XCTAssertEqual(alert.buttons.map(\.title), ["Allow Once", "Deny"])
             XCTAssertTrue(alert.informativeText.contains(fixture.target.name))
             let invoke = "'\(cli)' --socket '\(fixture.socket)' \(hook)"

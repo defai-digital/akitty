@@ -530,6 +530,12 @@ completion remain untrusted. [Architecture](ARCHITECTURE.md#local-workspace-appr
 
 ## SSH workspace permission protocol
 
+`akitty-workspace --capabilities` prints one JSON object. Its `scope` is
+`installed_helper`, `os` and `arch` describe the build target, and
+`ssh_permission_review` is `preview` on Linux and `unavailable` on macOS.
+`capabilities` contains the protocol 1 `hello` data for this build. This
+offline diagnostic cannot establish daemon compatibility or grant approval.
+
 The Linux helper advertises `ssh_permission_protocol: 3` in its version 1
 `hello` reply. This optional channel carries one-time decisions for remote
 Bash permission hooks. Terminal operations stay on version 1. The native C

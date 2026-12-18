@@ -168,7 +168,7 @@ struct SSHReviewEvent: Decodable {
                 review.stop()
                 terminal?.show(AkittyError.core(started
                     ? "SSH permission review stopped. Check Request History before retrying anything."
-                    : "Cannot start SSH permission review. Check the Linux helper version and SSH connection."))
+                    : "Cannot start SSH permission review. Check the SSH connection and running Linux helper. An older daemon may still be running after an update."))
             }
         }
     }

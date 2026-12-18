@@ -351,20 +351,48 @@ before restarting the Mac. The new helper starts on demand.
 
 ### Use an SSH host
 
-On a Linux SSH host, install a helper that speaks workspace protocol 1.
-Build it from this repository and put it where noninteractive SSH commands
-can find it.
+Use workspace protocol 1 on Linux. For the features in this source build,
+build the Mac app and the helper from the same reviewed revision. The macOS
+download does not include a signed Linux executable. If your team supplies a
+Linux build, use its trusted signing key and verification procedure to check
+the signature and match the binary to its signed SHA-256 manifest **before**
+running it. Stop if either check fails. Otherwise build it yourself on Linux
+from a trusted checkout.
+
+For an upgrade or rollback, let work finish, then explicitly end each workspace
+you intend to retire. **Detach keeps shells running.** Stop the old daemon
+through your service manager or ask the host operator to stop it once all
+users of that account have finished. Stopping it ends all its remaining PTYs.
+Keep the previous reviewed build available for rollback.
 
 ```sh
 cargo build --release --locked -p akitty-core --bin akitty-workspace
+target/release/akitty-workspace --capabilities
 mkdir -p ~/.local/bin
 install -m 755 target/release/akitty-workspace ~/.local/bin/akitty-workspace
+cmp target/release/akitty-workspace ~/.local/bin/akitty-workspace
 ```
 
 Make sure `~/.local/bin` is in the host's noninteractive `PATH`. Connect normally in a terminal first to verify
 the host key and set up authentication that works without an interactive
 password prompt. Then enter the SSH host alias or `user@host` in AkiTTY. Store
 custom ports, jump hosts, and IPv6 addresses in your OpenSSH configuration.
+
+From the Mac, replace `my-host` with that alias. Check the exact path and
+the installed build without starting a daemon.
+
+```sh
+ssh my-host 'command -v akitty-workspace && akitty-workspace --version && akitty-workspace --capabilities'
+```
+
+Look for `scope` set to `installed_helper`, `os` set to `linux` and
+`capabilities.protocol` equal to `1`. The Preview below needs
+`capabilities.ssh_permission_protocol` equal to `3`. Development builds may
+share a version number. Older helpers may lack these options. The app checks
+the **running daemon** separately on connection. Replacing the executable
+does not upgrade an existing daemon. If the running helper lacks support,
+keep using the terminal with review off until you can finish the upgrade.
+Restart a managed service explicitly, then reconnect.
 
 The helper starts the per-account daemon on demand. Hosts configured to end
 user services on SSH logout need a persistent user service running
@@ -380,8 +408,9 @@ remain unavailable for workspaces.
 
 ### Review a remote Bash permission request
 
-Use a matching **current source build** on the Mac and Linux host. This
-option is unavailable in 2.7.3. Only enable it on a trusted host and account.
+**Preview** requires a [matching source build](#use-an-ssh-host) on the Mac
+and Linux host. This option is unavailable in the 2.7.3 release. Only enable
+it on a trusted host and account.
 
 1. On Linux, configure one command hook for the agent's `PermissionRequest`
    event with matcher `Bash`. For [Claude Code](https://code.claude.com/docs/en/hooks)
@@ -391,9 +420,10 @@ option is unavailable in 2.7.3. Only enable it on a trusted host and account.
    if the helper is outside the agent's PATH. Allow at least 60 seconds for
    the hook. The app leaves your remote configuration untouched.
 2. Attach to the SSH workspace. Select the pane where the agent will run.
-   Choose **Shell → Review SSH Agent Requests…** and check the destination,
-   workspace and pane number before choosing **Review This Pane**. Agent
-   Overview shows **SSH permission review** when the connection is ready.
+   Choose **Shell → Review SSH Agent Requests (Preview)…** and check the destination,
+   workspace and pane number before choosing **Review This Pane**. Press
+   Escape to cancel. Return alone leaves review off. Agent
+   Overview shows **SSH permission review (Preview)** when the connection is ready.
 3. Run the agent directly in that pane. Check the exact Bash command in each prompt.
    **Deny** is the default. **Allow Once** returns a single answer to the
    agent. AkiTTY never types the command. The agent name, directory and

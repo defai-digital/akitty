@@ -39,7 +39,7 @@ extension AkittyApplication {
             prompt.informativeText = """
                 Each shell starts in the same folder and runs its usual startup files. Closing the window keeps the shells running. Use ⌘D to split or ⌘T for a tab.
 
-                Local review applies to all panes and requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → Review SSH Agent Requests after connecting.
+                Local review applies to all panes and requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → \(AkittyApplication.sshReviewTitle) after connecting.
                 """
             AkittyApplication.workspaceFields([name, host, localRow, remoteFolder, layoutRow, approval], in: prompt)
             prompt.window.initialFirstResponder = name
@@ -469,16 +469,22 @@ extension AkittyApplication {
         return controller
     }
 
+    static let sshReviewTitle = "Review SSH Agent Requests (Preview)…"
+
     static func sshReviewPrompt(target: String) -> NSAlert {
         let prompt = NSAlert()
-        prompt.messageText = "Review SSH permission requests for \(target)?"
+        prompt.messageText = "Review SSH permission requests for \(target)? (Preview)"
         prompt.informativeText = """
-            Trust this SSH host and account before continuing. A configured Claude Code or Codex hook can ask you about one Bash command at a time. The remote agent runs it. Agent identity and directory are unverified.
+            Continue only if you trust this SSH host and account. A configured Claude Code or Codex hook can ask you about one Bash command at a time. The remote agent runs it. Agent identity and directory are unverified.
 
             Review stops when you detach or reclaim control. If no answer arrives, the agent handles its own prompt. This does not grant terminal input or connect the remote host to Local Agent Requests.
             """
-        prompt.addButton(withTitle: "Cancel")
-        prompt.addButton(withTitle: "Review This Pane")
+        let cancel = prompt.addButton(withTitle: "Cancel")
+        prompt.addButton(withTitle: "Review This Pane").keyEquivalent = ""
+        // Assigning the default cell overrides the Cancel key when AppKit lays out the alert.
+        cancel.keyEquivalent = "\u{1b}"
+        prompt.layout()
+        prompt.window.initialFirstResponder = cancel
         prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-ssh-review")
         return prompt
     }
