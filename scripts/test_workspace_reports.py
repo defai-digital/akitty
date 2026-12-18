@@ -147,6 +147,17 @@ class WorkspaceReports(unittest.TestCase):
     def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
+    def test_repeated_pane_moves_preserve_the_debug_growth_findings(self):
+        for run, moves in (("fixed", 0), ("moving", 12000)):
+            with self.subTest(run=run):
+                self.check_remount(f"appkit-remount-{run}.json", 1000, 8, 0, source="4a1a745", moves=moves,
+                                   helper="ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684")
+        for run, moves in (("early", 1200), ("fixed", 0), ("moving", 1200)):
+            with self.subTest(debug=run):
+                self.check_remount(f"appkit-remount-debug-{run}.json", 100, 8, 0, source="97a04be", moves=moves,
+                                   helper="80f97a0f4d69ab5e9eb765e12cbd439715545247c8c9d5b1c2da8e3fd6b2ce99",
+                                   debug=True, flags=("helper.rss_kib",))
+
     def test_remount_distinguishes_uniform_and_mixed_workspaces_with_identical_totals(self):
         uniform = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
         mixed = dict(uniform, schema=2, starter_pane_counts=[3, 5] * 4)
@@ -235,34 +246,46 @@ class WorkspaceReports(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     analyze_remount(invalid)
 
-    def check_remount(self, filename, rounds, groups, hold):
+    def check_remount(self, filename, rounds, groups, hold, *, source="c708fca", helper=None,
+                      moves=0, debug=False, flags=()):
         data = json.loads((DOCS / "qualification" / filename).read_bytes())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{filename})", text)
         self.assertIn(data["source"][:7], text)
-        self.assertRegex(data["source"], r"^c708fca[0-9a-f]{33}$")
+        self.assertRegex(data["source"], rf"^{source}[0-9a-f]{{33}}$")
         self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
-        self.assertEqual((data["configuration"], data["modified_source"]), ("release", False))
+        self.assertEqual(data["configuration"], "debug" if debug else "release")
+        self.assertIs(data["modified_source"], debug)
         self.assertEqual((data["rounds"], data["workspaces"], data["hold_seconds"]), (rounds, groups, hold))
-        self.assertEqual(data["helper_sha256"], json.loads(
-            (DOCS / "qualification/appkit-recovery-100.json").read_bytes())["helper_sha256"])
+        if helper is None:
+            helper = json.loads((DOCS / "qualification/appkit-recovery-100.json").read_bytes())["helper_sha256"]
+        else:
+            self.assertIn(helper, text)
+        self.assertEqual(data["helper_sha256"], helper)
+        self.assertEqual(data["schema"], 3 if moves else 1)
         self.check_settled(data["daemon_before"], data["daemon_after"])
         self.assertEqual(len(data["end_workspace_seconds"]), groups)
         self.assertTrue(all(value > 0 for value in data["end_workspace_seconds"]))
         measured = analyze_remount(data)
         self.assertEqual((measured["window"], measured["assessment"], measured["flags"]),
-                         (rounds // 10, "within budget", []))
+                         (rounds // 10, "inspect" if flags else "within budget", list(flags)))
+        self.assertEqual(measured.get("pane_moves", 0), moves)
         self.assertIn(f"{data['elapsed_seconds']:,.3f} s", text)
         self.assertIn(f"{data['verified_host_mounts']:,} pane mounts", text)
-        for field in ("snapshotReplies", "notifications"):
-            total = sum(row["updates"][field] for row in data["samples"])
-            self.assertIn(f"{total:,}", text)
+        notifications, replies = (sum(row["updates"][key] for row in data["samples"])
+                                  for key in ("notifications", "snapshotReplies"))
+        self.assertIn(f"{notifications:,}", text)
+        self.assertIn(f"{replies:,}", text)
+        if source in ("4a1a745", "97a04be"):
+            self.assertIn(f"(qualification/{filename}) | {moves:,} | {data['elapsed_seconds']:,.3f} s | "
+                          f"{notifications:,} | {replies:,} |", text)
         for process in ("host", "helper"):
             stats = measured[process]
             for key in ("rss_kib", "threads", "descriptors"):
                 pair = stats[key]
                 self.assertIn(f"{pair['start_median']:g} → {pair['end_median']:g}", text)
             self.assertIn(f"{stats['rss_kib']['change_percent']:+.3f}%", text)
+            self.assertIn(f"| {stats['rss_kib']['peak']} |", text)
             if hold:
                 self.assertIn(f"{stats['active_cpu_percent']:.3f}%", text)
             else:

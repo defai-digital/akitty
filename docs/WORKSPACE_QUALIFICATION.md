@@ -149,6 +149,58 @@ workspaces the helper returned to six descriptors and two threads.
 This was a rapid cycling check. It does not establish memory behavior
 over several days or with a visible renderer.
 
+### Moving live panes between tabs
+
+Each optimized run at `4a1a745` made 32,000 pane mounts in 1,000
+rounds with the same 32 shells per run, eight workspaces and no timed
+hold. Odd rounds in the moving case transferred the selected pane
+to a new tab and then to its right neighbor. Even rounds returned
+it to the original tab. The host checked view identity and focus,
+received fresh PID-marked output on every pane and verified the
+resulting layout at the next attachment. Both runs used helper SHA-256
+`ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684`.
+
+| Workload | Moves | Duration | Notifications | Snapshot replies |
+| --- | ---: | ---: | ---: | ---: |
+| [Fixed](qualification/appkit-remount-fixed.json) | 0 | 1,731.537 s | 133,300 | 187,600 |
+| [Moving](qualification/appkit-remount-moving.json) | 12,000 | 2,374.509 s | 220,047 | 313,465 |
+
+The same detached median windows and full-run peaks apply. Both helpers
+returned to six descriptors and two threads after shutdown. The two runs
+overlapped and performed different work. Their durations cannot isolate
+the cost of a pane move.
+
+| Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads |
+| --- | --- | --- | --- | --- | --- |
+| Fixed host | 140048 → 146592 | +4.673% | 146880 | 8 → 8 | 42 → 40 |
+| Fixed helper | 24576 → 24608 | +0.130% | 24608 | 294 → 294 | 66 → 66 |
+| Moving host | 160688 → 167328 | +4.132% | 167872 | 8 → 8 | 62 → 61 |
+| Moving helper | 25968 → 26272 | +1.171% | 26272 | 294 → 294 | 66 → 66 |
+
+Three earlier debug runs from a modified `97a04be` each made
+3,200 pane mounts. All three exceeded the helper resident memory budget when
+comparing rounds 11–20 and 91–100. The checker still flags these runs
+for inspection. The fixed layout crossed the threshold too. The data
+cannot attribute growth to moving panes. Changes to build configuration,
+host checks, layout and test length prevent treating the longer optimized
+runs as proof of a fix for the debug result. The debug helper SHA-256 was
+`80f97a0f4d69ab5e9eb765e12cbd439715545247c8c9d5b1c2da8e3fd6b2ce99`.
+
+| Debug workload | Moves | Duration | Notifications | Snapshot replies |
+| --- | ---: | ---: | ---: | ---: |
+| [Initial moves](qualification/appkit-remount-debug-early.json) | 1,200 | 161.589 s | 15,287 | 17,545 |
+| [Fixed](qualification/appkit-remount-debug-fixed.json) | 0 | 148.603 s | 14,300 | 16,126 |
+| [Revised moves](qualification/appkit-remount-debug-moving.json) | 1,200 | 213.543 s | 23,270 | 28,814 |
+
+| Debug workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads |
+| --- | --- | --- | --- | --- | --- |
+| Initial host | 149424 → 155008 | +3.737% | 156816 | 8 → 8 | 43.5 → 44 |
+| Initial helper | 25080 → 27840 | +11.005% | 27840 | 294 → 294 | 66 → 66 |
+| Fixed host | 143584 → 147352 | +2.624% | 147696 | 8 → 8 | 44 → 41 |
+| Fixed helper | 24224 → 27760 | +14.597% | 27760 | 294 → 294 | 66 → 66 |
+| Revised host | 160296 → 167584 | +4.547% | 169184 | 8 → 8 | 60 → 58 |
+| Revised helper | 25928 → 28696 | +10.676% | 28704 | 294 → 294 | 66 → 66 |
+
 ## Reattachment and resource recovery
 
 | Test | Load | Observed result |
