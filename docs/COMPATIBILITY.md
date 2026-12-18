@@ -39,6 +39,33 @@ editor, SSH and concurrent CLI runs with their build identities and measurements
 | ProMotion display timing | [Native refresh policy tests](../macos/Tests/AkittyKitTests/AkittyTests.swift), [renderer architecture](ARCHITECTURE.md) | ProMotion is the display target. Use a physical display to measure presentation cadence and key-to-paint latency. The published PTY benchmark measures write-to-reply throughput with the apps hidden. |
 | Native renderer fallback warning | [Pane status tests](../macos/Tests/AkittyKitTests/CalmChromeTests.swift) | Forced software rendering shows a short warning with full diagnostics in the tooltip and accessibility help. The warning and keyboard reclaim action coexist during an agent input lease. |
 
+## AX Code Desktop Web trial
+
+On 18 December 2026 UTC, the [Desktop integration test](../packages/akitty-web/browser/desktop.spec.ts)
+used UI source from AX Code Desktop at
+`339d86a32e2eb8e8ecd89b9d5ca3ece20b884b47` on Apple Silicon macOS 27.2.1.
+The two private Web trees were checked against separate AkiTTY commits.
+
+| Web version | AkiTTY commit | Imported files | SOURCE.json SHA-256 |
+| --- | --- | ---: | --- |
+| Desktop 0.6.12 | `27ff1eac3650807bcaa76f1f63bba00988c85e31` (v1.4.1) | 57 | `b877556bc5f941ab252fdeae3ee34a256ed97c8da59fa57378f78d8a756f2c08` |
+| Trial 0.6.32 | `0472cddeb01fd88531791b53e35cd34f8b09cb1c` (untagged) | 62 | `bb81f3042ae87a01e4535d4cd23c15dd6354a4aa1980aec6ca8c424d682fd6c3` |
+
+Both trees passed UI component checks in Chromium 156.0.8078.4, Firefox
+157.0 and WebKit 27.2. Each browser loaded the expected WASM, displayed
+a canvas, and exercised CJK buffer contents, focus, keyboard forwarding,
+resize, session replacement and unmount. The host's TypeScript 5.9.3
+caught a NodeList iteration dependency in an earlier candidate. Both
+trees now type-check with that compiler and the original DOM libraries.
+
+The [source handoff](../packages/akitty-web/README.md#reproduce-a-desktop-source-import)
+was also exercised in a disposable Desktop checkout. Its verification
+hook accepted the new manifest. The Web tests passed 729 cases with two
+skips, and the UI type check and all ten mocked viewport tests passed.
+A separate Vite 7.3.7 build of the real component ran in the three browsers.
+This trial did not update Desktop's tracked dependency, package Electron,
+use a host PTY or authorize registry publication.
+
 ## macOS deployment target checks
 
 The installed app requires **Apple Silicon and macOS 27.2 or later**.
