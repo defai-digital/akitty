@@ -7,6 +7,7 @@ import AppKit
     private struct Group: Decodable {
         let name, identity: String
         let layout: WorkspaceLayout
+        let moved: WorkspaceLayout?
         let pids: [Int]
     }
 
@@ -14,46 +15,43 @@ import AppKit
                     hold: Int = 0, tracker: WorkspaceRemount? = nil) async throws {
         let data = try Data(contentsOf: root.appendingPathComponent("expected.json"))
         let groups = try JSONDecoder().decode([Group].self, from: data)
-        for group in groups { try group.layout.validate() }
+        for group in groups { try group.layout.validate(); try group.moved?.validate() }
+        let moved = groups.compactMap(\.moved)
+        let moving = !moved.isEmpty
+        let paired: [[UInt32]] = [[1, 2], [3, 4]], joined: [[UInt32]] = [[1], [3, 4, 2]]
+        let odd = !round.isMultiple(of: 2)
         let uniform = groups.allSatisfy {
-            $0.pids.count == 4 && $0.layout.tabs.map(\.panes) == [[1, 2], [3, 4]]
+            $0.pids.count == 4 && $0.layout.tabs.map(\.panes) == (moving && !odd ? joined : paired)
         }
         let starters = groups.count.isMultiple(of: 2) && groups.enumerated().allSatisfy { index, group in
             let starter: WorkspaceStarter = index.isMultiple(of: 2) ? .three : .five
             return group.pids.count == starter.count && starter.accepts(group.layout)
         }
         guard (1...8).contains(groups.count), uniform || starters,
+              !moving || (tracker != nil && uniform && moved.count == groups.count
+                 && moved.allSatisfy { $0.tabs.map(\.panes) == (odd ? joined : paired) && $0.selected == 2 }),
               Set(groups.flatMap(\.pids)).count == 4 * groups.count else {
             throw AkittyError.core("Expected four shells per group or pairs of three and five distinct shells.")
         }
         var windows: [TerminalWindow] = []
         var panes: [(view: TerminalView, pid: Int)] = []
+        var layouts = groups.map(\.layout)
         defer { windows.forEach { $0.window?.close() } }
-        for group in groups {
-            let opening = try await app.workspaceClient.open(.init(host: nil, name: group.name), create: false,
-                directory: nil, instance: nil, workspaceID: group.identity, allowRequests: false, preferences: .load())
-            guard opening.layout == group.layout else {
-                opening.discard()
-                throw AkittyError.core("The reattached layout changed during host interruption \(round).")
-            }
-            // Assemble the native views without putting these repeated test
-            // windows in front of the user's work.
-            let window = try app.mountWorkspace(opening)
-            windows.append(window)
+        func checkGeometry(_ window: TerminalWindow, _ layout: WorkspaceLayout) throws {
             window.window?.layoutIfNeeded()
-            guard window.workspaceLayout() == group.layout,
-                  window.active?.session.workspacePane?.id == group.layout.selected,
-                  window.window?.firstResponder === window.active,
-                  window.panes.compactMap({ $0.terminal.session.workspacePane?.id }) == group.layout.ids else {
+            guard window.workspaceLayout() == layout,
+                  window.active?.session.workspacePane?.id == layout.selected,
+                  window.window?.firstResponder === window.active else {
                 throw AkittyError.core("The mounted tabs, pane order or focus changed.")
             }
             // A hidden tab can report its saved weights while its actual
             // bounds are zero. Select every tab and check the mounted views.
-            for (index, tab) in group.layout.tabs.enumerated() {
+            for (index, tab) in layout.tabs.enumerated() {
                 window.selectTab(at: index)
                 window.window?.layoutIfNeeded()
                 guard let split = window.tabs.selectedTabViewItem?.view as? NSSplitView,
-                      split.arrangedSubviews.count == tab.panes.count, split.bounds.width > split.dividerThickness else {
+                      split.arrangedSubviews.count == tab.panes.count, split.bounds.width > split.dividerThickness,
+                      split.arrangedSubviews.compactMap({ ($0 as? TerminalPane)?.terminal.session.workspacePane?.id }) == tab.panes else {
                     throw AkittyError.core("Missing or unmeasurable test tab \(index).")
                 }
                 guard window.active?.session.workspacePane?.id == tab.focused,
@@ -68,13 +66,26 @@ import AppKit
                     }
                 }
             }
-            guard let selected = group.layout.tabs.firstIndex(where: { $0.focused == group.layout.selected }) else {
+            guard let selected = layout.tabs.firstIndex(where: { $0.focused == layout.selected }) else {
                 throw AkittyError.core("Missing selected pane.")
             }
             window.selectTab(at: selected)
-            guard window.workspaceLayout() == group.layout else {
+            guard window.workspaceLayout() == layout else {
                 throw AkittyError.core("Selecting the restored tabs changed the saved layout.")
             }
+        }
+        for group in groups {
+            let opening = try await app.workspaceClient.open(.init(host: nil, name: group.name), create: false,
+                directory: nil, instance: nil, workspaceID: group.identity, allowRequests: false, preferences: .load())
+            guard opening.layout == group.layout else {
+                opening.discard()
+                throw AkittyError.core("The reattached layout changed during host interruption \(round).")
+            }
+            // Assemble the native views without putting these repeated test
+            // windows in front of the user's work.
+            let window = try app.mountWorkspace(opening)
+            windows.append(window)
+            try checkGeometry(window, group.layout)
             for (pane, pid) in zip(window.panes, group.pids) {
                 let view = pane.terminal
                 guard view.session.workspacePane?.attachment.workspaceID == group.identity,
@@ -109,8 +120,8 @@ import AppKit
                   panes.allSatisfy({ !$0.view.session.workspaceDisconnected && $0.view.workspaceDisplayState == .notifications }) else {
                 throw AkittyError.core("Unexpected window, review service or snapshot state during recovery.")
             }
-            for (window, group) in zip(windows, groups) {
-                guard window.tabChips.map(\.workspacePaneNumber) == group.layout.tabs.map(\.focused),
+            for (window, layout) in zip(windows, layouts) {
+                guard window.tabChips.map(\.workspacePaneNumber) == layout.tabs.map(\.focused),
                       window.tabChips.allSatisfy({ $0.workspaceSummary == nil && $0.activity == .none }),
                       window.workspaceBar?.pending.isHidden == true,
                       window.workspaceBar?.status.stringValue == WorkspaceDisplayState.notifications.label else {
@@ -122,11 +133,47 @@ import AppKit
         let revisions = panes.map { $0.view.snapshot?.revision }
         try Data().write(to: root.appendingPathComponent("live-\(round)"), options: .withoutOverwriting)
         try await check("live")
-        guard app.windows.count == groups.count,
-              app.workspaceEntities().map(\.id) == panes.map({ app.workspaceIntentID(for: $0.view) }) else {
+        let initialIDs = panes.map { app.workspaceIntentID(for: $0.view) }
+        guard app.windows.count == groups.count, app.workspaceEntities().map(\.id) == initialIDs else {
             throw AkittyError.core("The mounted panes do not match the application registry.")
         }
         try tracker?.start()
+        if moving, let tracker {
+            let originalPanes = panes.map { $0.view.session.workspacePane?.id }
+            let steps: [WorkspacePaneMove] = odd ? [.newTab, .right] : [.left]
+            for (window, expected) in zip(windows, moved) {
+                let subject = window.active
+                let original = window.panes.map(\.terminal)
+                guard subject?.session.workspacePane?.id == 2 else { throw AkittyError.core("Wrong pane before move.") }
+                for step in steps {
+                    guard window.moveWorkspacePane(step), window.active === subject,
+                          window.window?.firstResponder === subject, window.window?.isVisible == false,
+                          window.panes.count == original.count,
+                          window.panes.allSatisfy({ pane in original.contains { $0 === pane.terminal } }) else {
+                        throw AkittyError.core("A pane move lost its original view, focus or tab in round \(round).")
+                    }
+                    if step == .newTab {
+                        let intermediate = WorkspaceLayout(selected: 2, tabs: [
+                            .init(panes: [1], focused: 1, weights: [1]),
+                            .init(panes: [2], focused: 2, weights: [1]),
+                            .init(panes: [3, 4], focused: 4, weights: [620000, 380000])
+                        ])
+                        try checkGeometry(window, intermediate)
+                    }
+                    tracker.didMovePane()
+                }
+                try checkGeometry(window, expected)
+            }
+            layouts = moved
+            let ordered = windows.flatMap(\.panes).map { app.workspaceIntentID(for: $0.terminal) }
+            guard app.workspaceEntities().map(\.id) == ordered,
+                  panes.map({ app.workspaceIntentID(for: $0.view) }) == initialIDs,
+                  panes.map({ $0.view.session.workspacePane?.id }) == originalPanes,
+                  panes.allSatisfy({ !$0.view.session.acceptsLocalAgentRequests }) else {
+                throw AkittyError.core("Moving panes changed the attachment references.")
+            }
+            try await check("live")
+        }
         if hold > 0 {
             var remaining = hold
             while remaining > 0 {
@@ -142,12 +189,16 @@ import AppKit
                 }
                 remaining -= interval
             }
+        }
+        // Even the zero-hold move test requires fresh PID-tagged output on
+        // every original view after it reaches its final position.
+        if hold > 0 || moving {
             try Data().write(to: root.appendingPathComponent("confirm-\(round)"), options: .withoutOverwriting)
             try await check("confirmed")
         }
-        for (window, group) in zip(windows, groups) {
-            guard window.workspaceLayout() == group.layout, window.window?.firstResponder === window.active,
-                  window.active?.session.workspacePane?.id == group.layout.selected else {
+        for (window, layout) in zip(windows, layouts) {
+            guard window.workspaceLayout() == layout, window.window?.firstResponder === window.active,
+                  window.active?.session.workspacePane?.id == layout.selected else {
                 throw AkittyError.core("Layout or keyboard focus changed under live output.")
             }
         }

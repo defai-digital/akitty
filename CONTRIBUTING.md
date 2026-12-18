@@ -257,6 +257,7 @@ for setup, mounting and teardown each round. For example, run
 scripts/test-app-intents.sh --check-release --check-reattach 1000 8 0 >build/remount.json
 scripts/test-app-intents.sh --check-release --check-reattach 1200 2 57 >build/remount-long.json
 scripts/test-app-intents.sh --check-release --check-starters 1000 8 60 >build/remount-starters.json
+scripts/test-app-intents.sh --check-release --check-moves 1000 8 42 >build/remount-moves.json
 ```
 
 With `--check-reattach`, each group has four PTYs, two split tabs with
@@ -264,7 +265,16 @@ the second pane focused, and an alternating selected tab across groups.
 With `--check-starters`, supply an even number of groups. The driver
 requests alternating three-shell and five-shell layouts directly from
 the helper and checks each tab, including the last single-pane tab.
-Both workloads run local Python counters on the same total number of
+With `--check-moves`, every group has four panes. In odd rounds the
+host moves pane 2 to a new tab and then into the split on the right.
+In even rounds it moves the pane back to its original tab. The driver
+supplies both expected layouts independently. The host checks keyboard
+focus, divider positions, terminal views and attachment references.
+Each new attachment checks the saved layout from the previous round.
+The report records the number of moves in every round. The driver
+also checks the final layout before ending the shells.
+
+All three workloads run local Python counters on the same total number of
 PTYs. The driver checks the original process ID, window registry,
 first responder and saved geometry before and after live output. A
 nonzero hold requires progress every 2–6 seconds and a fresh marker

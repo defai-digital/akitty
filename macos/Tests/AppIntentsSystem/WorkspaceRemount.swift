@@ -58,6 +58,7 @@ private struct WorkspaceSample: Encodable {
         let ready, mounted, detached: Point
         let updates: WorkspaceCounters
         let released_windows, released_views: Int
+        let pane_moves: Int?
     }
 
     private let controllers = NSHashTable<TerminalWindow>.weakObjects()
@@ -68,10 +69,12 @@ private struct WorkspaceSample: Encodable {
     private var mounted: Point?
     private var updates = WorkspaceCounters()
     private var mountedWindows = 0, mountedViews = 0
+    private var moves = 0
 
     private init(daemon: Int32) { self.daemon = daemon }
 
     func start() throws { ready = try Point(daemon: daemon) }
+    func didMovePane() { moves += 1 }
 
     func observe(_ owners: [TerminalWindow]) throws {
         for owner in owners {
@@ -106,7 +109,8 @@ private struct WorkspaceSample: Encodable {
             try await Task.sleep(for: .milliseconds(50))
             if controllers.allObjects.isEmpty && windows.allObjects.isEmpty && views.allObjects.isEmpty {
                 return try Record(round: round, ready: ready, mounted: mounted, detached: Point(daemon: daemon), updates: updates,
-                                  released_windows: mountedWindows, released_views: mountedViews)
+                                  released_windows: mountedWindows, released_views: mountedViews,
+                                  pane_moves: moves == 0 ? nil : moves)
             }
         } while ContinuousClock.now < deadline
         throw AkittyError.core("Detach \(round) retained \(controllers.allObjects.count) controllers, \(windows.allObjects.count) windows and \(views.allObjects.count) panes.")

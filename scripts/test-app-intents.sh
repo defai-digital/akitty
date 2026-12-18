@@ -8,6 +8,7 @@ soak=
 interruptions=
 remount=
 starters=0
+moves=0
 config=debug
 if [[ $mode == --check-release ]]; then
     config=release
@@ -15,12 +16,12 @@ if [[ $mode == --check-release ]]; then
         mode=--check-host
     elif [[ ( $# == 2 && $2 == --check-archive-upgrade ) || ( $# == 3 && $2 == --check-upgrade )
             || ( $# == 4 && ( $2 == --soak-muse || $2 == --check-interruptions ) )
-            || ( $# == 5 && ( $2 == --check-reattach || $2 == --check-starters ) ) ]]; then
+            || ( $# == 5 && ( $2 == --check-reattach || $2 == --check-starters || $2 == --check-moves ) ) ]]; then
         shift
         mode=$1
     fi
 fi
-if [[ ( $mode == --check-reattach || $mode == --check-starters ) && $# == 4 ]]; then
+if [[ ( $mode == --check-reattach || $mode == --check-starters || $mode == --check-moves ) && $# == 4 ]]; then
     if [[ ! $2 =~ ^[1-9][0-9]{0,3}$ || ! $3 =~ ^[1-8]$ || ! $4 =~ ^(0|[1-9][0-9]{0,2})$ ]] ||
             (( $2 > 2000 || $4 == 1 || $4 > 600 || $2 * $4 > 259200 )); then
         echo 'Expected 1–2000 rounds, 1–8 workspaces, and a hold of 0 or 2–600 seconds (at most 72 hours of holds).' >&2
@@ -32,6 +33,8 @@ if [[ ( $mode == --check-reattach || $mode == --check-starters ) && $# == 4 ]]; 
             exit 2
         fi
         starters=1
+    elif [[ $mode == --check-moves ]]; then
+        moves=1
     fi
     remount=$2
     groups=$3
@@ -76,6 +79,7 @@ elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode !=
        scripts/test-app-intents.sh [--check-release] --check-interruptions COUNT WORKSPACES
        scripts/test-app-intents.sh [--check-release] --check-reattach COUNT WORKSPACES HOLD_SECONDS
        scripts/test-app-intents.sh [--check-release] --check-starters COUNT EVEN_WORKSPACES HOLD_SECONDS
+       scripts/test-app-intents.sh [--check-release] --check-moves COUNT WORKSPACES HOLD_SECONDS
        scripts/test-app-intents.sh [--check-release] --soak-muse SECONDS /path/to/muse' >&2
     exit 2
 fi
@@ -243,7 +247,7 @@ for ((n=0; n<250; n++)); do
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
 if [[ -n $remount ]]; then
-    python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$remount" "$groups" "$config" "$hold" "$starters"
+    python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$remount" "$groups" "$config" "$hold" "$starters" "$moves"
 elif [[ -n $interruptions ]]; then
     python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$interruptions" "$groups" "$config"
 elif [[ -n $soak ]]; then

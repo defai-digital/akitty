@@ -24,7 +24,14 @@ def analyze(report):
     # Each pair of starters also has eight shells. Check the actual
     # per-workspace counts before applying the common totals and budgets.
     sizes = report.get("starter_pane_counts")
-    if report["schema"] == 1:
+    moves = report["schema"] == 3
+    if moves:
+        if (type(report.get("verified_pane_moves")) is not int
+                or report["verified_pane_moves"] != groups * (rounds + (rounds + 1) // 2)):
+            raise ValueError("Unexpected total pane moves")
+    elif "verified_pane_moves" in report:
+        raise ValueError("Unexpected pane moves in a fixed layout run")
+    if report["schema"] == 1 or moves:
         if ("starter_pane_counts" in report or type(report.get("panes_per_workspace")) is not int
                 or report["panes_per_workspace"] != 4):
             raise ValueError("Expected four panes in each workspace")
@@ -34,7 +41,7 @@ def analyze(report):
         raise ValueError("Expected pairs of three-shell and five-shell starters")
     previous = None
     for number, row in enumerate(samples, 1):
-        check_sample(row, number, groups, hold, previous, clock="elapsed_seconds")
+        check_sample(row, number, groups, hold, previous, clock="elapsed_seconds", moves=moves)
         previous = row["detached"]
     elapsed = report["elapsed_seconds"]
     if (samples[0]["ready"]["elapsed_seconds"] != 0 or type(elapsed) not in (float, int)
@@ -59,6 +66,8 @@ def analyze(report):
     window = rounds // 10 if rounds >= 100 else 0
     flags = []
     summary = dict(rounds=rounds, window=window, flags=flags)
+    if moves:
+        summary["pane_moves"] = report["verified_pane_moves"]
     for process in ("host", "helper"):
         stats = {}
         for field in ("rss_kib", "descriptors", "threads"):

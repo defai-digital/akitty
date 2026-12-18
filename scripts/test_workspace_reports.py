@@ -159,6 +159,26 @@ class WorkspaceReports(unittest.TestCase):
             with self.assertRaises(ValueError):
                 analyze_remount(report)
 
+    def test_moved_panes_require_the_expected_sequence_and_total(self):
+        base = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
+        # Exercise the validator with five synthetic rounds, ending on an odd
+        # round. Keep the actual published report and its schema unchanged.
+        samples = [dict(row, pane_moves=n) for row, n in zip(base["samples"], [16, 8, 16, 8, 16])]
+        moved = dict(base, schema=3, samples=samples, rounds=5, verified_host_mounts=160, verified_pane_moves=64)
+        self.assertEqual(analyze_remount(moved)["pane_moves"], 64)
+        even = [dict(row, pane_moves=16 if i % 2 == 0 else 8) for i, row in enumerate(base["samples"][:100])]
+        summary = analyze_remount(dict(moved, rounds=100, samples=even, verified_host_mounts=3200,
+                                       verified_pane_moves=1200))
+        self.assertEqual((summary["pane_moves"], summary["window"]), (1200, 10))
+        swapped = [dict(samples[0], pane_moves=8), dict(samples[1], pane_moves=16)] + samples[2:]
+        for candidate in (dict(moved, schema=1), dict(moved, schema=2),
+                          dict(moved, starter_pane_counts=[3, 5] * 4), dict(moved, samples=samples[:-1]),
+                          dict(moved, verified_pane_moves=64.0), dict(moved, verified_pane_moves=65),
+                          dict(moved, samples=swapped), dict(moved, samples=[base["samples"][0]] + samples[1:]),
+                          dict(moved, samples=[dict(samples[0], pane_moves=16.0)] + samples[1:])):
+            with self.assertRaises((ValueError, RuntimeError)):
+                analyze_remount(candidate)
+
     def check_remount(self, filename, rounds, groups, hold):
         data = json.loads((DOCS / "qualification" / filename).read_bytes())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
