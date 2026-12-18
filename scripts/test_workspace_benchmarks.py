@@ -379,11 +379,19 @@ class WorkspaceBenchmarks(unittest.TestCase):
                 self.assertIn(f"−{-median(changes[start::2]):.2f}% {label} first", text)
 
     def test_presentation_samples_and_comparisons(self):
-        path = RESULTS / "workspace-macos-2026-12-18.json"
+        first, second = performance_section("Persistent workspace presentation").split(
+            "\n### Repeat with direct notifications\n")
+        for filename, candidate, text in (("workspace-macos-2026-12-18.json", "dbdf123", first),
+                                          ("workspace-macos-2ab39d0-2026-12-18.json", "2ab39d0", second)):
+            with self.subTest(candidate=candidate):
+                self.check_presentation(RESULTS / filename, candidate, text)
+
+    def check_presentation(self, path, candidate, text):
         record = json.loads(path.read_bytes())
-        text = performance_section("Persistent workspace presentation")
         self.assertIn(f"(../benchmarks/results/{path.name})", text)
         self.assertEqual(record["harness"], record["candidate"])
+        self.assertTrue(record["candidate"].startswith(candidate))
+        self.assertTrue(record["baseline"].startswith("62e5da1"))
         for key in ["baseline", "candidate"]:
             self.assertRegex(record[key], r"^[0-9a-f]{40}$")
             self.assertIn(record[key][:7], text)
@@ -395,6 +403,11 @@ class WorkspaceBenchmarks(unittest.TestCase):
         self.assertTrue(all(a["start_utc"] < b["start_utc"] for a, b in zip(runs, runs[1:])))
         self.assertEqual(len({r["producer_sha256"] for r in runs}), 1)
         self.assertEqual(len({r["helper_sha256"] for r in runs}), 2)
+        self.assertEqual(len({r["probe_sha256"] for r in runs}), 3)
+        for key, group in (("probe_sha256", lambda r: r["variant"]),
+                           ("helper_sha256", lambda r: r["variant"] == "base")):
+            for category in {group(r) for r in runs}:
+                self.assertEqual(len({r[key] for r in runs if group(r) == category}), 1)
 
         buckets = {}
         for run in runs:
@@ -421,6 +434,9 @@ class WorkspaceBenchmarks(unittest.TestCase):
                         self.assertEqual(len(scene["updates"]), 1 + 8 * index)
                         for counts in scene["updates"]:
                             self.assertEqual(counts["failures"] + counts["fallbacks"] + counts["rejections"], 0)
+                        if candidate == "2ab39d0" and hz == 120:
+                            for counts in scene["updates"][1:]:
+                                self.assertEqual(round(counts["notifications"] / scene["wall_seconds"]), 29)
                     self.check_samples(record["sample_columns"], scene, index)
                     key = (hz, variant, "Input" if index else "Output")
                     latencies = [scene["latency_ms"][f"p{q}"] for q in (50, 95, 99)]
@@ -440,11 +456,22 @@ class WorkspaceBenchmarks(unittest.TestCase):
             rss = [100 * (b[5] / a[5] - 1) for a, b in zip(base, single)]
             for deltas in (cpu, rss):
                 self.assertIn(f"{median(deltas):+.1f}%".replace("-", "−"), text)
+            if candidate == "2ab39d0" and scene == "Input":
+                daemon = [100 * (b[4] / a[4] - 1) for a, b in zip(base, single)]
+                self.assertGreater(min(daemon), 10)
+                self.assertIn(f"{median(daemon):+.1f}%", text)
+                points = median(r[4] for r in single) - median(r[4] for r in base)
+                self.assertIn(f"{points:.2f} percentage points", " ".join(text.split()))
             for variant in ("single", "grouped"):
                 self.assertTrue(all(r[1] <= (50 if scene == "Output" else 100)
                                     for r in buckets[120, variant, scene]))
         for variant in ("single", "grouped"):
             self.assertGreater(buckets[30, variant, "Output"][0][1], 50)
+            self.assertLess(buckets[30, variant, "Input"][0][1], 100)
+        scene = runs[-1]["results"][0]
+        rows = [dict(zip(record["sample_columns"], r)) for r in scene["samples"][3:]]
+        gaps = sorted(r["dispatch_to_presentation_ms"] - r["gpu_ms"] for r in rows)
+        self.assertIn(f"{gaps[math.ceil(len(gaps) * .95) - 1]:.1f} ms", text)
 
     def check_samples(self, fields, scene, index):
         self.assertEqual((scene["measured"], scene["missing_presentations"], scene["foreground_changes"]), (80, 0, 80))

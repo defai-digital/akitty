@@ -98,6 +98,51 @@ establish a regression or a general display guarantee.
 Run `python3 scripts/test_workspace_benchmarks.py` to verify the sample
 counts, presentation times, CPU ratios and table against the raw values.
 
+### Repeat with direct notifications
+
+A second [13-run series](../benchmarks/results/workspace-macos-2ab39d0-2026-12-18.json)
+on 18 December 2026 compared `62e5da1` with `2ab39d0`. Both builds used
+the measurement sources from `2ab39d0` with identical grids, pacing,
+sample counts and alternating order. The machine and displays were the
+same. Other workspace endurance runs, including the AppKit reattachment
+and hidden resource tests, continued during this series. Compare the two
+builds within each series. The baseline itself varied between series.
+
+The test matched all 2,080 measurements and 78 warmups to their
+presentations. It uses fixed visible grids. The grouped run checks PTY
+grouping without exercising the split view's divider geometry.
+
+| Hz | Build | Scene | Runs | P50 | P95 | P99 | Host CPU % | Daemon CPU % | End RSS MiB |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120 | base | Output | 4 | 29.56 | 40.25 | 46.00 | 7.37 | 0.55 | 92.34 |
+| 120 | single | Output | 4 | 20.78 | 28.00 | 45.64 | 3.77 | 0.13 | 93.71 |
+| 120 | grouped | Output | 2 | 20.59 | 27.76 | 35.42 | 3.68 | 0.13 | 94.19 |
+| 120 | base | Input | 4 | 27.67 | 33.16 | 39.48 | 29.28 | 4.86 | 114.05 |
+| 120 | single | Input | 4 | 23.16 | 31.44 | 33.58 | 29.37 | 5.56 | 116.56 |
+| 120 | grouped | Input | 2 | 23.42 | 30.98 | 33.39 | 30.66 | 4.91 | 117.83 |
+| 30 | base | Output | 1 | 84.65 | 98.83 | 99.40 | 7.02 | 0.19 | 93.16 |
+| 30 | single | Output | 1 | 50.48 | 66.59 | 75.07 | 5.26 | 0.14 | 94.28 |
+| 30 | grouped | Output | 1 | 50.09 | 66.10 | 67.88 | 5.03 | 0.14 | 94.38 |
+| 30 | base | Input | 1 | 53.40 | 70.00 | 98.80 | 27.11 | 4.59 | 114.89 |
+| 30 | single | Input | 1 | 50.04 | 66.41 | 70.35 | 29.57 | 6.13 | 117.02 |
+| 30 | grouped | Input | 1 | 51.68 | 66.71 | 73.37 | 29.20 | 5.26 | 119.66 |
+
+At 120 Hz, paired output P95 fell by 25.8–36.0% and input P95 fell by
+3.0–12.4%. The median paired change in combined CPU was −50.7% for
+output and +2.9% for input. End RSS changed by +1.4% and +1.3%,
+respectively. The input scenario has a cost worth tracking separately.
+**Daemon CPU rose in all four pairs**, by a median +13.3% relative
+to the baseline. The difference between the two medians was 0.70
+percentage points of one core. Each of the eight background panes
+received about 29 hints per second. No fallback, snapshot failure
+or queue rejection occurred.
+
+Every 120 Hz candidate run met both proposed P95 targets. At 30 Hz,
+input stayed below 100 ms, but output again exceeded 50 ms in both
+configurations. For grouped output on that display the P95 interval
+from GPU completion to presentation alone was 64.3 ms. One run per
+configuration cannot characterize all displays.
+
 ## Hidden workspace CPU and memory
 
 These local AppKit measurements compare v2.7.3 (`62e5da1`) and development
