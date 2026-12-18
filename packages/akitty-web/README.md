@@ -80,6 +80,33 @@ The generated files need no bundler, TypeScript compiler or CDN.
 `npm run test:browser -- browser/standalone.spec.ts` checks the built folder
 under a nested URL, including engine loading, resizing and page teardown.
 
+### Pin a reviewed browser build
+
+Keep the package version and SHA-256 of the original manifest in the
+host's reviewed dependency record. From an approved reference build,
+record the version from the source package and hash the raw manifest bytes.
+
+```sh
+node -p 'require("./package.json").version'
+shasum -a 256 reference/manifest.json
+```
+
+Before serving a separate build or copy, use the verifier from the trusted
+source checkout. Supply both recorded values independently of the candidate.
+
+```sh
+npm run verify:standalone -- candidate "$WEB_VERSION" "$MANIFEST_SHA256"
+```
+
+Verification reads a fixed set of regular files without running the module
+or WASM. It checks the private package identity, required exports listed in
+the manifest, file digests and engine ABI metadata. It rejects extra entries,
+links and incomplete bundles. The manifest limit is 16 KiB, the payload limit
+is 1 MiB per file and the total limit is 2 MiB. Success prints byte counts
+and hashes. Keep the verified directory immutable during use. The digest
+checks a copy against your pin. It cannot authenticate the original build.
+Run `npm run test:standalone` to compare two local builds and exercise failure cases.
+
 ## Verify a standalone browser host
 
 After installing the development dependencies and Playwright browsers, run

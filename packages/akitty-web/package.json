@@ -28,6 +28,8 @@
     "test": "vitest run",
     "build:wasm": "bash scripts/build-wasm.sh",
     "build:standalone": "node scripts/build-standalone.mjs",
+    "verify:standalone": "node scripts/verify-standalone.mjs",
+    "test:standalone": "node --test scripts/verify-standalone.test.mjs",
     "browser:serve": "vite --host 127.0.0.1 --port 4179 --strictPort",
     "test:browser": "playwright test"
   },

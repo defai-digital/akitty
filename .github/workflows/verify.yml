@@ -110,6 +110,7 @@ jobs:
           cache: npm
           cache-dependency-path: packages/akitty-web/package-lock.json
       - run: npm ci --ignore-scripts
+      - run: npm run test:standalone
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:browser
       - name: Retain browser failure evidence

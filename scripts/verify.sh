@@ -35,6 +35,7 @@ AKITTY_SDK_ABI_SMOKE="$PWD/build/sdk-abi-smoke" npm --prefix packages/akitty-sdk
 npm ci --ignore-scripts --prefix packages/akitty-web
 npm --prefix packages/akitty-web run type-check
 npm --prefix packages/akitty-web test
+npm --prefix packages/akitty-web run test:standalone
 npm --prefix packages/akitty-web exec -- playwright install chromium firefox webkit
 npm --prefix packages/akitty-web run test:browser
 # AppKit can keep animation workers alive across tests when the display is

@@ -21,6 +21,8 @@
   type definitions. Local packages exclude test files and browser reports.
   Run [`npm run build:standalone`](../../packages/akitty-web/README.md#build-a-standalone-browser-module)
   to get a browser module, matching WASM, manifest and local preview.
+  Hosts can check a separate build against a reviewed version and
+  manifest digest with `npm run verify:standalone` before loading it.
 - Keep up to eight panes across tabs and splits in one local or SSH
   workspace with a matching helper. Reattaching restores the same shells,
   tab order, divider positions and focus. Close the window to detach, or
