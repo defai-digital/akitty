@@ -131,9 +131,11 @@ class WorkspaceSoakTests(unittest.TestCase):
                      detached=point(i*5+3, i+1.8, memory=8000 if i < 10 else 1000)) for i in range(100)]
 
         def report(size):
+            baseline = dict(rss_kib=6000, descriptors=6, threads=1)
             return dict(schema=1, result="pass", rounds=size, hold_seconds=2, elapsed_seconds=size*5,
                         samples=rows[:size], verified_host_mounts=size*4, workspaces=1, panes_per_workspace=4,
-                        verified_shells=4)
+                        verified_shells=4, end_workspace_seconds=[0.03], daemon_before=baseline,
+                        daemon_after=dict(baseline, threads=2))
 
         self.assertEqual(analyze(report(99))["assessment"], "short run")
         baseline = analyze(report(100))
@@ -147,6 +149,9 @@ class WorkspaceSoakTests(unittest.TestCase):
                                           threads=21+growth)
             self.assertEqual(analyze(report(100))["flags"], expected)
         for edit in (dict(schema=True), dict(rounds=99), dict(elapsed_seconds=float("inf")),
+                     dict(end_workspace_seconds=[]), dict(end_workspace_seconds=[float("nan")]),
+                     dict(daemon_after=dict(rss_kib=6000, threads=3, descriptors=6)),
+                     dict(daemon_after=dict(rss_kib=6000, threads=1, descriptors=7)),
                      dict(hold_seconds=3), dict(verified_host_mounts=399)):
             with self.subTest(edit=edit), self.assertRaises((ValueError, RuntimeError)):
                 analyze(dict(report(100), **edit))

@@ -29,6 +29,18 @@ def analyze(report):
     if (samples[0]["ready"]["elapsed_seconds"] != 0 or type(elapsed) not in (float, int)
             or not 0 < previous["elapsed_seconds"] <= elapsed < 1e12):
         raise ValueError("Unexpected time range")
+    shutdown = report["end_workspace_seconds"]
+    if (not isinstance(shutdown, list) or len(shutdown) != groups
+            or any(type(value) not in (float, int) or not 0 < value <= elapsed for value in shutdown)
+            or sum(shutdown) > elapsed):
+        raise ValueError("Missing or invalid workspace shutdown times")
+    before, after = report["daemon_before"], report["daemon_after"]
+    for point in (before, after):
+        if (not isinstance(point, dict) or set(point) != {"threads", "descriptors", "rss_kib"}
+                or any(type(value) is not int or value <= 0 for value in point.values())):
+            raise ValueError("Invalid helper cleanup measurement")
+    if after["descriptors"] > before["descriptors"] or after["threads"] > before["threads"] + 1:
+        raise ValueError("Helper resources did not settle after shutdown")
 
     # Repeated mounts warm fonts, reusable buffers and AppKit worker pools.
     # Compare the next tenth after warm-up with the last tenth, including all
