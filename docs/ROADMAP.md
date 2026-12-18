@@ -114,9 +114,10 @@ single-pane polling path.
 
 ### Follow-up qualification and distribution
 
-- Exercise [opt-in request summaries](USER_GUIDE.md#find-a-request-and-check-its-receipt)
-  across app upgrades. Keep the live approval queue and receipt actions local
-  to a single launch.
+- Repeat the [development upgrade check](SIRI.md#test-app-intents-in-a-private-app)
+  with two released builds once both support multi-pane workspaces and
+  opt-in request summaries. Keep the live approval queue and receipt
+  actions local to a single launch.
 - Qualify packaged desktop hosts using the [private Web package](../packages/akitty-web/README.md#verify-a-standalone-browser-host)
   or [standalone ES module](../packages/akitty-web/README.md#build-a-standalone-browser-module).
   Browser tests already cover Vite and plain HTTP. The program SDK has

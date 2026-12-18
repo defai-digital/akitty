@@ -3,6 +3,7 @@
 set -euo pipefail
 mode=${1:---build-only}
 previous=
+archive_upgrade=0
 soak=
 interruptions=
 remount=
@@ -12,7 +13,8 @@ if [[ $mode == --check-release ]]; then
     config=release
     if [[ $# == 1 ]]; then
         mode=--check-host
-    elif [[ ( $# == 3 && $2 == --check-upgrade ) || ( $# == 4 && ( $2 == --soak-muse || $2 == --check-interruptions ) )
+    elif [[ ( $# == 2 && $2 == --check-archive-upgrade ) || ( $# == 3 && $2 == --check-upgrade )
+            || ( $# == 4 && ( $2 == --soak-muse || $2 == --check-interruptions ) )
             || ( $# == 5 && ( $2 == --check-reattach || $2 == --check-starters ) ) ]]; then
         shift
         mode=$1
@@ -56,6 +58,9 @@ elif [[ $mode == --soak-muse && $# == 3 ]]; then
     # Reserve the original stdout for one validated report.
     exec 3>&1 1>&2
     mode=--check-host
+elif [[ $mode == --check-archive-upgrade && $# == 1 ]]; then
+    archive_upgrade=1
+    mode=--check-host
 elif [[ $mode == --check-upgrade && $# == 2 ]]; then
     previous="$2/Contents/MacOS/akitty-workspace"
     if [[ $previous != /* ]]; then previous="$PWD/$previous"; fi
@@ -67,6 +72,7 @@ elif [[ $mode == --check-upgrade && $# == 2 ]]; then
 elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode != --run ) ]]; then
     echo 'Usage: scripts/test-app-intents.sh [--build-only | --check-host | --check-release | --run]
        scripts/test-app-intents.sh [--check-release] --check-upgrade path/to/v2.7.3/Akitty.app
+       scripts/test-app-intents.sh [--check-release] --check-archive-upgrade
        scripts/test-app-intents.sh [--check-release] --check-interruptions COUNT WORKSPACES
        scripts/test-app-intents.sh [--check-release] --check-reattach COUNT WORKSPACES HOLD_SECONDS
        scripts/test-app-intents.sh [--check-release] --check-starters COUNT EVEN_WORKSPACES HOLD_SECONDS
@@ -98,8 +104,6 @@ derived=
 trap cleanup EXIT
 mkdir -p build
 scratch="$PWD/macos/.build"
-optimization=-Onone
-swift_build=(swift build --package-path macos --configuration "$config" --disable-automatic-resolution)
 if [[ $config == release ]]; then
     # A release fixture uses the packaged helper and shell hook. Keep the
     # testable Swift module out of the production SwiftPM build directory.
@@ -137,22 +141,29 @@ PY
     for hook in .zshenv akitty.bash akitty.zsh bashrc; do
         cmp "$resources/shell-integration/$hook" "macos/Sources/AkittyKit/Resources/shell-integration/$hook"
     done
-    optimization=-O
     scratch="$root/swift"
-    swift_build+=(--scratch-path "$scratch" -Xswiftc -enable-testing)
 else
     cargo build --workspace --locked
     export AKITTY_RUST_LIB_DIR="$PWD/target/debug"
     helper="$AKITTY_RUST_LIB_DIR/akitty-workspace"
     resources="$PWD/macos/Sources/AkittyKit/Resources"
 fi
-"${swift_build[@]}"
-bin=$("${swift_build[@]}" --show-bin-path)
 app="$root/IntentFixture.app"
 id="com.defai.akitty.tests.host-$(uuidgen | tr '[:upper:]' '[:lower:]')"
 src=macos/Tests/AppIntentsSystem
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/Metadata.appintents"
-cat >"$app/Contents/Info.plist" <<PLIST
+actions=Metadata.appintents/extract.actionsdata
+
+build_intent_fixture() {
+    local bundle=$1 metadata=$2 build_config=$3 build_dir=$4 bin optimization=-Onone
+    local swift_build=(swift build --package-path macos --configuration "$build_config" --disable-automatic-resolution)
+    if [[ $build_config == release ]]; then
+        optimization=-O
+        swift_build+=(--scratch-path "$build_dir" -Xswiftc -enable-testing)
+    fi
+    "${swift_build[@]}"
+    bin=$("${swift_build[@]}" --show-bin-path)
+    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Frameworks" "$bundle/Contents/Resources/Metadata.appintents"
+    cat >"$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$id</string>
@@ -167,31 +178,36 @@ cat >"$app/Contents/Info.plist" <<PLIST
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-swiftc "$optimization" -module-name Akitty -target arm64-apple-macos27.2 -swift-version 5 \
-    -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
-    -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
-    -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
-    "$src/main.swift" "$src/IntentHostChecks.swift" "$src/WorkspaceIntentSoak.swift" "$src/WorkspaceRecovery.swift" "$src/WorkspaceRemount.swift" \
-    macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
-    -o "$app/Contents/MacOS/IntentFixture"
-ditto "$bin/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
-# Verify the normal package metadata. Only copy the typed action definitions
-# to the test bundle, never register the app's voice phrases under another ID.
-mkdir -p "$root/metadata/Resources"
-cp macos/Info.plist "$root/metadata/Info.plist"
-python3 scripts/build-siri-metadata.py --build-dir "$scratch" --configuration "$config" \
-    --resources "$root/metadata/Resources" --binary "$app/Contents/MacOS/IntentFixture"
-actions=Metadata.appintents/extract.actionsdata
-if [[ $config == release ]]; then
-    cmp "$root/metadata/Resources/$actions" "$resources/$actions"
-    echo "Optimized fixture matches packaged Swift App Intents at $revision."
-fi
-cp "$root/metadata/Resources/$actions" "$app/Contents/Resources/Metadata.appintents/"
-codesign --force --sign - "$app"
-codesign --verify --deep --strict "$app"
+    swiftc "$optimization" -module-name Akitty -target arm64-apple-macos27.2 -swift-version 5 \
+        -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
+        -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
+        -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \
+        "$src/main.swift" "$src/IntentHostChecks.swift" "$src/WorkspaceIntentSoak.swift" "$src/WorkspaceRecovery.swift" "$src/WorkspaceRemount.swift" \
+        macos/Sources/Akitty/AkittyShortcuts.swift "$bin/AkittyKit.o" "$bin/AgentIPC.o" \
+        -o "$bundle/Contents/MacOS/IntentFixture"
+    ditto "$bin/Sparkle.framework" "$bundle/Contents/Frameworks/Sparkle.framework"
+    # Verify the normal package metadata. Only copy the typed action definitions
+    # to the test bundle, never register the app's voice phrases under another ID.
+    mkdir -p "$metadata/Resources"
+    cp macos/Info.plist "$metadata/Info.plist"
+    python3 scripts/build-siri-metadata.py --build-dir "$build_dir" --configuration "$build_config" \
+        --resources "$metadata/Resources" --binary "$bundle/Contents/MacOS/IntentFixture"
+    if [[ $build_config == release ]]; then
+        cmp "$metadata/Resources/$actions" "$resources/$actions"
+        echo "Optimized fixture matches packaged Swift App Intents at $revision."
+    fi
+    cp "$metadata/Resources/$actions" "$bundle/Contents/Resources/Metadata.appintents/"
+    codesign --force --sign - "$bundle"
+    codesign --verify --deep --strict "$bundle"
+}
+build_intent_fixture "$app" "$root/metadata" "$config" "$scratch"
 cp "$helper" "$root/akitty-workspace"
 server="$root/akitty-workspace"
-if [[ -n $previous ]]; then
+if (( archive_upgrade )); then
+    source scripts/qualify-workspace-upgrade.sh
+    build_archive_fixture
+    server="$root/prior/target/debug/akitty-workspace"
+elif [[ -n $previous ]]; then
     # The test starts only a private copy of the published v2.7.3 helper.
     mkdir "$root/previous"
     server="$root/previous/akitty-workspace"
@@ -258,21 +274,40 @@ SHELL
     # running app cleanup and recover it from another process.
     phases=(--check-host --interrupt-reviews --check-relaunch --interrupt-host --check-recovery)
     if [[ -n $previous ]]; then phases=(--interrupt-host --check-recovery); fi
+    if (( archive_upgrade )); then
+        # All prior-version writes, including the live layout, must precede
+        # the upgrade. Never switch back to the prior host after relaunch.
+        phases=(--check-host --interrupt-reviews --interrupt-host --check-relaunch --check-recovery)
+        archive_identity=$(archive_daemon_identity)
+    fi
     for phase in "${phases[@]}"; do
+        host=$app
+        if (( archive_upgrade )); then
+            select_archive_phase "$phase"
+            echo "Running $phase with ${host##*/}."
+        fi
         env -i HOME="$root" PATH=/usr/bin:/bin SHELL=/bin/sh AKITTY_TEST_FIXTURE_ID="$id" \
-            "$app/Contents/MacOS/IntentFixture" "$phase"
+            "$host/Contents/MacOS/IntentFixture" "$phase"
+        if (( archive_upgrade )) && [[ $(archive_daemon_identity) != "$archive_identity" ]]; then
+            echo "The old daemon or socket changed during $phase." >&2
+            exit 1
+        fi
         if [[ $phase == --interrupt-host ]]; then
             touch "$root/continue"
         fi
         if [[ -z $previous ]]; then printf x | cmp - "$root/intent-result"; fi
         if [[ -z $previous && $phase != --check-host ]]; then printf x | cmp - "$root/interrupted-result"; fi
-        if [[ $phase == --interrupt-reviews ]]; then
+        if [[ ( $phase == --interrupt-reviews && $archive_upgrade == 0 ) ||
+              ( $phase == --interrupt-host && $archive_upgrade == 1 ) ]]; then
             # Model an incomplete replacement beside the last durable file.
             (umask 077; set -o noclobber; printf '{' >"$root/events/request-summaries.pending")
         elif [[ $phase == --check-relaunch ]]; then
             [[ ! -e $root/events/request-summaries.pending ]] || { echo 'Incomplete archive left behind.' >&2; exit 1; }
         fi
     done
+    if (( archive_upgrade )); then
+        echo 'Development upgrade retained the same daemon and socket, read-only summaries and three original shells.'
+    fi
 else
     echo 'The system test requires UI Automation authorization on this Mac.'
     "${runner[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 60 test-without-building

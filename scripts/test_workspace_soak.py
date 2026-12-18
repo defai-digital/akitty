@@ -2,10 +2,13 @@
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import runpy
+import socket
 import subprocess
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -83,6 +86,73 @@ class WorkspaceSoakTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertFalse(result.stdout)
                     self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
+
+    def test_archive_upgrade_rejects_user_paths_and_picks_the_matching_host_and_relay(self):
+        driver = ROOT / "scripts/test-app-intents.sh"
+        for prefix in [[], ["--check-release"]]:
+            result = subprocess.run(["bash", driver, *prefix, "--check-archive-upgrade", "/other"],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertTrue(result.stderr.startswith("Usage:"))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            old = root / "prior/macos/Sources/AkittyKit/Resources/shell-integration"
+            new = root / "current/shell-integration"
+            for hooks, name in [(old, "prior"), (new, "current")]:
+                hooks.mkdir(parents=True)
+                (hooks / "akitty.zsh").write_text(name)
+                (root / f"{name}-relay").write_text(name)
+                executable = root / ("PriorFixture.app" if name == "prior" else "IntentFixture.app") / "Contents/MacOS"
+                executable.mkdir(parents=True)
+                (executable / "IntentFixture").write_text(name)
+            for phase in ["--check-host", "--interrupt-reviews", "--check-relaunch", "--interrupt-host", "--check-recovery"]:
+                previous = phase in ("--check-host", "--interrupt-reviews", "--interrupt-host")
+                selected = "prior" if previous else "current"
+                actual = subprocess.check_output(["bash", "-euc", """
+                    source scripts/qualify-workspace-upgrade.sh
+                    root=$1
+                    app="$root/IntentFixture.app"
+                    helper="$root/current-relay"
+                    resources="$root/current"
+                    server="$root/prior-relay"
+                    prior_pair=$(archive_pair "$root/PriorFixture.app" "$server")
+                    current_pair=$(archive_pair "$app" "$helper")
+                    select_archive_phase "$2"
+                    printf '%s' "$host"
+                """, "test", folder, phase], cwd=ROOT, timeout=5, text=True)
+                self.assertEqual(Path(actual), root / ("PriorFixture.app" if previous else "IntentFixture.app"))
+                self.assertEqual((root / "akitty-workspace").read_text(), selected)
+                self.assertEqual((root / "akitty.zsh").read_text(), selected)
+            result = subprocess.run(["bash", "-euc", """
+                source scripts/qualify-workspace-upgrade.sh
+                root=$1
+                prior_pair=$(archive_pair "$root/PriorFixture.app" "$root/prior-relay")
+                server="$root/current-relay"
+                select_archive_phase --interrupt-host
+            """, "test", folder], cwd=ROOT, capture_output=True, timeout=5, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Unexpected host or relay", result.stderr)
+
+    @unittest.skipUnless(sys.platform == "darwin", "native daemon identity uses macOS stat")
+    def test_upgrade_detects_socket_replacement_with_the_same_owner(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            runtime = Path(folder) / "runtime"
+            runtime.mkdir()
+            address = str(runtime / "session.sock")
+            def identity():
+                return subprocess.check_output(["bash", "-euc", """
+                    source scripts/qualify-workspace-upgrade.sh
+                    root=$1
+                    daemon=$2
+                    archive_daemon_identity
+                """, "test", folder, str(os.getpid())], cwd=ROOT, text=True, timeout=5)
+            with socket.socket(socket.AF_UNIX) as first, socket.socket(socket.AF_UNIX) as second:
+                first.bind(address)
+                original = identity()
+                self.assertEqual(identity(), original)
+                os.rename(address, runtime / "first.sock")
+                second.bind(address)
+                self.assertNotEqual(identity(), original)
 
     def test_invalid_native_reattachment_arguments_fail_before_building_the_host(self):
         check = str(ROOT / "scripts/test-app-intents.sh")

@@ -61,11 +61,13 @@ class WorkspaceReports(unittest.TestCase):
         self.check_native_ssh("5cc46ac", "0ae4889")
         self.check_native_ssh("6bd4a64", "0ae4889")
         self.check_native_ssh("19f1522", "0ae4889")
+        self.check_native_ssh("b04a815", "0ae4889")
 
     def test_project_replies_cover_every_client_before_during_and_after_detach(self):
         self.check_project("6bd4a64")
-        self.check_project("19f1522")
-        self.check_project("19f1522", interruption=True)
+        for source in ("19f1522", "b04a815"):
+            self.check_project(source)
+            self.check_project(source, interruption=True)
 
     def check_project(self, source, interruption=False):
         directory = DOCS / "qualification"

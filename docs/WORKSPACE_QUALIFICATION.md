@@ -47,6 +47,7 @@ cannot rule out slower growth.
 | [Mac AppKit to Linux clients](qualification/app-intents-ssh-5cc46ac.json) | All seven turns passed, including both decisions for each client, reclaim, detach and reattachment with review off. |
 | [Mac AppKit with tab status](qualification/app-intents-ssh-6bd4a64.json) | The same seven turns passed at `6bd4a64` in 30.187 s of XCTest time. |
 | [Mac AppKit after reconnect changes](qualification/app-intents-ssh-19f1522.json) | All seven turns passed at `19f1522` in 32.117 s of XCTest time. |
+| [Mac AppKit after label storage changes](qualification/app-intents-ssh-b04a815.json) | All seven turns passed at `b04a815` in 32.289 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -80,6 +81,13 @@ took 19.560 s of XCTest time. Both runs verified all nine replies.
 Use `scripts/test-workspace-project.sh --interrupt` for the second case.
 The first AppKit process sends itself SIGKILL only after the parent
 observes the original attachment and checks all five shell identities.
+
+At `b04a815`, the fixture assigned a temporary label to pane 3 and
+saved the label on pane 4 in an isolated directory. The [window
+close](qualification/appkit-project-b04a815.json) retained both labels in
+19.257 s of XCTest time. After the [abrupt host exit](qualification/appkit-project-interrupt-b04a815.json),
+the new host recovered only the saved label in 20.644 s of XCTest time.
+Both runs verified the same three clients and five original shells.
 
 The container had no external network and the test used no provider
 account. Each client invocation received a new text prompt. This

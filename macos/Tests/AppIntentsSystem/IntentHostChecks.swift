@@ -271,6 +271,21 @@ import AppIntents
         // The same command on a new integrated shell must ask again. Denying
         // it leaves the single write from the earlier process intact.
         try await request(app, terminal: fresh, view: view, root: root, afterRelaunch: true)
+        service.archive.flush()
+        struct StoredSummaries: Decodable {
+            let version: Int
+            let entries: [RequestSummary]
+        }
+        guard let updated = try service.store.readRequestSummaries() else {
+            throw AkittyError.core("Missing summaries after a new review.")
+        }
+        let reopened = try JSONDecoder().decode(StoredSummaries.self, from: updated)
+        guard reopened.version == 1, reopened.entries == service.archive.saved,
+              Array(reopened.entries.dropLast()) == saved, let last = reopened.entries.last,
+              last.outcome == .denied, last.answer == .denied,
+              !saved.contains(where: { $0.generation == last.generation }) else {
+            throw AkittyError.core("A new denial did not append to the previous summaries.")
+        }
         service.archive.setSaving(false)
         service.archive.flush()
         let remaining = service.historyRows()
@@ -543,7 +558,42 @@ import AppIntents
               !app.agentRequests.enabled, try app.terminalEntities().isEmpty else {
             throw AkittyError.core("Focus did not select the recovered workspace pane.")
         }
-        let session = active.session
+        let session: TerminalSession
+        if legacy {
+            session = active.session
+        } else {
+            // Confirm that editing a recovered group persists on the old
+            // daemon and the original shells still belong to their panes.
+            window.selectTab(at: 1)
+            window.perform(.split)
+            try await waitForLayout(window, count: 4)
+            guard let added = window.active, added.session.workspacePane?.id == 4,
+                  window.workspaceLayout()?.tabs.map(\.panes) == [[1, 2], [3, 4]] else {
+                throw AkittyError.core("Could not split the recovered workspace.")
+            }
+            let addedPID = try await shellPID(added, marker: "added=", command: "printf '\\nadded=%d!\\n' \"$$\"")
+            let expected = old.map(\.pid) + [addedPID]
+            window.window?.close()
+            let again = try await attach(app, count: 4)
+            guard Set(expected).count == 4, let last = again.last,
+                  try await WorkspacePaneEntityQuery().entities(for: panes.map(\.id)).isEmpty else {
+                throw AkittyError.core("Original pane references survived the second attachment.")
+            }
+            let owner = try app.resolveWorkspaceIntent(last.id).0
+            try await waitForLayout(owner, count: 4)
+            guard owner.workspaceLayout()?.tabs.map(\.panes) == [[1, 2], [3, 4]],
+                  let focused = owner.active, focused.session.workspacePane?.id == 4 else {
+                throw AkittyError.core("The new pane was missing after reattachment.")
+            }
+            for (entity, pid) in zip(again, expected) {
+                let view = try app.resolveWorkspaceIntent(entity.id).1
+                guard !view.session.acceptsLocalAgentRequests,
+                      try await shellPID(view, marker: "after=", command: "printf '\\nafter=%d!\\n' \"$$\"") == pid else {
+                    throw AkittyError.core("Editing the recovered layout changed a shell or its review setting.")
+                }
+            }
+            session = focused.session
+        }
         _ = try await Task.detached { try session.endWorkspace() }.value
         guard try await app.workspaceClient.list(host: nil).isEmpty else {
             throw AkittyError.core("Recovered workspace did not end.")

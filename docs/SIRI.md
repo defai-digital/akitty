@@ -331,6 +331,7 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | `scripts/test-app-intents.sh --check-release` | Runs the same checks with optimized Swift code and the helper and shell integration from the local release build. |
 | `scripts/test-app-intents.sh --check-interruptions 3 2` | Interrupts a disposable host three times and checks all eight shells across two workspaces. See the [recovery checks](../CONTRIBUTING.md#workspace-interruptions) for limits and the release variant. |
 | `scripts/test-app-intents.sh --check-upgrade /path/to/Akitty.app` | Checks a single shell with the [v2.7.3 helper](https://github.com/defai-digital/akitty/releases/tag/v2.7.3) and the current client. |
+| `scripts/test-app-intents.sh --check-archive-upgrade` | Builds the earlier multi-pane development host, then upgrades the host and relay while the same daemon keeps running. |
 | `scripts/test-app-intents.sh --soak-muse 60 "$(command -v muse)"` | Reads both lists and checks four workspace references and their live CLI output for one minute. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
 
@@ -396,6 +397,25 @@ path. The test leaves the source bundle and the installed app untouched.
 To repeat this two-process recovery check with the optimized client, use
 `scripts/test-app-intents.sh --check-release --check-upgrade /path/to/Akitty.app`.
 The path names the old bundle. The current build comes from `build/Akitty.app`.
+
+For the separate multi-pane test, use a checkout containing development
+commit `03f810e323a3782589b2b14f588954930b6e1705`. The
+[upgrade driver](../scripts/qualify-workspace-upgrade.sh) verifies the
+tree, extracts the source under the fixture's private root and builds a
+debug host and relay. Fetching the pinned build dependencies may require
+network access. Use `scripts/test-app-intents.sh --check-release --check-archive-upgrade`
+to test an optimized current host against the same earlier debug build.
+
+The earlier host leaves four summaries and an unanswered review. It
+also opens three shells in two tabs, then exits without detaching.
+The driver checks which host and relay run at each step. It checks the
+daemon PID, start time and socket throughout. The current host reads the
+four summaries without restoring authority. It denies a fresh request
+for the same command, checks the appended denial on disk and clears
+the summaries. The current relay then recovers the original shells and
+their detached output. The host adds a fourth pane, detaches and verifies
+the same four shell PIDs and both splits after another attachment.
+These checks do not install an update or exercise system Siri.
 
 For a longer test on this Mac, use [four local Muse Code processes](../CONTRIBUTING.md#optional-qualification-runs)
 with the echo provider. A hidden window holds two tabs with two panes each.
