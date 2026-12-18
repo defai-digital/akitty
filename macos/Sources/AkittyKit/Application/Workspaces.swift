@@ -1,42 +1,93 @@
 import AppKit
 
 extension AkittyApplication {
-    @objc func newPersistentWorkspace(_ sender: Any?) {
-        let hostField = Self.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
-        let nameField = Self.workspaceField("Workspace name", identifier: "workspace-name")
-        let folderField = Self.workspaceField("Starting directory (optional)", identifier: "workspace-folder")
-        let approval = Self.workspaceApprovalCheckbox()
+    @MainActor final class WorkspaceCreationForm: NSObject, NSTextFieldDelegate {
         let prompt = NSAlert()
-        prompt.messageText = "New Workspace"
-        prompt.informativeText = "A workspace keeps running after its window closes. Local approvals require bash or zsh with shell integration and Local Agent Requests. For SSH permission hooks, use Shell → Review SSH Agent Requests after connecting."
-        Self.workspaceFields([hostField, nameField, folderField, approval], in: prompt)
-        prompt.window.initialFirstResponder = nameField
-        prompt.addButton(withTitle: "Create")
-        prompt.addButton(withTitle: "Cancel")
-        guard prompt.runModal() == .alertFirstButtonReturn else { return }
-        let host = hostField.stringValue.isEmpty ? nil : hostField.stringValue
-        let name = nameField.stringValue
-        guard WorkspaceTarget.validName(name) else {
-            presentWorkspaceError(AkittyError.core("Use 1–64 letters, digits, dots, hyphens, or underscores, starting with a letter or digit."))
-            return
+        let name = AkittyApplication.workspaceField("Workspace name", identifier: "workspace-name")
+        let host = AkittyApplication.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
+        let folder = AkittyApplication.workspaceField("Starting folder (optional)", identifier: "workspace-folder", width: 220)
+        let remoteFolder = AkittyApplication.workspaceField("Remote starting directory (optional)", identifier: "workspace-ssh-folder")
+        let choose = NSButton(title: "Choose…", target: nil, action: nil)
+        let approval = AkittyApplication.workspaceApprovalCheckbox()
+        private let localRow = NSStackView()
+
+        override init() {
+            super.init()
+            host.delegate = self
+            choose.target = self
+            choose.action = #selector(chooseFolder)
+            choose.setAccessibilityLabel("Choose starting folder on this Mac")
+            choose.setAccessibilityIdentifier("workspace-choose-folder")
+            localRow.orientation = .horizontal
+            localRow.addArrangedSubview(folder)
+            localRow.addArrangedSubview(choose)
+            remoteFolder.isHidden = true
+            prompt.messageText = "New Workspace"
+            prompt.window.identifier = NSUserInterfaceItemIdentifier("workspace-create-dialog")
+            prompt.informativeText = """
+                Closing the window keeps the shell running. With a current helper, use ⌘D to split or ⌘T for a tab in the same starting folder.
+
+                Local review requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → Review SSH Agent Requests after connecting.
+                """
+            AkittyApplication.workspaceFields([name, host, localRow, remoteFolder, approval], in: prompt)
+            prompt.window.initialFirstResponder = name
+            prompt.addButton(withTitle: "Create")
+            prompt.addButton(withTitle: "Cancel")
         }
-        let folder = folderField.stringValue
-        guard folder.isEmpty || folder.hasPrefix("/") else {
-            presentWorkspaceError(AkittyError.core("The starting directory must be an absolute path on the workspace host."))
-            return
+
+        func controlTextDidChange(_ notification: Notification) {
+            let local = host.stringValue.isEmpty
+            localRow.isHidden = !local
+            remoteFolder.isHidden = local
+            choose.isEnabled = local
+            approval.isEnabled = local
+            if !local { approval.state = .off }
         }
-        guard host == nil || approval.state == .off else {
-            presentWorkspaceError(AkittyError.core("Clear the local approval checkbox for SSH. To review permission hooks, choose Shell → Review SSH Agent Requests after connecting."))
-            return
+
+        @objc private func chooseFolder() {
+            guard host.stringValue.isEmpty else { return }
+            let panel = NSOpenPanel()
+            panel.title = "Choose Starting Folder"
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let url = panel.url, url.isFileURL, host.stringValue.isEmpty else { return }
+            folder.stringValue = url.path
         }
-        let target = WorkspaceTarget(host: host, name: name)
-        let allowRequests = approval.state == .on
-        Task {
+
+        func selection() throws -> (target: WorkspaceTarget, directory: String?, allowRequests: Bool) {
+            let machine = host.stringValue.isEmpty ? nil : host.stringValue
+            guard WorkspaceTarget.validName(name.stringValue) else {
+                throw AkittyError.core("Use 1–64 letters, digits, dots, hyphens, or underscores, starting with a letter or digit.")
+            }
+            if let machine {
+                guard WorkspaceTarget.validHost(machine) else {
+                    throw AkittyError.core("Enter an SSH host alias or user@host. Put ports and IPv6 addresses in your SSH configuration.")
+                }
+                guard approval.state == .off else { throw AkittyError.core("Local approval is unavailable for SSH.") }
+            }
+            // Read the field for the chosen host even when AppKit coalesces
+            // change notifications. A Mac path must never become an SSH path.
+            let path = (machine == nil ? folder : remoteFolder).stringValue
+            if !path.isEmpty { try WorkspaceClient.validateStartingPath(path) }
+            return (WorkspaceTarget(host: machine, name: name.stringValue), path.isEmpty ? nil : path, approval.state == .on)
+        }
+    }
+
+    @objc func newPersistentWorkspace(_ sender: Any?) {
+        let form = WorkspaceCreationForm()
+        while form.prompt.runModal() == .alertFirstButtonReturn {
             do {
-                _ = try await openWorkspace(target, create: true, directory: folder.isEmpty ? nil : folder,
-                                            allowRequests: allowRequests)
-            } catch is CancellationError { return }
-            catch { presentWorkspaceError(error) }
+                let choice = try form.selection()
+                Task {
+                    do {
+                        _ = try await openWorkspace(choice.target, create: true, directory: choice.directory,
+                                                    allowRequests: choice.allowRequests)
+                    } catch is CancellationError { return }
+                    catch { presentWorkspaceError(error) }
+                }
+                return
+            } catch { presentWorkspaceError(error) }
         }
     }
 
@@ -226,12 +277,12 @@ extension AkittyApplication {
         }
     }
 
-    private static func workspaceField(_ label: String, identifier: String) -> NSTextField {
+    private static func workspaceField(_ label: String, identifier: String, width: CGFloat = 320) -> NSTextField {
         let field = NSTextField(string: "")
         field.placeholderString = label
         field.setAccessibilityLabel(label)
         field.setAccessibilityIdentifier(identifier)
-        field.widthAnchor.constraint(equalToConstant: 320).isActive = true
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
         return field
     }
 

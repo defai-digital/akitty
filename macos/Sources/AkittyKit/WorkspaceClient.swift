@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct WorkspaceCatalog: Sendable {
@@ -61,7 +62,25 @@ struct WorkspaceClient: Sendable {
         }
     }
 
-    private func exchange<T: Sendable>(host: String?, _ work: @escaping @Sendable (WorkspaceConnection, Pending) throws -> T) async throws -> T {
+    static func validateStartingPath(_ path: String) throws {
+        guard path.hasPrefix("/"), path.utf8.count <= 4096,
+              !path.unicodeScalars.contains(where: { $0.properties.generalCategory == .control
+                  || $0.properties.isBidiControl || CharacterSet.newlines.contains($0) }) else {
+            throw AkittyError.core("Use an absolute starting directory on the workspace host, up to 4,096 UTF-8 bytes without control characters.")
+        }
+    }
+
+    private static func checkLocalFolder(_ path: String) throws {
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else {
+            throw AkittyError.core("The starting folder is unavailable. Check the path and any connected drives.")
+        }
+        guard directory.boolValue else { throw AkittyError.core("The selected item is a file. Choose a starting folder.") }
+        guard access(path, X_OK) == 0 else { throw AkittyError.core("You don't have permission to enter the starting folder.") }
+    }
+
+    private func exchange<T: Sendable>(host: String?, startingPath: String? = nil,
+                                       _ work: @escaping @Sendable (WorkspaceConnection, Pending) throws -> T) async throws -> T {
         let pending = Pending()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
@@ -69,6 +88,12 @@ struct WorkspaceClient: Sendable {
                 return try await withCheckedThrowingContinuation { continuation in
                     DispatchQueue.global(qos: .userInitiated).async {
                         continuation.resume(with: Result {
+                            // A mounted volume may be slow. Check off the UI thread
+                            // before starting the helper. SSH paths belong to the host.
+                            if let startingPath {
+                                try Self.validateStartingPath(startingPath)
+                                if host == nil { try Self.checkLocalFolder(startingPath) }
+                            }
                             let connection = try WorkspaceConnection(host: host, helper: helper, environment: environment)
                             try pending.track(connection)
                             return try work(connection, pending)
@@ -96,7 +121,7 @@ struct WorkspaceClient: Sendable {
 
     func open(_ target: WorkspaceTarget, create: Bool, directory: String?, instance: String?, workspaceID: String? = nil,
               allowRequests: Bool, preferences: TerminalPreferences) async throws -> WorkspaceOpening {
-        try await exchange(host: target.host) { connection, pending in
+        try await exchange(host: target.host, startingPath: create ? directory : nil) { connection, pending in
             let features = try connection.features()
             let layouts = features.workspace_layouts == true
             let identified = features.workspace_ids == true

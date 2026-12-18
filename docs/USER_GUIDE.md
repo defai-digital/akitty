@@ -117,10 +117,14 @@ restore and turns it off.
 
 Choose **Shell → New Workspace…** and name the workspace. A name is 1–64
 letters, digits, dots, hyphens, or underscores, and starts with a letter or
-digit. Leave the SSH host blank to run it on this Mac. An optional starting
-directory must be an absolute path on that machine. On this Mac, a
-non-empty shell from Settings is sent. Otherwise, and on an SSH host, the
-helper uses its `SHELL`, or `/bin/sh`.
+digit. Leave the SSH host blank to run it on this Mac. Use **Choose…** to
+pick a project folder, or enter an absolute path. AkiTTY checks that the
+Mac can enter the folder before starting a shell. When you enter an SSH
+host, a separate field takes an absolute path on that machine. The local
+folder stays on this Mac and the local review checkbox resets.
+Leave the starting directory empty to use the helper's default. On this
+Mac, a non-empty shell from Settings is sent. Otherwise, and on an SSH
+host, the helper uses its `SHELL`, or `/bin/sh`.
 
 **Tabs and splits in the current source build.** With a matching helper,
 use **⌘T** for a new tab or **⌘D** for a side-by-side pane. Each starts its
@@ -128,6 +132,14 @@ own shell on the same machine, using the original workspace's shell,
 starting folder and scrollback setting. You can have eight panes across
 all tabs in a workspace and 32 panes in total per account on that machine.
 Reorder tabs in the same window and drag the dividers to resize the panes.
+
+**Try a three-pane project.** Open your project folder and press **⌘D**
+for a second shell alongside the first. Press **⌘T** for a third shell
+in a new tab. For example, start a coding agent and tests side by side
+and use the other tab for a server. Split that tab once or twice to add
+logs or another agent. Each new shell starts in the original folder,
+even after you change directories in a pane. Opening a pane starts no
+agent and grants no approval.
 
 The bottom bar identifies **Local** or **SSH**, the workspace and the
 focused pane. For example, **2/8** means this workspace holds two of its

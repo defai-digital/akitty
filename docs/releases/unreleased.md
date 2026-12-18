@@ -1,5 +1,8 @@
 # Unreleased
 
+- Use **Choose…** in **New Workspace** to start in a project folder on
+  this Mac. SSH uses a separate path field. Switching to SSH clears the
+  local approval checkbox.
 - The workspace picker shows attached, detached and exited states. With
   a current helper it also shows recent activity and account capacity,
   and asks you to choose again if a workspace was replaced under the same name.
