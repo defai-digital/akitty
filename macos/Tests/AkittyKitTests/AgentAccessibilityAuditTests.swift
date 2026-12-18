@@ -11,7 +11,15 @@ import XCTest
 /// for a connected assistive client, so it is read through the system accessibility API, as VoiceOver reads it;
 /// that test needs the Accessibility permission for the app running the tests and is skipped without it.
 final class AgentAccessibilityAuditTests: XCTestCase {
-    struct Element { let role: String; let label: String; let value: String; let help: String }
+    struct Element {
+        let role: String
+        let label: String
+        let value: String
+        let help: String
+        var enabled: Bool?
+        var canPress: Bool?
+        var isDefault: Bool?
+    }
 
     @MainActor static func elements(of root: Any) -> [Element] {
         var result: [Element] = []
@@ -96,6 +104,8 @@ final class AgentAccessibilityAuditTests: XCTestCase {
                 XCTAssertFalse(button?.help.isEmpty ?? true, "\(title) explains what it answers")
             }
             XCTAssertEqual(alert.window.defaultButtonCell?.title, "Deny")
+            let remote = AgentRequests.decisionAlert(request, pane: 4, offerAlwaysAllow: true, ssh: true)
+            XCTAssertEqual(remote.buttons.map(\.title), ["Allow Once", "Deny"])
         }
     }
 
@@ -109,15 +119,31 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         }
         let windows = (attribute(app, kAXWindowsAttribute) as? [AXUIElement] ?? []) + (attribute(app, kAXChildrenAttribute) as? [AXUIElement] ?? [])
         guard let window = windows.first(where: { attribute($0, kAXTitleAttribute) as? String == title }) else { return nil }
+        let defaultButton = attribute(window, kAXDefaultButtonAttribute)
         var result: [Element] = []
         func visit(_ element: AXUIElement, depth: Int) {
             guard depth < 40, result.count < 2000 else { return }
             let role = attribute(element, kAXRoleAttribute) as? String ?? ""
             // The system scroll bar's arrow and page parts are AppKit's, and VoiceOver names them by their subrole.
             if role == kAXScrollBarRole as String { return }
-            let label = [kAXDescriptionAttribute, kAXTitleAttribute].compactMap { attribute(element, $0) as? String }.first { !$0.isEmpty } ?? ""
+            var label = [kAXDescriptionAttribute, kAXTitleAttribute].compactMap { attribute(element, $0) as? String }.first { !$0.isEmpty } ?? ""
+            // AppKit names the three standard window controls through their
+            // subroles. An application button still needs its own label.
+            if label.isEmpty, role == kAXButtonRole, let subrole = attribute(element, kAXSubroleAttribute) as? String,
+               [kAXCloseButtonSubrole, kAXZoomButtonSubrole, kAXMinimizeButtonSubrole].contains(subrole) {
+                label = attribute(element, kAXRoleDescriptionAttribute) as? String ?? ""
+            }
             let value = attribute(element, kAXValueAttribute).map { "\($0)" } ?? ""
-            result.append(Element(role: role, label: label, value: value, help: attribute(element, kAXHelpAttribute) as? String ?? ""))
+            var item = Element(role: role, label: label, value: value, help: attribute(element, kAXHelpAttribute) as? String ?? "")
+            if [kAXButtonRole, kAXCheckBoxRole, kAXPopUpButtonRole].contains(role) {
+                item.enabled = attribute(element, kAXEnabledAttribute) as? Bool
+                item.isDefault = defaultButton.map { CFEqual(element, $0) }
+                var names: CFArray?
+                if AXUIElementCopyActionNames(element, &names) == .success {
+                    item.canPress = (names as? [String])?.contains(kAXPressAction)
+                }
+            }
+            result.append(item)
             for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] { visit(child, depth: depth + 1) }
         }
         visit(window, depth: 0)

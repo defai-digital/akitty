@@ -401,12 +401,12 @@ extension AkittyApplication {
             prompt.buttons.first?.isEnabled = selectedIndex != nil
             guard localOverview else { return }
             prompt.buttons.first?.title = existingWindow == nil ? "Attach" : "Show Window"
-            guard let index = selectedIndex else {
+            if let index = selectedIndex {
+                prompt.buttons.first?.isEnabled = mayAttach(index) || existingWindow != nil
+                detail.stringValue = explanation(for: index)
+            } else {
                 detail.stringValue = "Choose a workspace. Unavailable workspaces cannot be attached."
-                return
             }
-            prompt.buttons.first?.isEnabled = mayAttach(index) || existingWindow != nil
-            detail.stringValue = explanation(for: index)
             picker.setAccessibilityHelp(detail.stringValue)
         }
 

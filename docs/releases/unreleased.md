@@ -90,8 +90,9 @@
   confirm which panes to end. Local approvals stay separate for each shell.
 - Find a detached workspace with **⌥⌘A → Local Workspaces…**. Agent Overview
   checks this Mac only when asked. It distinguishes windows already open
-  here from workspaces attached elsewhere. New attachments start with
-  review off unless you explicitly enable it.
+  here from workspaces attached elsewhere. The picker's accessibility
+  help explains which entries are available before you choose one.
+  New attachments start with review off unless you explicitly enable it.
 - Ending a group of panes now stops the selected shells concurrently.
   A final message from a shell's hangup handler no longer delays cleanup
   on the tested Mac.

@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import AkittyKit
 
-final class WorkspaceTests: XCTestCase {
-    private func catalog(_ rows: [[String: Any]], legacy: Bool = false, remote: Bool = false) throws -> WorkspaceCatalog {
+extension WorkspaceCatalog {
+    static func fixture(_ rows: [[String: Any]], legacy: Bool = false, remote: Bool = false) throws -> WorkspaceCatalog {
         let hello: [String: Any] = legacy ? ["protocol": 1] : [
             "protocol": 1, "workspace_layouts": true, "workspace_ids": true, "local_approval": true,
             "pane_limit": 8, "pty_limit": 32,
@@ -15,6 +15,12 @@ final class WorkspaceTests: XCTestCase {
         let features = try decoder.decode(WorkspaceConnection.Features.self, from: JSONSerialization.data(withJSONObject: hello))
         let entries = try decoder.decode([WorkspaceListing].self, from: JSONSerialization.data(withJSONObject: rows))
         return try WorkspaceCatalog(entries: entries, features: features, remote: remote)
+    }
+}
+
+final class WorkspaceTests: XCTestCase {
+    private func catalog(_ rows: [[String: Any]], legacy: Bool = false, remote: Bool = false) throws -> WorkspaceCatalog {
+        try WorkspaceCatalog.fixture(rows, legacy: legacy, remote: remote)
     }
 
     func testPickerValidatesIdentityCapacityAndActivityWithoutGuessingLegacyState() throws {
@@ -152,6 +158,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(form.approval.superview)
         XCTAssertFalse(button.isEnabled)
         let picker = form.picker
+        XCTAssertTrue(picker.accessibilityHelp()?.contains("Unavailable workspaces cannot be attached") == true)
         XCTAssertTrue(picker.selectItem(withTag: 0))
         XCTAssertTrue(picker.sendAction(picker.action, to: picker.target))
         XCTAssertTrue(picker.titleOfSelectedItem?.contains("Attached elsewhere") == true)
@@ -493,6 +500,7 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertEqual(strip.frame.height, wide ? 32 : 52)
             XCTAssertGreaterThan(strip.status.bounds.width, 10)
             XCTAssertEqual(strip.pending.isHidden, i >= 3)
+            if i < 3 { XCTAssertTrue(strip.pending.accessibilityLabel()?.contains("12 pending requests") == true) }
             if state == .exited { XCTAssertEqual(strip.status.stringValue, "Exited (7)") }
         }
     }

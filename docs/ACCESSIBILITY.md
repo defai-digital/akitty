@@ -14,6 +14,11 @@ actions; macOS Keyboard Navigation settings may affect standard Tab behavior.
 When a pane disappears, its selection clears and actions are disabled until another
 pane is selected. Status updates preserve existing cell objects.
 
+**Local Workspaces…** opens a list on this Mac. The selected row explains
+when another client has the workspace attached. In that case **Attach**
+is disabled. **Show Window** returns to a workspace already open in this
+app. For an exited workspace you can still attach to read its output.
+
 For a persistent pane on a current helper, use **Shell → Label Workspace
 Pane…**. The text field explains invalid labels and **Save Label** stays
 disabled until the text is valid. The label appears in the tab's accessible
@@ -138,9 +143,14 @@ Automated checks cover [keyboard focus and accessibility labels after workspace
 reattachment](../macos/Tests/AkittyKitTests/WorkspaceFocusTests.swift),
 Overview membership and selection, accessible cell identity,
 Unicode line reads and invalid indices, state-transition messages, and command and
-permission sheet labels. The Agents settings audit walks the system accessibility tree when the test
-process has macOS Accessibility permission. That audit is not a VoiceOver user
-session. Spoken behavior still needs one.
+permission sheet labels. With macOS Accessibility permission, the
+[workspace audit](../macos/Tests/AkittyKitTests/WorkspaceAccessibilityTests.swift)
+and the Agents settings audit read the system accessibility tree. The
+workspace audit checks the local picker, pending requests and the change
+from a stale screen to a disconnected one. It reads both local and SSH
+permission dialogs with a multiline command and checks the available
+buttons without submitting a decision. These tests do not exercise a
+screen reader.
 
 Keyboard/VoiceOver sessions still need to validate reading order, focus restoration,
 tabs and split panes, Settings, exact command pronunciation, selection, scrollback,

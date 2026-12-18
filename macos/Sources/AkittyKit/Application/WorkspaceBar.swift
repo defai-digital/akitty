@@ -134,7 +134,8 @@ import AppKit
         }
         pending.title = "\(waiting) pending"
         pending.isHidden = lost || waiting == 0
-        pending.setAccessibilityLabel("Show \(waiting) pending requests for \(target.title) in Agent Overview")
+        let requests = waiting == 1 ? "request" : "requests"
+        pending.setAccessibilityLabel("Show \(waiting) pending \(requests) for \(target.title) in Agent Overview")
         detach.title = lost ? "Close" : "Detach"
         detach.toolTip = lost ? "Close this copy of the last screen." : "Close this window and leave the workspace running."
         detach.setAccessibilityLabel(lost ? "Close last screen of \(target.title)" : "Detach workspace \(target.title)")
