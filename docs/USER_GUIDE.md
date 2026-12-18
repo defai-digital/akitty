@@ -162,8 +162,18 @@ review in that window. Select **All Panes** in Agent Overview to return
 to the full list.
 **Live updates** means the helper is sending change notifications.
 **Polling** means AkiTTY is checking periodically instead. **Stale screen**
-means the last refresh failed. **Disconnected** leaves a read-only copy
-of the last screen. Choose **Attach…** to select a live workspace again.
+means the last refresh failed.
+
+**Disconnected** leaves the last screen visible. Focus a pane and
+choose **Text…** in the bottom bar to select or copy the last visible
+rows. The sheet identifies the machine, workspace and pane. It shows
+plain text with a line break between screen rows, including wrapped
+rows. A notice explains when the text exceeds the 256 KiB limit.
+Opening the sheet leaves the clipboard unchanged.
+
+The disconnected view accepts no input, pastes or drops. **Close**
+discards the old view. Choose **Attach…** to select a live workspace
+again and read the scrollback the helper retained while you were away.
 
 **Attach Workspace…** shows the selected machine, listed pane count,
 attachment state and whether every shell exited. Current helpers also show

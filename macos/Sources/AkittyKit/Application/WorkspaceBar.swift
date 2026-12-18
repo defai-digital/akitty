@@ -10,6 +10,7 @@ import AppKit
     let detach = NSButton(title: "Detach", target: nil, action: nil)
     let end = NSButton(title: "End…", target: nil, action: nil)
     let attach = NSButton(title: "Attach…", target: nil, action: nil)
+    let lastScreen = NSButton(title: "Text…", target: nil, action: nil)
     private weak var owner: TerminalWindow?
     private var wide: [NSLayoutConstraint] = []
     private var narrow: [NSLayoutConstraint] = []
@@ -22,7 +23,7 @@ import AppKit
         let rule = NSBox()
         rule.boxType = .separator
         let heading = NSStackView(views: [location, identity])
-        let actions = NSStackView(views: [status, pending, detach, end, attach])
+        let actions = NSStackView(views: [status, pending, lastScreen, detach, end, attach])
         for row in [heading, actions] {
             row.orientation = .horizontal
             row.alignment = .centerY
@@ -67,6 +68,7 @@ import AppKit
             (detach, #selector(detachWorkspace), "Detach workspace"),
             (end, #selector(endWorkspace), "End workspace"),
             (attach, #selector(attachWorkspace), "Choose a workspace to attach"),
+            (lastScreen, #selector(showLastScreen), "View last screen as text"),
         ] {
             button.target = self
             button.action = action
@@ -76,6 +78,7 @@ import AppKit
         }
         pending.isHidden = true
         attach.isHidden = true
+        lastScreen.isHidden = true
     }
     required init?(coder: NSCoder) { nil }
 
@@ -100,7 +103,7 @@ import AppKit
     }
 
     func update(target: WorkspaceTarget, pane: UInt32?, count: Int, state: WorkspaceDisplayState,
-                exit: UInt32?, waiting: Int, editing: Bool, note: String? = nil) {
+                exit: UInt32?, waiting: Int, editing: Bool, note: String? = nil, hasScreen: Bool = false) {
         let lost = state == .disconnected
         location.stringValue = target.host == nil ? "Local" : "SSH"
         location.textColor = target.host == nil ? .secondaryLabelColor : .labelColor
@@ -123,6 +126,10 @@ import AppKit
         end.setAccessibilityLabel("End workspace \(target.title)")
         end.isHidden = lost
         attach.isHidden = !lost
+        lastScreen.isHidden = !lost
+        lastScreen.isEnabled = lost && !editing && hasScreen
+        lastScreen.toolTip = hasScreen ? "View and copy the last visible rows." : "No screen was received before disconnecting."
+        lastScreen.setAccessibilityLabel("View last screen of \(target.title), pane \(pane ?? 1), as text")
         detach.isEnabled = !editing
         end.isEnabled = !editing && !lost
         attach.isEnabled = !editing && lost
@@ -134,8 +141,15 @@ import AppKit
     }
     @objc private func detachWorkspace() { owner?.detachWorkspace() }
     @objc private func endWorkspace() { owner?.confirmWorkspaceEnd() }
+    @objc private func showLastScreen() {
+        guard let owner, owner.allowsWorkspaceAction, let window = owner.window, let target = owner.workspace,
+              let view = owner.focusedTerminal, view.workspaceDisplayState == .disconnected,
+              let screen = view.snapshot else { return }
+        WorkspaceLastScreen.present(in: window, target: target, pane: view.session.workspacePane?.id ?? 1, lines: screen.lines)
+    }
     @objc private func attachWorkspace() {
-        guard let owner, let target = owner.workspace, owner.active?.session.workspaceDisconnected == true else { return }
+        guard let owner, owner.allowsWorkspaceAction, let target = owner.workspace,
+              owner.focusedTerminal?.session.workspaceDisconnected == true else { return }
         owner.app?.showWorkspacePicker(suggestedHost: target.host ?? "")
     }
 }

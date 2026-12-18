@@ -14,6 +14,9 @@
   activity and approval badges, including those on hidden tabs. Waking the
   Mac checks the current screen again without resending input and can
   restore live updates after repeated notification connection failures.
+- Choose **Text…** in a disconnected pane's bottom bar to select or copy
+  the last visible rows. Disconnection cancels pending paste and clipboard
+  prompts for that pane and rejects drops. Reattach to see retained history.
 - When a screen refresh fails, the pane, Agent Overview, Shortcuts and
   local pane list mark the screen stale. The host queue and manual
   reclaim remain available while the review channel is connected.

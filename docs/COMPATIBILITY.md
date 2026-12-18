@@ -39,6 +39,22 @@ editor, SSH and concurrent CLI runs with their build identities and measurements
 | ProMotion display timing | [Native refresh policy tests](../macos/Tests/AkittyKitTests/AkittyTests.swift), [renderer architecture](ARCHITECTURE.md) | ProMotion is the display target. Use a physical display to measure presentation cadence and key-to-paint latency. The published PTY benchmark measures write-to-reply throughput with the apps hidden. |
 | Native renderer fallback warning | [Pane status tests](../macos/Tests/AkittyKitTests/CalmChromeTests.swift) | Forced software rendering shows a short warning with full diagnostics in the tooltip and accessibility help. The warning and keyboard reclaim action coexist during an agent input lease. |
 
+## Reading a disconnected workspace
+
+[Last screen tests](../macos/Tests/AkittyKitTests/WorkspaceLastScreenTests.swift)
+cover plain text and CJK, the UTF-8 limit, explicit copying to an isolated
+pasteboard, focus in a split, a disconnected writer during composition,
+completed selections, file or text drop rejection and late answers to paste
+and program clipboard prompts. A separate real shell
+waits for a disconnect, writes a numbered sequence longer than the grid
+and signals completion before the host reconnects. The test verifies the
+unchanged prior screen and reads each page from the restored PTY in order.
+The [Mac-to-Linux SSH fixture](../macos/Tests/AkittyKitTests/WorkspaceLinuxTests.swift)
+also verifies the SSH label, both panes losing their writer, the original
+shell and workspace identity, paged history and reviews staying off on
+reattachment. Both tests keep the daemon alive. Neither restores history
+after daemon loss.
+
 ## AX Code Desktop Web trial
 
 On 18 December 2026 UTC, the [Desktop integration test](../packages/akitty-web/browser/desktop.spec.ts)

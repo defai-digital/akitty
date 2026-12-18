@@ -57,6 +57,12 @@ screen stale. Agent Overview keeps the host queue visible and reports
 input ownership as unknown until the next successful refresh. **Reclaim
 Control** remains available on a connected local review channel.
 
+After a disconnect, focus the pane and choose **Text…** in the bottom
+bar. Its accessibility label names the workspace and pane. The sheet
+offers a read-only, selectable text field with the last visible rows.
+**Done** closes it. **Copy All** copies the rows. When the 256 KiB limit
+applies the button says **Copy Shown Text**.
+
 From **Request History**, select a request in the table. After its ID,
 the actions in keyboard order are **Check Receipt**, **Cancel Request**
 and **Show Approval**. The available actions depend on the current

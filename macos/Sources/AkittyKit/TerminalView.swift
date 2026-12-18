@@ -195,6 +195,13 @@ struct RenderReuse: Equatable {
     private var selectedText = ""
     private var pendingClipboard: [String] = []
     private var clipboardPromptOpen = false
+    private weak var transferSheet: NSWindow?
+    private let suppliedPasteboard: NSPasteboard?
+    private var transferPasteboard: NSPasteboard { suppliedPasteboard ?? .general }
+    private var acceptsInteraction: Bool { !stopped && !workspaceDisconnectReported }
+    // Drops and clipboard answers can arrive before the next disconnect
+    // notification. Check the writer once more before accepting them.
+    private var acceptsTransfer: Bool { acceptsInteraction && sessionStorage?.workspaceDisconnected == false }
     private var lastBell = Date.distantPast
     private var lastReportedFocus: Bool?
     var focusReportSink: ((Bool) -> Void)?
@@ -274,8 +281,9 @@ struct RenderReuse: Equatable {
               FileManager.default.fileExists(atPath: directory.appendingPathComponent(wrapper).path) else { return nil }
         return directory.path
     }
-    init(headless: Bool, forceSoftware: Bool, forceShaderFailure: Bool, initial: TerminalPreferences, defaults: UserDefaults = .standard, profile: UUID? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil) throws {
+    init(headless: Bool, forceSoftware: Bool, forceShaderFailure: Bool, initial: TerminalPreferences, defaults: UserDefaults = .standard, profile: UUID? = nil, restoredText: String? = nil, workspaceSession: TerminalSession? = nil, pasteboard: NSPasteboard? = nil) throws {
         preferenceDefaults = defaults; profileID = profile
+        suppliedPasteboard = pasteboard
         startingDirectory = initial.directory.isEmpty ? ProcessInfo.processInfo.environment["HOME"] ?? "/" : initial.directory
         shellPath = DefaultTerminal.resolvedShell(initial.shell)
         let integrationDirectory = workspaceSession == nil && initial.shellIntegration && !headless
@@ -354,7 +362,7 @@ struct RenderReuse: Equatable {
             stopRefreshLink()
             // The cancel handler closes the duplicate; the core closes its own pipe with the session.
             wakeSource = nil
-            pendingClipboard.removeAll()
+            cancelTransfers()
             let cleanup = session.prepareClose(), group = shutdownGroup
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async {
@@ -576,7 +584,14 @@ struct RenderReuse: Equatable {
         timer?.invalidate(); timer = nil
         automaticRefresh.invalidate()
         stopRefreshLink()
-        pendingClipboard.removeAll()
+        cancelTransfers()
+        // Preserve a completed selection for Copy, but retire outstanding
+        // coordinates and any input still being composed for the lost writer.
+        selectionRequest &+= 1
+        selectionStart = nil; pendingSelection = nil; selectionNotificationPending = false
+        mousePressReports.removeAll()
+        kittyDown.removeAll(); heldModifierKeys.removeAll(); reportedModifierKeys.removeAll()
+        if hasMarkedText() { unmarkText() }
         agentAttention = AgentAttention()
         setAgentActivity(nil)
         publishStatus("Workspace disconnected. The last screen is read-only. Attach again from Workspaces.",
@@ -1004,7 +1019,7 @@ struct RenderReuse: Equatable {
     }
     /// `report` marks bytes the terminal reports on its own (focus changes, key and modifier releases), not typed input.
     public func send(_ text: String, paste: Bool = false, report: Bool = false) {
-        guard !stopped, !workspaceDisconnectReported, session.workspace == nil || snapshot != nil else { return }
+        guard acceptsInteraction, session.workspace == nil || snapshot != nil else { return }
         if !report { inputCount &+= 1 }
         // One serial queue keeps keystrokes and pastes in order without blocking main on the model lock.
         lastLocalInteraction = ProcessInfo.processInfo.systemUptime
@@ -1104,6 +1119,7 @@ struct RenderReuse: Equatable {
         } else { super.keyUp(with: event) }
     }
     public override func flagsChanged(with event: NSEvent) {
+        guard acceptsInteraction else { return }
         let flags = Int(snapshot?.kitty_flags ?? 0)
         guard let modifier = KittyKeyEncoder.modifier(forKeyCode: event.keyCode) else { super.flagsChanged(with: event); return }
         // Per physical key: with both Shifts down, releasing one leaves the aggregate flag set. A key we
@@ -1157,6 +1173,7 @@ struct RenderReuse: Equatable {
     }
     public override func keyDown(with event: NSEvent) {
         if performEditingShortcut(event) { return }
+        guard acceptsInteraction else { return }
         switch kittyKey(event, type: event.isARepeat ? .repeat : .press) {
         case let .bytes(bytes):
             if let input = KittyKeyInput(event: event, optionAsAlt: preferences.optionAsAlt, type: .press) { kittyDown[event.keyCode] = input }
@@ -1235,10 +1252,12 @@ struct RenderReuse: Equatable {
         }
     }
     public func insertText(_ string: Any, replacementRange: NSRange) {
+        guard acceptsInteraction else { return }
         let text = (string as? NSAttributedString)?.string ?? (string as? String ?? "")
         send(composition.commit(text)); redraw()
     }
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        guard acceptsInteraction else { return }
         composition.mark((string as? NSAttributedString)?.string ?? (string as? String ?? "")); redraw()
     }
     public func unmarkText() { composition.cancel(); redraw() }
@@ -1286,6 +1305,7 @@ struct RenderReuse: Equatable {
     }
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        guard acceptsInteraction else { return }
         if event.modifierFlags.contains(.command), let snapshot {
             let cell = position(convert(event.locationInWindow, from: nil))
             if let url = snapshot.hyperlink(row: cell.0, col: cell.1) {
@@ -1327,7 +1347,7 @@ struct RenderReuse: Equatable {
     }
     private func beginMouseReporting(_ event: NSEvent, button: Int) -> Bool {
         mousePressReports.removeValue(forKey: button)
-        guard !stopped else { return true }
+        guard acceptsInteraction else { return true }
         guard snapshot?.mouse_mode == true, !event.modifierFlags.contains(.option) else { return false }
         let report = MousePressReport()
         mousePressReports[button] = reportMouse(event, button: button, press: report, startsPress: true) ? .report(report) : .suppressed
@@ -1346,7 +1366,7 @@ struct RenderReuse: Equatable {
         }
     }
     private func reportMouse(_ event: NSEvent, button: Int, release: Bool = false, press: MousePressReport? = nil, startsPress: Bool = false) -> Bool {
-        guard !stopped, let snapshot, snapshot.mouse_mode else { return false }
+        guard let snapshot, snapshot.mouse_mode, acceptsInteraction else { return false }
         let cell = position(convert(event.locationInWindow, from: nil))
         let modifiers = (event.modifierFlags.contains(.shift) ? 4 : 0) + (event.modifierFlags.contains(.control) ? 16 : 0)
         guard let bytes = MouseEncoding.encode(button: button, row: cell.0, col: cell.1, release: release, sgr: snapshot.mouse_sgr, modifiers: modifiers) else { return false }
@@ -1373,7 +1393,7 @@ struct RenderReuse: Equatable {
         return true
     }
     func reportFocus(_ focused: Bool, force: Bool = false) {
-        guard snapshot?.focus_reporting == true else { lastReportedFocus = nil; return }
+        guard snapshot?.focus_reporting == true, acceptsInteraction else { lastReportedFocus = nil; return }
         if lastReportedFocus == nil {
             lastReportedFocus = currentFocusState?() ?? (window?.isKeyWindow == true && window?.firstResponder === self)
         }
@@ -1407,7 +1427,7 @@ struct RenderReuse: Equatable {
     /// Applies a visible-cell selection and publishes its text. Internal so tests can
     /// exercise selection without synthesising drag events.
     func selectCells(from start: (Int, Int), to end: (Int, Int)) {
-        guard !stopped else { return }
+        guard acceptsInteraction else { return }
         selectionStart = start
         // Drag events can outpace an SSH round trip. Keep just the latest
         // coordinates so intermediate selections cannot fill the input queue.
@@ -1421,6 +1441,7 @@ struct RenderReuse: Equatable {
         terminalRequest("select", ["start_row": start.0, "start_col": start.1, "end_row": end.0, "end_col": end.1]) { [weak self] result in
             guard let self else { return }
             self.selectionInFlight = false
+            if self.session.workspaceDisconnected { self.reportWorkspaceDisconnect(); return }
             if let pending = self.pendingSelection {
                 self.pendingSelection = nil
                 self.selectCells(from: pending.start, to: pending.end)
@@ -1436,7 +1457,7 @@ struct RenderReuse: Equatable {
         }
     }
     public override func scrollWheel(with event: NSEvent) {
-        guard !stopped else { return }
+        guard acceptsInteraction else { return }
         let delta = event.scrollingDeltaY
         // A trackpad may report a non-finite delta; Int() would trap on it.
         guard delta.isFinite, delta != 0 else { return }
@@ -1474,7 +1495,7 @@ struct RenderReuse: Equatable {
         return lines
     }
     public override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard !stopped, snapshot?.control?.agent != true, sender.draggingSourceOperationMask.contains(.copy),
+        guard acceptsTransfer, snapshot?.control?.agent != true, sender.draggingSourceOperationMask.contains(.copy),
               (try? dropText(from: sender.draggingPasteboard)) != nil else { return [] }
         return .copy
     }
@@ -1482,7 +1503,7 @@ struct RenderReuse: Equatable {
         acceptDrop(from: sender.draggingPasteboard)
     }
     @discardableResult func acceptDrop(from pasteboard: NSPasteboard) -> Bool {
-        guard !stopped else { return false }
+        guard acceptsTransfer else { return false }
         do {
             if try session.workspace == nil ? session.shellState().control?.agent == true : snapshot?.control?.agent == true {
                 throw AkittyError.core("Reclaim terminal control before dropping files or text.")
@@ -1500,16 +1521,16 @@ struct RenderReuse: Equatable {
     }
     @objc public func copy(_ sender: Any?) {
         guard !selectedText.isEmpty else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(selectedText, forType: .string)
+        transferPasteboard.clearContents(); transferPasteboard.setString(selectedText, forType: .string)
     }
     @objc public func paste(_ sender: Any?) {
-        guard !stopped else { return }
-        guard let text = NSPasteboard.general.string(forType: .string), ClipboardPolicy.acceptsText(text) else { publishStatus("Paste requires plain text up to 64 KiB", kind: .notice, force: true); return }
+        guard acceptsTransfer else { return }
+        guard let text = transferPasteboard.string(forType: .string), ClipboardPolicy.acceptsText(text) else { publishStatus("Paste requires plain text up to 64 KiB", kind: .notice, force: true); return }
         paste(text)
     }
     /// Sends validated clipboard text. Confirmation defaults on and can be disabled by a saved user choice.
     func paste(_ text: String) {
-        guard !stopped, ClipboardPolicy.acceptsText(text) else { return }
+        guard acceptsTransfer, ClipboardPolicy.acceptsText(text) else { return }
         if let sheet = window?.attachedSheet {
             publishStatus("Finish the current dialog before pasting.", kind: .notice, force: true)
             sheet.makeKeyAndOrderFront(nil)
@@ -1523,8 +1544,9 @@ struct RenderReuse: Equatable {
             alert.showsSuppressionButton = true
             let suppression = alert.suppressionButton
             suppression?.title = "Don't ask again"
+            transferSheet = alert.window
             alert.beginSheetModal(for: window) { [weak self, weak window] result in
-                guard result == .alertSecondButtonReturn, let self, let window, !self.stopped, self.window === window else { return }
+                guard result == .alertSecondButtonReturn, let self, let window, self.acceptsTransfer, self.window === window else { return }
                 if suppression?.state == .on {
                     var saved = TerminalPreferences.load(from: self.preferenceDefaults)
                     saved.confirmPaste = false
@@ -1535,8 +1557,16 @@ struct RenderReuse: Equatable {
             }
         } else { send(text, paste: true) }
     }
+    private func cancelTransfers() {
+        pendingClipboard.removeAll()
+        // The window can host another pane's dialog. Only dismiss our own.
+        if let sheet = transferSheet, let parent = sheet.sheetParent, parent.attachedSheet === sheet {
+            parent.endSheet(sheet, returnCode: .cancel)
+        }
+        transferSheet = nil
+    }
     private func showClipboardRequest() {
-        guard !stopped, !clipboardPromptOpen, !pendingClipboard.isEmpty else { return }
+        guard !clipboardPromptOpen, !pendingClipboard.isEmpty, acceptsTransfer else { return }
         if !preferences.confirmClipboardWrite {
             guard let text = pendingClipboard.popLast() else { return }
             pendingClipboard.removeAll()
@@ -1556,10 +1586,11 @@ struct RenderReuse: Equatable {
         alert.showsSuppressionButton = true
         let suppression = alert.suppressionButton
         suppression?.title = "Always allow (change in Settings)"
-        alert.beginSheetModal(for: window) { [weak self] response in
+        transferSheet = alert.window
+        alert.beginSheetModal(for: window) { [weak self, weak window] response in
             guard let self else { return }
             self.clipboardPromptOpen = false
-            if response == .alertFirstButtonReturn && !self.stopped && !self.session.workspaceDisconnected {
+            if response == .alertFirstButtonReturn, let window, self.window === window, self.acceptsTransfer {
                 if suppression?.state == .on {
                     var saved = TerminalPreferences.load(from: self.preferenceDefaults)
                     saved.confirmClipboardWrite = false
@@ -1573,7 +1604,7 @@ struct RenderReuse: Equatable {
         }
     }
     private func writeClipboard(_ text: String) {
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+        transferPasteboard.clearContents(); transferPasteboard.setString(text, forType: .string)
         let characters = text.count
         publishStatus("Copied \(characters) \(characters == 1 ? "character" : "characters") to the clipboard", kind: .notice, force: true)
     }

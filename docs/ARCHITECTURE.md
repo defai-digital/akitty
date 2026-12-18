@@ -279,6 +279,15 @@ Late callbacks cannot restart polling or turn a lost connection into a
 completed turn. Waking the Mac requests a fresh snapshot of each attached
 pane and never resends input.
 
+After disconnect the GUI retires unfinished composition, mouse reports
+and selection requests. A pane dismisses only its own clipboard or paste
+confirmation. Late answers cannot opt out of confirmation. The window
+can still show a selectable plain-text sheet for the focused pane's last
+visible rows. It uses the existing snapshot, with a 256 KiB UTF-8 limit
+at a character boundary and a host-owned truncation notice outside the
+text. Screen rows remain separate because snapshots omit soft-wrap
+metadata. Only an explicit attach can recover the helper's scrollback.
+
 Each tab keeps its last measurable divider shares with the ordered pane
 IDs. Hidden tabs can have zero width during layout. In that case their
 saved shares survive until they are visible again. A split records the

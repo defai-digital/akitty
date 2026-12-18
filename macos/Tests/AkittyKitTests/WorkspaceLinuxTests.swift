@@ -203,7 +203,52 @@ extension WorkspaceTests {
         }
         XCTAssertTrue(pane.hasWorkspaceUpdateSource)
         XCTAssertEqual(service.pendingApprovalCount, 0)
-        let session = pane.session
+        picker.stop()
+        let session = try await checkSSHHistoryAfterDisconnect(in: restored, client: client, app: app,
+                                                              shell: String(identity.dropFirst(5)))
         _ = try await LocalSocket.blocking { try session.endWorkspace() }
+    }
+
+    @MainActor private func checkSSHHistoryAfterDisconnect(in owner: TerminalWindow, client: WorkspaceClient,
+                                                            app: AkittyApplication, shell: String) async throws -> TerminalSession {
+        let pane = try XCTUnwrap(owner.active), target = try XCTUnwrap(owner.workspace)
+        let attachment = try XCTUnwrap(pane.session.workspacePane?.attachment)
+        let identity = try XCTUnwrap(attachment.workspaceID)
+        let count = max(128, (pane.snapshot?.rows ?? 24) * 3)
+        pane.send("""
+            printf '\\n%s%s\\n' BEFORE_ LOSS; sleep 2; \
+            i=1; while [ "$i" -le \(count) ]; do printf 'ssh-row-%04d\\n' "$i"; i=$((i+1)); done; \
+            printf 'RESUMED_%s\\n' "$$"\r
+            """)
+        try await waitForSSH("marker before writer loss") {
+            pane.snapshot?.lines.contains { $0.hasPrefix("BEFORE_LOSS") } == true
+        }
+        let frozen = try XCTUnwrap(pane.snapshot)
+        attachment.disconnect()
+        try await waitForSSH("all disconnected panes") {
+            owner.panes.allSatisfy { $0.terminal.workspaceDisconnectReported }
+        }
+        let window = try XCTUnwrap(owner.window), bar = try XCTUnwrap(owner.workspaceBar)
+        XCTAssertEqual(bar.location.stringValue, "SSH")
+        bar.lastScreen.performClick(nil)
+        let field = try lastScreenField(in: window)
+        XCTAssertEqual(field.string, frozen.text)
+        window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
+        try await Task.sleep(for: .seconds(2))
+        let listings = try await client.list(host: target.host)
+        XCTAssertTrue(listings.contains { $0.workspace_id == identity && !$0.attached && $0.pane_count == 2 })
+        XCTAssertEqual(pane.snapshot?.lines, frozen.lines)
+        window.close()
+        let opening = try await client.open(target, create: false, directory: nil, instance: nil, workspaceID: identity,
+                                            allowRequests: false, preferences: TerminalPreferences())
+        let restored = try app.showWorkspaceTerminal(opening)
+        try await waitForLayout(restored, count: 2)
+        XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.sshReview == nil })
+        let live = try XCTUnwrap(restored.active)
+        let latest = try await waitForScreen(live) { $0.lines.contains { $0.hasPrefix("RESUMED_" + shell) } }
+        let lines = try await readWorkspacePages(live, from: min(latest.history, count + 2))
+        let numbered = lines.filter { $0.hasPrefix("ssh-row-") }.map { $0.trimmingCharacters(in: .whitespaces) }
+        XCTAssertEqual(numbered, (1...count).map { String(format: "ssh-row-%04d", $0) })
+        return live.session
     }
 }

@@ -278,6 +278,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(bar.end.isHidden)
         XCTAssertFalse(bar.end.isEnabled)
         XCTAssertFalse(bar.attach.isHidden)
+        XCTAssertTrue(bar.lastScreen.isEnabled)
+        XCTAssertFalse(bar.lastScreen.isHidden)
         window.confirmWorkspaceEnd()
         XCTAssertNil(window.window?.attachedSheet)
         XCTAssertFalse(foreground.hasWorkspaceUpdateSource)
@@ -326,9 +328,10 @@ final class WorkspaceTests: XCTestCase {
             let wide = i == 0 || i == 5
             host.setContentSize(NSSize(width: wide ? 960 : 400, height: 300))
             strip.update(target: .init(host: "user@build-server.shared.example", name: "application"),
-                         pane: 4, count: 5, state: state, exit: 7, waiting: i < 3 ? 12 : 0, editing: false)
+                         pane: 4, count: 5, state: state, exit: 7, waiting: i < 3 ? 12 : 0, editing: false, hasScreen: true)
             host.layoutIfNeeded()
-            let buttons = [strip.detach, state == .disconnected ? strip.attach : strip.end]
+            XCTAssertEqual(strip.lastScreen.isHidden, state != .disconnected)
+            let buttons = state == .disconnected ? [strip.lastScreen, strip.detach, strip.attach] : [strip.detach, strip.end]
             for control in buttons {
                 XCTAssertTrue(control.isEnabled)
                 XCTAssertNotNil(control.superview)
