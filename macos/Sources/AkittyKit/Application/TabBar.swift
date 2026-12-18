@@ -161,8 +161,9 @@ enum TabTitle {
             let size = bell.size
             bell.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         case .blocked, .reportedError, .reportedDone:
-            let name = activity == .blocked ? "pause.circle.fill" : activity == .reportedError ? "exclamationmark.circle.fill" : "checkmark.circle"
-            NSImage(systemSymbolName: name, accessibilityDescription: activity.accessibilityName)?.draw(in: bounds)
+            let name = activity == .blocked ? "pause.circle" : activity == .reportedError ? "exclamationmark.circle" : "checkmark.circle"
+            NSImage(systemSymbolName: name, accessibilityDescription: activity.accessibilityName)?
+                .withSymbolConfiguration(.init(paletteColors: [.labelColor]))?.draw(in: bounds)
         case .working:
             guard let image else {
                 // A program that reports work without a sprite gets a plain accent dot.
@@ -196,13 +197,47 @@ enum TabTitle {
     private let title = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
     let activityMark = TabActivityMark()
+    private lazy var titleEnd = title.trailingAnchor.constraint(equalTo: activityMark.leadingAnchor, constant: -4)
+    private lazy var activityEnd = activityMark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28)
+    private(set) var workspaceMark: WorkspaceTabMark?
+    var workspaceSummary: WorkspaceTabSummary? {
+        didSet {
+            guard workspaceSummary != oldValue else { return }
+            if workspaceSummary != nil, workspaceMark == nil {
+                let mark = WorkspaceTabMark(frame: .zero)
+                addSubview(mark)
+                workspaceMark = mark
+            }
+            workspaceMark?.mark = workspaceSummary?.mark
+            refresh()
+        }
+    }
+    var labelHelp: String? {
+        didSet { if labelHelp != oldValue { refreshHelp() } }
+    }
+    var workspacePaneNumber: UInt32? {
+        didSet { if workspacePaneNumber != oldValue { refresh() } }
+    }
+    private func refreshHelp() {
+        let help = workspaceSummary.map { summary in
+            [label, summary.detail, shortcut].filter { !$0.isEmpty }.joined(separator: "\n")
+        } ?? (workspacePaneNumber != nil && label != title.stringValue ? label : labelHelp)
+        if toolTip != help { toolTip = help }
+    }
     /// The window reassigns every chip's activity and selection whenever any tab's chrome changes, which a
     /// program animating a sprite does at its frame rate; an unchanged value redraws nothing.
     var activity: TabActivity {
         get { activityMark.activity }
         set { guard newValue != activityMark.activity else { return }; activityMark.activity = newValue; refresh() }
     }
-    var shortcut: String { get { shortcutLabel.stringValue } set { shortcutLabel.stringValue = newValue } }
+    var shortcut: String {
+        get { shortcutLabel.stringValue }
+        set {
+            guard newValue != shortcutLabel.stringValue else { return }
+            shortcutLabel.stringValue = newValue
+            refreshHelp()
+        }
+    }
     var onSelect: (() -> Void)?, onClose: (() -> Void)?, contextMenu: (() -> NSMenu)?
     /// Screen coordinates keep a drag attached to its source even over another window.
     var onDrag: ((NSPoint) -> Void)?, onDrop: ((NSPoint) -> Void)?, onCancelDrag: (() -> Void)?
@@ -213,11 +248,11 @@ enum TabTitle {
     private var dragDeactivateObserver: NSObjectProtocol?
     private weak var dragWindow: NSWindow?
     /// VoiceOver reads the chip by its title, so a new title refreshes the chip's own label too.
-    var label: String {
-        get { title.stringValue }
-        set {
-            guard newValue != title.stringValue else { return }
-            title.stringValue = newValue; closeButton.setAccessibilityLabel("Close \(newValue)"); refresh()
+    var label = "" {
+        didSet {
+            guard oldValue != label else { return }
+            closeButton.setAccessibilityLabel("Close \(label)")
+            refresh()
         }
     }
     var isSelected = false { didSet { if isSelected != oldValue { refresh() } } }
@@ -244,13 +279,16 @@ enum TabTitle {
         shortcutLabel.font = .systemFont(ofSize: 11); shortcutLabel.textColor = .tertiaryLabelColor; shortcutLabel.alignment = .right
         shortcutLabel.setAccessibilityElement(false)
         for view in [closeButton, title, activityMark, shortcutLabel] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        // The label can run out of space before a very narrow tab does.
+        // Leave the gap to the mark flexible in that case.
+        titleEnd.priority = .init(999)
         // The mark sits just before the ⌘-number; the title keeps clear of it either way, so it does not jump.
         NSLayoutConstraint.activate([
             closeButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6), closeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             closeButton.widthAnchor.constraint(equalToConstant: 16), closeButton.heightAnchor.constraint(equalToConstant: 16),
-            title.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 4), title.trailingAnchor.constraint(equalTo: activityMark.leadingAnchor, constant: -4),
+            title.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 4), titleEnd,
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
-            activityMark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28), activityMark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            activityEnd, activityMark.centerYAnchor.constraint(equalTo: centerYAnchor),
             activityMark.widthAnchor.constraint(equalToConstant: 14), activityMark.heightAnchor.constraint(equalToConstant: 14),
             shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6), shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             shortcutLabel.widthAnchor.constraint(equalToConstant: 20)
@@ -263,9 +301,35 @@ enum TabTitle {
         closeButton.alphaValue = (isSelected && !isSole) || hovering ? 1 : 0
         // A narrow tab gives its room to the title first.
         shortcutLabel.isHidden = bounds.width < 120
+        if workspacePaneNumber != nil || workspaceMark != nil {
+            // Use the shortcut's space on compact tabs. Wider tabs show both.
+            let wide = !shortcutLabel.isHidden && workspaceSummary != nil
+            let spare = shortcutLabel.isHidden && workspaceSummary == nil
+            let inset: CGFloat = spare ? -6 : -28
+            if activityEnd.constant != inset { activityEnd.constant = inset }
+            let gap: CGFloat = wide ? -26 : spare && bounds.width < 56 ? 12 : -4
+            if titleEnd.constant != gap { titleEnd.constant = gap }
+            // Below the preferred 64 pt minimum keep the close button and
+            // host hint. The chip still speaks the title and program report.
+            let crowded = bounds.width < (spare ? 56 : 64)
+            activityMark.isHidden = crowded || activity == .none
+            let trailing = bounds.maxX - (wide ? 46 : bounds.width < 72 ? 2 : 6)
+            let width = max(0, min(20, trailing - (crowded ? 26 : 46)))
+            workspaceMark?.frame = NSRect(x: trailing - width, y: bounds.midY - 7, width: width, height: 14)
+        }
+        // A truncated workspace label can lose the number entirely. Below
+        // the compact threshold keep that number, with the full name in help.
+        let name: String
+        if let number = workspacePaneNumber, title.bounds.width < 68 {
+            name = title.bounds.width >= 44 ? "Pane \(number)" : title.bounds.width >= 20 ? "#\(number)" : String(number)
+        } else { name = label }
+        if title.stringValue != name { title.stringValue = name }
+        title.isHidden = workspaceSummary != nil && bounds.width < 78
         title.textColor = isSelected ? .labelColor : .secondaryLabelColor
         let state = activity.accessibilityName.map { ", \($0.lowercased())" } ?? ""
-        setAccessibilityLabel(label + state); setAccessibilityValue(isSelected)
+        let hint = workspaceSummary.map { ". " + $0.detail } ?? ""
+        setAccessibilityLabel(label + state + hint); setAccessibilityValue(isSelected)
+        refreshHelp()
         needsDisplay = true
     }
     override func draw(_ dirtyRect: NSRect) {

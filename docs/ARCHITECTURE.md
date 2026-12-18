@@ -211,6 +211,16 @@ Only the tab chip, workspace bar and Agent Overview consume them. The
 window title, session identity, approval dialogs, history, Shortcuts,
 diagnostics and helper protocol remain independent of these labels.
 
+Each workspace tab summarizes the host's pending review queues and
+screen states by pane number. The same counts feed the workspace bar.
+The hint has no action of its own and stays separate from program
+sprites. On a disconnected tab the last-screen notice replaces every
+count. Otherwise pending reviews take precedence over errors, stale
+screens and exits. The tooltip and accessibility label retain the details.
+Only current panes contribute program activity. An unseen completion
+mark requires a still-live source, and one pane's completion report
+cannot mask another pane's ongoing work.
+
 One data connection owns the entire workspace. Requests name an explicit
 pane after layout negotiation. The daemon validates that every live or
 retained pane occurs exactly once, each tab has a focused pane, and the

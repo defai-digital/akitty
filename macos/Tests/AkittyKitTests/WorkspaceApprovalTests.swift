@@ -1095,6 +1095,11 @@ import XCTest
         try await fixture.wait { service.historyRows().first?.canCancel == true }
         let cancelled = Task { try await ask("cancel-second") }
         try await fixture.wait { service.historyRows().count(where: \.canCancel) == 2 }
+        XCTAssertEqual(controller.refreshWorkspaceSummaries(requests: service), 2)
+        XCTAssertEqual(controller.tabChips[0].workspaceSummary?.mark, .pending(2))
+        XCTAssertTrue(controller.tabChips[0].toolTip?.contains("Pane 1, 2 pending reviews") == true)
+        XCTAssertFalse(controller.tabChips[0].toolTip?.contains("touch wrong") == true)
+        XCTAssertNil(controller.tabChips[1].workspaceSummary)
         let history = AgentRequestHistoryController(service: service)
         defer { history.close() }
         history.refresh()
@@ -1113,6 +1118,9 @@ import XCTest
         XCTAssertFalse(service.cancelQueued(for: key))
         XCTAssertEqual(service.pendingCount, 1)
         XCTAssertEqual(service.status(of: "keep-first")?["queue_position"] as? Int, 0)
+        XCTAssertEqual(controller.refreshWorkspaceSummaries(requests: service), 1)
+        XCTAssertEqual(controller.tabChips[0].workspaceSummary?.mark, .pending(1))
+        XCTAssertNil(controller.tabChips[1].workspaceSummary)
         XCTAssertTrue(controller.active === selected)
         XCTAssertNil(selected.window?.attachedSheet)
         first.poll()

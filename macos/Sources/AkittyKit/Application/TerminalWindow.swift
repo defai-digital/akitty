@@ -42,6 +42,12 @@ import AppKit
     // AppKit rounds divider positions to the display grid. Restoring the
     // layout alone must not write those rounding errors back to the daemon.
     var appliedWidths: [CGFloat]?
+    // A vanished report can mean a lost screen or shell. Only a still-live
+    // source can turn its working mark into an unseen completion.
+    var lastWorkingSessions: Set<UInt64> = []
+    var lostWriter: Bool {
+        arrangedSubviews.contains { ($0 as? TerminalPane)?.terminal.workspaceDisconnectReported == true }
+    }
 }
 
 @MainActor final class TerminalWindow: NSWindowController, NSWindowDelegate, NSTabViewDelegate {
@@ -463,7 +469,7 @@ import AppKit
         }
         // An out-of-view bell marks the tab until the user looks, independently of the bell sound setting.
         pane.terminal.onBell = { [weak self, weak split] in
-            guard let self, let split, !self.inView(split) else { return }
+            guard let self, let split, !self.inView(split), (split as? WorkspaceSplitView)?.lostWriter != true else { return }
             self.belledTabs.insert(ObjectIdentifier(split)); self.refreshTabs()
         }
         // Every tab reports, not only the selected one: background tabs are the ones whose state matters most.
@@ -570,14 +576,16 @@ import AppKit
     private func nameChip(_ chip: TabChip, for item: NSTabViewItem) {
         let title = TabTitle.label(item.label, bell: belled(item))
         guard workspace != nil, let session = titlePane(in: item, focused: focusedTerminal)?.terminal.session,
-              session.workspaceLabel == item.label,
-              let label = app?.workspacePaneLabels.label(for: session) else {
+              session.workspaceLabel == item.label else {
+            chip.workspacePaneNumber = nil
             chip.label = title
-            chip.toolTip = nil
+            chip.labelHelp = nil
             return
         }
-        chip.label = "\(title) [\(label)]"
-        chip.toolTip = chip.label
+        chip.workspacePaneNumber = session.workspacePane?.id
+        let label = app?.workspacePaneLabels.label(for: session)
+        chip.label = label.map { "\(title) [\($0)]" } ?? title
+        chip.labelHelp = label == nil ? nil : chip.label
     }
     func refreshWorkspaceLabels() {
         syncTabTitles()
@@ -839,18 +847,20 @@ import AppKit
         // The reminder sits at the title bar's trailing edge, over the tab row; keep the tabs clear of it.
         barTrailing.constant = -(8 + (updateReminder.map { $0.view.frame.width + 8 } ?? 0))
     }
-    /// The first pane in the split whose program reports work, if any.
-    private func workingChrome(in split: NSSplitView) -> ChromeDocument? {
-        split.arrangedSubviews.lazy.compactMap { ($0 as? TerminalPane)?.terminal.snapshot }.first { !$0.exited && $0.chrome?.isWorking == true }?.chrome
+    private func reportingPanes(in split: NSSplitView) -> [TerminalView] {
+        split.arrangedSubviews.compactMap { view in
+            guard let terminal = (view as? TerminalPane)?.terminal else { return nil }
+            switch terminal.workspaceDisplayState {
+            case nil, .notifications, .polling: return terminal
+            case .connecting, .disconnected, .stale, .exited, .failed: return nil
+            }
+        }
     }
     /// Whether the user can see this tab now: it is selected in the key window.
     private func inView(_ split: NSSplitView) -> Bool { tabs.selectedTabViewItem?.view === split && window?.isKeyWindow == true }
-    private func agentActivities(in split: NSSplitView) -> [AgentActivityReport.State] {
-        split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.agentActivity?.state }
-    }
     private func refreshActivity(of split: NSSplitView) {
         let id = ObjectIdentifier(split)
-        if workspace != nil && split.arrangedSubviews.contains(where: { ($0 as? TerminalPane)?.terminal.workspaceDisconnectReported == true }) {
+        if (split as? WorkspaceSplitView)?.lostWriter == true {
             // Losing the writer is not a completed turn, even in an unseen tab.
             workingTabs.remove(id); finishedTabs.remove(id); belledTabs.remove(id)
             refreshTabs()
@@ -858,35 +868,47 @@ import AppKit
         }
         // A failed turn the person is looking at needs no mark.
         if inView(split) { clearAgentErrors(in: split) }
-        let agentTurnOpen = agentActivities(in: split).contains { $0 != .error }
-        if workingChrome(in: split) != nil || agentTurnOpen { workingTabs.insert(id); finishedTabs.remove(id) }
-        else if workingTabs.remove(id) != nil, !inView(split) { finishedTabs.insert(id) }
+        let current = reportingPanes(in: split)
+        let working = current.filter {
+            ($0.snapshot?.exited == false && $0.snapshot?.chrome?.isWorking == true)
+                || $0.agentActivity.map { $0.state != .error } == true
+        }
+        if !working.isEmpty {
+            workingTabs.insert(id); finishedTabs.remove(id)
+            (split as? WorkspaceSplitView)?.lastWorkingSessions = Set(working.map { $0.session.id })
+        } else if let group = split as? WorkspaceSplitView,
+                  !current.contains(where: { group.lastWorkingSessions.contains($0.session.id) }) {
+            workingTabs.remove(id); finishedTabs.remove(id)
+        } else if workingTabs.remove(id) != nil, !inView(split) { finishedTabs.insert(id) }
         refreshTabs()
     }
     private func activity(of item: NSTabViewItem) -> TabActivity {
-        guard let split = item.view as? NSSplitView else { return .none }
-        if workspace != nil && split.arrangedSubviews.contains(where: {
-            let state = ($0 as? TerminalPane)?.terminal.workspaceDisplayState
-            return state == .disconnected || state == .stale
-        }) { return .none }
+        guard let split = item.view as? NSSplitView, (split as? WorkspaceSplitView)?.lostWriter != true else { return .none }
         // A bell asks for the user, so it outranks the sprite until the tab is shown.
         if belledTabs.contains(ObjectIdentifier(split)) { return .bell }
-        let reports = split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.snapshot?.program_status?.active }
-        let agents = agentActivities(in: split)
+        let current = reportingPanes(in: split)
+        guard !current.isEmpty else { return .none }
+        let reports = current.compactMap { $0.snapshot?.program_status?.active }
+        let agents = current.compactMap { $0.agentActivity?.state }
         if reports.contains(where: { $0.state == "blocked" }) || agents.contains(.waiting) { return .blocked }
         if reports.contains(where: { $0.state == "error" }) || agents.contains(.error) { return .reportedError }
         if reports.contains(where: { $0.state == "working" }) {
             // Take the chrome of the same first pane whose report is working, not the first pane's.
-            let chrome = split.arrangedSubviews.compactMap { ($0 as? TerminalPane)?.terminal.snapshot }
+            let chrome = current.compactMap(\.snapshot)
                 .first { $0.program_status?.active?.state == "working" }?.chrome
             return .working(pixels: chrome?.shownPixels(reduceMotion: reduceMotion), width: chrome?.sprite?.w ?? 0, height: chrome?.sprite?.h ?? 0)
         }
-        if reports.contains(where: { $0.state == "done" }) { return .reportedDone }
-        if let chrome = workingChrome(in: split) {
+        // A workspace completion report covers only its source. Keep a
+        // sibling's work visible. Ordinary tabs retain their report priority.
+        let done = reports.contains { $0.state == "done" }
+        if done && workspace == nil { return .reportedDone }
+        let remaining = done ? current.filter { $0.snapshot?.program_status?.active?.state != "done" } : current
+        if let chrome = remaining.lazy.compactMap(\.snapshot).first(where: { !$0.exited && $0.chrome?.isWorking == true })?.chrome {
             guard let sprite = chrome.sprite else { return .working(pixels: nil, width: 0, height: 0) }
             return .working(pixels: chrome.shownPixels(reduceMotion: reduceMotion), width: sprite.w, height: sprite.h)
         }
-        if agents.contains(.working) { return .working(pixels: nil, width: 0, height: 0) }
+        if remaining.contains(where: { $0.agentActivity?.state == .working }) { return .working(pixels: nil, width: 0, height: 0) }
+        if done { return .reportedDone }
         return finishedTabs.contains(ObjectIdentifier(split)) ? .finished : .none
     }
     /// Showing a tab acknowledges work that finished, and a bell that rang, out of view.
@@ -1134,15 +1156,28 @@ import AppKit
     var paneLabelEditor: WorkspacePaneLabelEditor?
     var workspaceEditing: Bool { endingWorkspace || workspaceController?.editing == true }
 
-    func refreshWorkspaceBar() {
-        guard let workspace, let workspaceBar, let terminal = focusedTerminal,
-              let state = terminal.workspaceDisplayState else { return }
-        let all = panes
-        let waiting = all.reduce(0) { count, pane in
-            count + (app?.agentRequests.pendingSummary(for: pane.terminal.session.id)?.count ?? 0)
+    /// Read the same bounded queues once for both the per-tab hints and
+    /// the window total. Layout order can change while a request waits.
+    func refreshWorkspaceSummaries(requests: AgentRequests?) -> Int {
+        var waiting = 0
+        for (chip, item) in zip(tabChips, tabs.tabViewItems) {
+            guard let split = item.view as? WorkspaceSplitView else { continue }
+            let entries = split.arrangedSubviews.compactMap { view -> WorkspaceTabSummary.Pane? in
+                guard let pane = (view as? TerminalPane)?.terminal, let state = pane.workspaceDisplayState else { return nil }
+                let count = requests?.pendingSummary(for: pane.session.id)?.count ?? 0
+                return .init(number: pane.session.workspacePane?.id ?? 1, state: state, pending: count)
+            }
+            chip.workspaceSummary = WorkspaceTabSummary(entries)
+            if case let .pending(count) = chip.workspaceSummary?.mark { waiting += count }
         }
+        return waiting
+    }
+    func refreshWorkspaceBar() {
+        guard let workspace, let workspaceBar else { return }
+        let waiting = refreshWorkspaceSummaries(requests: app?.agentRequests)
+        guard let terminal = focusedTerminal, let state = terminal.workspaceDisplayState else { return }
         workspaceBar.update(target: workspace, pane: terminal.session.workspacePane?.id,
-                            count: all.count, state: state, exit: terminal.snapshot?.exit_code,
+                            count: panes.count, state: state, exit: terminal.snapshot?.exit_code,
                             waiting: waiting, editing: workspaceEditing, note: app?.workspacePaneLabels.label(for: terminal.session),
                             hasScreen: terminal.snapshot?.lines.isEmpty == false)
     }

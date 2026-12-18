@@ -178,6 +178,15 @@ eight possible panes. Choose the pending count to see the panes awaiting
 review in that window. Select **All Panes** in Agent Overview to return
 to the full list.
 
+A number on a workspace tab counts pending human reviews across its
+panes. A clock indicates a stale screen, a warning triangle a terminal
+error, a stop symbol an exited shell, and a crossed-out bolt a lost
+connection. Hover over the tab or use VoiceOver to identify the panes
+and see all their alerts. A narrow tab can show just its pane number.
+On very narrow tabs a dot stands in for the alert. The keyboard shortcuts
+still work when the hints are hidden.
+Selecting a tab does not approve a request.
+
 Wait for the first screen before typing, pasting or dropping text.
 **Connecting · Input unavailable** means the pane is still waiting for
 that screen. **Live updates** means the helper sends change notifications.

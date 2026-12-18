@@ -1,5 +1,10 @@
 # Unreleased
 
+- Workspace tabs show pending review counts, stale screens, errors,
+  exits and disconnects. Hover over a tab for pane numbers. A delayed
+  pane no longer hides its neighbor's activity, and an exited shell
+  no longer earns a completion dot. Program status symbols also have
+  better contrast in Dark Mode.
 - The workspace bar warns when a screen refresh takes about two seconds.
   Input may reach the shell late. Check the result before repeating a
   command. While connecting, the pane waits for its first screen before

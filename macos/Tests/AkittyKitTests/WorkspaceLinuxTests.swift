@@ -114,6 +114,11 @@ extension WorkspaceTests {
             }
             try await waitForSSH("permission sheet") { host.attachedSheet != nil }
             let (sheet, pending) = try review(agent, tag: tag)
+            XCTAssertEqual(window.tabChips[0].workspaceSummary?.mark, .pending(1))
+            XCTAssertTrue(window.tabChips[0].accessibilityLabel()?.contains("Pane 1, 1 pending review") == true)
+            XCTAssertFalse(window.tabChips[0].toolTip?.contains(command) == true)
+            XCTAssertNil(window.tabChips[1].workspaceSummary)
+            XCTAssertEqual(window.workspaceBar?.pending.title, "1 pending")
             let read = try await status.perform()
             XCTAssertEqual(read.value?.id, selected.id)
             XCTAssertFalse(try XCTUnwrap(read.value).summary.contains(command))
@@ -132,6 +137,8 @@ extension WorkspaceTests {
                 host.attachedSheet == nil && first.snapshot?.lines.contains { $0.hasPrefix(marker) } == true
             }
             XCTAssertEqual(service.historyRows().first?.phase, answer == "allow" ? .allowed : .denied)
+            XCTAssertNil(window.tabChips[0].workspaceSummary)
+            XCTAssertEqual(window.workspaceBar?.pending.isHidden, true)
         }
         for reason in ["reclaim", "detach"] {
             if clients {

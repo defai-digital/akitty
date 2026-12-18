@@ -109,6 +109,14 @@ import AppKit
                   panes.allSatisfy({ !$0.view.session.workspaceDisconnected && $0.view.workspaceDisplayState == .notifications }) else {
                 throw AkittyError.core("Unexpected window, review service or snapshot state during recovery.")
             }
+            for (window, group) in zip(windows, groups) {
+                guard window.tabChips.map(\.workspacePaneNumber) == group.layout.tabs.map(\.focused),
+                      window.tabChips.allSatisfy({ $0.workspaceSummary == nil && $0.activity == .none }),
+                      window.workspaceBar?.pending.isHidden == true,
+                      window.workspaceBar?.status.stringValue == WorkspaceDisplayState.notifications.label else {
+                    throw AkittyError.core("A restored tab lost its pane number or shows an unexpected alert in host \(round).")
+                }
+            }
         }
         try await check("detached")
         let revisions = panes.map { $0.view.snapshot?.revision }
