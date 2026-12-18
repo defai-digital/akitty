@@ -335,8 +335,21 @@ applications with approvals enabled.
 
 The [native approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
 replace an ad hoc app bundle while its daemon runs. They check shell continuity,
-fresh approval and rejection of missing or unrelated helpers. To qualify a
-pair of Developer ID builds, use an isolated account or test environment.
+fresh approval and rejection of missing or unrelated helpers. Run
+`bash scripts/test-workspace-upgrade.sh` with the v2.7.3 commit available
+in local Git history to exercise the current client against a debug build
+of that release and its shell integration. The client checks the original
+daemon against an identical copy of its helper throughout the test.
+
+On macOS 27.2.1, detaching during review cancelled the pending request.
+The request service restarted with saving off and no restored rows.
+Attaching without reviews exposed no agent target. After enabling summaries
+and opting into reviews, one fresh approval appended the original shell PID
+once. Restarting the service restored a read-only summary. A second request
+with the same command required another decision and was denied. This test
+rebuilds the service in-process and retains the event writer.
+
+To qualify a pair of Developer ID builds, use an isolated account or test environment.
 
 1. Create a local workspace with reviews enabled in the older app. Record
    the shell PID with `echo $$` and leave a harmless request pending.

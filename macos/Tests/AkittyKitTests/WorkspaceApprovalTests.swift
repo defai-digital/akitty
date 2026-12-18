@@ -13,11 +13,11 @@ import XCTest
         let helper: URL
         let environment: [String: String]
         let defaults: UserDefaults
-        let service: AgentRequests
+        private(set) var service: AgentRequests
         let target = WorkspaceTarget(host: nil, name: "build-local")
         var socket: String { root.appendingPathComponent("requests.sock").path }
 
-        init() throws {
+        init(previous: URL? = nil) throws {
             _ = NSApplication.shared
             let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().deletingLastPathComponent()
@@ -29,8 +29,9 @@ import XCTest
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             try FileManager.default.createDirectory(at: helper.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: binaries.appendingPathComponent("akitty-workspace"), to: helper)
-            try FileManager.default.copyItem(at: repository.appendingPathComponent("macos/Sources/AkittyKit/Resources/shell-integration"),
+            let source = previous?.appendingPathComponent("target/debug") ?? binaries
+            try FileManager.default.copyItem(at: source.appendingPathComponent("akitty-workspace"), to: helper)
+            try FileManager.default.copyItem(at: (previous ?? repository).appendingPathComponent("macos/Sources/AkittyKit/Resources/shell-integration"),
                                               to: resources.appendingPathComponent("shell-integration"))
             var variables = ProcessInfo.processInfo.environment
             variables["AKITTY_WORKSPACE_DIR"] = root.appendingPathComponent("daemon").path
@@ -47,6 +48,18 @@ import XCTest
             service.cooldownInterval = 0
             try startDaemon()
             try service.setEnabled(true)
+        }
+
+        func restartService() throws {
+            // Keep the daemon and event writer. Rebuild the service and
+            // reload the archive without sharing any request objects.
+            service.stop()
+            let app = app
+            service = AgentRequests(source: { app.windows.flatMap(\.panes).map(\.terminal) },
+                                    store: service.store, path: socket, approvalDefaults: defaults)
+            service.cooldownInterval = 0
+            try service.setEnabled(true)
+            service.archive.flush()
         }
 
         func startDaemon() throws {
@@ -453,6 +466,113 @@ import XCTest
         XCTAssertEqual(reply["ok"] as? Bool, true)
         try await fixture.wait { (try? Data(contentsOf: after).isEmpty) == false }
         XCTAssertEqual(try Data(contentsOf: before), try Data(contentsOf: after))
+    }
+
+    func testReviewServiceRestartRestoresOnlySummariesAndNeverReplaysWork() async throws {
+        // Use the same debug build on disk and in the daemon, including
+        // when the optional compatibility run supplies the v2.7.3 checkout.
+        let previous = ProcessInfo.processInfo.environment["AKITTY_TEST_273_BUILD"].map { URL(fileURLWithPath: $0) }
+        let fixture = try Fixture(previous: previous)
+        defer { fixture.shutdown() }
+        let client = fixture.app.workspaceClient
+        let marker = fixture.root.appendingPathComponent("writes")
+        let before = fixture.root.appendingPathComponent("initial")
+        let command = "echo $$ >> writes"
+        try await fixture.wait { FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("daemon/session.sock").path) }
+        var prefs = TerminalPreferences()
+        prefs.shell = "/bin/bash"; prefs.shellIntegration = true; prefs.folderHistory = false
+
+        func open(create: Bool = false, review: Bool) async throws -> TerminalView {
+            var listing: WorkspaceListing?
+            if !create {
+                for _ in 0..<200 {
+                    listing = try await client.list(host: nil).first
+                    if listing?.attached == false { break }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                XCTAssertEqual(listing?.attached, false)
+                XCTAssertNotNil(listing?.approval_instance)
+                XCTAssertEqual(listing?.workspace_id == nil, previous != nil)
+            }
+            let opening = try await client.open(fixture.target, create: create, directory: create ? fixture.root.path : nil,
+                instance: listing?.approval_instance, workspaceID: listing?.workspace_id, allowRequests: review, preferences: prefs)
+            XCTAssertEqual(opening.layout == nil, previous != nil)
+            let owner = try fixture.app.showWorkspaceTerminal(opening)
+            let view = try XCTUnwrap(owner.active)
+            try await fixture.wait { view.poll(); return view.snapshot?.shell?.ready == true }
+            XCTAssertEqual(view.session.acceptsLocalAgentRequests, review)
+            return view
+        }
+        func ask(_ id: String) async throws -> Task<[String: Any], Error> {
+            let list = try await fixture.list()
+            XCTAssertEqual(list.count, 1)
+            let pane = try XCTUnwrap(list.first?["pane"] as? String)
+            return Task {
+                try await fixture.send(["op": "request", "request_id": id, "pane": pane, "command": command])
+            }
+        }
+
+        let first = try await open(create: true, review: true)
+        let original = try XCTUnwrap(first.session.workspaceApproval)
+        fixture.service.archive.flush()
+        XCTAssertEqual(fixture.service.archive.status, .off)
+        XCTAssertTrue(fixture.service.historyRows().isEmpty)
+        first.send("echo $$ > initial\r")
+        try await fixture.wait { first.poll(); return (try? Data(contentsOf: before).isEmpty) == false && first.snapshot?.shell?.ready == true }
+        let pid = try Data(contentsOf: before)
+        let pending = try await ask("awaiting")
+        try await fixture.wait { first.window?.attachedSheet != nil }
+        first.window?.close()
+        let cancelled = try await pending.value
+        XCTAssertEqual(cancelled["error_code"] as? String, "cancelled")
+        try fixture.replaceHelper()
+        try fixture.restartService()
+        XCTAssertEqual(fixture.service.archive.status, .off)
+        XCTAssertTrue(fixture.service.historyRows().isEmpty)
+        XCTAssertNil(try fixture.service.store.readRequestSummaries())
+        let observe = try await open(review: false)
+        let hidden = try await fixture.list()
+        XCTAssertTrue(hidden.isEmpty)
+        XCTAssertNil(observe.session.workspaceApproval)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        observe.window?.close()
+
+        fixture.service.archive.setSaving(true)
+        fixture.service.archive.flush()
+        let second = try await open(review: true)
+        let next = try XCTUnwrap(second.session.workspaceApproval)
+        XCTAssertEqual(next.instance, original.instance)
+        XCTAssertNotEqual(next.attachment, original.attachment)
+        let allowed = try await ask("once")
+        try await fixture.answer(second, allow: true)
+        let reply = try await allowed.value
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        try await fixture.wait { (try? Data(contentsOf: marker)) == pid }
+        second.window?.close()
+        try fixture.restartService()
+        let rows = fixture.service.historyRows()
+        XCTAssertEqual(rows.map(\.phase), [.dispatched])
+        XCTAssertFalse(fixture.service.hasActiveRequest)
+        let stored = try XCTUnwrap(fixture.service.store.readRequestSummaries())
+        XCTAssertFalse(String(decoding: stored, as: UTF8.self).contains(command))
+        let archived = try XCTUnwrap(rows.first)
+        XCTAssertTrue(archived.archived)
+        XCTAssertFalse(archived.pending || archived.canShow || archived.canCheck || archived.canCancel)
+        XCTAssertFalse(fixture.service.showApproval(for: archived.key))
+        let checked = await fixture.service.checkWorkspaceReceipt(for: archived.key)
+        XCTAssertFalse(checked)
+        let third = try await open(review: true)
+        XCTAssertEqual(third.snapshot?.control?.agent, false)
+        XCTAssertNotEqual(third.session.workspaceApproval?.attachment, next.attachment)
+        let denied = try await ask("again")
+        try await fixture.answer(third, allow: false)
+        let refusal = try await denied.value
+        XCTAssertEqual(refusal["error_code"] as? String, "denied")
+        XCTAssertEqual(fixture.service.historyRows().map(\.phase), [.denied, .dispatched])
+        let session = third.session
+        _ = try await Task.detached { try session.endWorkspace() }.value
+        XCTAssertEqual(try Data(contentsOf: marker), pid)
+        XCTAssertNil(fixture.service.failure)
     }
 
     func testReplacedHelperRejectsAnUnrelatedBundleBeforeCreatingAWorkspace() async throws {
