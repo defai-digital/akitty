@@ -163,7 +163,7 @@ and daemon resources before, during and after the run.
 ```sh
 cargo build --locked -p akitty-core --bin akitty-workspace --release
 mkdir -p build
-python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 86400 > build/workspace-soak-24h.json
+python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 86400 --verify-overlap > build/workspace-soak-24h.json
 ```
 
 Use `--seconds 30` for a smoke check. The default of one pane exercises
@@ -174,6 +174,18 @@ and ends when the expected output reaches a snapshot. It excludes drawing.
 Keep the interval between 0.25 and 15 seconds so that each notification
 channel remains inside its 20-second idle timeout. Use the live-agent and
 sleep/wake runs separately to qualify those workflows.
+
+For a full 72 hours with 32 simultaneous PTYs, use `--verify-overlap` with
+`--seconds 259200` in one shell cycle. All workers finish their first
+marker and PID checks and detach before the shared interval starts.
+Each reattaches and starts another verified batch within the interval
+before sleeping. The periodic reattachment count starts from this point.
+Each checks a final batch sent after the interval. The report measures overlap from
+the latest first verified reply to the earliest final send. The per-workspace
+times in `workspace_windows` are relative to the earliest first complete
+batch. `max_send_gap_ns` includes time spent waiting at the startup barrier
+and reattaching. Check gaps separately from the total duration. This mode
+prints elapsed time and daemon RSS to standard error every half hour.
 
 To distinguish allocator warm-up from repeated growth, pass `--cycles 50`
 and `--seconds 10` to create and end every workspace 50 times on the same

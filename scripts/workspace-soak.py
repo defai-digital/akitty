@@ -154,6 +154,9 @@ def one_workspace(path, fixture, name, args, stop, ready):
     started = time.monotonic()
     startup = 0
     memory = []
+    window = None
+    previous_send = None
+    max_gap = 0
     with ExitStack() as stack:
         data = stack.enter_context(connect(path))
         panes, layout = open_workspace(data, name, fixture, args.panes)
@@ -161,13 +164,19 @@ def one_workspace(path, fixture, name, args, stop, ready):
             workspace_id = next(item["workspace_id"] for item in rpc(data, "list") if item["name"] == name)
         failure = None
         try:
-            if ready is not None:
+            if args.muse_echo:
                 pids = agent_pids(data, panes, stop, "ready")
                 startup = round(time.monotonic() - started, 3)
                 ready.wait()
                 started = time.monotonic()
             watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
-            while not stop.is_set() and time.monotonic() - started < args.seconds:
+            while not stop.is_set():
+                if not args.verify_overlap and time.monotonic() - started >= args.seconds:
+                    break
+                sent_at = time.monotonic_ns()
+                if previous_send is not None:
+                    max_gap = max(max_gap, sent_at - previous_send)
+                previous_send = sent_at
                 # Send to all shells before waiting for any one response.
                 pending = {}
                 for pane in panes:
@@ -177,11 +186,27 @@ def one_workspace(path, fixture, name, args, stop, ready):
                 for pane, (sent, marker) in pending.items():
                     collect_sample(data, watchers[pane], pane, sent, marker, pids, samples)
                 rounds += 1
-                if ready is not None:
+                initial = args.verify_overlap and rounds == 1
+                if args.verify_overlap:
+                    if initial:
+                        first_complete = time.monotonic_ns()
+                    elif rounds == 2:
+                        first_live_send = sent_at
+                        if first_live_send - released >= args.seconds * 1_000_000_000:
+                            raise TimeoutError("no marker sent within the workspace overlap window")
+                    elif sent_at - released >= args.seconds * 1_000_000_000:
+                        # This batch *started* after the deadline and all
+                        # replies matched. Do not count a final untested attach.
+                        window = dict(first_complete_ns=first_complete, released_ns=released,
+                                      first_live_send_ns=first_live_send,
+                                      final_send_ns=sent_at, max_send_gap_ns=max_gap,
+                                      rounds=rounds, reattachments=attachments)
+                        break
+                if args.muse_echo:
                     elapsed = round(time.monotonic() - started, 2)
                     if not memory or elapsed >= memory[-1]["seconds"] + 300:
                         memory.append({"seconds": elapsed, "rss_kib": agent_rss(set(pids.values()))})
-                if rounds % args.reattach_every == 0:
+                if (rounds - int(args.verify_overlap)) % args.reattach_every == 0:
                     data.close()
                     for watcher in watchers.values():
                         watcher.settimeout(5)
@@ -192,6 +217,11 @@ def one_workspace(path, fixture, name, args, stop, ready):
                         wait_for(lambda: any(
                             item["name"] == name and not item["attached"] for item in rpc(listing, "list")
                         ))
+                    if initial:
+                        # A slow peer can exceed the watcher idle timeout.
+                        # Wait with every PID verified and no sockets open.
+                        ready.wait()
+                        released = time.monotonic_ns()
                     data = stack.enter_context(connect(path))
                     if layout is None:
                         rpc(data, "attach", name=name)
@@ -201,7 +231,8 @@ def one_workspace(path, fixture, name, args, stop, ready):
                             raise RuntimeError("workspace identity or layout changed on reattachment")
                     watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
                     attachments += 1
-                stop.wait(args.interval)
+                if not initial:
+                    stop.wait(args.interval)
             if args.muse_echo and not stop.is_set():
                 # Require the agent to close its ACP stream and exit successfully.
                 # Shutdown messages are not prompt samples.
@@ -229,7 +260,27 @@ def one_workspace(path, fixture, name, args, stop, ready):
                     failure.add_note(f"Workspace cleanup also failed: {error}")
     if rounds == 0:
         raise RuntimeError("No output samples were collected for this workspace")
-    return sum(samples.values()), attachments, samples, set(pids.values()), startup, memory
+    return sum(samples.values()), attachments, samples, set(pids.values()), startup, memory, window
+
+
+def overlap_report(windows, count, seconds):
+    if len(windows) != count or not all(windows):
+        raise RuntimeError("incomplete workspace overlap evidence")
+    first = max(row["first_complete_ns"] for row in windows)
+    last = min(row["final_send_ns"] for row in windows)
+    required = seconds * 1_000_000_000
+    if last - first < required or any(
+        not first <= row["released_ns"] <= row["first_live_send_ns"] < row["released_ns"] + required
+        or row["final_send_ns"] - row["released_ns"] < required
+        for row in windows
+    ):
+        raise RuntimeError("short workspace overlap or early release")
+    # Strip the host uptime. Preserve each endpoint to let readers recompute the intersection.
+    base = min(row["first_complete_ns"] for row in windows)
+    timestamps = ("first_complete_ns", "released_ns", "first_live_send_ns", "final_send_ns")
+    relative = [dict(row, **{key: row[key] - base for key in timestamps})
+                for row in windows]
+    return {"verified_overlap_ns": last - first, "workspace_windows": relative}
 
 
 def resources(pid):
@@ -258,7 +309,8 @@ def daemon_children(pid):
 
 def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
     stop = threading.Event()
-    ready = threading.Barrier(args.workspaces, timeout=45) if args.muse_echo else None
+    ready = threading.Barrier(args.workspaces, timeout=45) if args.muse_echo or args.verify_overlap else None
+    next_progress = started + 1800
     with ThreadPoolExecutor(max_workers=args.workspaces) as pool:
         jobs = [pool.submit(one_workspace, path, fixture, f"soak-{n}", args, stop, ready)
                 for n in range(args.workspaces)]
@@ -276,11 +328,17 @@ def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
                     # every poll or running lsof at the input cadence.
                     if seconds >= series[-1]["seconds"] + 30:
                         series.append({"seconds": seconds, **current})
+                    if args.verify_overlap and now >= next_progress:
+                        print(f"Elapsed {seconds:.0f}s including setup, daemon RSS {current['rss_kib']} KiB",
+                              file=sys.stderr, flush=True)
+                        next_progress = now + 1800
                     next_sample = now + 5
                 if stop.wait(0.25):
                     break
         finally:
             stop.set()
+            if ready is not None and any(not job.done() for job in jobs):
+                ready.abort()
     return jobs, next_sample
 
 
@@ -354,9 +412,12 @@ done
             for cycle in range(1, args.cycles + 1):
                 jobs, next_sample = run_cycle(args, daemon, path, fixture, peak, series, started, next_sample)
                 distinct = set()
+                windows = []
                 for index, job in enumerate(jobs):
-                    count, moved, timings, pids, startup, memory = job.result()
+                    count, moved, timings, pids, startup, memory, window = job.result()
                     distinct.update(pids)
+                    if args.verify_overlap:
+                        windows.append(window)
                     if args.muse_echo:
                         evidence["max_workspace_startup_seconds"] = max(
                             evidence["max_workspace_startup_seconds"], startup)
@@ -367,6 +428,8 @@ done
                     totals.update(timings)
                 if len(distinct) != args.workspaces * args.panes:
                     raise RuntimeError("expected one distinct process per pane")
+                if args.verify_overlap:
+                    evidence.update(overlap_report(windows, args.workspaces, args.seconds))
                 if args.muse_echo:
                     evidence["verified_agent_exits"] += len(distinct)
                 after = settled_resources(daemon, path, baseline)
@@ -405,9 +468,13 @@ def main():
     parser.add_argument("--cycles", type=int, default=1, help="open and close all PTYs on the same daemon")
     parser.add_argument("--interval", type=float, default=1)
     parser.add_argument("--reattach-every", type=int, default=10)
+    parser.add_argument("--verify-overlap", action="store_true",
+                        help="verify a full common interval between first and last shell replies in a single cycle")
     parser.add_argument("--muse-echo", type=Path, metavar="CLI",
                         help="run an installed Muse Code CLI with the local echo provider per pane")
     args = parser.parse_args()
+    if args.verify_overlap and (args.muse_echo or args.cycles != 1):
+        parser.error("verify-overlap requires a single cycle of shell fixtures")
     if not (1 <= args.workspaces <= 32 and 1 <= args.panes <= 8 and args.workspaces * args.panes <= 32
             and 1 <= args.cycles <= 100 and 1 <= args.seconds and args.seconds * args.cycles <= 72 * 3600
             and 0.25 <= args.interval <= 15 and 1 <= args.reattach_every <= 1000):

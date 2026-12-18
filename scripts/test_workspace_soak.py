@@ -94,6 +94,61 @@ class SSHReconnectTests(unittest.TestCase):
 
 
 class WorkspaceSoakTests(unittest.TestCase):
+    def test_overlap_uses_latest_first_reply_and_earliest_final_send(self):
+        summarize = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))["overlap_report"]
+        a = dict(first_complete_ns=1_000_000, released_ns=8_000_000, first_live_send_ns=9_000_000,
+                 final_send_ns=2_009_000_000)
+        b = dict(first_complete_ns=8_000_000, released_ns=9_000_000, first_live_send_ns=10_000_000,
+                 final_send_ns=2_010_000_000)
+        result = summarize([a, b], 2, 2)
+        self.assertEqual(result["verified_overlap_ns"], 2_001_000_000)
+        self.assertEqual(result["workspace_windows"][0]["first_complete_ns"], 0)
+        self.assertEqual(result["workspace_windows"][1]["first_complete_ns"], 7_000_000)
+        for rows in ([a], [a, None], [dict(a, final_send_ns=2_007_999_999), b],
+                     [a, dict(b, first_live_send_ns=8_999_999)], [dict(a, first_live_send_ns=2_008_000_000), b],
+                     [dict(a, released_ns=7_999_999), b], [a, dict(b, final_send_ns=2_008_999_999)]):
+            with self.subTest(rows=rows), self.assertRaises(RuntimeError):
+                summarize(rows, 2, 2)
+
+    def test_every_shell_answers_before_and_after_a_full_shared_window(self):
+        report = json.loads(subprocess.check_output(
+            [*COMMAND, "--workspaces", "3", "--panes", "2", "--seconds", "2",
+             "--interval", "0.25", "--reattach-every", "1", "--verify-overlap"],
+            text=True, timeout=45,
+        ))
+        self.assertEqual(report["result"], "pass")
+        rows = report["workspace_windows"]
+        self.assertEqual(len(rows), 3)
+        first = max(row["first_complete_ns"] for row in rows)
+        last = min(row["final_send_ns"] for row in rows)
+        self.assertEqual(report["verified_overlap_ns"], last - first)
+        self.assertGreaterEqual(last - first, 2_000_000_000)
+        self.assertEqual(sum(row["rounds"] for row in rows) * 2, report["verified_output_samples"])
+        self.assertEqual(sum(row["reattachments"] for row in rows), report["verified_reattachments"])
+        for row in rows:
+            self.assertGreaterEqual(row["released_ns"], first)
+            self.assertGreater(row["max_send_gap_ns"], 0)
+            self.assertGreater(row["rounds"], 2)
+            self.assertEqual(row["reattachments"], row["rounds"] - 1)
+
+    def test_initial_sample_reattaches_and_runs_before_the_first_sleep(self):
+        report = json.loads(subprocess.check_output(
+            [*COMMAND, "--workspaces", "2", "--panes", "1", "--seconds", "1",
+             "--interval", "1.5", "--reattach-every", "1000", "--verify-overlap"],
+            text=True, timeout=30,
+        ))
+        for row in report["workspace_windows"]:
+            self.assertEqual(row["rounds"], 3)
+            self.assertEqual(row["reattachments"], 1)
+            self.assertLess(row["first_live_send_ns"] - row["released_ns"], 1_000_000_000)
+            self.assertGreaterEqual(row["first_live_send_ns"], row["released_ns"])
+
+    def test_overlap_refuses_to_combine_short_cycles_or_agent_trials(self):
+        for flags in (["--cycles", "2"], ["--muse-echo", "/missing"]):
+            result = subprocess.run([*COMMAND, "--verify-overlap", *flags], capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("single cycle of shell fixtures", result.stderr)
+
     @unittest.skipUnless(sys.platform == "darwin", "The footprint probe uses libproc")
     def test_every_reattached_shell_obeys_its_history_cap_and_exits(self):
         result = subprocess.run([sys.executable, "-IB", str(ROOT / "scripts/workspace-retention.py"),

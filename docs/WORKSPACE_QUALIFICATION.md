@@ -249,6 +249,16 @@ The peak can exceed any value in the coarser series. The SSH hook harness
 samples after each round and retains the first, every hundredth and last.
 For intervals above ten seconds it retains every tenth round instead.
 
+The optional [common interval check](../CONTRIBUTING.md#optional-qualification-runs)
+adds `verified_overlap_ns` to single-cycle shell reports. Subtract the
+largest `first_complete_ns` from the smallest `final_send_ns` across
+`workspace_windows`. After the initial detach, each worker must reattach
+and send another batch (`first_live_send_ns`) inside its timed interval.
+Each last batch must still return the expected output
+and original PID on every pane. This excludes setup and cleanup from the
+overlap and does not combine shorter runs. Earlier reports without these
+fields measure harness time including setup.
+
 The editor tests alternated 86 × 24 and 112 × 36. They compared layout
 and process IDs, checked each program's own grid size and read back the
 exact file bytes after every edit containing Chinese text. All programs
