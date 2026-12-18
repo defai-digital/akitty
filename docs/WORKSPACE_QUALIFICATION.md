@@ -45,6 +45,7 @@ cannot rule out slower growth.
 | [OpenSSH loopback](qualification/workspace-linux-ssh-0ae4889.json) | 100 reconnects, 404 output checks, 4 original shells, 2 tabs and 2 previous receipts |
 | [Offline Claude Code and Codex](qualification/workspace-linux-clients-0ae4889.json) | 100 rounds of 4 concurrent CLI turns, 196 approved writes, 196 denials and 8 cancellations after 2 disconnects |
 | [Mac AppKit to Linux clients](qualification/app-intents-ssh-5cc46ac.json) | All seven turns passed, including both decisions for each client, reclaim, detach and reattachment with review off. |
+| [Mac AppKit with tab status](qualification/app-intents-ssh-6bd4a64.json) | The same seven turns passed at `6bd4a64` in 30.187 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -52,6 +53,30 @@ executables. Linux checked the effects independently. All SSH runs
 used a disposable configuration and no external model service.
 These results leave remote review in preview. Agent behavior on
 other hosts and networks and independent review remain open.
+
+### Five panes with three coding clients
+
+The [five-pane project run](qualification/appkit-project-6bd4a64.json)
+at `6bd4a64` took 19.793 s of XCTest time. A local workspace used
+three tabs with two, two and one panes. Three Mac PTYs ran the pinned
+Linux ARM64 builds of AX Code 7.31.10, Claude Code 2.1.346 and Codex
+0.177.4 through Docker. The other two Mac shells checked a remount
+report and controlled the timing of replies.
+
+All three clients had to reach a local test server before it could
+answer. The fixture released the first round with the window open and
+the second while detached. It held the third round until the new window
+showed each pane's earlier responses. All nine expected replies arrived
+once each. The five original shell PIDs, pane order, workspace identity
+and focus on pane 4 matched after reattachment. Ending the workspace
+left the helper's list empty.
+
+The container had no external network and the test used no provider
+account. Each client invocation received a new text prompt. This
+exercise covers shell continuity and response routing. It does not
+qualify conversation resume, tool permissions or a live model.
+Run `scripts/test-workspace-project.sh` with the
+[fixture prerequisites](../CONTRIBUTING.md#optional-qualification-runs).
 
 ### Repeated AppKit interruptions
 

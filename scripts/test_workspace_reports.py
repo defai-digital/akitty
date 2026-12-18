@@ -59,6 +59,30 @@ class WorkspaceReports(unittest.TestCase):
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
         self.check_native_ssh("fcdc8de", "100")
         self.check_native_ssh("5cc46ac", "0ae4889")
+        self.check_native_ssh("6bd4a64", "0ae4889")
+
+    def test_project_replies_cover_every_client_before_during_and_after_detach(self):
+        directory = DOCS / "qualification"
+        report = directory / "appkit-project-6bd4a64.json"
+        data = json.loads(report.read_text())
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f"(qualification/{report.name})", text)
+        self.assertIn(f"{data['xctest_seconds']:.3f} s of XCTest time", text)
+        self.assertEqual(data["test"], "testThreeClientsAndTwoShellsAcrossLocalProjectDetach")
+        self.assertEqual(data["command"], "scripts/test-workspace-project.sh")
+        ssh = json.loads((directory / "app-intents-ssh-6bd4a64.json").read_text())
+        for field in ("source", "macos", "architecture"):
+            self.assertEqual(data[field], ssh[field])
+        self.assertIn(f"{ssh['xctest_seconds']:.3f} s of XCTest time", text)
+        linux = data["linux_report"]
+        self.assertEqual(linux["rounds"], 3)
+        self.assertEqual(linux["receipts"], 3 * linux["rounds"])
+        clients = dict(ssh["linux_report"]["agent_clients"])
+        clients["ax-code"] = {
+            "version": "7.31.10",
+            "archive_sha256": "17d1f46196e54457197ce3d61e15a291e29a02a9aeee4c94f2bf9219c0419dce",
+        }
+        self.assertEqual(linux["versions"], clients)
 
     def check_native_ssh(self, source, client_run):
         directory = DOCS / "qualification"

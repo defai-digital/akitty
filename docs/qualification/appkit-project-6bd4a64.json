@@ -1,0 +1,26 @@
+{
+  "source": "6bd4a64d531ecaade1c96dd6215017a1de3841e2",
+  "macos": "27.2.1",
+  "architecture": "arm64",
+  "test": "testThreeClientsAndTwoShellsAcrossLocalProjectDetach",
+  "xctest_seconds": 19.793,
+  "command": "scripts/test-workspace-project.sh",
+  "linux_report": {
+    "receipts": 9,
+    "rounds": 3,
+    "versions": {
+      "ax-code": {
+        "archive_sha256": "17d1f46196e54457197ce3d61e15a291e29a02a9aeee4c94f2bf9219c0419dce",
+        "version": "7.31.10"
+      },
+      "claude-code": {
+        "executable_sha256": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb",
+        "version": "2.1.346"
+      },
+      "codex": {
+        "executable_sha256": "8258eb0e4ebc1e36afd199f9f043b3b7c81fd3bbd164f497838d5a3c0566c8a5",
+        "version": "0.177.4"
+      }
+    }
+  }
+}
