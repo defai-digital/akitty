@@ -7,7 +7,8 @@ from statistics import median
 import sys
 
 
-check_sample = runpy.run_path(str(Path(__file__).with_name("qualify-workspace-recovery.py")))["check_sample"]
+recovery = runpy.run_path(str(Path(__file__).with_name("qualify-workspace-recovery.py")))
+check_sample = recovery["check_sample"]
 
 
 def analyze(report):
@@ -25,13 +26,20 @@ def analyze(report):
     # per-workspace counts before applying the common totals and budgets.
     sizes = report.get("starter_pane_counts")
     moves = report["schema"] == 3
+    stacks = report["schema"] == 4
+    if stacks:
+        layouts = [recovery["stack_layout"](i) for i in range(groups)]
+        if json.dumps(report.get("stack_layouts"), sort_keys=True) != json.dumps(layouts, sort_keys=True):
+            raise ValueError("Unexpected stack geometry or focus")
+    elif "stack_layouts" in report:
+        raise ValueError("Unexpected stacked layouts in another workload")
     if moves:
         if (type(report.get("verified_pane_moves")) is not int
                 or report["verified_pane_moves"] != groups * (rounds + (rounds + 1) // 2)):
             raise ValueError("Unexpected total pane moves")
     elif "verified_pane_moves" in report:
         raise ValueError("Unexpected pane moves in a fixed layout run")
-    if report["schema"] == 1 or moves:
+    if report["schema"] == 1 or moves or stacks:
         if ("starter_pane_counts" in report or type(report.get("panes_per_workspace")) is not int
                 or report["panes_per_workspace"] != 4):
             raise ValueError("Expected four panes in each workspace")
@@ -41,7 +49,7 @@ def analyze(report):
         raise ValueError("Expected pairs of three-shell and five-shell starters")
     previous = None
     for number, row in enumerate(samples, 1):
-        check_sample(row, number, groups, hold, previous, clock="elapsed_seconds", moves=moves)
+        check_sample(row, number, groups, hold, previous, clock="elapsed_seconds", moves=moves, stacks=stacks)
         previous = row["detached"]
     elapsed = report["elapsed_seconds"]
     if (samples[0]["ready"]["elapsed_seconds"] != 0 or type(elapsed) not in (float, int)
@@ -68,6 +76,9 @@ def analyze(report):
     summary = dict(rounds=rounds, window=window, flags=flags)
     if moves:
         summary["pane_moves"] = report["verified_pane_moves"]
+    if stacks:
+        summary["pane_frames"] = sum(len(tab["panes"]) for row in samples for group in row["stack_frames"]
+                                     for tab in group)
     for process in ("host", "helper"):
         stats = {}
         for field in ("rss_kib", "descriptors", "threads"):

@@ -107,7 +107,102 @@ def launch(root, bundle, number, final):
     return round(time.monotonic() - started, 3)
 
 
-def check_sample(record, number, count, hold, previous=None, clock="uptime", *, moves=False):
+def stack_layout(index):
+    # Stable expectations independent of the helper and of AppKit.
+    shape = index % 4
+    if shape == 3:
+        return dict(selected=1, tabs=[
+            dict(panes=[1], focused=1, weights=[1]),
+            dict(panes=[2, 4, 3], focused=4, weights=[3, 7], row_weights=[[7, 3], [1]])])
+    tab = [
+        dict(panes=[1, 3, 2, 4], focused=3, weights=[7, 13], row_weights=[[1, 3], [7, 3]]),
+        dict(panes=[1, 3, 2, 4], focused=2, weights=[3, 2], row_weights=[[2, 5, 3], [1]]),
+        dict(panes=[1, 4, 2, 3], focused=4, weights=[1], row_weights=[[5, 6, 4, 7]]),
+    ][shape]
+    return dict(selected=tab["focused"], tabs=[tab])
+
+
+def open_stacked(data, name, fixture, index):
+    if rpc(data, "hello").get("workspace_stacks") is not True:
+        raise RuntimeError("Expected a helper with stacked panes")
+    rpc(data, "create_layout", name=name, shell=str(fixture), scrollback=100)
+    edits = [
+        [(1, "split"), (1, "below"), (2, "below")],
+        [(1, "below"), (1, "below"), (3, "split")],
+        [(1, "below"), (2, "below"), (1, "below")],
+        [(1, "tab"), (2, "split"), (2, "below")],
+    ][index % 4]
+    for pane, (relative, placement) in enumerate(edits, 2):
+        reply = rpc(data, "add_pane", relative_to=relative, placement=placement)
+        if reply["pane"] != pane or reply.get("controls") is not None:
+            raise RuntimeError("Unexpected identity or review channel in test workspace")
+    layout = stack_layout(index)
+    if len(reply["layout"]["tabs"]) != len(layout["tabs"]):
+        raise RuntimeError("Unexpected tab count")
+    for actual, expected in zip(reply["layout"]["tabs"], layout["tabs"]):
+        rows = expected.get("row_weights")
+        if (actual["panes"] != expected["panes"] or actual.get("row_weights") !=
+                ([[1] * len(column) for column in rows] if rows else None)):
+            raise RuntimeError("Helper did not create the requested rows")
+    rpc(data, "save_layout", layout=layout)
+    return [pane for tab in layout["tabs"] for pane in tab["panes"]], layout
+
+
+def check_frames(groups, count):
+    """Recompute each expected rectangle in tab-relative points."""
+    def sequence(values, length):
+        if not isinstance(values, list) or len(values) != length:
+            raise RuntimeError("Missing or excessive mounted frames")
+        return values
+
+    def numbers(values, length):
+        if any(type(n) not in (float, int) or not -0.01 < n <= 100000 for n in sequence(values, length)):
+            raise RuntimeError("Invalid mounted pane measurement")
+        return values
+
+    for index, frames in enumerate(sequence(groups, count)):
+        layout = stack_layout(index)
+        tabs = layout["tabs"]
+        for tab, frame in zip(tabs, sequence(frames, len(tabs))):
+            if not isinstance(frame, dict) or set(frame) != {"focused", "selected", "size", "dividers", "panes"}:
+                raise RuntimeError("Unexpected geometry fields")
+            if (type(frame["focused"]) is not int or frame["focused"] != tab["focused"]
+                    or frame["selected"] is not (tab["focused"] == layout["selected"])):
+                raise RuntimeError("Unexpected mounted tab or keyboard focus")
+            widths = tab["weights"]
+            rows = tab.get("row_weights", [[1] for _ in widths])
+            width, height = numbers(frame["size"], 2)
+            gap, *gaps = numbers(frame["dividers"], 1 + len(widths))
+            if min(width, height) < 100 or not 0 < gap <= 16 or width <= gap * (len(widths) - 1):
+                raise RuntimeError("Invalid column divider or tab size")
+            panes = sequence(frame["panes"], len(tab["panes"]))
+            available = width - gap * (len(widths) - 1)
+            left = slot = 0
+            for weight, shares, divider in zip(widths, rows, gaps):
+                if (len(shares) == 1 and divider != 0) or (len(shares) > 1 and not 0 < divider <= 16):
+                    raise RuntimeError("Invalid row divider")
+                top = 0
+                column_width = None
+                room = height - divider * (len(shares) - 1)
+                for share in shares:
+                    pane, x, y, w, h = numbers(panes[slot], 5)
+                    if (type(pane) is not int or pane != tab["panes"][slot] or min(w, h, room) <= 0
+                            or abs(left - x) >= 0.01 or abs(top - y) >= 0.01
+                            or abs(w - available * weight / sum(widths)) > 1
+                            or abs(h - room * share / sum(shares)) > 1
+                            or column_width is not None and abs(w - column_width) >= 0.01):
+                        raise RuntimeError("Wrong mounted pane, position or split share")
+                    column_width = w
+                    top = y + h + divider
+                    slot += 1
+                if abs(top - divider - height) >= 0.01:
+                    raise RuntimeError("Rows do not fill the column")
+                left += column_width + gap
+            if abs(left - gap - width) >= 0.01:
+                raise RuntimeError("Columns do not fill the tab")
+
+
+def check_sample(record, number, count, hold, previous=None, clock="uptime", *, moves=False, stacks=False):
     """Reject partial or out-of-order measurements before reporting a run."""
     def positive(value):
         return type(value) in (int, float) and 0 < value < 1e12 and math.isfinite(value)
@@ -115,12 +210,16 @@ def check_sample(record, number, count, hold, previous=None, clock="uptime", *, 
     fields = {"round", "released_windows", "released_views", "ready", "mounted", "detached", "updates"}
     if moves:
         fields.add("pane_moves")
+    if stacks:
+        fields.add("stack_frames")
     if (not isinstance(record, dict) or set(record) != fields
             or any(type(record[k]) is not int or record[k] != n for k, n in
                    [("round", number), ("released_windows", count), ("released_views", count * 4)])):
         raise RuntimeError("Host release count did not match attached panes")
     if moves and (type(record["pane_moves"]) is not int or record["pane_moves"] != count * (1 + number % 2)):
         raise RuntimeError("Unexpected number of pane moves")
+    if stacks:
+        check_frames(record["stack_frames"], count)
     updates = record["updates"]
     if (not isinstance(updates, dict)
             or set(updates) != {"snapshotFailures", "fallbackTransitions", "queueRejections", "notifications",
@@ -148,7 +247,7 @@ def check_sample(record, number, count, hold, previous=None, clock="uptime", *, 
         raise RuntimeError("Active window observation ended early")
 
 
-def remount(root, bundle, daemon, rounds, hold, prepare, detached, count, *, moves=False):
+def remount(root, bundle, daemon, rounds, hold, prepare, detached, count, *, moves=False, stacks=False):
     executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
     samples = []
     command = [executable, "--remount-host", str(rounds), str(hold), str(daemon.pid)]
@@ -169,7 +268,8 @@ def remount(root, bundle, daemon, rounds, hold, prepare, detached, count, *, mov
                 if not sample.exists() or sample.stat().st_size > 8192:
                     raise RuntimeError(f"Missing or excessive sample in native round {number}")
                 record = json.loads(sample.read_bytes())
-                check_sample(record, number, count, hold, samples[-1]["detached"] if samples else None, moves=moves)
+                check_sample(record, number, count, hold, samples[-1]["detached"] if samples else None,
+                             moves=moves, stacks=stacks)
                 samples.append(record)
                 if number == 1 or number % 10 == 0 or number == rounds:
                     print(f"Verified remount {number}/{rounds}, after detach {record['detached']}", file=sys.stderr, flush=True)
@@ -218,13 +318,14 @@ def move_layout(completed):
                                   dict(panes=[3, 4], focused=4, weights=[620000, 380000])])
 
 
-def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0):
+def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0, stacks=0):
     if (not re.fullmatch(r"/private/tmp/ak-intents\.[A-Za-z0-9]{8}", str(root)) or root.resolve() != root
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077
             or not re.fullmatch(r"com\.defai\.akitty\.tests\.host-[a-f0-9-]{36}", bundle)
             or not 1 <= rounds <= (2000 if hold is not None else 100) or not 1 <= count <= 8
             or starters not in (0, 1) or starters and (count % 2 or hold is None)
             or moves not in (0, 1) or moves and (starters or hold is None)
+            or stacks not in (0, 1) or stacks and (moves or starters or hold is None)
             or hold is not None and ((hold != 0 and not 2 <= hold <= 600) or hold * rounds > 259200)):
         raise ValueError("Expected a private fixture with bounded rounds, groups and hold time")
     path = root / "runtime/session.sock"
@@ -244,6 +345,8 @@ def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0):
         with connect(path) as data:
             if starters:
                 panes, layout, created = open_starter(data, name, fixture, size)
+            elif stacks:
+                panes, layout = open_stacked(data, name, fixture, i)
             else:
                 panes, layout = soak["open_workspace"](data, name, fixture, 4)
                 if moves:
@@ -295,14 +398,15 @@ def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0):
         details = dict(interruptions=rounds, host_lifetime_seconds=durations)
         mounts = len(durations)
     else:
-        samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count, moves=moves)
+        samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count, moves=moves, stacks=stacks)
         details = dict(rounds=rounds, hold_seconds=hold, samples=samples)
         mounts = len(samples)
     wait_for(detached, timeout=15)
     shutdown = []
     for group in groups:
         with connect(path) as data:
-            reply = rpc(data, "attach_listed", name=group["name"], workspace_id=group["identity"])
+            flags = {"supports_stacks": True} if stacks else {}
+            reply = rpc(data, "attach_listed", name=group["name"], workspace_id=group["identity"], **flags)
             if reply["layout"] != (move_layout(rounds) if moves else group["layout"]):
                 raise RuntimeError("Workspace geometry changed across interruptions")
             end_started = time.monotonic()
@@ -314,6 +418,8 @@ def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0):
     geometry = dict(schema=2, starter_pane_counts=sizes) if starters else dict(schema=1, panes_per_workspace=4)
     if moves:
         geometry.update(schema=3, verified_pane_moves=sum(sample["pane_moves"] for sample in samples))
+    if stacks:
+        geometry.update(schema=4, stack_layouts=[group["layout"] for group in groups])
     return dict(**geometry, result="pass", macos=platform.mac_ver()[0], architecture=platform.machine(),
                 fixture_sha256=hashlib.sha256(executable.read_bytes()).hexdigest(),
                 workspaces=count, **details,
@@ -321,6 +427,13 @@ def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0):
                 elapsed_seconds=round(time.monotonic() - started, 3),
                 end_workspace_seconds=shutdown, daemon_before=before, daemon_after=after,
                 helper_sha256=hashlib.sha256((root / "akitty-workspace").read_bytes()).hexdigest())
+
+
+def encode_report(report):
+    # Indenting every coordinate can exceed the 16 MiB read limit in a
+    # 2,000-round run. Retain every point and keep the other formats stable.
+    options = {"separators": (",", ":")} if report["schema"] == 4 else {"indent": 2}
+    return json.dumps(report, allow_nan=False, **options) + "\n"
 
 
 if __name__ == "__main__":
@@ -332,4 +445,4 @@ if __name__ == "__main__":
     dirty = (dirty or bool(subprocess.check_output(["git", "status", "--porcelain"]))
              or subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip() != revision)
     result.update(source=revision, modified_source=dirty, configuration=configuration)
-    (work / "recovery.json").write_text(json.dumps(result, indent=2) + "\n")
+    (work / "recovery.json").write_text(encode_report(result))

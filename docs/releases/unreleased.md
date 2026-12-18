@@ -6,6 +6,8 @@
   apps can attach again once each column has a single pane.
 - While a new workspace shell starts, you can change tabs, adjust a
   divider or start typing in Find without losing your selection.
+- Restoring three or more stacked panes keeps the earlier rows at
+  their saved heights when AppKit positions a later divider.
 - **Shell → Move Workspace Pane** moves a running pane to a new tab or
   the tab on either side. The shell keeps its output, label and review
   setting. The saved grouping returns when you reattach.

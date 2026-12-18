@@ -1,6 +1,7 @@
 """Reconcile the published workspace measurements without rerunning the workloads."""
 
 from collections import Counter
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -178,6 +179,61 @@ class WorkspaceReports(unittest.TestCase):
                           dict(moved, samples=[dict(samples[0], pane_moves=16.0)] + samples[1:])):
             with self.assertRaises((ValueError, RuntimeError)):
                 analyze_remount(candidate)
+
+    def test_stacked_frames_require_every_tab_row_and_actual_divider(self):
+        base = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
+        layouts = [
+            dict(selected=3, tabs=[dict(panes=[1, 3, 2, 4], focused=3, weights=[7, 13], row_weights=[[1, 3], [7, 3]])]),
+            dict(selected=2, tabs=[dict(panes=[1, 3, 2, 4], focused=2, weights=[3, 2], row_weights=[[2, 5, 3], [1]])]),
+            dict(selected=4, tabs=[dict(panes=[1, 4, 2, 3], focused=4, weights=[1], row_weights=[[5, 6, 4, 7]])]),
+            dict(selected=1, tabs=[dict(panes=[1], focused=1, weights=[1]),
+                                   dict(panes=[2, 4, 3], focused=4, weights=[3, 7], row_weights=[[7, 3], [1]])]),
+        ]
+        # Synthetic tab-relative points, independent of the real display size.
+        frames = [
+            [dict(focused=3, selected=True, size=[201, 101], dividers=[1, 1, 1],
+                  panes=[[1, 0, 0, 70, 25], [3, 0, 26, 70, 75], [2, 71, 0, 130, 70], [4, 71, 71, 130, 30]])],
+            [dict(focused=2, selected=True, size=[201, 102], dividers=[1, 1, 0],
+                  panes=[[1, 0, 0, 120, 20], [3, 0, 21, 120, 50], [2, 0, 72, 120, 30], [4, 121, 0, 80, 102]])],
+            [dict(focused=4, selected=True, size=[201, 223], dividers=[1, 1],
+                  panes=[[1, 0, 0, 201, 50], [4, 0, 51, 201, 60], [2, 0, 112, 201, 40], [3, 0, 153, 201, 70]])],
+            [dict(focused=1, selected=True, size=[201, 101], dividers=[1, 0], panes=[[1, 0, 0, 201, 101]]),
+             dict(focused=4, selected=False, size=[201, 101], dividers=[1, 1, 0],
+                  panes=[[2, 0, 0, 60, 70], [4, 0, 71, 60, 30], [3, 61, 0, 140, 101]])],
+        ]
+        row = dict(base["samples"][0], stack_frames=frames + deepcopy(frames))
+        report = dict(base, schema=4, stack_layouts=layouts * 2, rounds=1, samples=[row], verified_host_mounts=32)
+        self.assertEqual(analyze_remount(report)["pane_frames"], 32)
+        encode = runpy.run_path(str(Path(__file__).with_name("qualify-workspace-recovery.py")))["encode_report"]
+        full = dict(report, rounds=2000, samples=[dict(row, round=i) for i in range(1, 2001)])
+        self.assertLess(len(encode(full).encode()), 16 * 1024 * 1024)
+        self.assertEqual(json.loads(encode(report)), report)
+        for invalid in (dict(report, schema=1), dict(report, stack_layouts=layouts),
+                        dict(report, samples=base["samples"][:1]), dict(report, verified_pane_moves=0),
+                        dict(report, samples=[dict(row, stack_frames=frames)])):
+            with self.assertRaises((ValueError, RuntimeError)):
+                analyze_remount(invalid)
+        cases = [
+            (7, (), []), (0, (0, "panes"), frames[0][0]["panes"][::-1]),
+            (4, (0, "panes"), []), (5, (0, "dividers"), [1, 1]),
+            (2, (0, "size", 0), 0), (3, (1, "dividers", 2), 1),
+            (0, (0, "panes", 0, 0), True), (0, (0, "panes", 0, 2), 0.5),
+            (0, (0, "panes", 0, 0), 1.0), (3, (1, "focused"), 3), (3, (0, "focused"), True),
+            (7, (1, "selected"), True), (3, (0, "selected"), 1), (1, (0, "selected"), False),
+            (3, (0,), dict(focused=1, selected=True, size=[4, 3], dividers=[1, 0], panes=[[1, 0, 0, 4, 3]])),
+            (2, (0, "panes", 0, 3), float("nan")), (6, (0, "panes", 1, 4), 61.5),
+            (3, (1, "panes", 2, 1), 60),
+        ]
+        for group, keys, value in cases:
+            with self.subTest(group=group, field=keys):
+                invalid = deepcopy(report)
+                target = invalid["samples"][0]["stack_frames"]
+                path = (group, *keys)
+                for key in path[:-1]:
+                    target = target[key]
+                target[path[-1]] = value
+                with self.assertRaises(RuntimeError):
+                    analyze_remount(invalid)
 
     def check_remount(self, filename, rounds, groups, hold):
         data = json.loads((DOCS / "qualification" / filename).read_bytes())

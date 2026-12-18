@@ -59,6 +59,17 @@ private struct WorkspaceSample: Encodable {
         let updates: WorkspaceCounters
         let released_windows, released_views: Int
         let pane_moves: Int?
+        let stack_frames: [[TabFrames]]?
+    }
+
+    /// Points from the tab's upper left, with a column divider and a
+    /// divider per row stack. No screen positions or terminal contents.
+    struct TabFrames: Encodable {
+        let focused: UInt32
+        let selected: Bool
+        let size: [CGFloat]
+        let dividers: [CGFloat]
+        let panes: [[CGFloat]]
     }
 
     private let controllers = NSHashTable<TerminalWindow>.weakObjects()
@@ -70,11 +81,13 @@ private struct WorkspaceSample: Encodable {
     private var updates = WorkspaceCounters()
     private var mountedWindows = 0, mountedViews = 0
     private var moves = 0
+    private var frames: [[TabFrames]] = []
 
     private init(daemon: Int32) { self.daemon = daemon }
 
     func start() throws { ready = try Point(daemon: daemon) }
     func didMovePane() { moves += 1 }
+    func didCheckColumns(_ tabs: [TabFrames]) { frames.append(tabs) }
 
     func observe(_ owners: [TerminalWindow]) throws {
         for owner in owners {
@@ -110,7 +123,7 @@ private struct WorkspaceSample: Encodable {
             if controllers.allObjects.isEmpty && windows.allObjects.isEmpty && views.allObjects.isEmpty {
                 return try Record(round: round, ready: ready, mounted: mounted, detached: Point(daemon: daemon), updates: updates,
                                   released_windows: mountedWindows, released_views: mountedViews,
-                                  pane_moves: moves == 0 ? nil : moves)
+                                  pane_moves: moves == 0 ? nil : moves, stack_frames: frames.isEmpty ? nil : frames)
             }
         } while ContinuousClock.now < deadline
         throw AkittyError.core("Detach \(round) retained \(controllers.allObjects.count) controllers, \(windows.allObjects.count) windows and \(views.allObjects.count) panes.")

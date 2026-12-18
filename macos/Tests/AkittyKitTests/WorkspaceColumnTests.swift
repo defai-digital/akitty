@@ -85,6 +85,54 @@ final class WorkspaceColumnTests: XCTestCase {
 }
 
 extension WorkspaceTests {
+    @MainActor func testStackedDividersKeepEarlierRowsInPlaceWhenRestoringThreeToEightPanes() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let app = AkittyApplication(workspaceClient: client)
+        defer { app.windows.forEach { $0.window?.close() } }
+        for (index, initial) in [[UInt32(2), 5, 3], [5, 6, 4, 7], [3, 7, 5, 2, 6, 8, 4, 5]].enumerated() {
+            let group = try await client.open(.init(host: nil, name: "rows-\(index)"), create: true,
+                directory: nil, instance: nil, allowRequests: false, preferences: .init())
+            let first = try XCTUnwrap(group.sessions.first)
+            let writer = try XCTUnwrap(first.workspacePane?.attachment)
+            let start = try XCTUnwrap(group.layout)
+            let opening = try await Task.detached {
+                var sessions = [first], layout = start
+                for _ in initial.dropFirst() {
+                    let added = try writer.add(relativeTo: layout.selected, placement: .below, layout: layout)
+                    layout = added.layout
+                    sessions.append(added.session)
+                }
+                let tab = WorkspaceLayout.Tab(panes: layout.ids, focused: 2, weights: [1], rowWeights: [initial])
+                let saved = WorkspaceLayout(selected: 2, tabs: [tab])
+                try writer.save(saved)
+                return WorkspaceOpening(layout: saved, sessions: sessions)
+            }.value
+            let owner = try app.mountWorkspace(opening)
+            let root = try XCTUnwrap(owner.tabs.selectedTabViewItem?.view as? WorkspaceSplitView)
+            let column = try XCTUnwrap(root.arrangedSubviews.first as? WorkspaceSplitView)
+            let ids = try XCTUnwrap(opening.layout?.ids)
+            let priorities = ids.indices.map { column.holdingPriorityForSubview(at: $0) }
+            let wide: [UInt32] = [10] + initial.dropFirst().map { _ in UInt32(1) }
+            for (pass, heights) in [initial, Array(initial.reversed()), wide, Array(wide.reversed()), initial].enumerated() {
+                let tab = WorkspaceLayout.Tab(panes: ids, focused: 2, weights: [1], rowWeights: [heights])
+                if pass > 0 { root.apply(tab) }
+                owner.window?.layoutIfNeeded()
+                let available = column.bounds.height - column.dividerThickness * CGFloat(heights.count - 1)
+                XCTAssertGreaterThan(available, 300)
+                XCTAssertEqual(column.arrangedSubviews.count, heights.count)
+                for (view, weight) in zip(column.arrangedSubviews, heights) {
+                    XCTAssertEqual(view.frame.height, available * CGFloat(weight) / CGFloat(heights.reduce(0, +)),
+                                   accuracy: 1, "Pass \(pass), shares \(heights)")
+                }
+                XCTAssertEqual(ids.indices.map { column.holdingPriorityForSubview(at: $0) }, priorities)
+                XCTAssertEqual(owner.workspaceLayout()?.tabs, [tab])
+            }
+            _ = try await Task.detached { try first.endWorkspace() }.value
+            owner.window?.close()
+        }
+    }
+
     @MainActor func testStackedEditsRespectFocusAndDividerChangesMadeWhileWaitingForTheHelper() async throws {
         let (helper, env) = try await privateWorkspaceHelper()
         let client = WorkspaceClient(helper: helper, environment: env)

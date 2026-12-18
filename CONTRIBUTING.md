@@ -258,6 +258,7 @@ scripts/test-app-intents.sh --check-release --check-reattach 1000 8 0 >build/rem
 scripts/test-app-intents.sh --check-release --check-reattach 1200 2 57 >build/remount-long.json
 scripts/test-app-intents.sh --check-release --check-starters 1000 8 60 >build/remount-starters.json
 scripts/test-app-intents.sh --check-release --check-moves 1000 8 42 >build/remount-moves.json
+scripts/test-app-intents.sh --check-release --check-stacks 1000 8 36 >build/remount-stacks.json
 ```
 
 With `--check-reattach`, each group has four PTYs, two split tabs with
@@ -274,7 +275,27 @@ Each new attachment checks the saved layout from the previous round.
 The report records the number of moves in every round. The driver
 also checks the final layout before ending the shells.
 
-All three workloads run local Python counters on the same total number of
+With `--check-stacks`, groups repeat four arrangements in order. Two
+uneven columns of two rows come first, then three rows next to a single
+pane, then a single column of four rows. The fourth group has one pane
+in the selected tab and a pair stacked beside a single pane in the other
+tab. Use four or eight groups for the complete set. Every round checks
+every tab on mount and again after fresh output from all four original
+processes. Both passes verify the selected tab, focus and terminal frames
+and return to the saved pane.
+
+Schema 4 retains `stack_layouts` and the actual `stack_frames` for each
+group and tab at the end of each round. Each tab records the observed
+`focused` pane, whether it was `selected` before traversal, its `size` in
+points (at least 100 on each axis for this test) and `dividers`
+with the horizontal spacing between columns followed by the vertical
+spacing within each column. Each entry in `panes` is
+`[pane_id, left, top, width, height]`, relative to the tab's upper
+left corner. The checker recomputes the expected width and height from
+the weights, allows one point for rounding and verifies that all panes
+and dividers tile the tab. No absolute screen coordinates are recorded.
+
+All four workloads run local Python counters on the same total number of
 PTYs. The driver checks the original process ID, window registry,
 first responder and saved geometry before and after live output. A
 nonzero hold requires progress every 2–6 seconds and a fresh marker

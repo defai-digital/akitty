@@ -31,6 +31,22 @@ import AppKit
         // each successive reattach.
         let available = axisLength - dividerThickness * CGFloat(shares.count - 1)
         guard available > 0 else { return }
+        func place(_ point: CGFloat, at index: Int) {
+            guard views.count > 2, self is WorkspaceSplitView else {
+                setPosition(point, ofDividerAt: index)
+                return
+            }
+            // When several rows start at zero height, moving the next
+            // divider can shrink every row before it. Let only its two
+            // neighbours give up space, then restore normal drag behaviour.
+            let leading = holdingPriorityForSubview(at: index)
+            let trailing = holdingPriorityForSubview(at: index + 1)
+            setHoldingPriority(.init(200), forSubviewAt: index)
+            setHoldingPriority(.init(200), forSubviewAt: index + 1)
+            setPosition(point, ofDividerAt: index)
+            setHoldingPriority(leading, forSubviewAt: index)
+            setHoldingPriority(trailing, forSubviewAt: index + 1)
+        }
         // AppKit clamps each divider against its current neighbors. Make
         // room from both edges before expanding a pane past its neighbors.
         var trailing: [(Int, CGFloat)] = []
@@ -40,9 +56,9 @@ import AppKit
             let point = available * CGFloat(position) + dividerThickness * CGFloat(divider)
             let current = isVertical ? views[divider].frame.maxX : views[divider].frame.maxY
             if point > current { trailing.append((divider, point)) }
-            else { setPosition(point, ofDividerAt: divider) }
+            else { place(point, at: divider) }
         }
-        for (divider, point) in trailing.reversed() { setPosition(point, ofDividerAt: divider) }
+        for (divider, point) in trailing.reversed() { place(point, at: divider) }
         if let workspace = self as? WorkspaceSplitView {
             workspace.appliedLengths = workspace.paneLengths
         }

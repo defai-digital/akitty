@@ -390,6 +390,11 @@ display does not change a layout for another display. A workspace resize
 uses the settled grid on the next main queue turn, so mounting siblings
 does not resize a running PTY to a temporary full-window grid.
 
+With three or more panes an AppKit divider can redistribute space
+across multiple siblings. During restoration each divider temporarily
+lowers the holding priority of its two neighbors. The split reinstates
+their original priorities before the user can drag a divider again.
+
 Moving a pane between tabs uses the same layout save as a divider edit.
 The Shell menu captures the focused view and ordered groups of pane IDs.
 Dispatch rechecks both, the writer, any modal review and any structural edit.
