@@ -71,6 +71,18 @@ class WorkspaceSoakTests(unittest.TestCase):
                     self.assertFalse(result.stdout)
                     self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
 
+    def test_invalid_interruption_count_or_capacity_fails_before_building_the_host(self):
+        check = str(ROOT / "scripts/test-app-intents.sh")
+        for prefix in [[], ["--check-release"]]:
+            for arguments in [[], ["1"], ["1", "2", "3"], ["-1", "1"], ["0", "1"], ["01", "1"],
+                              ["101", "1"], ["1", "0"], ["1", "9"], ["1", "01"], ["2", "all"]]:
+                with self.subTest(prefix=prefix, arguments=arguments):
+                    result = subprocess.run(["bash", check, *prefix, "--check-interruptions", *arguments],
+                                            capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertFalse(result.stdout)
+                    self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
+
     def test_invalid_duration_or_capacity_is_rejected_before_startup(self):
         for options in [
             ["--cycles", "0"], ["--cycles", "101"], ["--cycles", "2", "--seconds", "129601"],

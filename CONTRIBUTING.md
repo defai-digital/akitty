@@ -196,6 +196,26 @@ fallback and snapshot counters before shutdown. Inspect these counts even
 when the actions all passed. This exercises in-process Swift actions with
 real PTYs and an offline echo provider.
 
+<a id="workspace-interruptions"></a>
+To interrupt a private copy of the AppKit host repeatedly, choose 1–100
+interruptions and 1–8 workspaces. Each workspace runs four scripted
+shells in two hidden tabs with different divider positions. For example,
+to check 32 live shells against a clean local release build, run
+
+```sh
+scripts/test-app-intents.sh --check-release --check-interruptions 100 8 >build/recovery.json
+```
+
+The driver waits for every shell to produce a new marker while detached.
+It checks the workspace identity, layout, focus, PID and a second live
+marker in each native view. It then sends SIGKILL to its own child host.
+The last host exits normally. The test fails on a changed layout, stale
+output, cleanup warning or unsettled daemon resources. The report includes
+the entire host lifetime per round, including the marker exchange and
+process exit. These timings do not measure visible launch latency.
+Drop `--check-release` for a debug run. Neither mode launches the installed
+app or invokes the system Shortcuts runner.
+
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
 temporary home, an ordinary shell pane and one extra pane per named tool.

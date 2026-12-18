@@ -29,6 +29,13 @@ import Darwin
         NSApp.delegate = app
         Task {
             do {
+                if CommandLine.arguments.dropFirst().first == "--recovery-host" {
+                    guard CommandLine.arguments.count == 4, let round = Int(CommandLine.arguments[2]),
+                          (1...101).contains(round), ["interrupt", "finish"].contains(CommandLine.arguments[3]) else { exit(2) }
+                    try IntentHostChecks.configure(root)
+                    try await WorkspaceRecovery.run(app, root: root, round: round, finish: CommandLine.arguments[3] == "finish")
+                    exit(0)
+                }
                 if CommandLine.arguments.dropFirst().first == "--soak-muse" {
                     guard CommandLine.arguments.count == 3, let seconds = Int(CommandLine.arguments[2]),
                           (10...259_200).contains(seconds), seconds.isMultiple(of: 10) else { exit(2) }

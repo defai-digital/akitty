@@ -327,6 +327,7 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
 | `scripts/test-app-intents.sh --check-host` | Calls all 14 actions, checks saved summaries and fresh approval across launches, then recovers three live shells after an abrupt exit. |
 | `scripts/test-app-intents.sh --check-release` | Runs the same checks with optimized Swift code and the helper and shell integration from the local release build. |
+| `scripts/test-app-intents.sh --check-interruptions 3 2` | Interrupts a disposable host three times and checks all eight shells across two workspaces. See the [recovery checks](../CONTRIBUTING.md#workspace-interruptions) for limits and the release variant. |
 | `scripts/test-app-intents.sh --check-upgrade /path/to/Akitty.app` | Checks a single shell with the [v2.7.3 helper](https://github.com/defai-digital/akitty/releases/tag/v2.7.3) and the current client. |
 | `scripts/test-app-intents.sh --soak-muse 60 "$(command -v muse)"` | Reads both lists and checks four workspace references and their live CLI output for one minute. |
 | `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
