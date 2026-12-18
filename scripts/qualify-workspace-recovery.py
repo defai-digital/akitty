@@ -184,6 +184,13 @@ def remount(root, bundle, daemon, rounds, hold, prepare, detached, count):
     return samples
 
 
+def list_workspaces(path):
+    # A mounted observation can last ten minutes, longer than the
+    # helper's idle limit on an unattached listing connection.
+    with connect(path) as listing:
+        return rpc(listing, "list")
+
+
 def run(root, bundle, daemon, rounds, count, hold=None):
     if (not re.fullmatch(r"/private/tmp/ak-intents\.[A-Za-z0-9]{8}", str(root)) or root.resolve() != root
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077
@@ -200,61 +207,60 @@ def run(root, bundle, daemon, rounds, count, hold=None):
     before = soak["resources"](daemon.pid)
     groups, durations = [], []
     started = time.monotonic()
-    with connect(path) as listing:
-        if rpc(listing, "list"):
-            raise RuntimeError("Expected a fresh daemon")
-        for i in range(count):
-            name = f"recover-{i}"
-            with connect(path) as data:
-                panes, layout = soak["open_workspace"](data, name, fixture, 4)
-                layout["tabs"][0].update(weights=[350000, 650000], focused=2)
-                layout["tabs"][1].update(weights=[620000, 380000], focused=4)
-                layout["selected"] = 2 if i % 2 == 0 else 4
-                rpc(data, "save_layout", layout=layout)
-                pids = soak["agent_pids"](data, panes, threading.Event(), "ready")
-                identity = next(r["workspace_id"] for r in rpc(listing, "list") if r["name"] == name)
-                groups.append(dict(name=name, identity=identity, layout=layout, pids=[pids[p] for p in panes]))
-        members = {group["identity"] for group in groups}
-        shells = {pid for group in groups for pid in group["pids"]}
-        if len(shells) != count * 4 or len(members) != count:
-            raise RuntimeError("Shell or workspace IDs are not distinct")
-        (root / "expected.json").write_text(json.dumps(groups))
+    if list_workspaces(path):
+        raise RuntimeError("Expected a fresh daemon")
+    for i in range(count):
+        name = f"recover-{i}"
+        with connect(path) as data:
+            panes, layout = soak["open_workspace"](data, name, fixture, 4)
+            layout["tabs"][0].update(weights=[350000, 650000], focused=2)
+            layout["tabs"][1].update(weights=[620000, 380000], focused=4)
+            layout["selected"] = 2 if i % 2 == 0 else 4
+            rpc(data, "save_layout", layout=layout)
+            pids = soak["agent_pids"](data, panes, threading.Event(), "ready")
+            identity = next(r["workspace_id"] for r in list_workspaces(path) if r["name"] == name)
+            groups.append(dict(name=name, identity=identity, layout=layout, pids=[pids[p] for p in panes]))
+    members = {group["identity"] for group in groups}
+    shells = {pid for group in groups for pid in group["pids"]}
+    if len(shells) != count * 4 or len(members) != count:
+        raise RuntimeError("Shell or workspace IDs are not distinct")
+    (root / "expected.json").write_text(json.dumps(groups))
 
-        def detached():
-            entries = rpc(listing, "list")
-            return ({entry["workspace_id"] for entry in entries} == members and
-                    all(not e["attached"] and not e["exited"] and e["pane_count"] == 4 for e in entries))
+    def detached():
+        entries = list_workspaces(path)
+        return ({entry["workspace_id"] for entry in entries} == members and
+                all(not e["attached"] and not e["exited"] and e["pane_count"] == 4 for e in entries))
 
-        def prepare(number):
-            wait_for(detached, timeout=15)
-            phase = root / "next"
-            phase.write_text(f"{number}\n")
-            phase.replace(root / "phase")
-            wait_for(lambda: all((root / f"ack-{number}-{pid}").exists() for pid in shells), timeout=15)
-
-        if hold is None:
-            for number in range(1, rounds + 2):
-                prepare(number)
-                durations.append(launch(root, bundle, number, number > rounds))
-                if number == 1 or number % 10 == 0 or number > rounds:
-                    print(f"Verified AppKit host {number}/{rounds + 1}", file=sys.stderr, flush=True)
-            details = dict(interruptions=rounds, host_lifetime_seconds=durations)
-            mounts = len(durations)
-        else:
-            samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count)
-            details = dict(rounds=rounds, hold_seconds=hold, samples=samples)
-            mounts = len(samples)
+    def prepare(number):
         wait_for(detached, timeout=15)
-        shutdown = []
-        for group in groups:
-            with connect(path) as data:
-                reply = rpc(data, "attach_listed", name=group["name"], workspace_id=group["identity"])
-                if reply["layout"] != group["layout"]:
-                    raise RuntimeError("Workspace geometry changed across interruptions")
-                end_started = time.monotonic()
-                if rpc(data, "end") != {}:
-                    raise RuntimeError("Workspace cleanup returned a warning")
-                shutdown.append(round(time.monotonic() - end_started, 3))
+        phase = root / "next"
+        phase.write_text(f"{number}\n")
+        phase.replace(root / "phase")
+        wait_for(lambda: all((root / f"ack-{number}-{pid}").exists() for pid in shells), timeout=15)
+
+    if hold is None:
+        for number in range(1, rounds + 2):
+            prepare(number)
+            durations.append(launch(root, bundle, number, number > rounds))
+            if number == 1 or number % 10 == 0 or number > rounds:
+                print(f"Verified AppKit host {number}/{rounds + 1}", file=sys.stderr, flush=True)
+        details = dict(interruptions=rounds, host_lifetime_seconds=durations)
+        mounts = len(durations)
+    else:
+        samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count)
+        details = dict(rounds=rounds, hold_seconds=hold, samples=samples)
+        mounts = len(samples)
+    wait_for(detached, timeout=15)
+    shutdown = []
+    for group in groups:
+        with connect(path) as data:
+            reply = rpc(data, "attach_listed", name=group["name"], workspace_id=group["identity"])
+            if reply["layout"] != group["layout"]:
+                raise RuntimeError("Workspace geometry changed across interruptions")
+            end_started = time.monotonic()
+            if rpc(data, "end") != {}:
+                raise RuntimeError("Workspace cleanup returned a warning")
+            shutdown.append(round(time.monotonic() - end_started, 3))
     after = soak["settled_resources"](daemon, path, before)
     executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
     return dict(schema=1, result="pass", macos=platform.mac_ver()[0], architecture=platform.machine(),

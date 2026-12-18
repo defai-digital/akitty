@@ -8,6 +8,7 @@ import subprocess
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMAND = [sys.executable, str(ROOT / "scripts/workspace-soak.py"),
@@ -95,6 +96,19 @@ class WorkspaceSoakTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 2)
                     self.assertFalse(result.stdout)
                     self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
+
+    def test_remount_uses_a_new_listing_socket_after_each_hold(self):
+        listing = runpy.run_path(str(ROOT / "scripts/qualify-workspace-recovery.py"))["list_workspaces"]
+        first, second = mock.MagicMock(), mock.MagicMock()
+        connect = mock.Mock(side_effect=[first, second])
+        rpc = mock.Mock(side_effect=[[{"attached": True}], [{"attached": False}]])
+        with mock.patch.dict(listing.__globals__, connect=connect, rpc=rpc):
+            self.assertTrue(listing("fixture")[0]["attached"])
+            first.__exit__.assert_called_once()
+            self.assertFalse(listing("fixture")[0]["attached"])
+            second.__exit__.assert_called_once()
+        self.assertEqual(rpc.call_args_list,
+                         [mock.call(socket.__enter__.return_value, "list") for socket in (first, second)])
 
     def test_remount_rejects_missing_panes_short_holds_and_backwards_measurements(self):
         check = runpy.run_path(str(ROOT / "scripts/qualify-workspace-recovery.py"))["check_sample"]
