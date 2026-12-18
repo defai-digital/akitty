@@ -367,6 +367,61 @@ an isolated 2.7.3 checkout. Run `--workspace-single` on both revisions.
 Alternate the version run first. Compare the same display, grid sizes,
 grouping and sample counts. Keep grouped results separate.
 
+## Hidden workspace resources
+
+Use this probe to compare a fully attached app during silence and
+continuous output. It needs an Apple Silicon Mac with a GUI session.
+The instrumented app never shows its window or takes keyboard focus.
+It creates a private daemon and uses the real native views and PTYs.
+
+```sh
+bash scripts/benchmark-native.sh --workspace-hidden 32 8 build/hidden-32.json 60
+python3 scripts/check-workspace-resources.py build/hidden-32.json
+```
+
+The arguments are total panes (1, 8 or 32), panes per workspace (1 or 8),
+a new report path and seconds per phase (3–100, default 60). Older
+single-pane builds support only group size 1. Each view uses an 800 × 420
+point frame, Menlo 13 and 512 lines of scrollback. The probe waits for
+every client to be ready, settles for three seconds and measures idle
+time. Then each [client](workspace-counter.c) writes eight colored rows
+every 100 ms. A ten-second warmup fills scrollback. Two extra seconds
+after the measured interval keep the client active at the last sample.
+Every active pane must advance between successive samples and show its
+final row count. A producer that misses an entire tick fails the run.
+The app checks for exit, unexpected relays, fallback, failed snapshots
+and rejected work.
+
+Each N-second phase has N+1 samples. Use the elapsed time between the
+actual endpoints for cumulative CPU and snapshot rates. The application
+total covers the host, daemon and all data and notification relays.
+Each logical CPU is 100%. Memory is the median of the instantaneous
+process sums in MiB. Report physical footprint and RSS separately,
+since summed RSS counts shared pages more than once. Schema 2 measures
+the synthetic clients separately. Do not include them in application
+cost. One-second samples do not establish peak memory or energy usage.
+
+For a comparison with 2.7.3, copy the same harness files listed above
+to that checkout, including `workspace-counter.c` and
+`workspace-resources.swift`. Run the first two commands in the respective
+baseline and candidate checkouts with different absolute paths for the
+saved probes. Keep both build directories, which contain the linked
+frameworks, available for the whole experiment. Use new paths for each
+experiment.
+
+```sh
+AKITTY_NATIVE_PROBE_SAVE_APP=/tmp/base.app bash scripts/benchmark-native.sh --workspace-hidden 32 1 build/base.json 7
+AKITTY_NATIVE_PROBE_SAVE_APP=/tmp/current.app bash scripts/benchmark-native.sh --workspace-hidden 32 1 build/current.json 7
+python3 scripts/pair-workspace-resources.py /tmp/base.app /tmp/current.app build/background-pairs --rounds 12 --seconds 30
+```
+
+The runner measures one pane per workspace at 1, 8 and 32 panes, reversing
+both build order and workload order every round. It retains each raw report
+and log, checks workload and executable digests, and saves completed pairs
+in `paired.json`. Compare the two builds within each pair before taking
+the median of the relative changes. Report absolute CPU levels as well,
+especially for small idle values. Run eight-pane groups separately.
+
 ## Foreground Metal timings
 
 The [2.7.1 foreground comparison](../docs/PERFORMANCE.md#akitty-271-foreground-checks)

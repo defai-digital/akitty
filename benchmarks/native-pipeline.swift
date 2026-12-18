@@ -260,7 +260,9 @@ private func require<T>(_ value: T?) throws -> T {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Task { @MainActor in
             do {
-                #if PROBE_WORKSPACE
+                #if PROBE_BACKGROUND
+                try await WorkspaceResourceProbe().run()
+                #elseif PROBE_WORKSPACE
                 try await WorkspacePipelineProbe().run()
                 #else
                 try await NativePipelineProbe().run()
@@ -276,14 +278,23 @@ private func require<T>(_ value: T?) throws -> T {
 @main struct NativeProbeApp {
     @MainActor static func main() {
         let environment = ProcessInfo.processInfo.environment
-        let selectedScenes = environment["AKITTY_NATIVE_PROBE_SCENES"].flatMap { $0.isEmpty ? nil : $0 }?.split(separator: ",").count ?? NativePipelineProbe.allScenes.count
         let samples = Int(environment["AKITTY_NATIVE_PROBE_SAMPLES"] ?? "60").flatMap { (3...100).contains($0) ? $0 : nil } ?? 60
+        #if PROBE_BACKGROUND
+        let deadline = Double(samples * 2 + 120)
+        #else
+        let selectedScenes = environment["AKITTY_NATIVE_PROBE_SCENES"].flatMap { $0.isEmpty ? nil : $0 }?.split(separator: ",").count ?? NativePipelineProbe.allScenes.count
         let deadline = max(120.0, Double(selectedScenes) * (Double(samples + 3) * 0.2 + 20) + 60)
+        #endif
         DispatchQueue.global().asyncAfter(deadline: .now() + deadline) {
             fputs("Native pipeline probe exceeded \(Int(deadline)) seconds\n", stderr); exit(1)
         }
         let app = NSApplication.shared, delegate = ProbeDelegate()
-        app.setActivationPolicy(.regular); app.delegate = delegate
+        #if PROBE_BACKGROUND
+        app.setActivationPolicy(.prohibited)
+        #else
+        app.setActivationPolicy(.regular)
+        #endif
+        app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }
 }

@@ -12,7 +12,7 @@ import QuartzCore
     private var snapshots = 0
     private var foregroundChanges = 0
 
-    private struct Resources {
+    struct Resources {
         let rss: UInt64, cpu: Double
         init(pid: Int32) throws {
             var info = proc_taskinfo(), clock = mach_timebase_info_data_t()
@@ -62,7 +62,7 @@ import QuartzCore
         }
     }
 
-    private nonisolated static func createGroup(_ index: Int, count: Int, root: String, bin: URL) throws -> [TerminalSession] {
+    nonisolated static func createGroup(_ index: Int, count: Int, root: String, bin: URL) throws -> [TerminalSession] {
         let target = WorkspaceTarget(host: nil, name: "probe-\(index)")
         let connection = try WorkspaceConnection(host: nil, helper: bin.appendingPathComponent("akitty-workspace"))
         try connection.hello()

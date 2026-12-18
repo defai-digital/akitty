@@ -1,18 +1,75 @@
-"""Recompute workspace presentation and throughput measurements from the checked-in traces."""
+"""Recompute workspace presentation, throughput and resource measurements."""
 from datetime import datetime, timedelta
 import json
 import math
 from pathlib import Path
+import runpy
 from statistics import median
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "benchmarks/results"
+validate_report = runpy.run_path(str(ROOT / "scripts/check-workspace-resources.py"))["validate_report"]
 
 
 def performance_section(title):
     document = (ROOT / "docs/PERFORMANCE.md").read_text()
     return document.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def resource_fixture():
+    report = dict(schema=2, scope="hidden-workspace-resources", os="fixture", grid=[98, 20],
+                  panes=8, panes_per_workspace=8, notification_streams=8, direct_notifications=8,
+                  relays=1, lines_per_pane=1200, seconds=3, warmup_seconds=10,
+                  helper_sha256="1" * 64, probe_sha256="2" * 64, producer_sha256="3" * 64)
+    for phase in ("idle", "active"):
+        rows = report[phase] = []
+        for i in range(4):
+            active = phase == "active"
+            sample = dict(seconds=i, advancing=8 if active and i else 0, snapshots=8 * i if active else 0)
+            for p, rate in zip(("host", "daemon", "relays", "producers"), (4, 3, 2, 1)):
+                sample[p] = dict(cpu_seconds=(i * rate / 100 if active else 0),
+                                 footprint_bytes=2**20, rss_bytes=(2 + i) * 2**20)
+            rows.append(sample)
+    return report
+
+
+class WorkspaceResources(unittest.TestCase):
+    def test_client_cpu_and_memory_are_reported_separately(self):
+        report = resource_fixture()
+        # Use elapsed endpoints, including fractional sampling delays.
+        report["active"][-1]["seconds"] = 3.2
+        summary = validate_report(report)
+        self.assertEqual(summary["idle"]["cpu_percent"], 0)
+        active = summary["active"]
+        self.assertAlmostEqual(active["cpu_percent"], 27 / 3.2)
+        self.assertAlmostEqual(active["cpu_by_process"]["producers"], 3 / 3.2)
+        self.assertEqual(active["footprint_mib"], 3)
+        self.assertEqual(active["rss_mib"], 10.5)
+        self.assertEqual(active["producer_rss_mib"], 3.5)
+        self.assertAlmostEqual(active["snapshots_per_second_per_pane"], 3 / 3.2)
+
+    def test_reject_mismatched_workloads_lost_panes_and_counter_resets(self):
+        changes = [
+            ("schema", 1), ("panes", 2), ("panes_per_workspace", 4), ("notification_streams", 1),
+            ("direct_notifications", 4), ("relays", 9), ("lines_per_pane", 1199), ("producer_sha256", ""),
+            ("active.0.advancing", 1), ("active.2.advancing", 7), ("idle.2.advancing", 1),
+            ("active.2.seconds", 2.6), ("active.2.host.cpu_seconds", 0), ("idle.3.relays.cpu_seconds", float("nan")),
+            ("active.2.daemon.footprint_bytes", 0), ("active.2.producers.rss_bytes", -1),
+            ("active.2.snapshots", 1), ("idle.2.producers", None), ("active.3", None),
+        ]
+        for field, value in changes:
+            with self.subTest(field=field):
+                report = target = resource_fixture()
+                *parents, leaf = [int(k) if k.isdigit() else k for k in field.split(".")]
+                for key in parents:
+                    target = target[key]
+                if value is None:
+                    del target[leaf]
+                else:
+                    target[leaf] = value
+                with self.assertRaises(ValueError):
+                    validate_report(report)
 
 
 class WorkspaceBenchmarks(unittest.TestCase):

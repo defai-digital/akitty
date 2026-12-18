@@ -79,9 +79,11 @@ bash scripts/test-app-intents.sh --build-only
 # Catch API drift in the opt-in native probe without opening a benchmark window.
 swiftc -typecheck -target "$(uname -m)-apple-macos${MACOSX_DEPLOYMENT_TARGET}" -swift-version 5 \
     -parse-as-library -I "$native_bin" -I macos/Bridge -F "$native_bin" \
-    -D PROBE_WORKSPACE -D PROBE_GROUPED -D PROBE_HAS_UPDATES \
-    benchmarks/native-pipeline.swift benchmarks/native-input-trace.swift benchmarks/workspace-pipeline.swift benchmarks/workspace-trace.swift
+    -D PROBE_WORKSPACE -D PROBE_GROUPED -D PROBE_HAS_UPDATES -D PROBE_BACKGROUND -D PROBE_DIRECT_HINTS \
+    benchmarks/native-pipeline.swift benchmarks/native-input-trace.swift benchmarks/workspace-pipeline.swift \
+    benchmarks/workspace-trace.swift benchmarks/workspace-resources.swift
 clang -fsyntax-only -Wall -Wextra -Werror benchmarks/workspace-producer.c
+clang -fsyntax-only -Wall -Wextra -Werror benchmarks/workspace-counter.c
 python3 scripts/test_mcp.py --cli "$native_bin/akitty-agent"
 python3 scripts/test_shell_integration.py
 python3 scripts/test_agent_demo.py

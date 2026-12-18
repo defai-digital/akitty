@@ -1,0 +1,193 @@
+import AppKit
+import CryptoKit
+import Darwin
+@testable import AkittyKit
+
+/// Measure hidden, fully attached terminal views without taking keyboard
+/// focus or keeping a display link alive in a never-shown window.
+@MainActor final class WorkspaceResourceProbe {
+    private typealias Resources = WorkspacePipelineProbe.Resources
+    private let env = ProcessInfo.processInfo.environment
+    private let warmup = 10
+    private var snapshots = 0
+    private var processes: [Int32: (start: UInt64, cpu: Double)] = [:]
+
+    /// Attribute the probe's direct children and the daemon's synthetic
+    /// terminal clients separately. Neither can silently change the workload.
+    private func children(of parent: Int32, executable: URL, expected: Int) throws -> [Int32] {
+        var pids = [Int32](repeating: 0, count: 96)
+        let count = pids.withUnsafeMutableBytes { proc_listchildpids(parent, $0.baseAddress, Int32($0.count)) }
+        guard count == expected, count > 0, count < pids.count else {
+            throw AkittyError.core("expected \(expected) \(executable.lastPathComponent) children, found \(count)")
+        }
+        let expectedPath = executable.resolvingSymlinksInPath()
+        let result = pids.prefix(Int(count)).sorted()
+        for pid in result {
+            var path = [CChar](repeating: 0, count: 4096)
+            let used = path.withUnsafeMutableBytes { proc_pidpath(pid, $0.baseAddress, UInt32($0.count)) }
+            guard used > 0, used < path.count, path[Int(used)] == 0,
+                  URL(fileURLWithPath: String(cString: path)).resolvingSymlinksInPath() == expectedPath else {
+                throw AkittyError.core("unexpected child process in the workspace measurement")
+            }
+        }
+        return result
+    }
+
+    private func totals(_ pids: [Int32]) throws -> [String: Any] {
+        var cpu = 0.0, rss: UInt64 = 0, footprint: UInt64 = 0
+        for pid in pids {
+            let sample = try Resources(pid: pid)
+            // The kernel writes the structure selected by the flavor.
+            var usage = rusage_info_v2()
+            let status = withUnsafeMutablePointer(to: &usage) { pointer in
+                pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
+                    proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
+                }
+            }
+            guard status == 0, usage.ri_phys_footprint > 0, usage.ri_proc_start_abstime > 0 else {
+                throw AkittyError.core("process memory footprint unavailable")
+            }
+            if let previous = processes[pid] {
+                guard previous.start == usage.ri_proc_start_abstime, previous.cpu <= sample.cpu else {
+                    throw AkittyError.core("process lifetime or CPU counter changed unexpectedly")
+                }
+            }
+            processes[pid] = (usage.ri_proc_start_abstime, sample.cpu)
+            footprint += usage.ri_phys_footprint
+            cpu += sample.cpu
+            rss += sample.rss
+        }
+        return ["cpu_seconds": cpu, "rss_bytes": rss, "footprint_bytes": footprint]
+    }
+
+    private func measure(_ views: [TerminalView], daemon: Int32, relays: [Int32], producers: [Int32],
+                         seconds: Int, active: Bool) async throws -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var last = views.map { $0.snapshot?.revision ?? 0 }
+        let start = ProcessInfo.processInfo.systemUptime
+        // N intervals need N+1 cumulative endpoints, including time zero.
+        for i in 0...seconds {
+            let delay = start + Double(i) - ProcessInfo.processInfo.systemUptime
+            if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            guard abs(elapsed - Double(i)) <= 0.5, views.allSatisfy({
+                $0.isHidden && $0.window?.isVisible == false && !$0.pollsAtDisplayRate &&
+                    !$0.session.workspaceDisconnected && $0.snapshot?.exited == false
+            }) else { throw AkittyError.core("background measurement lost a pane or missed its sampling interval") }
+            let current = views.map { $0.snapshot?.revision ?? 0 }
+            let advancing = zip(last, current).count { $0 < $1 }
+            guard !active || i == 0 || advancing == views.count else {
+                throw AkittyError.core("not every background pane received fresh output")
+            }
+            rows.append(["seconds": elapsed, "advancing": advancing, "snapshots": snapshots, "host": try totals([getpid()]),
+                         "daemon": try totals([daemon]), "relays": try totals(relays), "producers": try totals(producers)])
+            last = current
+        }
+        return rows
+    }
+
+    func run() async throws {
+        guard let bin = Bundle.main.executableURL?.deletingLastPathComponent(),
+              let daemon = Int32(env["AKITTY_NATIVE_PROBE_DAEMON"] ?? ""), daemon > 1,
+              let root = env["AKITTY_WORKSPACE_DIR"], let output = env["AKITTY_NATIVE_PROBE_OUTPUT"],
+              let seconds = Int(env["AKITTY_NATIVE_PROBE_SAMPLES"] ?? ""), (3...100).contains(seconds),
+              let panes = Int(env["AKITTY_NATIVE_PROBE_PANES"] ?? ""), [1, 8, 32].contains(panes),
+              let group = Int(env["AKITTY_NATIVE_PROBE_GROUP"] ?? ""), [1, 8].contains(group), group <= panes else {
+            throw AkittyError.core("invalid background workspace workload")
+        }
+        let suite = "akitty.workspace-resources.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw AkittyError.core("cannot isolate settings") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 420)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.isRestorable = false
+        var views: [TerminalView] = [], writers: [TerminalSession] = []
+        defer { views.forEach { $0.onNativeFrameEvent = nil; $0.shutdown() }; window.close() }
+        var preferences = TerminalPreferences()
+        preferences.shellIntegration = false; preferences.folderHistory = false
+        preferences.fontName = "Menlo"; preferences.fontSize = 13; preferences.scrollback = 512
+        preferences.audibleBell = false; preferences.errorSound = false
+        for index in 0..<(panes / group) {
+            let sessions = try await Task.detached {
+                try WorkspacePipelineProbe.createGroup(index, count: group, root: root, bin: bin)
+            }.value
+            guard sessions.count == group else { throw AkittyError.core("incorrect pane count in hidden workspace") }
+            writers.append(sessions[0])
+            for session in sessions {
+                let view = try TerminalView(headless: false, forceSoftware: false, forceShaderFailure: false,
+                                            initial: preferences, defaults: defaults, workspaceSession: session)
+                view.onNativeFrameEvent = { [weak self] event in
+                    if case .snapshotStarted = event { self?.snapshots += 1 }
+                }
+                view.isHidden = true; view.frame = frame
+                views.append(view); window.contentView?.addSubview(view)
+            }
+        }
+        func wait(_ text: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(12)
+            while !views.allSatisfy({ $0.snapshot?.text.contains(text) == true }) {
+                guard ContinuousClock.now < deadline else { throw AkittyError.core("missing background marker \(text)") }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+        }
+        try await wait("WS_READY")
+        try await Task.sleep(for: .seconds(3))
+        #if PROBE_HAS_UPDATES
+        let streams = panes
+        #else
+        let streams = 0
+        #endif
+        #if PROBE_DIRECT_HINTS
+        let direct = views.count { $0.hasDirectWorkspaceUpdates }
+        guard direct == streams else { throw AkittyError.core("a local notification channel needed a relay") }
+        #else
+        let direct = 0
+        #endif
+        let expected = writers.count + streams - direct
+        let helper = bin.appendingPathComponent("akitty-workspace")
+        let producer = bin.appendingPathComponent("WorkspaceProducer")
+        let relays = try children(of: getpid(), executable: helper, expected: expected)
+        let producers = try children(of: daemon, executable: producer, expected: panes)
+        let idle = try await measure(views, daemon: daemon, relays: relays, producers: producers, seconds: seconds, active: false)
+        // Fill the 512-line history before measuring steady output. Allow
+        // a further two seconds after the measured interval for scheduling.
+        let total = warmup + seconds + 2
+        for view in views { view.send(String(format: "r%03d", total)) }
+        try await Task.sleep(for: .seconds(warmup))
+        try await wait("BG")
+        let active = try await measure(views, daemon: daemon, relays: relays, producers: producers, seconds: seconds, active: true)
+        try await wait(String(format: "WS_DONE:%06d!", total * 80))
+        guard try children(of: getpid(), executable: helper, expected: expected) == relays,
+              try children(of: daemon, executable: producer, expected: panes) == producers,
+              let first = views.first?.snapshot, first.cols > 32, first.rows > 2,
+              views.allSatisfy({ $0.snapshot?.cols == first.cols && $0.snapshot?.rows == first.rows }) else {
+            throw AkittyError.core("relay or grid changed during the background workload")
+        }
+        #if PROBE_HAS_UPDATES
+        guard views.allSatisfy({ view in
+            let counters = view.workspaceCounters
+            return view.hasWorkspaceUpdateSource && counters.notifications > 0 && counters.snapshotReplies > 0 &&
+                counters.snapshotFailures == 0 && counters.fallbackTransitions == 0 && counters.queueRejections == 0
+        }) else { throw AkittyError.core("incomplete workspace notifications during background measurement") }
+        #endif
+        for writer in writers {
+            if let warning = try await Task.detached(operation: { try writer.endWorkspace() }).value {
+                throw AkittyError.core(warning)
+            }
+        }
+        func digest(_ name: String) throws -> String {
+            SHA256.hash(data: try Data(contentsOf: bin.appendingPathComponent(name))).map { String(format: "%02x", $0) }.joined()
+        }
+        let report: [String: Any] = [
+            "schema": 2, "scope": "hidden-workspace-resources", "seconds": seconds, "panes": views.count,
+            "panes_per_workspace": group, "relays": relays.count, "notification_streams": streams,
+            "direct_notifications": direct,
+            "warmup_seconds": warmup, "lines_per_pane": total * 80, "grid": [first.cols, first.rows],
+            "os": ProcessInfo.processInfo.operatingSystemVersionString, "probe_sha256": try digest("NativePipelineProbe"),
+            "helper_sha256": try digest("akitty-workspace"), "producer_sha256": try digest("WorkspaceProducer"),
+            "idle": idle, "active": active,
+        ]
+        try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
+            .write(to: URL(fileURLWithPath: output), options: .withoutOverwriting)
+    }
+}
