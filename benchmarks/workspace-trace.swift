@@ -9,10 +9,44 @@ struct WorkspaceTrace {
     private(set) var target: UInt64?
     private(set) var produced: Double?
     private(set) var observed: Double?
-    private(set) var gpu: Double?
     private(set) var presented: Double?
     private(set) var frame: UInt64?
     private(set) var invalidPresentations = 0
+    private(set) var frameLimitExceeded = false
+
+    // A cursor redraw can submit the same snapshot again. Match all stages
+    // to the drawable we actually saw, regardless of callback order.
+    private struct Stages {
+        var draw: Double?
+        var commit: Double?
+        var gpu: Double?
+        var presentationReceived = false
+    }
+    private var frames: [UInt64: Stages] = [:]
+    private var selected: Stages? { frame.flatMap { frames[$0] } }
+    var drawn: Double? { selected?.draw }
+    var committed: Double? { selected?.commit }
+    var gpu: Double? { selected?.gpu }
+    var frameCount: Int { frames.count }
+    var firstDrawFrame: UInt64? { first(\.draw) }
+    var firstGPUFrame: UInt64? { first(\.gpu) }
+
+    private func first(_ key: KeyPath<Stages, Double?>) -> UInt64? {
+        frames.compactMap { id, stages in stages[keyPath: key].map { ($0, id) } }.min(by: <)?.1
+    }
+
+    var complete: Bool {
+        // The completion callback can run after the display timestamp.
+        guard !frameLimitExceeded, let drawn, let committed, let gpu, let presented else { return false }
+        guard drawn <= committed && committed <= gpu && committed <= presented else { return false }
+        // Submissions are synchronous on the main actor. Their callbacks
+        // can arrive in a different order. An earlier display timestamp
+        // is still possible for every frame submitted by this time.
+        return frames.values.allSatisfy { stages in
+            guard let submission = stages.commit, submission <= presented else { return true }
+            return stages.presentationReceived && stages.gpu != nil
+        }
+    }
 
     init(sequence: Int, base: UInt64, start: Double) {
         self.sequence = sequence; self.base = base; self.start = start
@@ -30,13 +64,28 @@ struct WorkspaceTrace {
         target = revision; produced = output; observed = time
     }
 
-    mutating func completed(revision: UInt64, time: Double) {
+    private mutating func record(_ field: WritableKeyPath<Stages, Double?>, revision: UInt64, frame: UInt64, time: Double) {
         guard revision == target, let produced, time.isFinite, time >= produced else { return }
-        gpu = min(gpu ?? time, time)
+        guard frames[frame] != nil || frames.count < 32 else { frameLimitExceeded = true; return }
+        let first = min(frames[frame]?[keyPath: field] ?? time, time)
+        frames[frame, default: Stages()][keyPath: field] = first
+    }
+
+    mutating func draw(revision: UInt64, frame: UInt64, time: Double) {
+        record(\.draw, revision: revision, frame: frame, time: time)
+    }
+
+    mutating func commit(revision: UInt64, frame: UInt64, time: Double) {
+        record(\.commit, revision: revision, frame: frame, time: time)
+    }
+
+    mutating func completed(revision: UInt64, frame: UInt64, time: Double) {
+        record(\.gpu, revision: revision, frame: frame, time: time)
     }
 
     mutating func presentation(revision: UInt64, frame: UInt64, time: Double) {
         guard revision == target, let produced else { return }
+        frames[frame]?.presentationReceived = true
         guard time.isFinite, time >= produced else { invalidPresentations += 1; return }
         if presented == nil || time < presented! { presented = time; self.frame = frame }
     }

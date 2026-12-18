@@ -125,9 +125,11 @@ if [[ -n $workspace ]]; then
   python3 - "$output" "${2:-60}" <<'PY'
 import json, sys
 with open(sys.argv[1]) as source:
-    scenes = json.load(source)["results"]
-if [s["scene"] for s in scenes] != ["output", "input-under-output"] or any(
-        s["missing_presentations"] or s["measured"] != int(sys.argv[2]) or not s["latency_ms"] for s in scenes):
+    report = json.load(source)
+scenes = report["results"]
+if report["schema"] != 2 or [s["scene"] for s in scenes] != ["output", "input-under-output"] or any(
+        s["missing_presentations"] or s["incomplete_frames"] or s["measured"] != int(sys.argv[2])
+        or not s["latency_ms"] for s in scenes):
     raise SystemExit("Incomplete workspace timing report. Raw observations retained.")
 PY
 fi

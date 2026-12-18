@@ -50,15 +50,15 @@ import QuartzCore
             SHA256.hash(data: try Data(contentsOf: bin.appendingPathComponent(name))).map { String(format: "%02x", $0) }.joined()
         }
         let report: [String: Any] = [
-            "schema": 1, "scope": "local-workspace-metal-presentation", "results": scenes,
+            "schema": 2, "scope": "local-workspace-metal-presentation", "results": scenes,
             "os": ProcessInfo.processInfo.operatingSystemVersionString,
             "probe_sha256": try digest("NativePipelineProbe"), "helper_sha256": try digest("akitty-workspace"),
             "producer_sha256": try digest("WorkspaceProducer"),
         ]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: URL(fileURLWithPath: output), options: .withoutOverwriting)
-        guard scenes.allSatisfy({ $0["missing_presentations"] as? Int == 0 }) else {
-            throw AkittyError.core("incomplete presentations, raw samples saved without percentile claims")
+        guard scenes.allSatisfy({ $0["incomplete_frames"] as? Int == 0 }) else {
+            throw AkittyError.core("incomplete workspace frames, raw samples saved without percentiles for affected scenes")
         }
     }
 
@@ -106,7 +106,9 @@ import QuartzCore
             if trace?.target == nil, let snapshot = view.snapshot, snapshot.revision == revision {
                 trace?.snapshot(revision: revision, text: snapshot.text, time: CACurrentMediaTime())
             }
-        case .gpuCompleted(let revision, _, let time): trace?.completed(revision: revision, time: time)
+        case .drawStarted(let revision, let frame, let time): trace?.draw(revision: revision, frame: frame, time: time)
+        case .commandCommitted(let revision, let frame, let time): trace?.commit(revision: revision, frame: frame, time: time)
+        case .gpuCompleted(let revision, let frame, let time): trace?.completed(revision: revision, frame: frame, time: time)
         case .presented(let revision, let frame, let time): trace?.presentation(revision: revision, frame: frame, time: time)
         default: break
         }
@@ -224,9 +226,9 @@ import QuartzCore
                 var byte: UInt8 = 13
                 guard write(ticks, &byte, 1) == 1 else { throw AkittyError.core("cannot signal the output producer") }
             }
-            try await wait("the marker and GPU completion in \(scene) sample \(i + 1)") { self.trace?.gpu != nil }
+            try await wait("the marker in \(scene) sample \(i + 1)") { self.trace?.target != nil }
             let deadline = CACurrentMediaTime() + 1
-            while trace?.presented == nil, CACurrentMediaTime() < deadline {
+            while trace?.complete != true, CACurrentMediaTime() < deadline {
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
             if let trace { samples.append(trace) }
@@ -252,16 +254,22 @@ import QuartzCore
             ["sequence": sample.sequence, "warmup": sample.sequence <= 3, "revision": value(sample.target),
              "gap_ms": index == 0 ? NSNull() as Any : (sample.start - samples[index - 1].start) * 1000,
              "frame": value(sample.frame), "invalid_presentations": sample.invalidPresentations,
+             "first_draw_frame": value(sample.firstDrawFrame), "first_gpu_frame": value(sample.firstGPUFrame),
+             "frame_count": sample.frameCount, "frame_limit_exceeded": sample.frameLimitExceeded,
              "producer_ms": value(sample.produced.map { ($0 - sample.start) * 1000 }),
              "snapshot_ms": value(sample.observed.map { ($0 - sample.start) * 1000 }),
+             "draw_ms": value(sample.drawn.map { ($0 - sample.start) * 1000 }),
+             "commit_ms": value(sample.committed.map { ($0 - sample.start) * 1000 }),
              "gpu_ms": value(sample.gpu.map { ($0 - sample.start) * 1000 }),
              "output_to_presentation_ms": value(sample.outputMS), "dispatch_to_presentation_ms": value(sample.dispatchMS)]
         }
-        let percentiles = WorkspaceTrace.percentiles(values, expected: count)
+        let incomplete = samples.filter { !$0.complete }.count
+        let percentiles = incomplete == 0 ? WorkspaceTrace.percentiles(values, expected: count) : [:]
         var result: [String: Any] = [
             "scene": scene, "group_sizes": sizes, "background_lines_per_tick": input ? 8 : 0, "background_interval_ms": input ? 8 : 0,
             "background_revision_start": before, "background_revision_end": after,
             "target_intervals_ms": gaps, "samples": rows, "measured": count, "missing_presentations": count - values.count,
+            "incomplete_frames": incomplete,
             "latency_field": input ? "dispatch_to_presentation_ms" : "output_to_presentation_ms",
             "latency_ms": percentiles, "window_points": [1200, 800], "backing_scale": window.backingScaleFactor,
             "builtin": CGDisplayIsBuiltin(display) != 0, "screen_max_fps": screen.maximumFramesPerSecond,

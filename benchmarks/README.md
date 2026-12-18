@@ -345,11 +345,25 @@ Both scenes use a fixed arrangement of native terminal views in a
 1,200 × 800 point window, Menlo 13 and 512 lines of scrollback. Timing
 ends at the first positive Metal [presentation timestamp](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)
 for the exact snapshot revision carrying the marker. The benchmark
-checks the producer time against dispatch and observation, enforces one
-outstanding marker and records GPU completion separately. If a measured
-presentation is missing the command fails and retains the raw report
-without percentiles for that scene. The measurements cover the application
-and display pipeline. They exclude physical keyboard and panel response.
+checks the producer time against dispatch and observation and allows
+one outstanding marker. The measurements cover the application and
+display pipeline. They exclude physical keyboard and panel response.
+
+Schema 2 matches draw start, command submission and GPU completion to
+the presented frame ID within the marked revision. Times are in
+milliseconds relative to dispatch. The completion callback can arrive
+after the display timestamp. Keep negative differences. The first draw
+and first completion IDs help identify redraws of the same revision.
+Schema 1 selected the earliest completion for the **revision**, so its
+completion-to-presentation difference can span two draws. The latency
+percentiles use the presentation timestamp in both versions.
+
+After receiving the marker the probe allows one second for presentation
+and matching callbacks. It waits for callbacks from submissions that
+could have appeared earlier. It counts invalid presentations separately.
+An incomplete marker, even during warmup, or more than 32 tracked frame
+IDs for one marker fails the run and leaves the raw report without
+percentiles for that scene.
 
 Each scene retains three warmups followed by 3–100 measured rows. Use
 `latency_field` to select the timing column, skip only the warmups and
