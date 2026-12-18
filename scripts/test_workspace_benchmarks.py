@@ -153,6 +153,36 @@ def paired_fixture():
 
 
 class PairedWorkspaceReports(unittest.TestCase):
+    def test_plain_controls_match_the_same_producer_and_every_byte(self):
+        text = performance_section("Hidden workspace CPU and memory")
+        path = RESULTS / "workspace-plain-pty-2026-12-18.json"
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        controls = json.loads(path.read_bytes())
+        archive = json.loads((RESULTS / "workspace-background-frames-late-wake-2026-12-18.json").read_bytes())
+        digest = archive["pairs"][0]["baseline"]["report"]["producer_sha256"]
+        expected = runpy.run_path(str(ROOT / "scripts/check-workspace-counter.py"))["stream"](112)
+        self.assertEqual(len(expected), 250920)
+        self.assertEqual([item["report"]["panes"] for item in controls["runs"]], [1, 8, 32])
+        previous = None
+        for run in controls["runs"]:
+            start, end = [reporter["clock"](run[key].replace("Z", "+00:00")) for key in ("start", "end")]
+            if previous:
+                self.assertLessEqual(previous, start)
+            self.assertGreaterEqual((end - start).total_seconds(), 215)
+            previous = end
+            report = run["report"]
+            self.assertEqual((report["scope"], report["producer_sha256"], report["result"]),
+                             ("plain-pty-control", digest, "pass"))
+            self.assertEqual((report["seconds"], report["idle_hold_seconds"], report["producer_seconds"],
+                              report["rows_per_pane"]), (100, 103, 112, 8960))
+            panes = report["panes"]
+            self.assertEqual([(r["pane"], r["matched_bytes"], r["status"]) for r in report["clients"]],
+                             [(i + 1, len(expected), 0) for i in range(panes)])
+            times = [r["elapsed_seconds"] for r in report["clients"]]
+            self.assertTrue(all(111.5 <= t <= 115 for t in times))
+            self.assertIn(f"| {panes} | {panes * 8960:,} | {panes * len(expected):,} | "
+                          f"{min(times):.3f} | {median(times):.3f} | {max(times):.3f} |", text)
+
     def test_background_archives_keep_the_measured_workload_and_published_numbers(self):
         text = performance_section("Hidden workspace CPU and memory")
         archives = [

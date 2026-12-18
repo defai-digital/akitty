@@ -483,6 +483,25 @@ third attempt stops early, the comparison at this revision is inconclusive.
 Separate control runs cannot by themselves identify the cause of a
 scheduling delay.
 
+The [plain PTY control](../benchmarks/results/workspace-plain-pty-2026-12-18.json)
+ran on the same Mac between 20:21 and 20:33 UTC on 18 December. Other
+endurance tests continued. One group ran at a time. The 41 clients used
+the same executable digest as the second attempt. All exited with status
+zero. The reader matched every byte and checked for trailing output.
+Times in seconds cover the start trigger to the receipt of the final
+marker, including warmup and the two extra seconds.
+
+| PTYs | Rows | Matched bytes | Min | Median | Max |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 8,960 | 250,920 | 112.008 | 112.008 | 112.008 |
+| 8 | 71,680 | 2,007,360 | 112.001 | 112.004 | 112.010 |
+| 32 | 286,720 | 8,029,440 | 112.000 | 112.004 | 112.010 |
+
+These checks exercised the producer directly, without a workspace
+daemon, AppKit view or renderer. They cover 41 client runs over three
+short intervals. The paired study schedules 984 client runs across 72
+measurements. The control does not rule out occasional late wakes.
+
 Run `python3 scripts/report-workspace-resources.py` with an archive path
 to recompute the statistics. Add `--include-interrupted` to inspect an
 incomplete attempt. The archives preserve each one-second observation,

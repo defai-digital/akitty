@@ -1,0 +1,305 @@
+{
+  "schema": 1,
+  "mac": "Apple M3 Max",
+  "macos": "27.2.1",
+  "script_sha256": "d5336bb63f59b5cc9becd560caf3c0b4595f4d036ffa2af856e1f2e35107bc38",
+  "runs": [
+    {
+      "start": "2026-12-18T20:21:20Z",
+      "end": "2026-12-18T20:24:55Z",
+      "report": {
+        "schema": 1,
+        "scope": "plain-pty-control",
+        "producer_sha256": "210d914abe76c7515e1ae8fd437f4a2648f342233d3bf8391981b28100e59ac0",
+        "seconds": 100,
+        "panes": 1,
+        "clients": [
+          {
+            "pane": 1,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00847474997863,
+            "status": 0
+          }
+        ],
+        "result": "pass",
+        "idle_hold_seconds": 103,
+        "producer_seconds": 112,
+        "rows_per_pane": 8960
+      }
+    },
+    {
+      "start": "2026-12-18T20:24:57Z",
+      "end": "2026-12-18T20:28:33Z",
+      "report": {
+        "schema": 1,
+        "scope": "plain-pty-control",
+        "producer_sha256": "210d914abe76c7515e1ae8fd437f4a2648f342233d3bf8391981b28100e59ac0",
+        "seconds": 100,
+        "panes": 8,
+        "clients": [
+          {
+            "pane": 1,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.0010591656901,
+            "status": 0
+          },
+          {
+            "pane": 2,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00102425040677,
+            "status": 0
+          },
+          {
+            "pane": 3,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.01014812476933,
+            "status": 0
+          },
+          {
+            "pane": 4,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00100950011984,
+            "status": 0
+          },
+          {
+            "pane": 5,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00408500013873,
+            "status": 0
+          },
+          {
+            "pane": 6,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00407791603357,
+            "status": 0
+          },
+          {
+            "pane": 7,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00322112487629,
+            "status": 0
+          },
+          {
+            "pane": 8,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.0101308748126,
+            "status": 0
+          }
+        ],
+        "result": "pass",
+        "idle_hold_seconds": 103,
+        "producer_seconds": 112,
+        "rows_per_pane": 8960
+      }
+    },
+    {
+      "start": "2026-12-18T20:28:33Z",
+      "end": "2026-12-18T20:32:08Z",
+      "report": {
+        "schema": 1,
+        "scope": "plain-pty-control",
+        "producer_sha256": "210d914abe76c7515e1ae8fd437f4a2648f342233d3bf8391981b28100e59ac0",
+        "seconds": 100,
+        "panes": 32,
+        "clients": [
+          {
+            "pane": 1,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00248220935464,
+            "status": 0
+          },
+          {
+            "pane": 2,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.0025061252527,
+            "status": 0
+          },
+          {
+            "pane": 3,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00009945780039,
+            "status": 0
+          },
+          {
+            "pane": 4,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00009354064241,
+            "status": 0
+          },
+          {
+            "pane": 5,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00220633391291,
+            "status": 0
+          },
+          {
+            "pane": 6,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00238595809788,
+            "status": 0
+          },
+          {
+            "pane": 7,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00924479216337,
+            "status": 0
+          },
+          {
+            "pane": 8,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00923162512481,
+            "status": 0
+          },
+          {
+            "pane": 9,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00921829231083,
+            "status": 0
+          },
+          {
+            "pane": 10,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00240804208443,
+            "status": 0
+          },
+          {
+            "pane": 11,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.01008445769548,
+            "status": 0
+          },
+          {
+            "pane": 12,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.0038234591484,
+            "status": 0
+          },
+          {
+            "pane": 13,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00238116690889,
+            "status": 0
+          },
+          {
+            "pane": 14,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.01010999968275,
+            "status": 0
+          },
+          {
+            "pane": 15,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.01009829156101,
+            "status": 0
+          },
+          {
+            "pane": 16,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00235141720623,
+            "status": 0
+          },
+          {
+            "pane": 17,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.01007979176939,
+            "status": 0
+          },
+          {
+            "pane": 18,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00912620918825,
+            "status": 0
+          },
+          {
+            "pane": 19,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00941829103976,
+            "status": 0
+          },
+          {
+            "pane": 20,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00329320924357,
+            "status": 0
+          },
+          {
+            "pane": 21,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00222420785576,
+            "status": 0
+          },
+          {
+            "pane": 22,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00203208299354,
+            "status": 0
+          },
+          {
+            "pane": 23,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.01003000000492,
+            "status": 0
+          },
+          {
+            "pane": 24,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00996891595423,
+            "status": 0
+          },
+          {
+            "pane": 25,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.0090653328225,
+            "status": 0
+          },
+          {
+            "pane": 26,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00905383331701,
+            "status": 0
+          },
+          {
+            "pane": 27,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00198841607198,
+            "status": 0
+          },
+          {
+            "pane": 28,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00367925036699,
+            "status": 0
+          },
+          {
+            "pane": 29,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00902479235083,
+            "status": 0
+          },
+          {
+            "pane": 30,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00196795770898,
+            "status": 0
+          },
+          {
+            "pane": 31,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00359737500548,
+            "status": 0
+          },
+          {
+            "pane": 32,
+            "matched_bytes": 250920,
+            "elapsed_seconds": 112.00901429215446,
+            "status": 0
+          }
+        ],
+        "result": "pass",
+        "idle_hold_seconds": 103,
+        "producer_seconds": 112,
+        "rows_per_pane": 8960
+      }
+    }
+  ]
+}
