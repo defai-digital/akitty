@@ -1044,6 +1044,131 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
 
+    func testSharedWriterDeadlineRetiresAllPanesAndQueuedInputBeforeFreshAttach() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let first = try await fixture.open(layouts: true)
+        let reviewed = try XCTUnwrap(fixture.app.windows.last)
+        let listing = try await fixture.list()
+        let target = try XCTUnwrap(listing.first?["pane"] as? String)
+        reviewed.perform(.newTab)
+        try await fixture.wait { !reviewed.workspaceEditing && reviewed.panes.count == 2 }
+        let client = fixture.app.workspaceClient
+        let project = WorkspaceTarget(host: nil, name: "unreviewed")
+        let group = try await client.open(project, create: true, directory: fixture.root.path, instance: nil,
+                                          allowRequests: false, preferences: .init(), starter: .three)
+        let plain = try fixture.app.showWorkspaceTerminal(group)
+        let windows = [reviewed, plain]
+        let views = windows.flatMap { $0.panes.map(\.terminal) }
+        XCTAssertEqual(views.count, 5)
+        try await fixture.wait { views.allSatisfy { $0.workspaceDisplayState == .notifications } }
+        let tabs = windows.map { $0.workspaceLayout() }
+        let ids = try views.map { try XCTUnwrap($0.session.workspacePane?.attachment.workspaceID) }
+        func note(_ index: Int) -> URL { fixture.root.appendingPathComponent("order-\(index)") }
+        func send(_ action: String, to terminals: [TerminalView]) {
+            for (index, pane) in terminals.enumerated() {
+                pane.send("printf \(action) >> '\(note(index).path)'; printf '\\n\(action)-PID-%s!\\n' \"$$\"\r")
+            }
+        }
+        func pids(_ action: String, _ terminals: [TerminalView]) -> [Int] {
+            let prefix = "\(action)-PID-"
+            return terminals.compactMap { pane in
+                guard let line = pane.snapshot?.lines.last(where: { $0.hasPrefix(prefix) }) else { return nil }
+                return Int(line.dropFirst(prefix.count).prefix(while: \.isNumber))
+            }
+        }
+        send("A", to: views)
+        try await fixture.wait { pids("A", views).count == views.count }
+        let originals = pids("A", views)
+        XCTAssertEqual(Set(originals).count, views.count)
+        XCTAssertNil(first.window)
+        fixture.service.requestTimeout = fixture.service.minimumReviewTime + 5
+        let waiting = Task {
+            try await fixture.send(["op": "request", "pane": target, "command": "touch wrong", "request_id": "held"])
+        }
+        defer { waiting.cancel() }
+        try await fixture.wait { fixture.service.pendingApprovalCount == 1 }
+        let request = try XCTUnwrap(fixture.service.historyRows().first)
+
+        // A control failure can retire the reviewed writer first. The relay
+        // has its own 20-second frame timeout. Use a direct read alongside
+        // both writers to exercise the Swift 25-second fallback as well.
+        let direct = try WorkspaceConnection(localSocket: fixture.root.appendingPathComponent("daemon/session.sock").path,
+                                             helper: fixture.helper)
+        defer { direct.disconnect() }
+        let daemon = fixture.daemon
+        guard daemon.suspend() else { throw AkittyError.core("Could not pause the test daemon") }
+        var paused = true
+        defer { if paused { _ = daemon.resume() } }
+        let began = ContinuousClock.now
+        let probe = Task {
+            await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        _ = try direct.features()
+                        continuation.resume(returning: "Unexpected response")
+                    } catch { continuation.resume(returning: error.localizedDescription) }
+                }
+            }
+        }
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+        try await fixture.wait { views.allSatisfy { $0.workspaceDisplayState == .stale } }
+        XCTAssertTrue(windows.allSatisfy { $0.window?.attachedSheet == nil })
+        // These writes are behind the blocked snapshots. Nothing already
+        // sent to a peer can be assumed to have been cancelled.
+        let counts = views.map(\.inputCount)
+        send("B", to: views)
+        XCTAssertEqual(views.map(\.inputCount), counts.map { $0 + 1 })
+        XCTAssertTrue(views.allSatisfy { $0.workspaceCounters.queueRejections == 0 && !$0.session.workspaceDisconnected })
+        let expired = try await waiting.value
+        XCTAssertEqual(expired["error_code"] as? String, "expired")
+        XCTAssertFalse(fixture.service.showApproval(for: request.key))
+        while !views.allSatisfy(\.workspaceDisconnectReported), began.duration(to: .now) < .seconds(32) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertGreaterThanOrEqual(began.duration(to: .now), .seconds(19))
+        XCTAssertTrue(views.allSatisfy { $0.workspaceDisconnectReported && !$0.hasWorkspaceUpdateSource })
+        XCTAssertTrue(windows.flatMap(\.tabChips).allSatisfy { $0.workspaceSummary?.mark == .disconnected })
+        XCTAssertEqual(pids("A", views), originals)
+        XCTAssertEqual(fixture.service.pendingApprovalCount, 0)
+        let result = await probe.value
+        XCTAssertTrue(result.contains("Workspace request timed out"), result)
+        XCTAssertGreaterThanOrEqual(began.duration(to: .now), .seconds(24))
+        XCTAssertFalse(direct.isConnected)
+        guard daemon.resume() else { throw AkittyError.core("Could not resume the test daemon") }
+        paused = false
+
+        let targets = [fixture.target, project]
+        var available = [WorkspaceListing]()
+        for _ in 0..<60 {
+            available = try await client.list(host: nil)
+            if available.count == 2 && available.allSatisfy({ !$0.attached }) { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(available.count, 2)
+        XCTAssertTrue(available.allSatisfy { !$0.attached && !$0.exited })
+        windows.forEach { $0.window?.close() }
+        var fresh = [TerminalView]()
+        for (index, target) in targets.enumerated() {
+            let entry = try XCTUnwrap(available.first { $0.name == target.name })
+            let reopening = try await client.open(target, create: false, directory: nil, instance: entry.approval_instance,
+                                                   workspaceID: entry.workspace_id, allowRequests: false, preferences: .init())
+            let owner = try fixture.app.showWorkspaceTerminal(reopening)
+            XCTAssertEqual(owner.workspaceLayout(), tabs[index])
+            fresh += owner.panes.map(\.terminal)
+        }
+        try await fixture.wait { fresh.allSatisfy { $0.workspaceDisplayState == .notifications } }
+        XCTAssertEqual(fresh.compactMap { $0.session.workspacePane?.attachment.workspaceID }, ids)
+        XCTAssertTrue(fresh.allSatisfy { !$0.session.acceptsLocalAgentRequests && $0.session.workspaceApproval == nil })
+        XCTAssertTrue(Set(views.map { $0.session.id }).isDisjoint(with: fresh.map { $0.session.id }))
+        send("C", to: fresh)
+        try await fixture.wait { pids("C", fresh).count == fresh.count }
+        XCTAssertEqual(pids("C", fresh), originals)
+        for index in fresh.indices { XCTAssertEqual(try String(contentsOf: note(index), encoding: .utf8), "AC") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+        XCTAssertFalse(fixture.service.showApproval(for: request.key))
+    }
+
     func testWorkspacePaneLabelSaveCannotAnswerWaitingSiblingReview() async throws {
         let fixture = try Fixture()
         defer { fixture.shutdown() }
