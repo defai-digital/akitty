@@ -176,19 +176,16 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
         self.check_native_ssh("fcdc8de", "100")
-        self.check_native_ssh("5cc46ac", "0ae4889")
-        self.check_native_ssh("6bd4a64", "0ae4889")
-        self.check_native_ssh("19f1522", "0ae4889")
-        self.check_native_ssh("b04a815", "0ae4889")
-        self.check_native_ssh("ed62246", "0ae4889")
-        self.check_native_ssh("13e24d2", "0ae4889")
-        self.check_native_ssh("8acf561", "0ae4889")
+        for source in ("5cc46ac", "6bd4a64", "19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2"):
+            with self.subTest(source=source):
+                self.check_native_ssh(source, "0ae4889")
 
     def test_project_replies_cover_every_client_before_during_and_after_detach(self):
         self.check_project("6bd4a64")
-        for source in ("19f1522", "b04a815", "ed62246", "13e24d2", "8acf561"):
-            self.check_project(source)
-            self.check_project(source, interruption=True)
+        for source in ("19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2"):
+            with self.subTest(source=source):
+                self.check_project(source)
+                self.check_project(source, interruption=True)
 
     def check_project(self, source, interruption=False):
         directory = DOCS / "qualification"
@@ -233,11 +230,9 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
-        self.check_recovery("19f1522", "appkit-recovery-100-19f1522.json")
-        self.check_recovery("ed62246", "appkit-recovery-100-ed62246.json")
-        self.check_recovery("e034fb3", "appkit-recovery-100-e034fb3.json")
-        self.check_recovery("10e7a69", "appkit-recovery-100-10e7a69.json")
-        self.check_recovery("8acf561", "appkit-recovery-100-8acf561.json")
+        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2"):
+            with self.subTest(source=source):
+                self.check_recovery(source, f"appkit-recovery-100-{source}.json")
 
     def check_recovery(self, source, filename):
         report = DOCS / "qualification" / filename
@@ -307,6 +302,25 @@ class WorkspaceReports(unittest.TestCase):
             helper="384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd")
         self.assertEqual(data["starter_pane_counts"], [3, 5])
         self.assertEqual(data["verified_host_mounts"], 8000)
+
+    def test_display_change_build_checks_the_restored_layout_on_every_mount(self):
+        helper = "5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2"
+        starters = self.check_remount("appkit-remount-launch-starters.json", 1000, 2, 2,
+                                      source="25ee3b2", helper=helper, schema=2)
+        self.assertEqual(starters["starter_pane_counts"], [3, 5])
+        self.assertEqual(starters["verified_host_mounts"], 8000)
+        stacks = self.check_remount("appkit-remount-launch-stacks.json", 1000, 8, 0,
+                                    source="25ee3b2", helper=helper, schema=4)
+        self.assertEqual(stacks["verified_host_mounts"], 32000)
+        for data in (starters, stacks):
+            after = data["daemon_after"]
+            self.assertEqual((after["descriptors"], after["threads"]), (6, 2))
+        rss = [s["detached"]["helper"]["rss_kib"] for s in stacks["samples"]]
+        first, later = median(rss[10:20]), median(rss[90:100])
+        change = 100 * (later / first - 1)
+        self.assertGreater(change, 10)
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f"{change:.3f}% increase, from {first:,g} to {later:,g} KiB", " ".join(text.split()))
 
     def test_memory_counter_trials_distinguish_footprint_from_rss_growth(self):
         debug = "93f9448625780008b709c3c918bf0f5dde1b4f118c0c3dfa74606b47d9a5da5c"
