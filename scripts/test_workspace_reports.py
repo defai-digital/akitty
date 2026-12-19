@@ -527,13 +527,15 @@ class WorkspaceReports(unittest.TestCase):
             ("quick-fixed", "Release fixed", "ed78b71", release, 0, []),
             ("cleanup-moves", "Cleanup moving", "f8ffd84", cleanup, 150, []),
             ("cleanup-fixed", "Cleanup fixed", "f8ffd84", cleanup, 0, []),
+            ("glass-moves", "Overlay moving", "52ec221", cleanup, 150, []),
+            ("glass-fixed", "Overlay fixed", "52ec221", cleanup, 0, []),
         ):
             with self.subTest(run=run):
                 data = self.check_remount(f"appkit-remount-memory-{run}.json", 100, 1, 0,
                                           source=sha, helper=helper, schema=3 if moves else 1, moves=moves,
                                           debug=helper == debug, modified=helper == debug, flags=flags)
                 self.check_memory_table(label, data)
-                if helper == release:
+                if helper != debug:
                     memory = analyze_remount(data)["host_memory"]
                     for field in ("malloc_blocks_in_use", "malloc_in_use_bytes"):
                         self.assertEqual(memory[field]["late_rises"], 4)

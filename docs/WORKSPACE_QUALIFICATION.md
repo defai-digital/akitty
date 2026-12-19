@@ -660,7 +660,9 @@ separate trials.
 
 The Release pair used clean optimized builds at `ed78b71`. The Cleanup
 pair repeated the same procedure at `f8ffd84` after changes to window
-and process lifetimes. Each pair ran the moving layout first with
+and process lifetimes. The Overlay pair used `52ec221`, which creates a
+glass background only when a pane shows a status message in a visible
+window. Each pair ran the moving layout first with
 the same packaged workspace helper for both layouts. Each run started
 a fresh host and daemon and checked the original PTY processes. The
 pairs ran at different times with other workloads active on the Mac.
@@ -673,6 +675,8 @@ pairs ran at different times with other workloads active on the Mac.
 | [Release fixed](qualification/appkit-remount-memory-quick-fixed.json) | 0 | 85.166 s | 1,658 | 1,856 |
 | [Cleanup moving](qualification/appkit-remount-memory-cleanup-moves.json) | 150 | 136.527 s | 2,643 | 3,411 |
 | [Cleanup fixed](qualification/appkit-remount-memory-cleanup-fixed.json) | 0 | 84.710 s | 1,646 | 1,846 |
+| [Overlay moving](qualification/appkit-remount-memory-glass-moves.json) | 150 | 138.107 s | 2,645 | 3,434 |
+| [Overlay fixed](qualification/appkit-remount-memory-glass-fixed.json) | 0 | 81.176 s | 1,627 | 1,830 |
 
 | Workload | Mounted footprint MiB | Detached footprint MiB | Detached malloc in use MiB | Detached malloc allocated MiB | Detached blocks in use |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -682,6 +686,8 @@ pairs ran at different times with other workloads active on the Mac.
 | Release fixed | 298.34 → 299.13 | 49.63 → 50.34 (+1.417%) | 18.65 → 19.23 (+3.087%) | 68.00 → 68.00 (+0.000%) | 43460.00 → 50795.00 (+16.878%) |
 | Cleanup moving | 324.96 → 325.48 | 60.92 → 61.65 (+1.193%) | 18.68 → 19.32 (+3.411%) | 72.00 → 72.00 (+0.000%) | 43288.00 → 52076.50 (+20.302%) |
 | Cleanup fixed | 298.95 → 299.31 | 50.30 → 50.68 (+0.761%) | 18.59 → 19.11 (+2.762%) | 72.00 → 76.00 (+5.556%) | 42637.50 → 49815.50 (+16.835%) |
+| Overlay moving | 323.39 → 324.03 | 59.31 → 59.67 (+0.606%) | 7.06 → 7.72 (+9.358%) | 80.00 → 80.00 (+0.000%) | 42973.00 → 51719.00 (+20.352%) |
+| Overlay fixed | 295.27 → 295.92 | 46.78 → 47.47 (+1.470%) | 7.01 → 7.51 (+7.111%) | 68.00 → 68.00 (+0.000%) | 42403.00 → 49128.00 (+15.860%) |
 
 **The fixed debug run triggered the footprint check.** Values changed
 between roughly 32 and 51 MiB even in the first ten rounds. The last
@@ -690,14 +696,21 @@ change between two windows does not establish sustained growth. Both
 draft runs showed more blocks in use at the end. The counts include
 the test host and system frameworks. They cannot identify an owner.
 
-All four optimized runs stayed below the review thresholds for
+All six optimized runs stayed below the review thresholds for
 footprint and malloc bytes in use. The Release moving run grew its
-allocated capacity by 10.526%. Both pairs showed more blocks and more
+allocated capacity by 10.526%. All three pairs showed more blocks and more
 bytes in use in each of the last four comparisons. At `f8ffd84`, the
 block counts grew 20.302% with moves and 16.835% on the fixed layout.
-Bytes in use grew 3.411% and 2.762% respectively. These short trials
-cannot establish a leak or predict growth with a longer hold and more
-workspaces.
+Bytes in use grew 3.411% and 2.762% respectively.
+
+At `52ec221` the two runs started with lower detached malloc use, about
+7 MiB in each. Growth reached 9.358% with moves and 7.111% with fixed
+panes. The corresponding footprint changes were 0.606% and 1.470%.
+These runs do not isolate the effect of the status background. The
+counters include the test host, and a lower starting value can make a
+similar increase in bytes look larger as a percentage. The short runs
+cannot establish a leak or predict growth with more workspaces and
+longer holds.
 
 | Workload and process | Detached resident KiB | Change | Peak KiB | Descriptors | Threads |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -713,6 +726,10 @@ workspaces.
 | Cleanup moving helper | 10256 → 10688 | +4.212% | 10688 | 42 → 42 | 10 → 10 |
 | Cleanup fixed host | 94928 → 95712 | +0.826% | 95728 | 8 → 8 | 12 → 12 |
 | Cleanup fixed helper | 9912 → 10352 | +4.439% | 10352 | 42 → 42 | 10 → 10 |
+| Overlay moving host | 94400 → 95280 | +0.932% | 95360 | 8 → 8 | 14 → 14 |
+| Overlay moving helper | 10304 → 10784 | +4.658% | 10784 | 42 → 42 | 10 → 10 |
+| Overlay fixed host | 85224 → 86224 | +1.173% | 91600 | 8 → 8 | 11 → 11 |
+| Overlay fixed helper | 9952 → 10400 | +4.502% | 10400 | 42 → 42 | 10 → 10 |
 
 ## Reattachment and resource recovery
 
