@@ -65,6 +65,27 @@ final class TabTransferTests: XCTestCase {
         XCTAssertEqual(source.panes.count, 1)
     }
 
+    @MainActor func testTransferKeepsThePaneWhoseReclaimButtonHadKeyboardFocus() async throws {
+        _ = NSApplication.shared
+        let app = AkittyApplication(); defer { cleanUp(app) }
+        let source = try app.createTerminalWindow(headless: true), target = try app.createTerminalWindow(headless: true)
+        let item = try XCTUnwrap(source.tabs.selectedTabViewItem)
+        let first = try XCTUnwrap(source.selectedPane)
+        let controlled = try source.splitPane(containing: first)
+        let badge = try XCTUnwrap(source.panes.first { $0.terminal === controlled }?.capsule)
+        let lease = try controlled.session.acquireControl(actor: "transfer-test")
+        try await waitUntil { controlled.poll(); return badge.shown?.kind == .agent }
+        XCTAssertTrue(source.window?.makeFirstResponder(first) == true)
+        source.refreshPaneFocus()
+        XCTAssertTrue(source.window?.makeFirstResponder(badge.reclaimButton) == true)
+        XCTAssertTrue(source.transferTab(item, to: target, at: 1))
+        XCTAssertTrue(target.window?.firstResponder === controlled)
+        XCTAssertTrue(badge.reclaimButton.window === target.window)
+        XCTAssertTrue(badge.reclaimButton.target === controlled)
+        XCTAssertEqual(try controlled.session.snapshot()?.control?.agent, true)
+        try controlled.session.releaseControl(lease)
+    }
+
     @MainActor func testMovedCallbacksAndUnreadBellBelongToDestination() throws {
         _ = NSApplication.shared
         let app = AkittyApplication(); defer { cleanUp(app) }

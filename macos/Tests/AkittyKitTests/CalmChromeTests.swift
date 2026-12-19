@@ -51,6 +51,211 @@ final class CalmChromeTests: XCTestCase {
 
     // MARK: Pane chrome
 
+    private final class StatusWindow: NSWindow {
+        var visibility: NSWindow.OcclusionState = [.visible]
+        override var occlusionState: NSWindow.OcclusionState { visibility }
+        func setVisibleRegion(_ visible: Bool) {
+            visibility = visible ? [.visible] : []
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self)
+        }
+    }
+
+    @MainActor func testGlassWaitsForVisibilityAndDoesNotRestartAcrossOcclusion() throws {
+        _ = NSApplication.shared
+        let window = StatusWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let pane = try TerminalPane(headless: true)
+        defer { pane.terminal.shutdown(); window.close() }
+        let badge = pane.capsule
+        badge.prefersGlass = { true }
+        var now = 0.0
+        pane.clock = { now }
+        window.visibility = []
+        window.contentView = pane
+        pane.receive(PaneStatus(text: "Preparing", kind: .notice))
+        window.layoutIfNeeded()
+        XCTAssertFalse(badge.isHidden)
+        XCTAssertFalse(badge.glassBacked)
+        XCTAssertEqual(badge.label.stringValue, "Preparing")
+        let width = badge.frame.width
+        window.setVisibleRegion(true)
+        window.layoutIfNeeded()
+        let glass = try XCTUnwrap(badge.subviews.compactMap { $0 as? NSGlassEffectView }.first)
+        XCTAssertEqual(badge.frame.width, width, accuracy: 1)
+        window.setVisibleRegion(false)
+        pane.receive(PaneStatus(text: "Working", kind: .notice))
+        window.setVisibleRegion(true)
+        XCTAssertTrue(glass.superview === badge)
+        XCTAssertEqual(badge.label.stringValue, "Working")
+        window.setVisibleRegion(false)
+        now += PaneStatusSchedule.noticeDuration
+        pane.renderStatus()
+        XCTAssertNil(glass.superview)
+        pane.receive(PaneStatus(text: "Copied", kind: .notice))
+        XCTAssertFalse(badge.glassBacked)
+        now += PaneStatusSchedule.noticeDuration
+        window.setVisibleRegion(true)
+        XCTAssertTrue(badge.isHidden)
+        XCTAssertFalse(badge.glassBacked)
+        pane.isHidden = true
+        pane.receive(PaneStatus(text: "Ready", kind: .notice))
+        XCTAssertFalse(badge.glassBacked)
+        pane.isHidden = false
+        XCTAssertEqual(badge.label.stringValue, "Ready")
+        XCTAssertTrue(badge.glassBacked)
+    }
+
+    @MainActor func testHiddenAndAgentStatusesNeverMountGlass() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 24), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let capsule = PaneStatusCapsule()
+        window.contentView = capsule
+        XCTAssertTrue(capsule.isHidden)
+        XCTAssertFalse(capsule.subviews.contains { $0 is NSGlassEffectView })
+        let target = NSObject(), button = capsule.reclaimButton
+        let agent = PaneStatus(text: "Agent controls input", kind: .agent)
+        capsule.show(agent, label: agent.display, reclaimTarget: target)
+        window.layoutIfNeeded()
+        XCTAssertFalse(capsule.glassBacked)
+        XCTAssertFalse(capsule.subviews.contains { $0 is NSGlassEffectView })
+        let parent = try XCTUnwrap(button.superview)
+        XCTAssertTrue(button.window === window)
+        XCTAssertTrue(window.makeFirstResponder(button))
+        capsule.show(agent, label: agent.display, reclaimTarget: target)
+        XCTAssertTrue(button.superview === parent)
+        XCTAssertTrue(window.firstResponder === button)
+        XCTAssertTrue(button.target === target)
+        XCTAssertEqual(button.accessibilityIdentifier(), "pane-status-reclaim")
+        XCTAssertEqual(button.accessibilityLabel(), "Reclaim terminal control")
+
+        capsule.show(nil, label: "80 cols × 24 rows", reclaimTarget: target)
+        XCTAssertTrue(capsule.isHidden)
+        XCTAssertFalse(window.firstResponder === button)
+        XCTAssertTrue(button.isHidden)
+        XCTAssertNil(button.target)
+        XCTAssertEqual(capsule.label.stringValue, "80 cols × 24 rows")
+        XCTAssertFalse(capsule.subviews.contains { $0 is NSGlassEffectView })
+    }
+
+    @MainActor func testGlassFollowsStatusAndDisplayPreferencesWithoutMovingUnchangedContent() throws {
+        _ = NSApplication.shared
+        let window = StatusWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 24), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var prefersGlass = false
+        let capsule = PaneStatusCapsule()
+        capsule.prefersGlass = { prefersGlass }
+        window.contentView = capsule
+        let notice = PaneStatus(text: "Copied", kind: .notice)
+        let failure = PaneStatus(text: "Input failed", kind: .failure)
+        let agent = PaneStatus(text: "Agent controls input", kind: .agent)
+        let target = NSObject()
+        capsule.show(notice, label: notice.display, reclaimTarget: target)
+        let solid = try XCTUnwrap(capsule.subviews.compactMap { $0 as? SolidChromeView }.first)
+        window.layoutIfNeeded()
+        let pins = solid.constraints.count, backgroundPins = capsule.constraints.count
+        for fallback in [agent, notice] {
+            prefersGlass = true
+            capsule.show(notice, label: notice.display, reclaimTarget: target)
+            window.layoutIfNeeded()
+            let glass = try XCTUnwrap(capsule.subviews.compactMap { $0 as? NSGlassEffectView }.first)
+            let content = try XCTUnwrap(glass.contentView)
+            XCTAssertTrue(capsule.label.isDescendant(of: content))
+            XCTAssertTrue(capsule.label.window === window)
+            XCTAssertGreaterThan(capsule.label.frame.width, 0)
+            XCTAssertTrue(capsule.reclaimButton.isHidden)
+            XCTAssertNil(capsule.reclaimButton.target)
+            capsule.show(failure, label: failure.display, reclaimTarget: target)
+            XCTAssertTrue(glass.contentView === content)
+            XCTAssertNotNil(glass.tintColor)
+
+            prefersGlass = fallback.kind == .agent
+            capsule.show(fallback, label: fallback.display, reclaimTarget: target)
+            window.layoutIfNeeded()
+            XCTAssertFalse(capsule.glassBacked)
+            XCTAssertNil(glass.superview)
+            XCTAssertNil(glass.contentView)
+            XCTAssertTrue(content.superview === solid)
+            XCTAssertEqual(capsule.constraints.count, backgroundPins)
+            XCTAssertEqual(solid.constraints.count, pins)
+            XCTAssertEqual(capsule.reclaimButton.target === target, fallback.kind == .agent)
+        }
+        prefersGlass = true
+        capsule.show(notice, label: notice.display, reclaimTarget: target)
+        XCTAssertTrue(capsule.glassBacked)
+        capsule.show(PaneStatus(text: "Hidden", kind: .notice, display: ""), label: "", reclaimTarget: target)
+        XCTAssertTrue(capsule.isHidden)
+        XCTAssertNil(capsule.shown)
+        XCTAssertFalse(capsule.glassBacked)
+        XCTAssertFalse(capsule.subviews.contains { $0 is NSGlassEffectView })
+    }
+
+    @MainActor func testMovingPaneDropsItsOverlayAndRestoresOnlyUnexpiredStatus() throws {
+        _ = NSApplication.shared
+        let window = StatusWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let pane = try TerminalPane(headless: true)
+        defer { pane.terminal.shutdown(); window.close() }
+        var now = 0.0
+        pane.clock = { now }
+        let badge = pane.capsule
+        badge.prefersGlass = { true }
+        window.contentView = pane
+        pane.receive(PaneStatus(text: "Syncing", kind: .notice))
+        window.layoutIfNeeded()
+        XCTAssertEqual(badge.shown?.display, "Syncing")
+        XCTAssertTrue(badge.glassBacked)
+        XCTAssertFalse(badge.hasAmbiguousLayout)
+        XCTAssertGreaterThanOrEqual(badge.label.frame.width, badge.label.intrinsicContentSize.width)
+        let shortWidth = badge.frame.width
+        XCTAssertLessThan(shortWidth, badge.label.intrinsicContentSize.width + 32)
+        pane.receive(PaneStatus(text: String(repeating: "Updating… ", count: 32), kind: .notice))
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(badge.frame.width, shortWidth)
+        XCTAssertLessThanOrEqual(badge.frame.width, 440)
+        XCTAssertLessThan(badge.label.frame.width, badge.label.intrinsicContentSize.width)
+        window.contentView = nil
+        XCTAssertNil(pane.window)
+        XCTAssertTrue(badge.isHidden)
+        XCTAssertFalse(badge.glassBacked)
+        pane.receive(PaneStatus(text: "Copied", kind: .notice))
+        pane.accessibilityDisplayChanged()
+        XCTAssertTrue(badge.isHidden)
+        XCTAssertFalse(badge.glassBacked)
+        XCTAssertEqual(badge.label.stringValue, "Copied")
+        now += 1
+        window.contentView = pane
+        XCTAssertEqual(badge.shown?.display, "Copied")
+        XCTAssertTrue(badge.glassBacked)
+        window.contentView = nil
+        now += PaneStatusSchedule.noticeDuration
+        window.contentView = pane
+        XCTAssertTrue(badge.isHidden)
+        XCTAssertFalse(badge.glassBacked)
+
+        window.setContentSize(NSSize(width: 280, height: 200))
+        pane.receive(PaneStatus(text: String(repeating: "Error ", count: 24), kind: .problem))
+        window.layoutIfNeeded()
+        XCTAssertTrue(badge.glassBacked)
+        XCTAssertLessThanOrEqual(badge.frame.width, pane.bounds.width - 16)
+        XCTAssertGreaterThan(badge.label.frame.width, 0)
+        pane.receive(PaneStatus(text: "Agent controls input", kind: .agent))
+        XCTAssertTrue(badge.reclaimButton.target === pane.terminal)
+        window.contentView = nil
+        XCTAssertNil(badge.reclaimButton.target)
+        window.contentView = pane
+        window.layoutIfNeeded()
+        XCTAssertTrue(badge.reclaimButton.target === pane.terminal)
+        XCTAssertFalse(badge.reclaimButton.isHidden)
+        XCTAssertFalse(badge.glassBacked)
+        XCTAssertTrue(window.makeFirstResponder(badge.reclaimButton))
+        pane.receive(PaneStatus(text: "80 cols × 24 rows", kind: .geometry))
+        XCTAssertTrue(badge.isHidden)
+        XCTAssertTrue(window.firstResponder === pane.terminal)
+    }
+
     @MainActor func testStatusFloatsOverTheTerminalAndProgramsCannotLookLikeTheHost() async throws {
         _ = NSApplication.shared
         let controller = try TerminalWindow(app: AkittyApplication(), headless: true)
@@ -90,6 +295,21 @@ final class CalmChromeTests: XCTestCase {
         try await waitUntil(controller) { pane.capsule.shown?.kind == .program }
         XCTAssertEqual(try pane.terminal.session.shellState().control?.agent, false)
         XCTAssertTrue(controller.window?.firstResponder === pane.terminal)
+
+        // Ending the lease without clicking Reclaim only returns focus if the button owned it.
+        let lease = try pane.terminal.session.acquireControl(actor: "codex")
+        try await waitUntil(controller) { pane.capsule.shown?.kind == .agent }
+        XCTAssertTrue(controller.window?.makeFirstResponder(pane.capsule.reclaimButton) == true)
+        try pane.terminal.session.releaseControl(lease)
+        try await waitUntil(controller) { pane.capsule.shown?.kind == .program }
+        XCTAssertTrue(controller.window?.firstResponder === pane.terminal)
+        let other = try controller.splitPane(containing: pane.terminal)
+        XCTAssertTrue(controller.window?.makeFirstResponder(other) == true)
+        let background = try pane.terminal.session.acquireControl(actor: "codex")
+        try await waitUntil(controller) { pane.capsule.shown?.kind == .agent }
+        try pane.terminal.session.releaseControl(background)
+        try await waitUntil(controller) { pane.capsule.shown?.kind == .program }
+        XCTAssertTrue(controller.window?.firstResponder === other)
     }
 
     func testReducedTransparencyAndContrastUseAnOpaqueCapsule() {

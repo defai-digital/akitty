@@ -766,8 +766,10 @@ import AppKit
         // The Find target is the pane the user was searching, even when the field editor holds focus
         // or the tab is in the background, so it wins over the first responder.
         let searched = findTarget.flatMap { target in moved.contains { $0.terminal === target } ? target : nil }
-        let focused = searched ?? moved.first { $0.terminal === window?.firstResponder }?.terminal
-            ?? rememberedPane(in: split)?.terminal
+        let responder = window?.firstResponder
+        let focused = searched ?? moved.first {
+            $0.terminal === responder || $0.capsule.reclaimButton === responder
+        }?.terminal ?? rememberedPane(in: split)?.terminal
         let movingSelected = tabs.selectedTabViewItem === item, keepFindFocus = editingFind && !movingSelected
         let remainingFocus = movingSelected ? nil : window?.firstResponder as? TerminalView
         if searched != nil { releaseFind(of: moved.map(\.terminal), hideBar: movingSelected) }

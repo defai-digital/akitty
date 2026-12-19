@@ -1,5 +1,12 @@
 # Unreleased
 
+- Reopening a workspace waits until a pane status message is on screen
+  before adding its glass effect. This avoids display updates for unused
+  backgrounds after detach. Short messages now fit on first appearance.
+- If an agent releases control while **Reclaim Input** has keyboard
+  focus, focus returns to that terminal. A release in another pane
+  leaves your current focus alone. Moving a tab while that button has
+  focus now selects its pane in the destination window.
 - Agent settings recheck a replaced CLI on refresh, even at the same
   path. Closing the panel stops its version checks. Late or timed-out
   replies no longer appear as the installed version.

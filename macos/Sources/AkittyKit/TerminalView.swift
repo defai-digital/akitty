@@ -67,6 +67,8 @@ struct RenderReuse: Equatable {
     public var onStatus: ((String) -> Void)?
     /// The same messages as `onStatus`, with the source that decides how the pane shows them.
     var onPaneStatus: ((PaneStatus) -> Void)?
+    /// Re-evaluate time-sensitive pane chrome even when the next snapshot is unchanged.
+    var onPaneReveal: (() -> Void)?
     /// Keyboard focus entered or left this pane. Called after the responder change settles.
     var onFocusChange: (() -> Void)?
     public var onTitle: ((String) -> Void)?
@@ -421,7 +423,7 @@ struct RenderReuse: Equatable {
     public override func layout() { super.layout(); presenter?.view.frame = bounds; resizeTerminal(); redraw() }
     // A deselected NSTabView tab leaves the window (see viewDidMoveToWindow); these cover views hidden in place.
     public override func viewDidHide() { super.viewDidHide(); updatePolling() }
-    public override func viewDidUnhide() { super.viewDidUnhide(); updatePolling(); poll(); redraw() }
+    public override func viewDidUnhide() { super.viewDidUnhide(); updatePolling(); poll(); onPaneReveal?(); redraw() }
     /// App un-hide or window occlusion change: resume the display link and refresh at once.
     @objc private func windowKeyChanged(_ note: Notification) {
         guard !stopped, let window, note.object as? NSWindow === window, window.firstResponder === self else { return }
@@ -438,7 +440,7 @@ struct RenderReuse: Equatable {
         guard !stopped else { return }
         if let changed = note.object as? NSWindow, changed !== window { return }
         updatePolling()
-        if paneVisible { poll(); redraw() }
+        if paneVisible { poll(); onPaneReveal?(); redraw() }
     }
     // A new backing scale changes the cell's device-pixel size even when the grid does not change.
     public override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); resizeTerminal(); redraw() }

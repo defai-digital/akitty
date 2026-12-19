@@ -659,6 +659,18 @@ fully occluded, the window skips its automatic close animation. This keeps
 repeated detachments from tying up animation workers on a locked display.
 The decision runs in `windowWillClose` after any close confirmation.
 Visible windows keep their usual transitions.
+The pane status overlay waits for a nonempty message and a visible
+window before installing a glass background. Even an unused glass
+view can start a display link during layout. Until then the overlay
+displays text on a solid background. The terminal's existing visibility
+notifications refresh the status against its original deadline. Covering
+a window briefly leaves the current glass in place. Hiding the message
+or switching to an opaque background disconnects the glass content
+and removes the view. A pane
+between windows keeps the status schedule and pauses its timer until it
+can show a current message. Agent control stays opaque, with the same
+Reclaim button across updates to an active lease. If the button held
+keyboard focus when the lease ended, its terminal receives focus again.
 Metal updates a same-sized bitmap texture in place when no GPU frame is pending, including when every pixel row
 needs replacement. Software fallback frames are always full. A raster that finishes after the backing scale
 changes is discarded and redrawn before publication.

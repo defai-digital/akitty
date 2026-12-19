@@ -124,7 +124,12 @@ struct PaneTitleSchedule {
 @MainActor final class PaneStatusCapsule: NSView {
     let label = NSTextField(labelWithString: "")
     let reclaimButton: NSButton = PaneReclaimButton(title: "Reclaim Input", target: nil, action: #selector(TerminalView.reclaimAgentControl(_:)))
-    private let glass = NSGlassEffectView()
+    var prefersGlass: @MainActor () -> Bool = {
+        let workspace = NSWorkspace.shared
+        return PaneStatusCapsule.usesGlass(reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
+                                          increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
+    }
+    private var glass: NSGlassEffectView?
     /// Replaces the glass when Reduce Transparency or Increase Contrast is on, so text never shows through.
     private let solid = SolidChromeView(cornerRadius: 12)
     private let stack = NSStackView()
@@ -135,50 +140,73 @@ struct PaneTitleSchedule {
         super.init(frame: .zero)
         isHidden = true
         label.font = .systemFont(ofSize: 11, weight: .medium); label.lineBreakMode = .byTruncatingTail
-        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Break the tie at 250 that can collapse the first glass label to its insets.
+        // The text still yields to Reclaim and the pane's width limit.
+        label.setContentCompressionResistancePriority(.init(251), for: .horizontal)
         label.setAccessibilityIdentifier("pane-status")
         reclaimButton.controlSize = .small; reclaimButton.bezelStyle = .push; reclaimButton.isHidden = true
         reclaimButton.toolTip = "Return keyboard input to you. The running process keeps running."
         reclaimButton.setAccessibilityLabel("Reclaim terminal control"); reclaimButton.setAccessibilityIdentifier("pane-status-reclaim")
         icon.imageScaling = .scaleProportionallyDown; icon.setAccessibilityElement(false)
         for view in [icon, label, reclaimButton] { stack.addArrangedSubview(view) }
+        stack.translatesAutoresizingMaskIntoConstraints = false
         stack.orientation = .horizontal; stack.spacing = 5; stack.alignment = .centerY
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 9, bottom: 0, right: 9)
-        glass.cornerRadius = 12
-        for view in [glass, solid] {
-            view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view)
-            NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
-                view.topAnchor.constraint(equalTo: topAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor)
-            ])
-        }
+        installBackground(solid)
         NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 13), icon.heightAnchor.constraint(equalToConstant: 13)])
         setAccessibilityElement(false)
     }
+    private func installBackground(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
+            view.topAnchor.constraint(equalTo: topAnchor), view.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
     /// Glass normally; an opaque capsule when the person asked for less transparency or more contrast.
     nonisolated static func usesGlass(reduceTransparency: Bool, increaseContrast: Bool) -> Bool { !reduceTransparency && !increaseContrast }
-    private(set) var glassBacked = true
-    private var backgroundChosen = false
+    var glassBacked: Bool { glass != nil }
+    private func removeGlass() {
+        guard let glass else { return }
+        glass.contentView = nil
+        glass.removeFromSuperview()
+        self.glass = nil
+    }
     /// Moves the content only when the background kind changes, so a status update never pulls keyboard or
     /// VoiceOver focus off the Reclaim button; tint changes are applied in place.
     private func chooseBackground(tint: NSColor?, agentControlled: Bool) {
-        let workspace = NSWorkspace.shared
-        let glassy = !agentControlled && Self.usesGlass(reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency, increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast)
-        if !backgroundChosen || glassy != glassBacked {
-            backgroundChosen = true; glassBacked = glassy
-            stack.removeFromSuperview(); glass.contentView = nil
-            if glassy { glass.contentView = stack }
-            else { solid.contain(stack) }
-            glass.isHidden = !glassy; solid.isHidden = glassy
+        // Even a never-shown window can start glass display links during layout. Use the solid
+        // background until first exposure and keep existing glass through temporary occlusion.
+        let visible = window?.occlusionState.contains(.visible) == true && superview?.isHiddenOrHasHiddenAncestor != true
+        if !agentControlled && (glass != nil || visible) && prefersGlass() {
+            if glass == nil {
+                stack.removeFromSuperview()
+                solid.isHidden = true
+                let background = NSGlassEffectView()
+                background.cornerRadius = 12
+                background.contentView = stack
+                installBackground(background)
+                glass = background
+            }
+            glass?.tintColor = tint?.withAlphaComponent(0.28)
+        } else {
+            removeGlass()
+            if stack.superview !== solid { solid.contain(stack) }
+            solid.isHidden = false
+            solid.border = tint ?? .separatorColor
         }
-        if glassy { glass.tintColor = tint?.withAlphaComponent(0.28) } else { solid.border = tint ?? .separatorColor }
     }
     required init?(coder: NSCoder) { nil }
     /// `label` keeps the latest text even while hidden, as the old status line did.
     func show(_ status: PaneStatus?, label text: String, reclaimTarget: AnyObject?) {
         label.stringValue = text
+        guard let status, !status.display.isEmpty else {
+            shown = nil; isHidden = true; hovering = false
+            reclaimButton.isHidden = true; reclaimButton.target = nil
+            removeGlass()
+            return
+        }
         shown = status
-        guard let status, !status.display.isEmpty else { isHidden = true; hovering = false; return }
         let symbol: String?, tint: NSColor?
         switch status.kind {
         case .agent: symbol = "hand.raised.fill"; tint = .systemOrange
@@ -304,16 +332,20 @@ struct PaneTitleSchedule {
             capsule.heightAnchor.constraint(equalToConstant: 24), capsuleWidth
         ])
         terminal.onPaneStatus = { [weak self] status in self?.receive(status) }
+        terminal.onPaneReveal = { [weak self] in
+            guard let self, !self.capsule.isHidden else { return }
+            self.renderStatus()
+        }
     }
     required init?(coder: NSCoder) { nil }
     /// A pane leaving its window (closed, or between windows while its tab moves) drops its wake-up; arriving shows
     /// whatever is current.
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        renderStatus()
         if window == nil {
-            statusTimer?.invalidate(); statusTimer = nil
             titleTimer?.invalidate(); titleTimer = nil
-        } else { renderStatus(); scheduleTitleFlush() }
+        } else { scheduleTitleFlush() }
     }
     func receiveTitle(_ title: String) {
         // A title that was only a spinner reads as cleared, which the core shows as its default title.
@@ -345,8 +377,17 @@ struct PaneTitleSchedule {
     /// Shows what the schedule says now and wakes once when that will change on its own.
     func renderStatus() {
         let now = clock(), current = schedule.current(at: now)
-        capsule.show(current.shown, label: current.label, reclaimTarget: terminal)
         statusTimer?.invalidate(); statusTimer = nil
+        guard let window else {
+            capsule.show(nil, label: current.label, reclaimTarget: nil)
+            return
+        }
+        // A lease can end without a click. Hand focus back only if this pane's button owned it.
+        let reclaimFocused = window.firstResponder === capsule.reclaimButton
+        capsule.show(current.shown, label: current.label, reclaimTarget: terminal)
+        if reclaimFocused, capsule.reclaimButton.isHidden, terminal.window === window, !terminal.isHiddenOrHasHiddenAncestor {
+            window.makeFirstResponder(terminal)
+        }
         guard let next = schedule.nextChange(after: now) else { return }
         let timer = Timer(timeInterval: max(0.05, next - now), repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.renderStatus() } }
         RunLoop.main.add(timer, forMode: .common); statusTimer = timer
