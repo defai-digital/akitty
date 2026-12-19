@@ -1,6 +1,6 @@
 # Persistent workspace qualification
 
-These development runs started on 17 and 18 December 2026 UTC. The Mac was an Apple
+These development runs started on 17–19 December 2026 UTC. The Mac was an Apple
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
@@ -30,7 +30,7 @@ tests verify execution separately with files written by private shells.
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
 | Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | Investigate the 10.541% host RSS increase during the longer move test. Repeat on the distribution candidate. |
-| Q4. 100 SSH interruptions | [Four-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
+| Q4. 100 SSH interruptions | [Short and four-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
 | Q7. Visible output P95 ≤ 50 ms | [Three display modes](PERFORMANCE.md#workspace-output-across-displays) show repeated passes at 75 and 120 Hz. [Per-frame measurements](PERFORMANCE.md#workspace-presentation-by-frame) confirm the 30 Hz delay. | The 30 Hz result remains outside the target. |
@@ -50,7 +50,7 @@ the PTY and authorization. Public distribution requires approval.
 
 ## Repeat checks for the persistent workspace build
 
-The following runs started on 18 December. The Mac helper at `bc36199`
+The first runs below started on 18 December. The Mac helper at `bc36199`
 and the Linux helper at `0ae4889` both include stable workspace identities.
 They predate the parallel shutdown change in `63cbfcd`. The packaging,
 host and SSH checks below identify the later builds separately.
@@ -81,6 +81,7 @@ cannot rule out slower growth.
 | [Mac AppKit after label storage changes](qualification/app-intents-ssh-b04a815.json) | All seven turns passed at `b04a815` in 32.289 s of XCTest time. |
 | [Mac AppKit with the updated relay](qualification/app-intents-ssh-ed62246.json) | All seven turns passed at `ed62246` in 32.586 s of XCTest time. |
 | [Mac AppKit alongside the repeated project tests](qualification/app-intents-ssh-13e24d2.json) | All seven turns passed at `13e24d2` in 32.401 s of XCTest time. |
+| [Mac AppKit after PTY startup changes](qualification/app-intents-ssh-8acf561.json) | All seven turns passed at `8acf561` in 31.334 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -136,6 +137,12 @@ and every nonempty line between the shell's start and end markers.
 Running the recipe as a single job avoids intermittent process group
 warnings observed when interactive macOS `sh` ran a loop of short
 commands, including in a separate PTY without AkiTTY.
+
+At `8acf561`, the updated PTY startup path also preserved the five
+original shells, all nine client replies and their ordering. The
+[window close](qualification/appkit-project-8acf561.json) took
+19.391 s of XCTest time and the [abrupt exit](qualification/appkit-project-interrupt-8acf561.json)
+took 19.743 s of XCTest time.
 
 For longer runs, append `--cycles COUNT DETACHED_SECONDS`. Each
 interruption holds three pending replies until the window detaches.
@@ -200,6 +207,15 @@ Both private hosts refused to create a reviewed one- or five-shell
 workspace without a verified signing identity. The original ordinary
 shell remained usable. The optimized upgrade test also recovered a
 running v2.7.3 shell and its detached output.
+
+Two more optimized builds each recovered all 32 original shells
+across 100 abrupt exits. Each report contains 101 host lifetimes,
+3,232 verified mounts and eight final workspace shutdown times.
+
+| Build | Duration | Shortest host | Median host | Longest host | Shutdown per workspace |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [10e7a69](qualification/appkit-recovery-100-10e7a69.json) | 165.323 s | 1.363 s | 1.446 s | 2.046 s | 27–29 ms |
+| [8acf561](qualification/appkit-recovery-100-8acf561.json) | 169.905 s | 1.212 s | 1.473 s | 2.599 s | 24–28 ms |
 
 ### Repeated detach in one AppKit process
 
@@ -501,6 +517,9 @@ to grow with a longer hold and more workspaces.
 | Test | Load | Observed result |
 | --- | --- | --- |
 | [macOS shell cycles](qualification/workspace-macos-churn.json) | 8 workspaces × 4 panes, 50 cycles on one daemon | 1,600 PTYs created and ended, 62,076 output checks and 2,803 reattachments in 523.65 s |
+| [Linux after PTY cleanup changes](qualification/workspace-linux-cycles-10e7a69.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 631.336 s |
+| [Linux after startup changes](qualification/workspace-linux-cycles-8acf561.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 633.358 s |
+| [Mac after startup changes](qualification/workspace-macos-cycles-8acf561.json) | 8 workspaces × 4 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 3,200 reattachments in 643.549 s |
 | [macOS, 20 hours](qualification/workspace-macos-cycles-20h.json) | 8 workspaces × 4 panes, 20 cycles on one daemon | 640 PTYs created and ended, 1,146,496 output checks and 14,240 reattachments in 72,038.278 s |
 | [Linux, 20 hours](qualification/workspace-linux-cycles-20h.json) | 32 workspaces × 1 pane, 20 cycles on one daemon | 640 PTYs created and ended, 767,328 output checks and 18,560 reattachments in 72,047.64 s |
 | [macOS, 22 hours](qualification/workspace-macos-22h.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 842,699 output checks and 21,056 reattachments in 79,202.789 s |
@@ -515,6 +534,22 @@ to grow with a longer hold and more workspaces.
 Each shell cycle test sent a different marker to each pane, waited for
 notifications and checked the resulting snapshots and process IDs. Every
 cycle had to end with no children or remaining workspaces.
+
+Each six-second cycle on 19 December ended with five descriptors and
+two threads. At `8acf561`, resident memory after cleanup rose from
+31,504 KiB at cycle 10 to 41,952 KiB at cycle 100 on the Mac. Linux
+went from 20,244 KiB to 25,116 KiB. These short runs verify cleanup
+and shell identity. They leave the long-term memory trend open.
+
+In a separate [Linux process limit check](qualification/linux-startup-8acf561.json)
+the same helper at `8acf561` had eight process and thread slots for
+the entire container. The first attempt to start the child reaper
+failed. Ten rounds then exercised failures starting the model worker,
+the PTY reader and the shell. All 31 refusals left the startup marker
+absent and the workspace list empty. Freeing a slot allowed each of
+the ten rounds to complete with a fresh reply and exit code 7. The
+[startup fixture](../scripts/test-workspace-startup.py) checks the
+child, descriptor and thread counts after each attempt.
 
 In the two hourly cycle tests, the harness closed all 32 PTYs after each
 hour and reused the daemon. All 40 cycle boundaries showed five descriptors
@@ -732,9 +767,14 @@ attach had to recover the original workspace ID, layout, focus, four
 process identities, private shell variables and all delayed lines.
 Review stayed off. All four shells accepted fresh input on every round.
 
+A separate run at `8acf561` used the same checks with three seconds
+idle and at least three seconds disconnected in each round. Both runs
+used an isolated Linux container on the Mac.
+
 | Test | Reconnects | Duration | Attach P50 | Attach P95 | Slowest attach |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [AppKit SSH](qualification/appkit-ssh-reconnects-b18e5b3.json) | 100 | 48,135.282 s | 343.66 ms | 443.54 ms | 713.90 ms |
+| [AppKit SSH at `8acf561`](qualification/appkit-ssh-reconnects-8acf561.json) | 100 | 729.676 s | 314.04 ms | 432.03 ms | 1,201.99 ms |
 
 Attach timing ends when all four snapshots contain the delayed output,
 before the follow-up input check. The [reproduction instructions](../CONTRIBUTING.md#optional-qualification-runs)
@@ -746,6 +786,7 @@ medians in rounds 11–20 and 91–100. Peaks include all 100 samples.
 | Test | Resident KiB | Peak KiB | Descriptors | Peak descriptors |
 | --- | ---: | ---: | ---: | ---: |
 | AppKit SSH | 105272 → 103160 | 105984 | 17 → 17 | 17 |
+| AppKit SSH at `8acf561` | 108536 → 109008 | 109552 | 17 → 17 | 17 |
 
 ## SSH permission review and App Intents
 
@@ -834,6 +875,8 @@ The Linux SSH image and Mac integration script are described in
 ```sh
 cargo build --release --locked -p akitty-core --bin akitty-workspace
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --cycles 100 --seconds 2 --interval 0.25 --reattach-every 1
+python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --cycles 100 --seconds 6 --interval 0.5 --reattach-every 3
+python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --cycles 100 --seconds 6 --interval 0.5 --reattach-every 3
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --cycles 50 --seconds 10 --interval 0.25 --reattach-every 5
 python3 scripts/qualify-workspace-tools.py --tools vim --rounds 1000 --detached-seconds 0
 python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux --rounds 1000 --detached-seconds 0
@@ -841,9 +884,11 @@ python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 
 python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 2 --panes 4 --cycles 2 --seconds 4 --interval 0.25 --reattach-every 3
 docker run --init --rm --network none akitty-workspace-check
 docker run --init --rm --network none akitty-workspace-check --permission-soak 5 1
+docker run -i --init --rm --network none --user akittycheck --pids-limit 8 --entrypoint python3 akitty-workspace-check -IB - <scripts/test-workspace-startup.py
 scripts/test-workspace-agent-hooks.sh --rounds 100 --interval 8
 scripts/test-workspace-ssh-mac.sh
 scripts/test-workspace-ssh-mac.sh --agents
+scripts/test-workspace-ssh-mac.sh --reconnects 100 6
 # From a clean release build at the measured revision
 scripts/test-app-intents.sh --check-release --check-interruptions 100 8
 ```
@@ -959,3 +1004,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac repeated host interruptions after reconnect changes | `19f1522` | `19f1522` | `ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684` |
 | Mac repeated host interruptions after frame I/O changes | `ed62246` | `ed62246` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |
 | Mac host interruptions with the signing refusal checks | `e034fb3` | `e034fb3` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |
+| Mac host interruptions after the PTY cleanup change | `10e7a69` | `10e7a69` | `fb9aa65bcc2aac97f8d1cd107e92899cd431a0ae57aefe8ac7fc557deaf0aeab` |
+| Linux shell cycles after the PTY cleanup change | `10e7a69` | `10e7a69` | `5c118cf03c0ed5bfbfed8352f7d1c05c3fdfcf4530f1ca7ed759cae23ca3c8e2` |
+| Mac packaged helper cycles and host interruptions | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Linux shell cycles and SSH interruptions | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |

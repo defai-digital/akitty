@@ -1,0 +1,10 @@
+{
+  "helper_sha256": "55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581",
+  "completed": 10,
+  "refusals": {
+    "terminal child reaper": 1,
+    "PTY worker": 10,
+    "PTY reader": 10,
+    "shell": 10
+  }
+}

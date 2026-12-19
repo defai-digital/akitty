@@ -182,10 +182,11 @@ class WorkspaceReports(unittest.TestCase):
         self.check_native_ssh("b04a815", "0ae4889")
         self.check_native_ssh("ed62246", "0ae4889")
         self.check_native_ssh("13e24d2", "0ae4889")
+        self.check_native_ssh("8acf561", "0ae4889")
 
     def test_project_replies_cover_every_client_before_during_and_after_detach(self):
         self.check_project("6bd4a64")
-        for source in ("19f1522", "b04a815", "ed62246", "13e24d2"):
+        for source in ("19f1522", "b04a815", "ed62246", "13e24d2", "8acf561"):
             self.check_project(source)
             self.check_project(source, interruption=True)
 
@@ -235,6 +236,8 @@ class WorkspaceReports(unittest.TestCase):
         self.check_recovery("19f1522", "appkit-recovery-100-19f1522.json")
         self.check_recovery("ed62246", "appkit-recovery-100-ed62246.json")
         self.check_recovery("e034fb3", "appkit-recovery-100-e034fb3.json")
+        self.check_recovery("10e7a69", "appkit-recovery-100-10e7a69.json")
+        self.check_recovery("8acf561", "appkit-recovery-100-8acf561.json")
 
     def check_recovery(self, source, filename):
         report = DOCS / "qualification" / filename
@@ -249,8 +252,8 @@ class WorkspaceReports(unittest.TestCase):
         self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(data["helper_sha256"], r"^[0-9a-f]{64}$")
         self.assertTrue(any(source in row and data["helper_sha256"] in row for row in text.splitlines()))
-        if source == "e74733e":
-            cycles = json.loads((report.parent / "workspace-macos-cycles-e74733e.json").read_text())
+        if source in ("e74733e", "8acf561"):
+            cycles = json.loads((report.parent / f"workspace-macos-cycles-{source}.json").read_text())
             self.assertEqual(data["helper_sha256"], cycles["helper_sha256"])
         shells = data["workspaces"] * data["panes_per_workspace"]
         self.assertEqual(data["verified_shells"], shells)
@@ -583,6 +586,25 @@ class WorkspaceReports(unittest.TestCase):
         self.assertEqual((mac["cycles"], mac["seconds_per_cycle"]), (100, 720))
         self.assertEqual({(s["descriptors"], s["threads"]) for s in mac["cycle_samples"]}, {(5, 2)})
 
+    def test_launch_failures_and_repeated_cleanup_use_the_recorded_helpers(self):
+        directory = DOCS / "qualification"
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        path = directory / "linux-startup-8acf561.json"
+        self.assertIn(f"(qualification/{path.name})", text)
+        startup = json.loads(path.read_text())
+        self.assertEqual(startup["completed"], 10)
+        self.assertEqual(startup["refusals"], {"terminal child reaper": 1, "PTY worker": 10,
+                                               "PTY reader": 10, "shell": 10})
+        for platform, groups in [("linux", 4), ("macos", 8)]:
+            data = json.loads((directory / f"workspace-{platform}-cycles-8acf561.json").read_text())
+            if platform == "linux":
+                self.assertEqual(startup["helper_sha256"], data["helper_sha256"])
+            self.assertEqual((data["workspaces"], data["cycles"], data["seconds_per_cycle"]), (groups, 100, 6))
+            samples = data["cycle_samples"]
+            self.assertEqual({(s["descriptors"], s["threads"]) for s in samples}, {(5, 2)})
+            for index in (9, 99):
+                self.assertIn(f'{samples[index]["rss_kib"]:,} KiB', text)
+
     def check_pty(self, data):
         workspaces, panes = data["workspaces"], data["panes_per_workspace"]
         cycles = data.get("cycles", 1)
@@ -687,23 +709,30 @@ class WorkspaceReports(unittest.TestCase):
                                   ["writer_disconnect", "control_disconnect", "deadline"])
             self.assertEqual(data["remote_permissions"]["reattach_receipts"], 2)
 
-    def test_appkit_restores_the_four_linux_shells_after_each_long_disconnect(self):
-        filename = "qualification/appkit-ssh-reconnects-b18e5b3.json"
+    def test_appkit_restores_the_four_linux_shells_after_each_disconnect(self):
+        self.check_reconnects("b18e5b3a934068b7c62d4cecd8cc56fe702ac1a4", 480, "AppKit SSH",
+                              "afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2")
+        cycles = json.loads((DOCS / "qualification/workspace-linux-cycles-8acf561.json").read_text())
+        self.check_reconnects("8acf561454e530c2be30d01000942e030ce55bb5", 6, "AppKit SSH at `8acf561`",
+                              cycles["helper_sha256"])
+
+    def check_reconnects(self, source, hold, label, helper):
+        filename = f"qualification/appkit-ssh-reconnects-{source[:7]}.json"
         ssh = runpy.run_path(str(Path(__file__).with_name("check-ssh-reconnects.py")))
         report = ssh["load_report"](DOCS / filename)
         summary = ssh["validate"](report)
-        self.assertEqual((summary["rounds"], summary["hold_seconds"]), (100, 480))
+        self.assertEqual((summary["rounds"], summary["hold_seconds"]), (100, hold))
         self.assertEqual(summary["flags"], [])
-        self.assertEqual(report["source"], "b18e5b3a934068b7c62d4cecd8cc56fe702ac1a4")
+        self.assertEqual(report["source"], source)
         self.assertIs(report["modified_source"], False)
-        self.assertEqual(report["helper_sha256"], "afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2")
+        self.assertEqual(report["helper_sha256"], helper)
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(report["helper_sha256"], text)
         latency = summary["reconnect_ms"]
         self.assertIn(f'({filename}) | {summary["rounds"]} | {summary["elapsed_seconds"]:,.3f} s | '
-                      f'{latency["p50"]:.2f} ms | {latency["p95"]:.2f} ms | {latency["max"]:.2f} ms |', text)
+                      f'{latency["p50"]:.2f} ms | {latency["p95"]:.2f} ms | {latency["max"]:,.2f} ms |', text)
         rss, fd = summary["host_rss_kib"], summary["descriptors"]
-        self.assertIn(f'| AppKit SSH | {rss["warm_median"]:g} → {rss["final_median"]:g} | {rss["max"]} | '
+        self.assertIn(f'| {label} | {rss["warm_median"]:g} → {rss["final_median"]:g} | {rss["max"]} | '
                       f'{fd["warm_median"]:g} → {fd["final_median"]:g} | {fd["max"]} |', text)
 
     def test_repeated_permission_soak_includes_idle_channels_and_the_same_receipt_counts(self):
