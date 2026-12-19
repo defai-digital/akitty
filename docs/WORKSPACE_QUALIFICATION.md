@@ -370,7 +370,8 @@ with the original PTY processes. The helper idle limit is unchanged.
 At `2f3cbc9`, the host restored four pairs of three-pane and five-pane
 workspaces. Each round kept all eight windows attached for 60 seconds.
 The 1,000 rounds covered 32,000 pane mounts, including each starter's
-last single-pane tab. This helper had SHA-256
+last single-pane tab. The repeat at `26ecba1` used direct local
+notifications with the same layout and hold. Both used helper SHA-256
 `2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2`.
 
 At `4a1a745`, the host repeated the [pane moves](#moving-live-panes-between-tabs)
@@ -389,6 +390,7 @@ Visible rendering is measured [separately](PERFORMANCE.md#workspace-output-acros
 | --- | ---: | ---: | ---: | ---: |
 | [Fixed splits](qualification/appkit-remount-fixed64.json) | 0 | 65,935.278 s | 10,707,472 | 10,800,862 |
 | [Mixed starters](qualification/appkit-remount-starters.json) | 0 | 62,007.584 s | 10,058,785 | 10,152,148 |
+| [Direct updates](qualification/appkit-remount-direct.json) | 0 | 62,801.832 s | 8,231,342 | 8,344,269 |
 | [Moving panes](qualification/appkit-remount-held-moves.json) | 12,000 | 44,839.967 s | 6,671,503 | 6,787,326 |
 | [Stacked splits](qualification/appkit-remount-stacks.json) | 0 | 38,519.089 s | 6,669,789 | 6,782,555 |
 
@@ -404,6 +406,8 @@ time. Their CPU percentages cannot isolate the cost of a layout.
 | Fixed splits helper | 25904 → 19248 | -25.695% | 26176 | 294 → 294 | 66 → 66 | 2.564% |
 | Mixed starters host | 152696 → 157408 | +3.086% | 163520 | 8 → 8 | 44 → 45 | 9.798% |
 | Mixed starters helper | 25696 → 19264 | -25.031% | 26000 | 294 → 294 | 66 → 66 | 2.536% |
+| Direct updates host | 151664 → 155312 | +2.405% | 160192 | 8 → 8 | 42 → 44 | 8.906% |
+| Direct updates helper | 25600 → 19136 | -25.250% | 25872 | 294 → 294 | 66 → 66 | 2.088% |
 | Moving panes host | 161344 → 178352 | +10.541% | 179184 | 8 → 8 | 46 → 46 | 10.648% |
 | Moving panes helper | 26496 → 22384 | -15.519% | 26768 | 294 → 294 | 66 → 66 | 2.422% |
 | Stacked splits host | 149280 → 157664 | +5.616% | 162448 | 8 → 8 | 43 → 46 | 12.093% |
@@ -488,6 +492,8 @@ to grow with a longer hold and more workspaces.
 | [Linux, 20 hours](qualification/workspace-linux-cycles-20h.json) | 32 workspaces × 1 pane, 20 cycles on one daemon | 640 PTYs created and ended, 767,328 output checks and 18,560 reattachments in 72,047.64 s |
 | [macOS, 22 hours](qualification/workspace-macos-22h.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 842,699 output checks and 21,056 reattachments in 79,202.789 s |
 | [Linux, 22.5 hours](qualification/workspace-linux-22h30.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 1,290,000 output checks and 8,061 reattachments in 81,001.216 s |
+| [Linux, 20 hours with grouped panes](qualification/workspace-linux-20h-e74733e.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 766,528 output checks and 38,325 reattachments in 72,003.057 s |
+| [macOS, 100 cycles over 20 hours](qualification/workspace-macos-cycles-20h-e74733e.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 1,147,440 output checks and 14,000 reattachments in 72,136.041 s |
 | [macOS Vim 9.1](qualification/workspace-macos-vim.json) | Vim and a shell in one tab | 1,000 reattachments, 1,000 file checks, 2,000 grid checks and 1,000 shell resize signals |
 | [Linux editors and tmux](qualification/workspace-linux-editors.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell across two tabs | 1,000 reattachments, 2,000 file checks, 4,000 grid checks and 2,000 resize signals across the shell and tmux panes |
 | [Linux editors and tmux, one minute away per round](qualification/workspace-linux-editors-1000.json) | The same versions and layout, detached for 60 s each time | 1,000 reattachments, 2,000 file checks and 4,000 grid checks in 60,022.586 s |
@@ -496,7 +502,7 @@ Each shell cycle test sent a different marker to each pane, waited for
 notifications and checked the resulting snapshots and process IDs. Every
 cycle had to end with no children or remaining workspaces.
 
-In the two 20-hour tests, the harness closed all 32 PTYs after each
+In the two hourly cycle tests, the harness closed all 32 PTYs after each
 hour and reused the daemon. All 40 cycle boundaries showed five descriptors
 and two threads. On macOS the daemon reached a sampled peak of 46,480 KiB
 resident and finished at 34,320 KiB. On Linux it peaked at 35,984 KiB
@@ -504,7 +510,7 @@ and finished at 15,092 KiB. One Linux output check took over one second
 and at most 2.5 seconds. The timing buckets cannot identify its cause.
 These tests used scripted shells on the same Mac with other tests running.
 
-In the continuous tests, each daemon kept 32 original shell processes
+In the 22-hour and 22.5-hour tests, each daemon kept 32 original shell processes
 alive through every reattachment. The Mac kept one shell in each of 32
 workspaces. Linux kept four workspaces with eight panes each and checked
 the restored layout on every reattachment. The Mac daemon peaked at
@@ -513,6 +519,20 @@ at 25,364 KiB and finished at 13,104 KiB. Two Linux output checks took
 over one second and at most 2.5 seconds. Both daemons finished with five
 descriptors and two threads. These runs did not include machine sleep,
 a daemon restart or a network interruption.
+
+The 20-hour Linux run at `e74733e` kept the original shells across
+eight workspaces, checking output every three seconds and reattaching
+every fifth round. Four checks took over 250 ms and at most 500 ms.
+The daemon peaked at 26,204 KiB resident and finished at 13,256 KiB with
+five descriptors and two threads.
+
+The packaged Mac helper at `e74733e` ran 100 twelve-minute cycles.
+All 100 boundaries had five descriptors and two threads. Resident
+memory was 24,704 KiB after the first cycle, 45,776 KiB after cycle
+10, 48,304 KiB after cycle 50 and 47,712 KiB after cycle 100. The
+sampled peak was 53,648 KiB. Nine output checks took over 100 ms and
+at most 250 ms. These checks time input to a matching snapshot. They
+exclude visible rendering.
 
 In the shorter Mac test the daemon started at 5,984 KiB, peaked at
 45,824 KiB and ended each of cycles 40–50 at 43,904 KiB. All
@@ -794,6 +814,8 @@ python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 3600 --cycl
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 3600 --cycles 20 --interval 3 --reattach-every 40
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 79200 --interval 3 --reattach-every 40
 python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 81000 --interval 2 --reattach-every 20
+python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 72000 --interval 3 --reattach-every 5
+python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 720 --cycles 100 --interval 2 --reattach-every 10
 python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 4 --panes 8 --seconds 68400 --interval 12 --reattach-every 5
 docker run --init --rm --network none akitty-workspace-check --permission-soak 9001 8
 scripts/test-workspace-agent-hooks.sh --rounds 321 --interval 180
@@ -867,6 +889,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | --- | --- | --- | --- |
 | AppKit SSH interruptions | `b18e5b3` | `b18e5b3` | `afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2` |
 | Linux CLI clients, 1,000 rounds | `06e7f06` | `06e7f06` | `afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2` |
+| Linux continuous run, eight workspaces | `e74733e` | `e74733e` | `3a859c6afa551a70e86f816e877ccfb49b054592cb6985992490537197828ee8` |
 | Mac short shell cycles and continuous run | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
 | Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |

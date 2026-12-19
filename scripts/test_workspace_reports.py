@@ -256,9 +256,11 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_long_mixed_starters_restore_all_four_pairs_of_projects(self):
         helper = "2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2"
-        data = self.check_remount("appkit-remount-starters.json", 1000, 8, 60,
-                                  source="2f3cbc9", helper=helper, schema=2)
-        self.assertEqual(data["starter_pane_counts"], [3, 5] * 4)
+        for run, sha, hold in (("starters", "2f3cbc9", 60), ("direct", "26ecba1", 60)):
+            with self.subTest(run=run):
+                data = self.check_remount(f"appkit-remount-{run}.json", 1000, 8, hold,
+                                          source=sha, helper=helper, schema=2)
+                self.assertEqual(data["starter_pane_counts"], [3, 5] * 4)
 
     def test_held_pane_moves_retain_the_host_rss_warning_and_late_growth(self):
         data = self.check_remount(
@@ -537,6 +539,23 @@ class WorkspaceReports(unittest.TestCase):
     def check_settled(self, baseline, after):
         self.assertLessEqual(after["descriptors"], baseline["descriptors"])
         self.assertLessEqual(after["threads"], baseline["threads"] + 1)
+
+    def test_twenty_hour_grouped_shell_runs_keep_each_workload_and_cleanup_separate(self):
+        linux = json.loads((DOCS / "qualification/workspace-linux-20h-e74733e.json").read_bytes())
+        mac = json.loads((DOCS / "qualification/workspace-macos-cycles-20h-e74733e.json").read_bytes())
+        for report, platform, groups, every, slowest, count in (
+            (linux, "Linux", 8, 5, 500, 4), (mac, "Darwin", 4, 10, 250, 9)
+        ):
+            self.assertEqual((report["platform"], report["requested_seconds"]), (platform, 72000))
+            self.assertEqual((report["workspaces"], report["panes_per_workspace"]), (groups, 32 // groups))
+            self.assertEqual(report["reattach_every"], every)
+            buckets = report["input_to_snapshot_histogram_upper_ms"]
+            self.assertEqual((max(map(int, buckets)), buckets[str(slowest)]), (slowest, count))
+            after = report["daemon_after"]
+            self.assertEqual((after["descriptors"], after["threads"]), (5, 2))
+        self.assertEqual(linux.get("cycles", 1), 1)
+        self.assertEqual((mac["cycles"], mac["seconds_per_cycle"]), (100, 720))
+        self.assertEqual({(s["descriptors"], s["threads"]) for s in mac["cycle_samples"]}, {(5, 2)})
 
     def check_pty(self, data):
         workspaces, panes = data["workspaces"], data["panes_per_workspace"]
