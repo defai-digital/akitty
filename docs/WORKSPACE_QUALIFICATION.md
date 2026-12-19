@@ -29,7 +29,7 @@ tests verify execution separately with files written by private shells.
 | --- | --- | --- |
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
-| Q3. 1,000 detach and attach cycles | [Eight original shells](#two-workspaces-with-eight-active-panes) and [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) with 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
+| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
 | Q4. 100 SSH interruptions | [OpenSSH reconnects](#reattachment-and-resource-recovery) use the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
@@ -351,6 +351,35 @@ the daemon returned to six descriptors and two threads.
 | Two projects host | 98280 → 106976 | +8.848% | 107200 | 8 → 8 | 17 → 17 | 2.525% |
 | Two projects helper | 12592 → 12672 | +0.635% | 12672 | 78 → 78 | 18 → 18 | 0.464% |
 
+### Longer AppKit attachments
+
+Each release run used one private AppKit process. The host restored
+offscreen windows, checked fresh output from the original shells and
+released every view on detach. The duration includes the time spent
+restoring and releasing the windows. The [commands and layout checks](../CONTRIBUTING.md#optional-qualification-runs)
+describe what the host observed.
+
+At `10647a8`, eight workspaces repeated four split layouts with unequal
+column widths and row heights. Each of 1,000 rounds included 36 seconds
+of attached output. All 32,000 pane mounts matched the saved selection
+and focus. The report retains the final 32,000 pane rectangles in points,
+including the panes in the unselected tabs. These are layout measurements.
+Visible rendering is measured [separately](PERFORMANCE.md#workspace-output-across-displays).
+
+| Workload | Moves | Duration | Notifications | Snapshot replies |
+| --- | ---: | ---: | ---: | ---: |
+| [Stacked splits](qualification/appkit-remount-stacks.json) | 0 | 38,519.089 s | 6,669,789 | 6,782,555 |
+
+The first and last columns of each pair compare post-detach medians
+in the second and final tenths of the run. Peaks include warm-up.
+Active CPU covers only the attached intervals, in units of one core.
+The stacked run ended with six helper descriptors and two threads.
+
+| Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads | Active CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stacked splits host | 149280 → 157664 | +5.616% | 162448 | 8 → 8 | 43 → 46 | 12.093% |
+| Stacked splits helper | 26048 → 20784 | -20.209% | 26304 | 294 → 294 | 66 → 66 | 2.430% |
+
 ## Reattachment and resource recovery
 
 | Test | Load | Observed result |
@@ -530,6 +559,7 @@ See the [system test instructions](SIRI.md#test-app-intents-in-a-private-app).
 | [OpenSSH reconnects on Linux](qualification/workspace-linux-ssh.json) | 100 reconnects, 404 verified outputs and the same 4 shells in 2 tabs. Unanswered requests were cancelled on writer disconnect, control disconnect and deadline expiry. Recovered 2 previous receipts. |
 | [Concurrent Linux permission hooks](qualification/workspace-linux-hooks.json) | 5 rounds with 4 simultaneous requests. Recorded 8 allowed replies, 8 denials and 4 cancellations after 1 disconnect. |
 | [Linux permission hooks, 20 hours](qualification/workspace-linux-hooks-20h.json) | 9,001 rounds of 4 concurrent requests. Verified 17,642 allowed replies, 17,642 denials and 720 cancellations after 180 disconnects. |
+| [Linux permission hooks at 0ae4889, 20 hours](qualification/workspace-linux-hooks-0ae4889.json) | 9,001 rounds of 4 concurrent requests. Verified 17,642 allowed replies, 17,642 denials and 720 cancellations after 180 disconnects. |
 | [Linux Claude Code 2.1.346 and Codex 0.177.4](qualification/workspace-linux-clients-100.json) | 100 rounds of 4 concurrent CLI turns. Verified 196 approved writes, 196 denials and 8 cancellations after 2 disconnects. |
 | [Linux Claude Code and Codex, 16 hours](qualification/workspace-linux-clients-16h.json) | 321 rounds of 4 concurrent CLI turns. Verified 628 approved writes, 628 denials and 28 cancellations after 7 disconnects. |
 | [AppKit and Linux](../macos/Tests/AkittyKitTests/WorkspaceLinuxTests.swift) | The Mac OpenSSH client connected to Linux through Docker stdio. Both tabs subscribed to output after restoration. The original shell PID survived. Both reclaim and detach withdrew a pending review without sending a decision. |
@@ -548,11 +578,12 @@ returned to each hook and that the command under review did not run. The
 two arguments of `--permission-soak` specify the round count and interval
 in seconds. The harness disconnects on round 2 and every 50 rounds thereafter.
 
-The 20-hour hook run verified 36,004 receipts and the four original shell
-PIDs. All 92 retained samples showed 50 descriptors and 15 threads while
-attached. After shutdown the daemon had five descriptors and two threads.
-That run predates support for hooks launched in a separate Linux session.
-The two CLI tests below exercise that later implementation.
+Each 20-hour hook run verified 36,004 receipts and the four original
+shell PIDs. All 92 retained samples in each run showed 50 descriptors
+and 15 threads while attached. Both daemons returned to five descriptors
+and two threads. The first run predates support for hooks launched in
+a separate Linux session. The repeat at `0ae4889` also checked 36,000 empty replies
+on idle review channels. Round starts were 7.956–8.039 seconds apart.
 
 Both CLI tests launched the same pinned Linux executables in four
 persistent shells on two tabs. Each turn started a fresh client and
@@ -711,7 +742,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Linux hooks, 20 hours | `0b40c33` | `0b40c33` | `9212c858046905f84fe3602e20f26ecb2d251b95ddbe982419411fb264de3a6b` |
 | Linux CLI clients | `3e80323` | `1f892d3` for 100 rounds and `710a1d1` for 16 hours | `8b9de096ab1f1228b2904060e51df5ddaea733b4999633c60d1401b26e4186d3` |
 | Mac cycles and Vim, 18 December | `bc36199` | `bc36199` | `49f81f1ac6fe6996b69e9063b97bc781e6fd46baae2b4b6e3774675594d09846` |
-| Linux editors, SSH and CLI clients, 18 December | `0ae4889` | `0ae4889` | `c0d5c5988cb42d3f627859d17d2e61fdb94a65e39538ec0d2128a7a12a773be6` |
+| Linux editors, SSH, permission hooks and CLI clients, 18 December | `0ae4889` | `0ae4889` | `c0d5c5988cb42d3f627859d17d2e61fdb94a65e39538ec0d2128a7a12a773be6` |
 | Mac packaged helper cycles and repeated host interruptions | `e74733e` | `e74733e` | `46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633` |
 | Mac repeated host interruptions after reconnect changes | `19f1522` | `19f1522` | `ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684` |
 | Mac repeated host interruptions after frame I/O changes | `ed62246` | `ed62246` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |

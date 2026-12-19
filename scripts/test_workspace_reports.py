@@ -245,6 +245,12 @@ class WorkspaceReports(unittest.TestCase):
     def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
+    def test_longer_attachments_keep_the_original_shells_and_split_geometry(self):
+        data = self.check_remount(
+            "appkit-remount-stacks.json", 1000, 8, 36, source="10647a8", schema=4,
+            helper="8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a")
+        self.assertEqual(data["verified_host_mounts"], 32000)
+
     def test_two_projects_keep_the_same_eight_shells_across_detach(self):
         data = self.check_remount(
             "appkit-remount-project-pair.json", 1000, 2, 2, source="ed62246", schema=2,
@@ -391,6 +397,8 @@ class WorkspaceReports(unittest.TestCase):
         self.assertEqual((measured["window"], measured["assessment"], measured["flags"]),
                          (rounds // 10, "inspect" if flags else "within budget", list(flags)))
         self.assertEqual(measured.get("pane_moves", 0), moves)
+        if data["schema"] == 4:
+            self.assertEqual(measured["pane_frames"], data["verified_host_mounts"])
         self.assertIn(f"{data['elapsed_seconds']:,.3f} s", text)
         self.assertIn(f"{data['verified_host_mounts']:,} pane mounts", text)
         notifications, replies = (sum(row["updates"][key] for row in data["samples"])
@@ -571,6 +579,26 @@ class WorkspaceReports(unittest.TestCase):
             self.assertCountEqual(data["remote_permissions"]["cancelled_by"],
                                   ["writer_disconnect", "control_disconnect", "deadline"])
             self.assertEqual(data["remote_permissions"]["reattach_receipts"], 2)
+
+    def test_repeated_permission_soak_includes_idle_channels_and_the_same_receipt_counts(self):
+        first, repeat = (json.loads((DOCS / f"qualification/workspace-linux-hooks-{run}.json").read_bytes())
+                         for run in ("20h", "0ae4889"))
+        self.assertNotEqual(first["helper_sha256"], repeat["helper_sha256"])
+        for key in ("rounds", "interval_seconds", "verified_receipts", "ssh_reconnects", "hook_fixtures"):
+            self.assertEqual(first[key], repeat[key])
+        for report in (first, repeat):
+            self.assertGreaterEqual(report["elapsed_seconds"], 20 * 3600)
+            samples = report["resources"]["samples"]
+            self.assertEqual(len(samples), 92)
+            self.assertEqual({(row["descriptors"], row["threads"]) for row in samples}, {(50, 15)})
+            ended = report["resources"]["ended"]
+            self.assertEqual((ended["descriptors"], ended["threads"]), (5, 2))
+        self.assertEqual(repeat["verified_idle_polls"], (repeat["rounds"] - 1) * repeat["concurrent_hooks"])
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f'{repeat["verified_idle_polls"]:,} empty replies', text)
+        gaps = repeat["observed_start_intervals_seconds"]
+        self.assertEqual(gaps["mean"], repeat["interval_seconds"])
+        self.assertIn(f'{gaps["min"]}–{gaps["max"]} seconds apart', text)
 
     def check_clients(self, data, text):
         agents = ["claude-code", "codex"]
