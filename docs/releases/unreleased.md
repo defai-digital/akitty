@@ -7,6 +7,8 @@
   focus, focus returns to that terminal. A release in another pane
   leaves your current focus alone. Moving a tab while that button has
   focus now selects its pane in the destination window.
+- Long status messages leave split widths intact. In narrow panes
+  **Reclaim Input** shortens to **Reclaim** or a raised hand.
 - Agent settings recheck a replaced CLI on refresh, even at the same
   path. Closing the panel stops its version checks. Late or timed-out
   replies no longer appear as the installed version.

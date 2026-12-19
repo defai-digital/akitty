@@ -124,7 +124,11 @@ number. Return selects **Cancel** by default.
 A pane's status capsule names its source to assistive technology: program reports
 are read as "Program reports, unverified", and AkiTTY's own input-lease and error
 states as "AkiTTY". **Reclaim Input** in the capsule is a button with the same effect as
-**Edit → Reclaim Terminal Control**. With Reduce Transparency or Increase Contrast
+**Edit → Reclaim Terminal Control**. In narrow panes the button shows
+**Reclaim** or a raised hand. Its accessibility label stays **Reclaim
+terminal control**. Widening the pane keeps keyboard focus on the same
+button. If the agent gives up control while the button has focus, focus
+returns to that terminal. With Reduce Transparency or Increase Contrast
 on, the capsule and the command palette use opaque backgrounds instead of glass.
 In a split tab the focused pane has an accent outline; Increase Contrast
 thickens it and removes the dimming of other panes, which would lower their text

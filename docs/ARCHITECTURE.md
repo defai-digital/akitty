@@ -671,6 +671,10 @@ between windows keeps the status schedule and pauses its timer until it
 can show a current message. Agent control stays opaque, with the same
 Reclaim button across updates to an active lease. If the button held
 keyboard focus when the lease ended, its terminal receives focus again.
+The overlay takes its width limit from the pane's allocated frame.
+Only its trailing edge is attached horizontally. This keeps a long
+message from widening a narrow split as dividers are restored. The
+same button can display a shorter title or just the raised hand.
 Metal updates a same-sized bitmap texture in place when no GPU frame is pending, including when every pixel row
 needs replacement. Software fallback frames are always full. A raster that finishes after the backing scale
 changes is discarded and redrawn before publication.

@@ -134,6 +134,9 @@ struct PaneTitleSchedule {
     private let solid = SolidChromeView(cornerRadius: 12)
     private let stack = NSStackView()
     private let icon = NSImageView()
+    private enum ReclaimStyle { case full, short, symbol }
+    private var reclaimStyle = ReclaimStyle.full
+    private lazy var widthLimit = widthAnchor.constraint(lessThanOrEqualToConstant: 440)
     private(set) var shown: PaneStatus?
     private var hovering = false { didSet { if hovering != oldValue { updateOpacity(animated: true) } } }
     init() {
@@ -153,6 +156,8 @@ struct PaneTitleSchedule {
         stack.orientation = .horizontal; stack.spacing = 5; stack.alignment = .centerY
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 9, bottom: 0, right: 9)
         installBackground(solid)
+        // During a drag the pane can briefly be narrower than the required icon.
+        widthLimit.priority = .init(999); widthLimit.isActive = true
         NSLayoutConstraint.activate([icon.widthAnchor.constraint(equalToConstant: 13), icon.heightAnchor.constraint(equalToConstant: 13)])
         setAccessibilityElement(false)
     }
@@ -197,6 +202,30 @@ struct PaneTitleSchedule {
         }
     }
     required init?(coder: NSCoder) { nil }
+    func fit(to width: CGFloat) {
+        let limit = min(440, max(0, width))
+        guard widthLimit.constant != limit else { return }
+        widthLimit.constant = limit
+        if shown?.kind == .agent { updateReclaimStyle() }
+    }
+    private func updateReclaimStyle() {
+        // Keep the same keyboard-accessible control even in a narrow split. The normal
+        // button, symbol, spacing and insets need about 135 points before the label.
+        let style: ReclaimStyle
+        if shown?.kind != .agent || widthLimit.constant >= 160 { style = .full }
+        else if widthLimit.constant >= 76 { style = .short }
+        else { style = .symbol }
+        reclaimButton.setAccessibilityHelp(style == .full ? nil : shown?.text)
+        guard style != reclaimStyle else { return }
+        reclaimStyle = style
+        let padding: CGFloat = style == .full ? 9 : 3
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: padding, bottom: 0, right: padding)
+        label.isHidden = style != .full
+        icon.isHidden = style != .full || icon.image == nil
+        reclaimButton.title = style == .short ? "Reclaim" : "Reclaim Input"
+        reclaimButton.image = style == .symbol ? icon.image : nil
+        reclaimButton.imagePosition = style == .symbol ? .imageOnly : .noImage
+    }
     /// `label` keeps the latest text even while hidden, as the old status line did.
     func show(_ status: PaneStatus?, label text: String, reclaimTarget: AnyObject?) {
         label.stringValue = text
@@ -214,7 +243,7 @@ struct PaneTitleSchedule {
         case .geometry, .program, .notice: symbol = nil; tint = nil
         }
         icon.image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-        icon.contentTintColor = tint; icon.isHidden = symbol == nil
+        icon.contentTintColor = tint; icon.isHidden = symbol == nil || reclaimStyle != .full
         chooseBackground(tint: tint, agentControlled: status.kind == .agent)
         label.textColor = tint == nil && glassBacked ? .secondaryLabelColor : .labelColor
         // Say where the text came from, as Agent Overview does: a program's report is not the host's word.
@@ -225,6 +254,7 @@ struct PaneTitleSchedule {
         label.font = status.kind == .geometry ? .monospacedDigitSystemFont(ofSize: 11, weight: .medium) : .systemFont(ofSize: 11, weight: status.kind == .agent ? .semibold : .medium)
         reclaimButton.isHidden = status.kind != .agent
         reclaimButton.target = status.kind == .agent ? reclaimTarget : nil
+        updateReclaimStyle()
         isHidden = false
         updateOpacity(animated: false)
     }
@@ -300,6 +330,7 @@ struct PaneTitleSchedule {
     private var terminalStorage: TerminalView?
     var terminal: TerminalView { terminalStorage! }
     let capsule = PaneStatusCapsule()
+    private lazy var capsuleEdge = capsule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
     let veil = PaneFocusVeil()
     /// The latest status text, kept even while the capsule is hidden.
     var status: NSTextField { capsule.label }
@@ -321,15 +352,13 @@ struct PaneTitleSchedule {
         super.init(frame: .zero)
         terminalStorage = try TerminalView(headless: headless, directory: directory, profile: profile, restoredText: restoredText, workspaceSession: workspaceSession)
         for view in [terminal, veil, capsule] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
-        let capsuleWidth = capsule.widthAnchor.constraint(lessThanOrEqualToConstant: 440)
         NSLayoutConstraint.activate([
             terminal.topAnchor.constraint(equalTo: topAnchor), terminal.leadingAnchor.constraint(equalTo: leadingAnchor),
             terminal.trailingAnchor.constraint(equalTo: trailingAnchor), terminal.bottomAnchor.constraint(equalTo: bottomAnchor),
             veil.topAnchor.constraint(equalTo: topAnchor), veil.leadingAnchor.constraint(equalTo: leadingAnchor),
             veil.trailingAnchor.constraint(equalTo: trailingAnchor), veil.bottomAnchor.constraint(equalTo: bottomAnchor),
-            capsule.topAnchor.constraint(equalTo: topAnchor, constant: 6), capsule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            capsule.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 8),
-            capsule.heightAnchor.constraint(equalToConstant: 24), capsuleWidth
+            capsule.topAnchor.constraint(equalTo: topAnchor, constant: 6), capsuleEdge,
+            capsule.heightAnchor.constraint(equalToConstant: 24)
         ])
         terminal.onPaneStatus = { [weak self] status in self?.receive(status) }
         terminal.onPaneReveal = { [weak self] in
@@ -338,6 +367,14 @@ struct PaneTitleSchedule {
         }
     }
     required init?(coder: NSCoder) { nil }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        // Let the split choose its width before fitting the status. Constraining both
+        // edges to the pane lets a long status push the neighboring dividers away.
+        let inset = min(8, max(0, (newSize.width - 40) / 2))
+        if capsuleEdge.constant != -inset { capsuleEdge.constant = -inset }
+        capsule.fit(to: newSize.width - 2 * inset)
+    }
     /// A pane leaving its window (closed, or between windows while its tab moves) drops its wake-up; arriving shows
     /// whatever is current.
     override func viewDidMoveToWindow() {

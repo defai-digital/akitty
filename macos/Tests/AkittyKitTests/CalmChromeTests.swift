@@ -105,6 +105,68 @@ final class CalmChromeTests: XCTestCase {
         XCTAssertTrue(badge.glassBacked)
     }
 
+    @MainActor func testStatusDoesNotPushSplitDividersDuringResize() throws {
+        _ = NSApplication.shared
+        let window = StatusWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 240), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let split = WorkspaceSplitView()
+        split.isVertical = true
+        split.dividerStyle = .thin
+        window.contentView = split
+        defer { split.terminalPanes.forEach { $0.terminal.shutdown() }; window.close() }
+        for _ in 0..<4 {
+            let pane = try TerminalPane(headless: true)
+            pane.capsule.prefersGlass = { true }
+            split.addArrangedSubview(pane)
+        }
+        window.layoutIfNeeded()
+        split.adjustSubviews()
+        let weights = [1.0, 1, 1, 7]
+        for kind in [PaneStatus.Kind.notice, .problem, .agent, .program] {
+            for pane in split.terminalPanes {
+                pane.receive(PaneStatus(text: String(repeating: "status ", count: 26), kind: kind))
+            }
+            let button = try XCTUnwrap(split.terminalPanes.first?.capsule.reclaimButton)
+            if kind == .agent { XCTAssertTrue(window.makeFirstResponder(button)) }
+            for width in [1000.0, 640, 400, 1800, 1000] {
+                window.setContentSize(NSSize(width: width, height: 240))
+                split.setTerminalShares(weights)
+                window.layoutIfNeeded()
+                let available = split.bounds.width - 3 * split.dividerThickness
+                for (pane, weight) in zip(split.terminalPanes, weights) {
+                    let badge = pane.capsule
+                    XCTAssertEqual(pane.frame.width, available * weight / 10, accuracy: 1)
+                    XCTAssertTrue(pane.bounds.contains(badge.frame))
+                    XCTAssertFalse(badge.hasAmbiguousLayout)
+                    XCTAssertFalse(badge.isHidden)
+                    if pane.frame.width >= 56 { XCTAssertLessThanOrEqual(badge.frame.width, min(440, pane.frame.width - 16)) }
+                    if kind == .agent {
+                        let action = badge.reclaimButton
+                        XCTAssertTrue(window.firstResponder === button)
+                        XCTAssertGreaterThanOrEqual(action.frame.width, 32)
+                        XCTAssertEqual(action.accessibilityLabel(), "Reclaim terminal control")
+                        XCTAssertTrue(action.target === pane.terminal)
+                        if pane.frame.width <= 65 {
+                            XCTAssertEqual(action.imagePosition, .imageOnly)
+                            XCTAssertNotNil(action.image)
+                        } else if pane.frame.width < 110 {
+                            XCTAssertEqual(action.title, "Reclaim")
+                        } else {
+                            XCTAssertEqual(action.title, "Reclaim Input")
+                            XCTAssertFalse(badge.label.isHidden)
+                        }
+                        if badge.label.isHidden { XCTAssertEqual(action.accessibilityHelp(), badge.shown?.text) }
+                    } else {
+                        XCTAssertTrue(badge.glassBacked)
+                        XCTAssertFalse(badge.label.isHidden)
+                        XCTAssertTrue(badge.reclaimButton.isHidden)
+                        XCTAssertNil(badge.reclaimButton.target)
+                    }
+                }
+            }
+        }
+    }
+
     @MainActor func testHiddenAndAgentStatusesNeverMountGlass() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 24), styleMask: [.titled], backing: .buffered, defer: false)
