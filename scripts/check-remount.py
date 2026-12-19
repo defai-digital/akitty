@@ -11,6 +11,26 @@ recovery = runpy.run_path(str(Path(__file__).with_name("qualify-workspace-recove
 check_sample = recovery["check_sample"]
 
 
+def host_memory_summary(samples, window):
+    """Keep the optional allocator measurements separate from the RSS budget."""
+    summary = {}
+    for field in recovery["HOST_MEMORY"]:
+        values = [row["detached"]["host_memory"][field] for row in samples]
+        item = {"peak": max(values)}
+        if window:
+            first = median(values[window:2 * window])
+            last = median(values[-window:])
+            # Anchor the final five windows at the end even if there is
+            # a partial tenth. Leave all warm-up samples in the peak.
+            tail = values[-5 * window:]
+            late = [median(tail[i:i + window]) for i in range(0, len(tail), window)]
+            item.update(start_median=first, end_median=last,
+                        change_percent=round(100 * (last - first) / first, 3),
+                        late_medians=late, late_rises=sum(b > a for a, b in zip(late, late[1:])))
+        summary[field] = item
+    return summary
+
+
 def analyze(report):
     rounds, groups, hold = (report[k] for k in ("rounds", "workspaces", "hold_seconds"))
     samples = report["samples"]
@@ -27,6 +47,9 @@ def analyze(report):
     sizes = report.get("starter_pane_counts")
     moves = report["schema"] == 3
     stacks = report["schema"] == 4
+    memory = "host_memory_schema" in report
+    if memory and (type(report["host_memory_schema"]) is not int or report["host_memory_schema"] != 1):
+        raise ValueError("Unsupported host memory counters")
     if stacks:
         layouts = [recovery["stack_layout"](i) for i in range(groups)]
         if json.dumps(report.get("stack_layouts"), sort_keys=True) != json.dumps(layouts, sort_keys=True):
@@ -49,7 +72,8 @@ def analyze(report):
         raise ValueError("Expected pairs of three-shell and five-shell starters")
     previous = None
     for number, row in enumerate(samples, 1):
-        check_sample(row, number, groups, hold, previous, clock="elapsed_seconds", moves=moves, stacks=stacks)
+        check_sample(row, number, groups, hold, previous, clock="elapsed_seconds",
+                     moves=moves, stacks=stacks, memory=memory)
         previous = row["detached"]
     elapsed = report["elapsed_seconds"]
     if (samples[0]["ready"]["elapsed_seconds"] != 0 or type(elapsed) not in (float, int)
@@ -74,6 +98,13 @@ def analyze(report):
     window = rounds // 10 if rounds >= 100 else 0
     flags = []
     summary = dict(rounds=rounds, window=window, flags=flags)
+    if memory:
+        summary["host_memory"] = host_memory_summary(samples, window)
+        if window:
+            for field in ("footprint_bytes", "malloc_in_use_bytes"):
+                measured = summary["host_memory"][field]
+                if 10 * measured["end_median"] > 11 * measured["start_median"]:
+                    flags.append(f"host_memory.{field}")
     if moves:
         summary["pane_moves"] = report["verified_pane_moves"]
     if stacks:

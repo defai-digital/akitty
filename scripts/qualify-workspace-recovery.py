@@ -202,7 +202,11 @@ def check_frames(groups, count):
                 raise RuntimeError("Columns do not fill the tab")
 
 
-def check_sample(record, number, count, hold, previous=None, clock="uptime", *, moves=False, stacks=False):
+HOST_MEMORY = ("footprint_bytes", "malloc_in_use_bytes", "malloc_allocated_bytes", "malloc_blocks_in_use")
+
+
+def check_sample(record, number, count, hold, previous=None, clock="uptime", *, moves=False, stacks=False,
+                 memory=False):
     """Reject partial or out-of-order measurements before reporting a run."""
     def positive(value):
         return type(value) in (int, float) and 0 < value < 1e12 and math.isfinite(value)
@@ -228,13 +232,22 @@ def check_sample(record, number, count, hold, previous=None, clock="uptime", *, 
             or any(updates[k] for k in ("fallbackTransitions", "queueRejections", "snapshotFailures"))
             or min(updates["snapshotReplies"], updates["notifications"]) < count * 4):
         raise RuntimeError("Incomplete native pane updates")
+    point_fields = {clock, "host", "helper"}
+    if memory:
+        point_fields.add("host_memory")
     for phase in ("ready", "mounted", "detached"):
         point = record[phase]
-        if (not isinstance(point, dict) or set(point) != {clock, "host", "helper"}
+        if (not isinstance(point, dict) or set(point) != point_fields
                 or type(point[clock]) not in (int, float) or not 0 <= point[clock] < 1e12
                 or (clock == "uptime" and point[clock] == 0)
                 or previous and point[clock] < previous[clock]):
             raise RuntimeError("Invalid sample order")
+        if memory:
+            counters = point["host_memory"]
+            if (not isinstance(counters, dict) or set(counters) != set(HOST_MEMORY)
+                    or any(type(n) is not int or not 0 < n < 2**50 for n in counters.values())
+                    or counters["malloc_blocks_in_use"] >= 2**32):
+                raise RuntimeError("Invalid host memory counters")
         for name in ("host", "helper"):
             item = point[name]
             if (not isinstance(item, dict) or set(item) != {"rss_kib", "threads", "descriptors", "cpu_seconds"}
@@ -247,11 +260,14 @@ def check_sample(record, number, count, hold, previous=None, clock="uptime", *, 
         raise RuntimeError("Active window observation ended early")
 
 
-def remount(root, bundle, daemon, rounds, hold, prepare, detached, count, *, moves=False, stacks=False):
+def remount(root, bundle, daemon, rounds, hold, prepare, detached, count, *, moves=False, stacks=False, memory=False):
     executable = root / "IntentFixture.app/Contents/MacOS/IntentFixture"
     samples = []
     command = [executable, "--remount-host", str(rounds), str(hold), str(daemon.pid)]
-    with subprocess.Popen(command, cwd=root, env=environment(root, bundle),
+    env = environment(root, bundle)
+    if memory:
+        env["AKITTY_REMOUNT_MEMORY"] = "1"
+    with subprocess.Popen(command, cwd=root, env=env,
                           stdin=subprocess.DEVNULL, stdout=sys.stderr) as host:
         try:
             for number in range(1, rounds + 1):
@@ -269,7 +285,7 @@ def remount(root, bundle, daemon, rounds, hold, prepare, detached, count, *, mov
                     raise RuntimeError(f"Missing or excessive sample in native round {number}")
                 record = json.loads(sample.read_bytes())
                 check_sample(record, number, count, hold, samples[-1]["detached"] if samples else None,
-                             moves=moves, stacks=stacks)
+                             moves=moves, stacks=stacks, memory=memory)
                 samples.append(record)
                 if number == 1 or number % 10 == 0 or number == rounds:
                     print(f"Verified remount {number}/{rounds}, after detach {record['detached']}", file=sys.stderr, flush=True)
@@ -318,7 +334,7 @@ def move_layout(completed):
                                   dict(panes=[3, 4], focused=4, weights=[620000, 380000])])
 
 
-def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0, stacks=0):
+def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0, stacks=0, memory=0):
     if (not re.fullmatch(r"/private/tmp/ak-intents\.[A-Za-z0-9]{8}", str(root)) or root.resolve() != root
             or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077
             or not re.fullmatch(r"com\.defai\.akitty\.tests\.host-[a-f0-9-]{36}", bundle)
@@ -326,6 +342,7 @@ def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0, sta
             or starters not in (0, 1) or starters and (count % 2 or hold is None)
             or moves not in (0, 1) or moves and (starters or hold is None)
             or stacks not in (0, 1) or stacks and (moves or starters or hold is None)
+            or memory not in (0, 1) or memory and hold is None
             or hold is not None and ((hold != 0 and not 2 <= hold <= 600) or hold * rounds > 259200)):
         raise ValueError("Expected a private fixture with bounded rounds, groups and hold time")
     path = root / "runtime/session.sock"
@@ -398,8 +415,11 @@ def run(root, bundle, daemon, rounds, count, hold=None, starters=0, moves=0, sta
         details = dict(interruptions=rounds, host_lifetime_seconds=durations)
         mounts = len(durations)
     else:
-        samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count, moves=moves, stacks=stacks)
+        samples = remount(root, bundle, daemon, rounds, hold, prepare, detached, count,
+                          moves=moves, stacks=stacks, memory=memory)
         details = dict(rounds=rounds, hold_seconds=hold, samples=samples)
+        if memory:
+            details["host_memory_schema"] = 1
         mounts = len(samples)
     wait_for(detached, timeout=15)
     shutdown = []

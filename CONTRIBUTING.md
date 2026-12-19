@@ -363,6 +363,43 @@ They allow for warm-up and AppKit's worker pools. Inspect the full
 series before drawing conclusions about leaks. For nonzero holds the
 check also reports aggregate CPU during the ready-to-mounted intervals.
 
+#### Compare memory during pane moves
+
+To collect more than RSS in the private remount host, set
+`AKITTY_REMOUNT_MEMORY=1` on a repeated attachment command. At each
+ready, mounted and detached sample the test host reads its own physical
+footprint and all-zone malloc statistics. Each point in a report with
+`host_memory_schema` 1 includes `host_memory` with `footprint_bytes`,
+`malloc_in_use_bytes`, `malloc_allocated_bytes` and `malloc_blocks_in_use`.
+The additional counters describe the test host alone. Sampling is off by
+default. An unset or empty value and `0` leave it off. These checks do
+not collect allocation addresses or terminal text.
+
+For the long comparison, run both workloads sequentially from the same
+clean release build on the same machine. Keep the 32 original PTY producers
+for the full duration of each run. Start a fresh host and daemon for
+the second run. Use the moving layout first and keep both reports even
+if a resource check asks for inspection.
+
+```sh
+AKITTY_REMOUNT_MEMORY=1 scripts/test-app-intents.sh --check-release --check-moves 1000 8 42 >build/memory-moving.json
+AKITTY_REMOUNT_MEMORY=1 scripts/test-app-intents.sh --check-release --check-reattach 1000 8 42 >build/memory-fixed.json
+```
+
+Use the same detached windows as for RSS. The checker flags an increase
+above 10% in footprint or bytes in use. It also lists medians for the
+last five windows and counts strict increases between neighbors. The
+allocated byte and block counts provide context. A larger allocation
+can reflect retained capacity even when fewer bytes are in use.
+
+Investigate the move path first if either flagged counter grows at
+least five percentage points more than in the fixed layout, rises in
+at least three of the four late comparisons and ends above its first
+late median. Inspect comparable growth in both runs for shared causes.
+A single pair cannot separate run order, changes in background load
+or allocator behavior from a change in retained objects. Confirm a
+retained object or an allocation site before proposing a runtime fix.
+
 To check real interactive programs, build the same release helper and run
 the [workspace tool check](scripts/qualify-workspace-tools.py). It uses a
 temporary home, an ordinary shell pane and one extra pane per named tool.

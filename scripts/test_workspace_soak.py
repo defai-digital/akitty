@@ -352,6 +352,17 @@ class WorkspaceSoakTests(unittest.TestCase):
                     self.assertFalse(result.stdout)
                     self.assertTrue(result.stderr.startswith(("Usage:", "Expected ")))
 
+    def test_remount_memory_rejects_invalid_settings_before_building(self):
+        script = str(ROOT / "scripts/test-app-intents.sh")
+        for value, options in (("1", ["--check-host"]), ("true", ["--check-moves", "1", "2", "2"]),
+                               ("2", ["--check-release", "--check-reattach", "2", "1", "2"])):
+            with self.subTest(value=value, options=options):
+                result = subprocess.run(["bash", script, *options], env=dict(os.environ, AKITTY_REMOUNT_MEMORY=value),
+                                        capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertFalse(result.stdout)
+                self.assertIn("AKITTY_REMOUNT_MEMORY", result.stderr)
+
     def test_remount_uses_a_new_listing_socket_after_each_hold(self):
         listing = runpy.run_path(str(ROOT / "scripts/qualify-workspace-recovery.py"))["list_workspaces"]
         first, second = mock.MagicMock(), mock.MagicMock()
@@ -379,6 +390,7 @@ class WorkspaceSoakTests(unittest.TestCase):
                         dict(record, updates=dict(updates, queueRejections=1)),
                         dict(record, mounted=dict(point, uptime=11.99)),
                         dict(record, mounted=dict(point, uptime=float("nan"))),
+                        dict(record, ready=dict(point, host=dict(stats, cpu_seconds=0))),
                         dict(record, detached=dict(point, uptime=12.1, helper=dict(stats, cpu_seconds=1.8))),
                         dict(record, detached=dict(point, uptime=12.1, host=dict(stats, descriptors=0)))):
             with self.subTest(invalid=invalid), self.assertRaises(RuntimeError):
@@ -386,9 +398,8 @@ class WorkspaceSoakTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             check(record, 1, 2, 2, previous=record["detached"])
 
-    def test_remount_resource_assessment_excludes_warm_up_and_gaps(self):
-        analyze = runpy.run_path(str(ROOT / "scripts/check-remount.py"))["analyze"]
-
+    @staticmethod
+    def remount_report(size):
         def point(start, cpu, memory=1000, fds=8, threads=17):
             stats = dict(rss_kib=memory, descriptors=fds, threads=threads, cpu_seconds=cpu)
             return dict(elapsed_seconds=start, host=stats, helper=stats)
@@ -397,33 +408,89 @@ class WorkspaceSoakTests(unittest.TestCase):
                        snapshotFailures=0, queueRejections=0)
         rows = [dict(round=i+1, released_windows=1, released_views=4, updates=updates,
                      ready=point(i*5, i+1), mounted=point(i*5+2, i+1.5),
-                     detached=point(i*5+3, i+1.8, memory=8000 if i < 10 else 1000)) for i in range(100)]
+                     detached=point(i*5+3, i+1.8, memory=8000 if i < 10 else 1000)) for i in range(size)]
+        baseline = dict(rss_kib=6000, descriptors=6, threads=1)
+        return dict(schema=1, result="pass", rounds=size, hold_seconds=2, elapsed_seconds=size*5,
+                    samples=rows, verified_host_mounts=size*4, workspaces=1, panes_per_workspace=4,
+                    verified_shells=4, end_workspace_seconds=[0.03], daemon_before=baseline,
+                    daemon_after=dict(baseline, threads=2))
 
-        def report(size):
-            baseline = dict(rss_kib=6000, descriptors=6, threads=1)
-            return dict(schema=1, result="pass", rounds=size, hold_seconds=2, elapsed_seconds=size*5,
-                        samples=rows[:size], verified_host_mounts=size*4, workspaces=1, panes_per_workspace=4,
-                        verified_shells=4, end_workspace_seconds=[0.03], daemon_before=baseline,
-                        daemon_after=dict(baseline, threads=2))
+    def test_remount_optional_host_memory_requires_all_three_points_and_explicit_version(self):
+        analyze = runpy.run_path(str(ROOT / "scripts/check-remount.py"))["analyze"]
+        report = self.remount_report(1)
+        self.assertNotIn("host_memory", analyze(report))
+        sample = report["samples"][0]
+        counters = dict(footprint_bytes=500, malloc_in_use_bytes=180, malloc_allocated_bytes=300,
+                        malloc_blocks_in_use=4)
+        for phase in ("ready", "mounted", "detached"):
+            sample[phase]["host_memory"] = counters
+        with self.assertRaises(RuntimeError):
+            analyze(report)
+        for invalid in (True, None, 0, 2, "1"):
+            with self.subTest(version=invalid), self.assertRaises(ValueError):
+                analyze(dict(report, host_memory_schema=invalid))
+        report["host_memory_schema"] = 1
+        self.assertEqual(analyze(report)["host_memory"], {k: {"peak": n} for k, n in counters.items()})
+        for phase in ("ready", "mounted", "detached"):
+            del sample[phase]["host_memory"]
+            with self.assertRaises(RuntimeError):
+                analyze(report)
+            for invalid in (None, [], {}, dict(counters, pid=1), dict(counters, malloc_blocks_in_use=2**32),
+                            dict(counters, footprint_bytes=True), dict(counters, malloc_in_use_bytes=-1),
+                            dict(counters, malloc_allocated_bytes=2**50)):
+                sample[phase]["host_memory"] = invalid
+                with self.subTest(phase=phase, counters=invalid), self.assertRaises(RuntimeError):
+                    analyze(report)
+            sample[phase]["host_memory"] = counters
 
-        self.assertEqual(analyze(report(99))["assessment"], "short run")
-        baseline = analyze(report(100))
+    def test_host_memory_windows_keep_peaks_and_flag_growth_independently_of_rss(self):
+        analyze = runpy.run_path(str(ROOT / "scripts/check-remount.py"))["analyze"]
+        report = dict(self.remount_report(103), host_memory_schema=1)
+        values = [9000] * 10 + [1000] * 43 + [v for v in (1010, 1030, 1020, 1020, 1100) for _ in range(10)]
+        for row, value in zip(report["samples"], values):
+            for phase in ("ready", "mounted", "detached"):
+                row[phase]["host_memory"] = dict(footprint_bytes=value if phase == "detached" else 9900,
+                                                 malloc_in_use_bytes=500, malloc_allocated_bytes=700,
+                                                 malloc_blocks_in_use=40)
+        result = analyze(report)
+        self.assertEqual(result["flags"], [])
+        self.assertEqual(result["host_memory"]["footprint_bytes"],
+                         dict(peak=9000, start_median=1000, end_median=1100, change_percent=10,
+                              late_medians=[1010, 1030, 1020, 1020, 1100], late_rises=2))
+        for row in report["samples"][-10:]:
+            row["detached"]["host_memory"].update(footprint_bytes=1101, malloc_in_use_bytes=551)
+        flags = ["host_memory.footprint_bytes", "host_memory.malloc_in_use_bytes"]
+        self.assertEqual(analyze(report)["flags"], flags)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "remount.json"
+            path.write_text(json.dumps(report))
+            result = subprocess.run([sys.executable, "-IB", str(ROOT / "scripts/check-remount.py"), str(path)],
+                                    capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout)["flags"], flags)
+            self.assertIn("needs review", result.stderr)
+
+    def test_remount_resource_assessment_excludes_warm_up_and_gaps(self):
+        analyze = runpy.run_path(str(ROOT / "scripts/check-remount.py"))["analyze"]
+        report = self.remount_report(100)
+        self.assertEqual(analyze(self.remount_report(99))["assessment"], "short run")
+        baseline = analyze(report)
         self.assertEqual(baseline["host"]["active_cpu_percent"], 25)
         self.assertEqual(baseline["helper"]["rss_kib"]["peak"], 8000)
         self.assertEqual(baseline["helper"]["rss_kib"]["start_median"], 1000)
         for growth, expected in [(0, []), (1, ["host.rss_kib", "host.descriptors", "host.threads"])]:
-            for row in rows[-10:]:
+            for row in report["samples"][-10:]:
                 point_data = row["detached"]
                 point_data["host"] = dict(point_data["host"], rss_kib=1100+growth, descriptors=9+growth,
                                           threads=21+growth)
-            self.assertEqual(analyze(report(100))["flags"], expected)
+            self.assertEqual(analyze(report)["flags"], expected)
         for edit in (dict(schema=True), dict(rounds=99), dict(elapsed_seconds=float("inf")),
                      dict(end_workspace_seconds=[]), dict(end_workspace_seconds=[float("nan")]),
                      dict(daemon_after=dict(rss_kib=6000, threads=3, descriptors=6)),
                      dict(daemon_after=dict(rss_kib=6000, threads=1, descriptors=7)),
                      dict(hold_seconds=3), dict(verified_host_mounts=399)):
             with self.subTest(edit=edit), self.assertRaises((ValueError, RuntimeError)):
-                analyze(dict(report(100), **edit))
+                analyze(dict(report, **edit))
 
     def test_invalid_duration_or_capacity_is_rejected_before_startup(self):
         for options in [

@@ -352,6 +352,14 @@ class WorkspaceReports(unittest.TestCase):
         full = dict(report, rounds=2000, samples=[dict(row, round=i) for i in range(1, 2001)])
         self.assertLess(len(encode(full).encode()), 16 * 1024 * 1024)
         self.assertEqual(json.loads(encode(report)), report)
+        counted = deepcopy(row)
+        for phase in ("ready", "mounted", "detached"):
+            counted[phase]["host_memory"] = dict(footprint_bytes=2**50 - 1, malloc_allocated_bytes=2**50 - 1,
+                                                  malloc_in_use_bytes=2**50 - 1, malloc_blocks_in_use=2**32 - 1)
+        self.assertLess(len(json.dumps(counted).encode()), 8192)
+        self.assertEqual(analyze_remount(dict(report, host_memory_schema=1, samples=[counted]))["pane_frames"], 32)
+        largest = dict(full, host_memory_schema=1, samples=[dict(counted, round=i) for i in range(1, 2001)])
+        self.assertLess(len(encode(largest).encode()), 16 * 1024 * 1024)
         for invalid in (dict(report, schema=1), dict(report, stack_layouts=layouts),
                         dict(report, samples=base["samples"][:1]), dict(report, verified_pane_moves=0),
                         dict(report, samples=[dict(row, stack_frames=frames)])):

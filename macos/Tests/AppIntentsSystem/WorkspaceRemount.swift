@@ -23,7 +23,7 @@ private struct WorkspaceSample: Encodable {
         var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: 1024)
         let stride = MemoryLayout<proc_fdinfo>.stride
         let byteCount = fds.count * stride
-        guard !tickOverflow, cpu.isFinite, info.pti_resident_size > 0 else {
+        guard !tickOverflow, cpu.isFinite, cpu > 0, info.pti_resident_size > 0 else {
             throw AkittyError.core("workspace sample accounting overflow")
         }
         let used = fds.withUnsafeMutableBytes { buffer in
@@ -45,11 +45,45 @@ private struct WorkspaceSample: Encodable {
     private struct Point: Encodable {
         let uptime: TimeInterval
         let host, helper: WorkspaceSample
+        let host_memory: HostMemory?
 
         init(daemon: Int32) throws {
             uptime = ProcessInfo.processInfo.systemUptime
+            // Sample before creating temporary buffers for descriptor counts.
+            host_memory = try HostMemory.enabled ? HostMemory() : nil
             host = try WorkspaceSample(pid: getpid())
             helper = try WorkspaceSample(pid: daemon)
+        }
+    }
+
+    /// These allocator statistics describe only this test host. Keep the
+    /// optional sampling out of the daemon and all packaged executables.
+    private struct HostMemory: Encodable {
+        static let enabled = ProcessInfo.processInfo.environment["AKITTY_REMOUNT_MEMORY"] == "1"
+        let footprint_bytes: UInt64
+        let malloc_in_use_bytes, malloc_allocated_bytes: Int
+        let malloc_blocks_in_use: UInt32
+
+        init() throws {
+            var usage = rusage_info_v0()
+            // libproc takes an opaque buffer. The flavor and its backing
+            // struct must match, and the pointer is valid for this call only.
+            let slots = MemoryLayout<rusage_info_v0>.stride / MemoryLayout<rusage_info_t?>.stride
+            let result = withUnsafeMutablePointer(to: &usage) { ptr in
+                ptr.withMemoryRebound(to: rusage_info_t?.self, capacity: slots) {
+                    proc_pid_rusage(getpid(), RUSAGE_INFO_V0, $0)
+                }
+            }
+            var stats = malloc_statistics_t()
+            malloc_zone_statistics(nil, &stats) // Sum all zones in the current process.
+            guard result == 0, usage.ri_phys_footprint > 0, stats.size_in_use > 0,
+                  stats.size_allocated > 0, stats.blocks_in_use > 0 else {
+                throw AkittyError.core("workspace host memory counters unavailable")
+            }
+            footprint_bytes = usage.ri_phys_footprint
+            malloc_in_use_bytes = stats.size_in_use
+            malloc_allocated_bytes = stats.size_allocated
+            malloc_blocks_in_use = stats.blocks_in_use
         }
     }
 

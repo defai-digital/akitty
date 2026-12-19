@@ -87,6 +87,11 @@ elif [[ $# -gt 1 || ( $mode != --build-only && $mode != --check-host && $mode !=
        scripts/test-app-intents.sh [--check-release] --soak-muse SECONDS /path/to/muse' >&2
     exit 2
 fi
+memory=${AKITTY_REMOUNT_MEMORY:-0}
+if [[ $memory != 0 && ( $memory != 1 || -z $remount ) ]]; then
+    echo 'Set AKITTY_REMOUNT_MEMORY=1 only for a repeated attachment test.' >&2
+    exit 2
+fi
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
 export MACOSX_DEPLOYMENT_TARGET=27.2
@@ -251,7 +256,7 @@ for ((n=0; n<250; n++)); do
 done
 [[ -S $root/runtime/session.sock ]] || { echo 'Test daemon did not start.' >&2; exit 1; }
 if [[ -n $remount ]]; then
-    python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$remount" "$groups" "$config" "$hold" "$starters" "$moves" "$stacks"
+    python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$remount" "$groups" "$config" "$hold" "$starters" "$moves" "$stacks" "$memory"
 elif [[ -n $interruptions ]]; then
     python3 -IB scripts/qualify-workspace-recovery.py "$root" "$id" "$daemon" "$interruptions" "$groups" "$config"
 elif [[ -n $soak ]]; then
