@@ -38,47 +38,36 @@ npm --prefix packages/akitty-web test
 npm --prefix packages/akitty-web run test:standalone
 npm --prefix packages/akitty-web exec -- playwright install chromium firefox webkit
 npm --prefix packages/akitty-web run test:browser
-# AppKit can keep animation workers alive across tests when the display is
-# locked. Give each window-heavy group its own process so delayed animations
-# cannot starve session cleanup in the next group. The approval suite on
-# its own can saturate the worker pool, so split it into complementary
-# filters. Run ungrouped tests first.
-window_groups=(
-    'AkittyKitTests[.]Agent'
-    'AkittyKitTests[.](Akitty|CalmChrome|SiriIntent)Tests/'
-    'AkittyKitTests[.](Tab|Window)'
-    'AkittyKitTests[.]WorkspaceApprovalTests/test[A-P]'
-    'AkittyKitTests[.]WorkspaceApprovalTests/(?!test[A-P])'
-    'AkittyKitTests[.]Workspace(?!ApprovalTests/)'
+python3 scripts/test_window_batches.py
+# A locked display can leave AppKit animation workers blocked across
+# tests. Run the window-heavy suites in bounded processes after the build.
+window_tests='^AkittyKitTests[.](Agent|(Akitty|CalmChrome|SiriIntent)Tests/|Tab|Window|Workspace)'
+saved_approval_test='AkittyKitTests.AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared'
+ax_tests=(
+    'AkittyKitTests.WorkspaceAccessibilityTests/testSystemAccessibilityForWorkspaceSelectionStatusAndReview'
+    'AkittyKitTests.WorkspaceTests/testSystemAccessibilityReadsOnlyVisibleWorkspacePanes'
+    'AkittyKitTests.AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl'
 )
-settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
-workspace_ax_test='WorkspaceAccessibilityTests/testSystemAccessibilityForWorkspaceSelectionStatusAndReview$|WorkspaceTests/testSystemAccessibilityReadsOnlyVisibleWorkspacePanes$'
-saved_approval_test='AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared$'
-grouped_tests=$(IFS='|'; echo "${window_groups[*]}")
-isolated_tests="$settings_ax_test|$workspace_ax_test|$saved_approval_test"
-swift test --package-path macos --skip "$grouped_tests|$isolated_tests"
-for group in "${window_groups[@]}"; do
-    swift test --skip-build --package-path macos --filter "$group" --skip "$isolated_tests"
-done
-swift test --skip-build --package-path macos --filter "$saved_approval_test"
+swift test --package-path macos --skip "$window_tests"
+python3 scripts/run-window-tests.py --batches "$window_tests" "$saved_approval_test" "${ax_tests[@]}"
+python3 scripts/run-window-tests.py "$saved_approval_test"
 # Exercise parallel approvals again with a constrained cooperative executor.
 strict_tests=(
-    'TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy$'
-    'AgentRequestTests/testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget$'
-    'AgentEventStoreTests/testRestartAcceptsRequestsWhileOldHandlerIsStillSuspended$'
-    'WorkspaceApprovalTests/testReclaimAndServiceStopCancelPendingAndQueuedCommands$'
-    'WorkspaceApprovalTests/testAttachIntentInterruptsAStalledListAndAttach$'
-    'WorkspaceApprovalTests/testOverviewCancelAndCloseInterruptAStalledCatalogWithoutDetachingTheLiveWindow$'
-    'WorkspaceApprovalTests/testDaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName$'
-    'WorkspaceApprovalTests/testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput$'
-    'WorkspaceApprovalTests/testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest$'
-    'WorkspaceApprovalTests/testCancellingTheHeadLeavesTheWindowAndNextWorkspaceRequestAlone$'
-    'WorkspaceApprovalTests/testCancellingAQueuedPermissionReturnsNoHookAnswer$'
-    'WorkspaceTests/testWorkspacePaneLabelAcceptsSaveDuringUnrelatedWriteAndDrainsOnQuit$'
-    'WorkspaceTests/testWorkspacePaneLabelClearStillCommitsWhenAWriteStartsDuringConfirmation$'
+    'AkittyMCPTests.TerminalToolsTests/testDifferentPanesWaitTogetherAndSamePaneStaysBusy'
+    'AkittyKitTests.AgentRequestTests/testNewPaneCompanionRequiresItsOwnApprovalAndReturnsOnlyTheNewTarget'
+    'AkittyKitTests.AgentEventStoreTests/testRestartAcceptsRequestsWhileOldHandlerIsStillSuspended'
+    'AkittyKitTests.WorkspaceApprovalTests/testReclaimAndServiceStopCancelPendingAndQueuedCommands'
+    'AkittyKitTests.WorkspaceApprovalTests/testAttachIntentInterruptsAStalledListAndAttach'
+    'AkittyKitTests.WorkspaceApprovalTests/testOverviewCancelAndCloseInterruptAStalledCatalogWithoutDetachingTheLiveWindow'
+    'AkittyKitTests.WorkspaceApprovalTests/testDaemonReplacementRetiresEveryTabAndRequiresANewReviewForTheSameName'
+    'AkittyKitTests.WorkspaceApprovalTests/testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput'
+    'AkittyKitTests.WorkspaceApprovalTests/testHistoryCancelsOnlyTheSelectedWaitingWorkspaceRequest'
+    'AkittyKitTests.WorkspaceApprovalTests/testCancellingTheHeadLeavesTheWindowAndNextWorkspaceRequestAlone'
+    'AkittyKitTests.WorkspaceApprovalTests/testCancellingAQueuedPermissionReturnsNoHookAnswer'
+    'AkittyKitTests.WorkspaceTests/testWorkspacePaneLabelAcceptsSaveDuringUnrelatedWriteAndDrainsOnQuit'
+    'AkittyKitTests.WorkspaceTests/testWorkspacePaneLabelClearStillCommitsWhenAWriteStartsDuringConfirmation'
 )
-LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 swift test --skip-build --package-path macos \
-    --filter "$(IFS='|'; echo "${strict_tests[*]}")"
+LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 python3 scripts/run-window-tests.py "${strict_tests[@]}"
 bash scripts/test-native-trace.sh
 native_bin=$(swift build --package-path macos --show-bin-path)
 # Build and link both sides, including the intent metadata, without
@@ -109,5 +98,4 @@ bash scripts/test_install.sh
 python3 scripts/check_public.py
 python3 scripts/check_public.py --messages HEAD
 # These tests finish launching the application and change its activation policy.
-swift test --skip-build --package-path macos --filter "$workspace_ax_test"
-swift test --skip-build --package-path macos --filter "$settings_ax_test"
+python3 scripts/run-window-tests.py --accessibility "${ax_tests[@]}"
