@@ -77,6 +77,8 @@ agent and Linux SSH tests use separate opt-in fixtures. Each system
 accessibility audit runs in its own process at the end. On a Mac
 with Accessibility permission, leave the desktop unlocked for these tests
 so macOS can expose the test windows to the system accessibility API.
+If the API cannot find a window, the gate runs the remaining audits and
+reports the missing window as a failure.
 The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
 This uses the private test app's own windows and a temporary shell to call
 all 14 Swift App Intents. It also checks history after relaunch and

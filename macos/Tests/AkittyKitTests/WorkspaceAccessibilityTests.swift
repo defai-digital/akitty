@@ -9,12 +9,13 @@ final class WorkspaceAccessibilityTests: XCTestCase {
     // Same-process AX queries can invoke AppKit directly on the calling thread.
     @MainActor private func readWindow(_ window: NSWindow, showing text: String) async throws -> [Audit.Element] {
         let title = window.title
-        var rows: [Audit.Element] = []
+        var tree: [Audit.Element]?
         for _ in 0..<40 {
-            rows = Audit.axElements(window: title) ?? []
-            if Audit.spoken(rows).contains(text) { break }
+            tree = Audit.axElements(window: title)
+            if let tree, Audit.spoken(tree).contains(text) { break }
             try await Task.sleep(for: .milliseconds(100))
         }
+        let rows = try XCTUnwrap(tree, Audit.missingWindow)
         XCTAssertTrue(Audit.spoken(rows).contains(text), Audit.spoken(rows))
         Audit.assertEveryControlIsNamed(rows)
         return rows

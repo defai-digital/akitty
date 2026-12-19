@@ -70,11 +70,18 @@ if __name__ == "__main__":
     if len(args) >= 3 and args[0] == "--batches":
         run_suites(args[1], args[2:])
     elif len(args) >= 2 and args[0] == "--accessibility":
-        # Each audit launches AppKit and may need Accessibility permission.
+        # Keep independent AppKit launches isolated. Report every unavailable
+        # window, even if an earlier audit failed, and still fail the gate.
         if len(set(args[1:])) != len(args) - 1:
             raise SystemExit("Duplicate accessibility test identifiers")
+        failures = []
         for audit in args[1:]:
-            run_batch([audit], accessibility=True)
+            try:
+                run_batch([audit], accessibility=True)
+            except SystemExit as error:
+                failures.append(f"{audit} ({error})")
+        if failures:
+            raise SystemExit("Failed accessibility audits\n" + "\n".join(failures))
     elif args and not args[0].startswith("-"):
         run_batch(args)
     else:

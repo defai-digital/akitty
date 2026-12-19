@@ -8,7 +8,8 @@ import runpy
 import unittest
 from unittest.mock import MagicMock, patch
 
-runner = runpy.run_path(str(Path(__file__).with_name("run-window-tests.py")))
+SCRIPT = str(Path(__file__).with_name("run-window-tests.py"))
+runner = runpy.run_path(SCRIPT)
 
 
 class WindowBatches(unittest.TestCase):
@@ -68,6 +69,19 @@ class WindowBatches(unittest.TestCase):
             process.stdout = ["Test skipped - Needs the Accessibility permission\n", result]
             runner["run_batch"]([name], accessibility=True)
             self.assertIn(name, log.getvalue())
+
+    def test_accessibility_gate_runs_every_audit_and_reports_only_the_failures(self):
+        names = ["AkittyKitTests.WorkspaceTests/test" + n for n in ("First", "Second", "Third")]
+        with patch("sys.argv", [SCRIPT, "--accessibility", *names]), \
+                patch("subprocess.Popen") as launch, redirect_stdout(StringIO()):
+            process = launch.return_value.__enter__.return_value
+            process.wait.side_effect = [1, 0, 0]
+            process.stdout = ["Test Case '-[AkittyKitTests.WorkspaceTests testSecond]' passed (0.1 seconds).\n"]
+            with self.assertRaisesRegex(SystemExit, "Failed accessibility audits") as failed:
+                runpy.run_path(SCRIPT, run_name="__main__")
+            self.assertEqual(launch.call_count, 3)
+            reported = [line.split()[0] for line in str(failed.exception).splitlines()[1:]]
+            self.assertEqual(reported, [names[0], names[2]])
 
 
 if __name__ == "__main__":

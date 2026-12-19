@@ -112,7 +112,11 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         }
     }
 
-    /// Reads an AX element tree in this process from a background thread, so the main thread can answer.
+    static let missingWindow = "The system accessibility API could not find the test window. "
+        + "Make sure the desktop is unlocked and the test host has Accessibility access."
+
+    /// Reads the system accessibility tree for this process. A missing
+    /// window is distinct from a window with missing or unnamed controls.
     nonisolated static func axElements(window title: String) -> [Element]? {
         let app = AXUIElementCreateApplication(getpid())
         AXUIElementSetMessagingTimeout(app, 5)
@@ -168,12 +172,13 @@ final class AgentAccessibilityAuditTests: XCTestCase {
         window.title = title; window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: AgentIntegrationsView(defaults: defaults)); window.orderFront(nil)
         defer { window.close() }
-        var elements: [Element] = []
+        var tree: [Element]?
         for _ in 0..<40 {
-            elements = await Task.detached { Self.axElements(window: title) ?? [] }.value
-            if Self.spoken(elements).contains("AX Code") && elements.contains(where: { $0.role == kAXButtonRole as String }) { break }
+            tree = await Task.detached { Self.axElements(window: title) }.value
+            if let tree, Self.spoken(tree).contains("AX Code"), tree.contains(where: { $0.role == kAXButtonRole as String }) { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
+        let elements = try XCTUnwrap(tree, Self.missingWindow)
         let spoken = Self.spoken(elements)
         print("AKITTY_A11Y_AGENTS \(elements.count) elements, \(elements.filter { $0.role == kAXButtonRole as String }.map(\.label))")
         Self.assertEveryControlIsNamed(elements)

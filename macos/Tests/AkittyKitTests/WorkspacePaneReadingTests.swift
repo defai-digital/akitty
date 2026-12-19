@@ -60,7 +60,8 @@ extension WorkspaceTests {
             // A same-process AX query can synchronously lay out NSSplitView.
             // Keep it on the main actor, even though it uses the system API.
             host.layoutIfNeeded()
-            let tree = try XCTUnwrap(AgentAccessibilityAuditTests.axElements(window: host.title))
+            let tree = try XCTUnwrap(AgentAccessibilityAuditTests.axElements(window: host.title),
+                                     AgentAccessibilityAuditTests.missingWindow)
             XCTAssertEqual(tree.filter { $0.role == kAXTextAreaRole }.map(\.label), expected)
             XCTAssertTrue(host.firstResponder === focused, "Reading the tree must not change the input target")
         }
