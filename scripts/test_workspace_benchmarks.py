@@ -624,6 +624,97 @@ class WorkspaceBenchmarks(unittest.TestCase):
         self.assertFalse(remaining)
         self.assertLessEqual(start, end)
 
+    def test_workspace_cleanup_archive_keeps_growth_flags_and_supplementary_samples(self):
+        text = performance_section("Daemon memory after workspace shutdown")
+        path = RESULTS / "workspace-cleanup-8acf561-2026-12-19.json"
+        archive = json.loads(path.read_bytes())
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        source = "8acf561454e530c2be30d01000942e030ce55bb5"
+        self.assertEqual((archive["schema"], archive["source"]), (1, source))
+        self.assertIn(source[:7], text)
+        self.assertEqual(archive["soak_sha256"], "d26ac55ef3f86ed88df5353f27b3d2a8cb81dfe29f186ebfd3fac478e2b42aba")
+        self.assertEqual(set(archive["diagnostic_sha256"]),
+                         {"churn-sampling.py", "churn-footprint.c", "map-diagnostic.py"})
+        for digest in archive["diagnostic_sha256"].values():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        runs = archive["runs"]
+        self.assertEqual(len(runs), 3)
+        self.assertEqual(len(archive["intervals_utc"]), len(runs))
+        helpers = {}
+        for platform, host in (("Darwin", "macos"), ("Linux", "linux")):
+            cycles = ROOT / f"docs/qualification/workspace-{host}-cycles-8acf561.json"
+            helpers[platform] = json.loads(cycles.read_bytes())["helper_sha256"]
+        trials = [("Mac", "Darwin", 8), ("Linux", "Linux", 4), ("Mac with vmmap", "Darwin", 8)]
+        for index, (label, platform, groups) in enumerate(trials):
+            with self.subTest(run=label):
+                data = runs[index]
+                self.assertEqual((data["source"], data["schema"], data["result"]),
+                                 (source, "diagnostic-churn-1", "pass"))
+                self.assertEqual((data["platform"], data["helper_sha256"]), (platform, helpers[platform]))
+                self.assertEqual((data["cycles"], data["workspaces"], data["panes_per_workspace"]),
+                                 (500, groups, 32 // groups))
+                start, end = map(read_timestamp, archive["intervals_utc"][index])
+                self.assertAlmostEqual((end - start).total_seconds(), data["elapsed_seconds"], delta=10)
+                self.assertEqual((data["seconds_per_cycle"], data["reattach_every"], data["interval_seconds"]),
+                                 (6, 3, 0.5))
+                self.assertEqual(data["verified_output_samples"],
+                                 sum(data["input_to_snapshot_histogram_upper_ms"].values()))
+                self.assertEqual((data["verified_output_samples"], data["verified_reattachments"]),
+                                 (192000, groups * 2000))
+                snapshots = data["daemon_samples"]
+                self.assertEqual(snapshots[0], {"seconds": 0, **data["daemon_baseline"]})
+                for earlier, later in zip(snapshots, snapshots[1:]):
+                    self.assertGreaterEqual(round(later["seconds"] - earlier["seconds"], 2), 30)
+                    self.assertLess(later["seconds"], data["elapsed_seconds"])
+                for key, peak in data["daemon_peak"].items():
+                    self.assertLessEqual(max(r[key] for r in snapshots), peak)
+                rows = data["cycle_samples"]
+                self.assertEqual([r["cycle"] for r in rows], list(range(1, 501)))
+                self.assertEqual({(r["descriptors"], r["threads"]) for r in rows}, {(5, 2)})
+                previous = 0
+                for row in rows:
+                    self.assertGreaterEqual(round(row["seconds"] - previous, 2), 6)
+                    previous = row["seconds"]
+                self.assertAlmostEqual(previous, data["elapsed_seconds"], delta=0.01)
+                self.assertEqual({k: rows[-1][k] for k in data["daemon_after"]}, data["daemon_after"])
+
+                fields = {"rss_kib": "RSS"}
+                if platform == "Darwin":
+                    fields["physical_footprint_kib"] = "Physical footprint"
+                else:
+                    fields["anonymous_rss_kib"] = "Anonymous RSS"
+                self.assertEqual(set(data["metrics"]), set(fields))
+                flags = []
+                for field, title in fields.items():
+                    values = [r[field] for r in rows]
+                    self.assertGreater(min(values), 0)
+                    windows = [median(values[i:i + 50]) for i in range(0, 500, 50)]
+                    rises = sum(windows[j] > windows[j - 1] for j in range(3, 10))
+                    change = (windows[-1] - windows[2]) * 100 / windows[2]
+                    if change > 10:
+                        flags.append(field + ".growth")
+                    if rises >= 6:
+                        flags.append(field + ".trend")
+                    expected = dict(medians=windows, peak_settled=max(values), rises=rises,
+                                    growth_percent=round(change, 5))
+                    self.assertEqual(data["metrics"][field], expected)
+                    self.assertIn(f"| {label} | {title} | {windows[2]:,g} | {windows[-1]:,g} | "
+                                  f"{change:+.3f}% | {rises}/7 | {max(values):,} |", text)
+                self.assertEqual(data["flags"], flags)
+        self.assertIn("rss_kib.growth", runs[0]["flags"])
+        late_rss = [row["rss_kib"] for row in runs[0]["cycle_samples"][300:]]
+        self.assertIn(f"between {min(late_rss):,} and {max(late_rss):,} KiB", text)
+        self.assertEqual([s["cycle"] for s in archive["samples"]], [1] + list(range(50, 501, 50)))
+        for sample in archive["samples"]:
+            row = runs[2]["cycle_samples"][sample["cycle"] - 1]
+            keys = ("rss_kib", "descriptors", "threads", "physical_footprint_kib")
+            self.assertEqual(sample["before"], {k: row[k] for k in keys})
+            self.assertEqual(sample["pagesize"], 16384)
+            self.assertEqual((len(sample["all_regions"]), len(sample["malloc_zones"])), (8, 9))
+            self.assertEqual(sample["malloc_zones"][3:6], ["0", "890", "85K"])
+        start, end = (archive["samples"][i]["malloc_zones"] for i in (3, -1))
+        self.assertEqual((start[1:3], end[1:3]), (["2179", "1280"], ["2268", "1203"]))
+
     def test_paired_pty_and_headless_workloads(self):
         first, repeat = performance_section("Workspace PTY and headless checks").split(
             "\n### Repeat after workspace transport changes\n")

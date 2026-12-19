@@ -12,7 +12,9 @@ Native Mac app and browser rendering need separate measurements.
   120 Hz and 30 Hz displays. [Workspace PTY and headless checks](#workspace-pty-and-headless-checks)
   cover two separate sets of 24 pairs against 2.7.3.
 - [Hidden workspace CPU and memory](#hidden-workspace-cpu-and-memory)
-  compares background updates at 1, 8 and 32 panes.
+  compares background updates at 1, 8 and 32 panes. The separate
+  [shutdown test](#daemon-memory-after-workspace-shutdown) follows
+  one daemon through 500 sets of 32 new shells.
 - [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
   with four other terminals. [Paired release checks](#paired-release-checks)
   measure the effect of upgrading with and without scrollback.
@@ -635,6 +637,60 @@ open listing connection. After each run the daemon returned to six
 descriptors. Three threads remained compared with two at startup.
 The driver checked for a surviving original PID, a remaining child
 and any listed workspace before terminating its private daemon.
+
+## Daemon memory after workspace shutdown
+
+**One Mac run exceeded the 10% RSS threshold.** The daemon's resident
+set grew 52.177% between the specified windows while its physical
+footprint fell 19.549%. RSS stayed between 68,080 and 68,224 KiB in
+cycles 301–500. The original comparison still counts. On Linux both
+resident and anonymous memory fell slightly.
+
+On 19 December 2026 UTC each diagnostic used a fresh private daemon
+from `8acf561` and started 16,000 shells in 500 groups of 32. The M3 Max
+running macOS 27.2.1 used eight workspaces of four panes. The Linux ARM64
+container used four workspaces of eight panes. Other tests ran at the
+same time. The [records](../benchmarks/results/workspace-cleanup-8acf561-2026-12-19.json)
+include the samples, executable and driver digests and UTC intervals.
+Run `python3 scripts/test_workspace_benchmarks.py` to recompute the
+summary from those records.
+
+The diagnostics called `run` in [workspace-soak.py](../scripts/workspace-soak.py)
+with 500 cycles, six seconds per cycle, a 0.5-second input interval and
+reattachment every third batch. The ordinary command line caps cycles
+at 100. After each group the same cleanup checks verified an empty
+workspace list, no surviving child and settled thread and descriptor
+counts. The driver then recorded `ri_phys_footprint` on macOS or
+`RssAnon` from the daemon's proc status on Linux. Each group left five
+descriptors and two threads, including the child reaper.
+
+All memory values are in KiB. Each run has ten blocks of 50 cycles.
+After the first 100 cycles, flag growth above 10% from the first
+remaining median to the last, or an increase in six or more of the
+seven steps. The peak covers all 500 post-cleanup samples.
+
+| Run | Measure | 101–150 | 451–500 | Change | Rises | Peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Mac | RSS | 44,832 | 68,224 | +52.177% | 5/7 | 68,224 |
+| Mac | Physical footprint | 6,384 | 5,136 | -19.549% | 3/7 | 22,560 |
+| Linux | RSS | 22,988 | 22,810 | -0.774% | 2/7 | 30,560 |
+| Linux | Anonymous RSS | 19,760 | 19,582 | -0.901% | 2/7 | 27,332 |
+| Mac with vmmap | RSS | 41,360 | 42,768 | +3.404% | 5/7 | 42,784 |
+| Mac with vmmap | Physical footprint | 5,840 | 6,016 | +3.014% | 5/7 | 21,328 |
+
+All three runs verified 192,000 output samples each. The Mac runs
+verified 16,000 workspace reattachments each and Linux verified 8,000.
+The second Mac run also sampled `vmmap -pages -summary` after cycle 1
+and every 50 cycles. The malloc zones reported 890 allocations and
+about 85 KiB allocated at all 11 observations. From cycles 150 to 500,
+resident pages in those zones rose from 2,179 to 2,268 and dirty pages
+fell from 1,280 to 1,203. Pages were 16 KiB. No sampled malloc zone
+total showed swapped pages.
+
+Inspecting the maps can briefly pause the daemon. This separate run
+did not reproduce the first Mac's RSS increase or establish its cause.
+These observations cannot rule out a leak or establish memory use
+during a continuous 72-hour workload.
 
 ## Workspace PTY and headless checks
 
