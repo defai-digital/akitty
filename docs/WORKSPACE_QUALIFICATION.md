@@ -29,7 +29,7 @@ tests verify execution separately with files written by private shells.
 | --- | --- | --- |
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
-| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
+| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | Investigate the 10.541% host RSS increase during the longer move test. Repeat on the distribution candidate. |
 | Q4. 100 SSH interruptions | [Four-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
@@ -360,11 +360,23 @@ released every view on detach. The duration includes the time spent
 restoring and releasing the windows. The [commands and layout checks](../CONTRIBUTING.md#optional-qualification-runs)
 describe what the host observed.
 
+At `28feaf0`, each of eight workspaces kept four panes in two tabs.
+Each of 1,000 rounds included 64 seconds of attached output. An earlier
+attempt at `d5a0418` stopped with a broken pipe on the test driver's
+listing connection after the helper's idle limit. The driver now opens
+a fresh connection for each listing. The repeat verified 32,000 pane mounts
+with the original PTY processes. The helper idle limit is unchanged.
+
 At `2f3cbc9`, the host restored four pairs of three-pane and five-pane
 workspaces. Each round kept all eight windows attached for 60 seconds.
 The 1,000 rounds covered 32,000 pane mounts, including each starter's
 last single-pane tab. This helper had SHA-256
 `2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2`.
+
+At `4a1a745`, the host repeated the [pane moves](#moving-live-panes-between-tabs)
+with 42 seconds of attached output per round. All 32,000 pane mounts
+and 12,000 moves passed the layout, process, focus and object release
+checks. **The resource check exited with a host RSS warning.**
 
 At `10647a8`, eight workspaces repeated four split layouts with unequal
 column widths and row heights. Each of 1,000 rounds included 36 seconds
@@ -375,7 +387,9 @@ Visible rendering is measured [separately](PERFORMANCE.md#workspace-output-acros
 
 | Workload | Moves | Duration | Notifications | Snapshot replies |
 | --- | ---: | ---: | ---: | ---: |
+| [Fixed splits](qualification/appkit-remount-fixed64.json) | 0 | 65,935.278 s | 10,707,472 | 10,800,862 |
 | [Mixed starters](qualification/appkit-remount-starters.json) | 0 | 62,007.584 s | 10,058,785 | 10,152,148 |
+| [Moving panes](qualification/appkit-remount-held-moves.json) | 12,000 | 44,839.967 s | 6,671,503 | 6,787,326 |
 | [Stacked splits](qualification/appkit-remount-stacks.json) | 0 | 38,519.089 s | 6,669,789 | 6,782,555 |
 
 Each pair compares post-detach medians in the second and final tenths
@@ -386,10 +400,26 @@ time. Their CPU percentages cannot isolate the cost of a layout.
 
 | Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads | Active CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Fixed splits host | 153856 → 149696 | -2.704% | 162304 | 8 → 8 | 43 → 44 | 10.106% |
+| Fixed splits helper | 25904 → 19248 | -25.695% | 26176 | 294 → 294 | 66 → 66 | 2.564% |
 | Mixed starters host | 152696 → 157408 | +3.086% | 163520 | 8 → 8 | 44 → 45 | 9.798% |
 | Mixed starters helper | 25696 → 19264 | -25.031% | 26000 | 294 → 294 | 66 → 66 | 2.536% |
+| Moving panes host | 161344 → 178352 | +10.541% | 179184 | 8 → 8 | 46 → 46 | 10.648% |
+| Moving panes helper | 26496 → 22384 | -15.519% | 26768 | 294 → 294 | 66 → 66 | 2.422% |
 | Stacked splits host | 149280 → 157664 | +5.616% | 162448 | 8 → 8 | 43 → 46 | 12.093% |
 | Stacked splits helper | 26048 → 20784 | -20.209% | 26304 | 294 → 294 | 66 → 66 | 2.430% |
+
+The moving host exceeded the 10% threshold by 0.541 percentage points.
+The last five 100-round medians increased on every comparison. The
+earlier fixed splits test had a different hold and source revision.
+These runs cannot distinguish the cost of pane moves from the effect
+of time, output or background load. The [follow-up comparison](../CONTRIBUTING.md#compare-memory-during-pane-moves)
+uses a fixed control with the same hold and records additional memory
+counters in both hosts.
+
+| Moving host, detached | 501–600 | 601–700 | 701–800 | 801–900 | 901–1,000 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Resident KiB | 167176 | 172536 | 175816 | 177544 | 178352 |
 
 ### Host memory after detaching
 

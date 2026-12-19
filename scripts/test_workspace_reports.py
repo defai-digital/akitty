@@ -246,6 +246,9 @@ class WorkspaceReports(unittest.TestCase):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
     def test_longer_attachments_keep_the_original_shells_and_split_geometry(self):
+        self.check_remount(
+            "appkit-remount-fixed64.json", 1000, 8, 64, source="28feaf0", schema=1,
+            helper="46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633")
         data = self.check_remount(
             "appkit-remount-stacks.json", 1000, 8, 36, source="10647a8", schema=4,
             helper="8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a")
@@ -256,6 +259,16 @@ class WorkspaceReports(unittest.TestCase):
         data = self.check_remount("appkit-remount-starters.json", 1000, 8, 60,
                                   source="2f3cbc9", helper=helper, schema=2)
         self.assertEqual(data["starter_pane_counts"], [3, 5] * 4)
+
+    def test_held_pane_moves_retain_the_host_rss_warning_and_late_growth(self):
+        data = self.check_remount(
+            "appkit-remount-held-moves.json", 1000, 8, 42, source="4a1a745", moves=12000,
+            helper="ec1d9f6b2b636fad8a3e3160d05fbb6ecdb895cf84dc7b518d870bb0198f4684", flags=["host.rss_kib"])
+        resident = [sample["detached"]["host"]["rss_kib"] for sample in data["samples"]]
+        late = [median(resident[i:i + 100]) for i in range(500, 1000, 100)]
+        self.assertTrue(all(a < b for a, b in zip(late, late[1:])))
+        self.assertIn("| Resident KiB | " + " | ".join(f"{v:g}" for v in late) + " |",
+                      (DOCS / "WORKSPACE_QUALIFICATION.md").read_text())
 
     def test_two_projects_keep_the_same_eight_shells_across_detach(self):
         data = self.check_remount(
