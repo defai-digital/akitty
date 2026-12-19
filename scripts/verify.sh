@@ -40,12 +40,15 @@ npm --prefix packages/akitty-web exec -- playwright install chromium firefox web
 npm --prefix packages/akitty-web run test:browser
 # AppKit can keep animation workers alive across tests when the display is
 # locked. Give each window-heavy group its own process so delayed animations
-# cannot starve session cleanup in the next group. Run ungrouped tests first.
+# cannot starve session cleanup in the next group. The approval suite on
+# its own can saturate the worker pool, so split it into complementary
+# filters. Run ungrouped tests first.
 window_groups=(
     'AkittyKitTests[.]Agent'
     'AkittyKitTests[.](Akitty|CalmChrome|SiriIntent)Tests/'
     'AkittyKitTests[.](Tab|Window)'
-    'AkittyKitTests[.]WorkspaceApprovalTests/'
+    'AkittyKitTests[.]WorkspaceApprovalTests/test[A-P]'
+    'AkittyKitTests[.]WorkspaceApprovalTests/(?!test[A-P])'
     'AkittyKitTests[.]Workspace(?!ApprovalTests/)'
 )
 settings_ax_test='AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl$'
