@@ -2,6 +2,7 @@
 
 from collections import Counter
 from copy import deepcopy
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -176,7 +177,7 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
         self.check_native_ssh("fcdc8de", "100")
-        for source in ("5cc46ac", "6bd4a64", "19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2"):
+        for source in ("5cc46ac", "6bd4a64", "19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2", "f8ffd84"):
             with self.subTest(source=source):
                 self.check_native_ssh(source, "0ae4889")
 
@@ -186,6 +187,52 @@ class WorkspaceReports(unittest.TestCase):
             with self.subTest(source=source):
                 self.check_project(source)
                 self.check_project(source, interruption=True)
+
+    def test_repeated_project_interruptions_preserve_all_three_clients_replies(self):
+        runs = [
+            ("detach-100-f8ffd84", "Window close after cleanup", 100, 1),
+            ("interrupt-100-f8ffd84", "Host exit after cleanup", 100, 1),
+            ("detach-100-dfcc3cc", "Shared group window close", 100, 1),
+            ("interrupt-100-dfcc3cc", "Shared group host exit", 100, 1),
+            ("detach-repeat-100-8f40f57", "Window close", 100, 1),
+            ("interrupt-100-8f40f57", "Host exit", 100, 1),
+            ("interrupt-100-913df25", "Earlier host exit", 100, 1),
+        ]
+        directory = DOCS / "qualification"
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        baseline = json.loads((directory / "appkit-project-13e24d2.json").read_bytes())
+        for tag, title, count, interval in runs:
+            with self.subTest(run=tag):
+                mode, *_, source = tag.split("-")
+                report = directory / f"appkit-project-{tag}.json"
+                data = json.loads(report.read_bytes())
+                command = "scripts/test-workspace-project.sh" + (" --interrupt" if mode == "interrupt" else "")
+                self.assertEqual(data["command"], f"{command} --cycles {count} {interval}")
+                self.assertRegex(data["source"], rf"^{source}[0-9a-f]{{33}}$")
+                self.assertNotIn("modified_source", data)
+                for key in ("test", "macos", "architecture"):
+                    self.assertEqual(data[key], baseline[key])
+                linux = data["linux_report"]
+                self.assertEqual(linux["versions"], baseline["linux_report"]["versions"])
+                self.assertEqual((linux["cycles"], linux["interval_seconds"]), (count, interval))
+                turns = 2 * count + 1
+                self.assertEqual((linux["rounds"], linux["receipts"]), (turns, 3 * turns))
+
+                # The host times the full detached window. Each client measures
+                # the gap between its receipt and the next prompt in the container.
+                detached = data["detached_ms"]
+                gaps = linux["client_pauses_ms"]
+                clients = ("ax-code", "claude", "codex")
+                self.assertEqual(set(gaps), set(clients))
+                for series in (detached, *gaps.values()):
+                    self.assertEqual(len(series), count)
+                    self.assertTrue(all(type(ms) is int and ms >= interval * 1000 for ms in series))
+                    self.assertLess(sum(series), data["xctest_seconds"] * 1000)
+                self.assertIn(f"| [{title}](qualification/{report.name}) | `{source}` | {count} × {interval:,} | "
+                              f"{data['xctest_seconds']:,.3f} | {sum(detached) / 1000:,.3f} | {turns} | {3 * turns} |",
+                              text)
+                shortest = " | ".join(f"{min(gaps[key]):,}" for key in clients)
+                self.assertIn(f"| {title} | {min(detached):,} | {max(detached):,} | {shortest} |", text)
 
     def check_project(self, source, interruption=False):
         directory = DOCS / "qualification"
@@ -228,9 +275,108 @@ class WorkspaceReports(unittest.TestCase):
             "claude-code-deny", "claude-code-allow", "codex-deny", "codex-allow", "reclaim", "detach", "after-attach"
         ])
 
+    def check_window_samples(self, name, run):
+        raw = (DOCS / "qualification" / f"occluded-{name}.tsv").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), run["samples_sha256"])
+        rows = [list(map(int, line.split(b"\t"))) for line in raw.splitlines()]
+        self.assertEqual(len(rows), 1000)
+        previous = 0
+        for index, (ordinal, elapsed, delay, threads, rss) in enumerate(rows, 1):
+            self.assertEqual(ordinal, index)
+            self.assertGreater(min(delay, threads, rss), 0)
+            self.assertGreaterEqual(elapsed - previous, delay + 100_000_000)
+            previous = elapsed
+        self.assertEqual(run["elapsed_seconds"], round(previous / 1e9, 3))
+        for field, column in (("threads", 3), ("rss_kib", 4)):
+            values = [row[column] for row in rows]
+            self.assertEqual(run[field], dict(min=min(values), max=max(values), early=median(values[100:200]),
+                                               late=median(values[900:])))
+        delays = sorted(row[2] for row in rows)
+        self.assertEqual(run["observed_ms_p50_p95_p99_max"],
+                         [round(delays[rank - 1] / 1e6, 3) for rank in (500, 950, 990, 1000)])
+
+    def test_occluded_window_results_match_raw_samples_and_keep_the_transient_peaks(self):
+        report = DOCS / "qualification" / "appkit-window-lifetimes-f8ffd84.json"
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f"(qualification/{report.name})", text)
+        data = json.loads(report.read_bytes())
+        probe = DOCS.parent / "benchmarks" / "workspace-occluded.swift"
+        self.assertEqual(hashlib.sha256(probe.read_bytes()).hexdigest(), data["probe_sha256"])
+        self.assertEqual(data["sample_fields"], ["round", "elapsed_ns", "observed_detach_ns", "threads", "rss_kib"])
+        self.assertEqual(data["minimum_delay_before_sampling_ms"], 100)
+        runs = data["runs"]
+        self.assertEqual(set(runs), {"8f40f57-normal", "8f40f57-strict", "8f40f57-trace-a", "8f40f57-trace-b",
+                                     "96571df-normal", "96571df-strict", "f8ffd84-normal"})
+        self.assertEqual(len({r["samples_sha256"] for r in runs.values()}), len(runs))
+        peaks = set()
+        for name, run in runs.items():
+            with self.subTest(run=name):
+                self.assertRegex(run["source"], rf"^{name.split('-')[0]}[0-9a-f]{{33}}$")
+                self.assertEqual(run["rounds"], 1000)
+                self.assertGreaterEqual(run["xctest_seconds"], run["elapsed_seconds"])
+                self.assertRegex(run["debug_helper"], r"^[0-9a-f]{64}$")
+                self.check_window_samples(name, run)
+                t, r = run["threads"], run["rss_kib"]
+                growth = round(100 * (r["late"] / r["early"] - 1), 3)
+                self.assertEqual(growth, run["rss_change_percent"])
+                flags = {"thread_growth": t["late"] - t["early"] > 2, "peak": t["max"] >= 80,
+                         "rss_growth": r["late"] > 1.1 * r["early"]}
+                self.assertEqual(flags, run["flags"])
+                self.assertFalse(flags["thread_growth"] or flags["rss_growth"])
+                if flags["peak"]:
+                    peaks.add(name)
+                delay = run["observed_ms_p50_p95_p99_max"]
+                self.assertIn(f"| {name} | {run['xctest_seconds']:.3f} | {t['max']} | {r['early']:,.0f} | "
+                              f"{r['late']:,.0f} | {growth:+.3f}% | {delay[1]:.3f} | {delay[3]:.3f} | "
+                              f"{'Peak' if flags['peak'] else 'None'} |", text)
+        self.assertEqual(peaks, {"8f40f57-normal", "8f40f57-trace-a"})
+
+    def test_host_controls_distinguish_object_retention_from_child_lifetime(self):
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        data = json.loads((DOCS / "qualification" / "appkit-window-lifetimes-f8ffd84.json").read_bytes())
+        traces = data["thread_samples"]
+        stall = data["earlier_stall"]["checkpoints"]
+        self.assertEqual((stall["resume"], stall["held"], stall["run"]), (79, 160, 159))
+        self.assertEqual(traces["stalled"]["most_ticks"], 313)
+        self.assertEqual(traces["stalled"]["animation_at_every_tick"], 80)
+        self.assertEqual(traces["trace-a-spike"]["animation_at_every_tick"], 0)
+        self.assertEqual(traces["trace-a-spike"]["distinct_workspace_power_queues"], 490)
+        self.assertEqual(data["observer_iterations"], [0, 20, 200, 1000])
+        self.assertEqual(data["observer_controls"]["wake"], data["observer_iterations"])
+        self.assertEqual(data["observer_controls"]["once"], [0, 1, 1, 1])
+        self.assertEqual(data["five_pane_rounds"], [1, 20, 100, 200])
+        trials = data["five_pane_trials"]
+        self.assertTrue(trials["reverse-baseline"]["production_source"].startswith("dfcc3cc"))
+        self.assertEqual(trials["combined"]["production_source"], data["runs"]["96571df-normal"]["source"])
+        self.assertEqual(trials["forwarded"]["draft_patch_sha256"], trials["reverse-forwarded"]["draft_patch_sha256"])
+        for key in ("baseline", "forwarded"):
+            self.assertEqual(trials[key]["notifiers"], trials[f"reverse-{key}"]["notifiers"])
+        for key, label in [("reverse-baseline", "`dfcc3cc`"), ("reverse-forwarded", "Single observer draft"),
+                           ("combined", "`96571df`")]:
+            groups = [trials[key][field] for field in ("notifiers", "task_objects", "file_handle_objects")]
+            columns = " | ".join(", ".join(map(str, group)) for group in groups)
+            self.assertIn(f"| {label} | {columns} |", text)
+        self.assertEqual(trials["combined"]["descriptors"], [17] * 4)
+        self.assertEqual(trials["combined"]["children"], [1] * 4)
+        controls = data["launch_controls_after_3s"]
+        self.assertEqual(data["launch_control_fields"], ["weak_process_objects", "weak_file_handle_objects",
+                                                         "live_child_pids"])
+        self.assertTrue(all(row[2] == 0 for mode in controls.values() for row in mode.values()))
+        for end in ("eof", "signal"):
+            self.assertEqual(controls["current"][end], [80, 80, 0])
+            self.assertEqual(controls["noop"][end], [0, 0, 0])
+        self.assertEqual({k: sum(v) for k, v in data["shell_warnings_per_1200"].items()},
+                         {"baseline": 19, "candidate": 0})
+        self.assertEqual(data["warning_lengths_bytes"], [59] * 19)
+        transcript = data["transcript_stops"]
+        self.assertEqual((transcript["pane"], transcript["turn"], transcript["rows"], transcript["mismatch_bytes"]),
+                         (2, 1, 3, 53))
+        self.assertEqual(transcript["original_cause"], "unknown")
+        self.assertIs(transcript["synthetic_warning_rejected"], True)
+
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
-        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2"):
+        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2", "8f40f57", "f8ffd84"):
             with self.subTest(source=source):
                 self.check_recovery(source, f"appkit-recovery-100-{source}.json")
 
@@ -325,11 +471,14 @@ class WorkspaceReports(unittest.TestCase):
     def test_memory_counter_trials_distinguish_footprint_from_rss_growth(self):
         debug = "93f9448625780008b709c3c918bf0f5dde1b4f118c0c3dfa74606b47d9a5da5c"
         release = "384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd"
+        cleanup = "5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2"
         for run, label, sha, helper, moves, flags in (
             ("trial-moves", "Draft moving", "601f37c", debug, 150, []),
             ("trial-fixed", "Draft fixed", "63db8e0", debug, 0, ["host_memory.footprint_bytes"]),
             ("quick-moves", "Release moving", "ed78b71", release, 150, []),
             ("quick-fixed", "Release fixed", "ed78b71", release, 0, []),
+            ("cleanup-moves", "Cleanup moving", "f8ffd84", cleanup, 150, []),
+            ("cleanup-fixed", "Cleanup fixed", "f8ffd84", cleanup, 0, []),
         ):
             with self.subTest(run=run):
                 data = self.check_remount(f"appkit-remount-memory-{run}.json", 100, 1, 0,
@@ -728,6 +877,8 @@ class WorkspaceReports(unittest.TestCase):
                               "afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2")
         cycles = json.loads((DOCS / "qualification/workspace-linux-cycles-8acf561.json").read_text())
         self.check_reconnects("8acf561454e530c2be30d01000942e030ce55bb5", 6, "AppKit SSH at `8acf561`",
+                              cycles["helper_sha256"])
+        self.check_reconnects("f8ffd84dc7f998ed3430a9139f5c3638a96cd6ad", 6, "AppKit SSH at `f8ffd84`",
                               cycles["helper_sha256"])
 
     def check_reconnects(self, source, hold, label, helper):

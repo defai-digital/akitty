@@ -580,6 +580,51 @@ summarizes complete pairs only. Keep each attempt separate. Check the
 declared plan against the original command for older raw files that lack
 one. The reporter cannot infer missing whole rounds in those files.
 
+## Closing fully covered windows
+
+The [covered-window measurements](../docs/WORKSPACE_QUALIFICATION.md#fully-covered-windows)
+exercise the debug AppKit host with a private daemon and five real shells.
+For each of 1,000 cycles the [XCTest probe](workspace-occluded.swift)
+opens an actual window, checks the original pane order, focus and shell
+responses, then requires the window to be completely occluded before
+closing. It stops if the window becomes visible at that check. Use a
+dedicated Mac where the window will stay covered for the entire run.
+The probe makes no changes to screen lock, power or display preferences.
+
+From the current repository root in Bash, copy the probe into an isolated
+checkout of the measured revision. Each invocation needs a fresh empty
+output file. Use `revision=8f40f57` for the earlier build. For the strict
+run set `LIBDISPATCH_COOPERATIVE_POOL_STRICT=1` instead of unsetting it.
+
+```sh
+(
+  set -e
+  revision=96571df
+  trial=$(mktemp -d)
+  git clone --quiet --local --no-checkout . "$trial/source"
+  git -C "$trial/source" checkout --quiet --detach "$(git rev-parse "$revision")"
+  cp benchmarks/workspace-occluded.swift "$trial/source/macos/Tests/AkittyKitTests/WorkspaceOccludedLifetimeProbe.swift"
+  cd "$trial/source"
+  source scripts/rust-toolchain.sh
+  export MACOSX_DEPLOYMENT_TARGET=27.2 AKITTY_RUST_LIB_DIR="$PWD/target/debug"
+  cargo build --workspace --locked
+  AK_CLOSE_RECORD=$(mktemp "$trial/close.XXXXXXXX")
+  export AK_CLOSE_RECORD
+  printf 'Observations in %s\n' "$AK_CLOSE_RECORD"
+  unset LIBDISPATCH_COOPERATIVE_POOL_STRICT
+  swift test --package-path macos --filter WorkspaceTests/testRepeatedCloseOnOccludedDisplay
+)
+```
+
+Require one passing test and exactly 1,000 rows. The five tab-separated
+columns give the round, elapsed nanoseconds, nanoseconds from the close
+call until detach was observed, host thread count and host RSS in KiB.
+The last two values are sampled after a further 100 ms. No terminal text
+is written to the series. The measurements include work in the test host
+and do not measure visible frame latency. Keep traced runs separate.
+Use `python3 -IB scripts/test_workspace_reports.py` in the current checkout
+to validate the seven archived series without running the window test.
+
 ## Workspace scrollback and memory
 
 On macOS, use a clean build of each helper. The following loop takes

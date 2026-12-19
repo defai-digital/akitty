@@ -9,7 +9,8 @@ development revisions. The longest continuous shell run lasted 22 hours
 a full day, multiple days or a production release.
 
 The [instructions](../CONTRIBUTING.md#optional-qualification-runs) explain
-how to repeat the tests. Each linked JSON file retains all reported samples.
+how to repeat the tests. Linked JSON reports retain the measurements used
+in each table. The covered-window report references seven full TSV series.
 Run `python3 scripts/test_workspace_reports.py` to cross-check links, helper
 digests, sample counts, cycle boundaries and receipts without opening a
 terminal or contacting a provider. These checks validate internal consistency.
@@ -29,9 +30,9 @@ tests verify execution separately with files written by private shells.
 | --- | --- | --- |
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [display scale changes](#restoring-splits-across-display-scales), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
-| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | Investigate the 10.541% host RSS increase during the longer move test. Repeat on the distribution candidate. |
+| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fully covered windows](#fully-covered-windows), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | Investigate the 10.541% host RSS increase during the longer move test. Repeat on the distribution candidate. |
 | Q4. 100 SSH interruptions | [Short and four-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
-| Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
+| Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions), [repeated window closes](#repeated-window-closes-with-three-coding-clients) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
 | Q7. Visible output P95 ≤ 50 ms | [Three display modes](PERFORMANCE.md#workspace-output-across-displays) show repeated passes at 75 and 120 Hz. [Per-frame measurements](PERFORMANCE.md#workspace-presentation-by-frame) confirm the 30 Hz delay. | The 30 Hz result remains outside the target. |
 | Q8. Foreground input P95 ≤ 100 ms | [Input under output](PERFORMANCE.md#workspace-output-across-displays) uses eight continuously updating background panes. | Check performance on the second Mac. The probe excludes hardware keyboard and panel response time. |
@@ -39,7 +40,7 @@ tests verify execution separately with files written by private shells.
 | Q10. Paired throughput | [Two sets of 24 pairs](PERFORMANCE.md#workspace-pty-and-headless-checks) against 2.7.3. The [repeat](PERFORMANCE.md#repeat-after-workspace-transport-changes) found a 3.96% median drop in native synchronized-screen throughput with 11 losses over 5%. | Track that workload and investigate any reproducible decline over 5% on the candidate. |
 | Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, graphics and input regressions. | Exercise real input methods and third-party programs interactively. |
 | Q12. Local decisions | [Approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) cover concurrent decisions, cancellation, expiry, detach and uncertain delivery. The [private host](SIRI.md#test-app-intents-in-a-private-app) checks refusal when a signing identity cannot be verified. | Confirm the target, one-shot decision and receipt in the Developer ID signed app. Keep SSH preview assessment separate. |
-| Q13. Wake and helper loss | [Delayed screens](../macos/Tests/AkittyKitTests/WorkspaceDelayTests.swift) use simulated wake. [Reconnection](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) checks replacement and removal. | Put a test Mac through actual sleep and wake with both local and SSH workspaces. |
+| Q13. Wake and helper loss | [Delayed screens](../macos/Tests/AkittyKitTests/WorkspaceDelayTests.swift) and [two groups of panes](../macos/Tests/AkittyKitTests/WorkspaceWakeTests.swift) use simulated wake. [Reconnection](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) checks replacement and removal. | Put a test Mac through actual sleep and wake with both local and SSH workspaces. |
 | Q14. Accessibility | [System accessibility audit](../macos/Tests/AkittyKitTests/WorkspaceAccessibilityTests.swift) and keyboard tests exercise review controls and workspace selection. | Have a person complete the [VoiceOver and keyboard walkthrough](ACCESSIBILITY.md) and record the outcome. |
 
 [Remote Bash permission review](USER_GUIDE.md#review-a-remote-bash-permission-request)
@@ -83,6 +84,7 @@ cannot rule out slower growth.
 | [Mac AppKit alongside the repeated project tests](qualification/app-intents-ssh-13e24d2.json) | All seven turns passed at `13e24d2` in 32.401 s of XCTest time. |
 | [Mac AppKit after PTY startup changes](qualification/app-intents-ssh-8acf561.json) | All seven turns passed at `8acf561` in 31.334 s of XCTest time. |
 | [Mac AppKit after display changes](qualification/app-intents-ssh-25ee3b2.json) | All seven turns passed at `25ee3b2` in 31.780 s of XCTest time. |
+| [Mac AppKit after relay cleanup](qualification/app-intents-ssh-f8ffd84.json) | All seven turns passed at `f8ffd84` in 31.379 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -135,9 +137,9 @@ the default three turns in both modes. The [window close](qualification/appkit-p
 took 19.420 s of XCTest time and the [abrupt exit](qualification/appkit-project-interrupt-13e24d2.json)
 took 20.620 s of XCTest time. Each run checked nine client receipts
 and every nonempty line between the shell's start and end markers.
-Running the recipe as a single job avoids intermittent process group
-warnings observed when interactive macOS `sh` ran a loop of short
-commands, including in a separate PTY without AkiTTY.
+The single job reduced the number of launches per pane. A separate
+PTY test [still reproduced intermittent warnings](#repeated-window-closes-with-three-coding-clients)
+from interactive macOS `sh` without AkiTTY.
 
 After the PTY startup and display changes, both exit paths preserved
 the five original shells, all nine client replies and their ordering.
@@ -162,6 +164,116 @@ exercise covers shell continuity and response routing. It does not
 qualify conversation resume, tool permissions or a live model.
 Run `scripts/test-workspace-project.sh` with the
 [fixture prerequisites](../CONTRIBUTING.md#optional-qualification-runs).
+
+### Repeated window closes with three coding clients
+
+Each row covers a separate local project. Window close keeps the test
+host running. Host exit kills the disposable AppKit host and launches a
+new one for each attachment. Both modes require the same five shells
+throughout the run. The shared group runs and later builds use the
+revised test recipe described below. Total detached time sums the
+recorded intervals, each rounded down to whole milliseconds.
+
+| Run | Build | Pauses × seconds | XCTest s | Total detached s | Turns | Receipts |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [Earlier host exit](qualification/appkit-project-interrupt-100-913df25.json) | `913df25` | 100 × 1 | 1,499.141 | 780.634 | 201 | 603 |
+| [Window close](qualification/appkit-project-detach-repeat-100-8f40f57.json) | `8f40f57` | 100 × 1 | 1,471.090 | 785.088 | 201 | 603 |
+| [Host exit](qualification/appkit-project-interrupt-100-8f40f57.json) | `8f40f57` | 100 × 1 | 1,500.548 | 784.527 | 201 | 603 |
+| [Shared group window close](qualification/appkit-project-detach-100-dfcc3cc.json) | `dfcc3cc` | 100 × 1 | 1,466.936 | 781.891 | 201 | 603 |
+| [Shared group host exit](qualification/appkit-project-interrupt-100-dfcc3cc.json) | `dfcc3cc` | 100 × 1 | 1,497.247 | 781.542 | 201 | 603 |
+| [Window close after cleanup](qualification/appkit-project-detach-100-f8ffd84.json) | `f8ffd84` | 100 × 1 | 1,469.169 | 783.492 | 201 | 603 |
+| [Host exit after cleanup](qualification/appkit-project-interrupt-100-f8ffd84.json) | `f8ffd84` | 100 × 1 | 1,501.311 | 783.448 | 201 | 603 |
+
+The Mac measures each interval from verified detach through the next
+set of pending requests. Each Linux client measures its own gap from
+the previous receipt to the next prompt, including startup time. These
+clocks cover different parts of the cycle. Each client column gives the
+shortest observed gap in milliseconds.
+
+| Run | Shortest detach ms | Longest detach ms | AX Code ms | Claude Code ms | Codex ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Earlier host exit | 7,614 | 8,116 | 5,096 | 6,214 | 1,243 |
+| Window close | 7,586 | 8,609 | 5,149 | 6,213 | 1,194 |
+| Host exit | 7,621 | 8,407 | 5,152 | 6,247 | 1,242 |
+| Shared group window close | 7,630 | 8,392 | 5,089 | 6,253 | 1,241 |
+| Shared group host exit | 7,625 | 8,197 | 5,057 | 6,233 | 1,240 |
+| Window close after cleanup | 7,613 | 8,660 | 5,109 | 6,236 | 1,239 |
+| Host exit after cleanup | 7,575 | 9,260 | 5,077 | 6,229 | 1,237 |
+
+Two window close attempts stopped before completing their 100 cycles.
+
+- At `913df25` the test completed 79 reattachments and stalled before
+  releasing turn 160. A sample of that host showed 80 animation workers
+  blocked throughout all 313 sampling ticks. `8f40f57` disables the close
+  animation only for fully occluded terminal windows.
+- At `8f40f57` the first attempt rejected two extra lines in pane 2 on
+  turn 1. The failure recorded a length of 53 bytes for the first
+  mismatch. Its contents and cause are unknown. The repeat above passed.
+
+Separate trials in a private macOS `sh` PTY outside AkiTTY recorded
+19 process group warnings in 6,000 foreground jobs with the old recipe.
+The test at `dfcc3cc` turns off job control during the recipe and restores
+the prior setting on return. Its 6,000 jobs produced no warnings. The
+observed warnings were 59 bytes long. Injecting an extra line still
+failed the transcript comparison. The change affects only the test shell.
+
+### Fully covered windows
+
+In each of [seven debug runs](qualification/appkit-window-lifetimes-f8ffd84.json)
+the host opened and closed the same five-pane project 1,000 times. The
+desktop was already locked. Every window had to be fully occluded when
+closed. Each round checked workspace identity, focus, pane order and
+a fresh response with the original PID from each shell. A final
+attachment ended the workspace and checked that the list was empty.
+See the [probe and instructions](../benchmarks/README.md#closing-fully-covered-windows)
+for the runtime checks. The per-round files follow the pattern
+[`occluded-<build>-<run>.tsv`](qualification/occluded-96571df-normal.tsv).
+The offline checker recomputes the measurements in this table. It cannot
+reconstruct screen contents or shell identities from numerical samples.
+
+RSS and thread counts were sampled at least 100 ms after observing
+detach. Early and late RSS are the median resident KiB of the test
+host at rounds 101–200 and 901–1,000. The checks flag a thread peak
+of 80 or more, median growth over two threads or RSS growth over 10%.
+Each pane accumulated 1,000 prompts and replies. Delay measures the
+time from requesting close to observing detach. P95 uses nearest rank.
+
+| Build and run | XCTest s | Peak threads | Early KiB | Late KiB | RSS change | P95 ms | Max ms | Flag |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 8f40f57-strict | 235.122 | 22 | 99,224 | 108,096 | +8.941% | 8.107 | 60.815 | None |
+| 8f40f57-normal | 232.286 | 82 | 97,104 | 106,240 | +9.408% | 7.652 | 61.346 | Peak |
+| 8f40f57-trace-a | 233.677 | 82 | 97,736 | 106,352 | +8.816% | 8.192 | 33.166 | Peak |
+| 8f40f57-trace-b | 234.107 | 21 | 97,568 | 106,960 | +9.626% | 8.103 | 28.419 | None |
+| 96571df-normal | 233.520 | 21 | 96,096 | 97,664 | +1.632% | 7.852 | 25.683 | None |
+| 96571df-strict | 235.059 | 21 | 96,416 | 98,224 | +1.875% | 7.901 | 86.097 | None |
+| f8ffd84-normal | 239.307 | 21 | 95,584 | 95,200 | -0.402% | 10.719 | 57.094 | None |
+
+The normal run at `f8ffd84` repeated the documented procedure from a clean
+checkout. Strict runs constrained the cooperative executor. The two trace runs
+repeated the normal configuration with additional stack sampling.
+During the peak in trace A the one-second sample observed 490 distinct
+workspace power queues. Those counts span the entire sample. No worker
+spent every tick in the blocking animation seen in the earlier stall.
+
+Separate five-pane trials paused after rounds 1, 20, 100 and 200 to
+count objects in the host. Each held one closed window and five views
+in scope. The original and single-observer trials ran in both orders.
+The table uses the second pair for which all three counts were available.
+
+| Production code or draft | Wake notification objects | Process objects | File handle objects |
+| --- | --- | --- | --- |
+| `dfcc3cc` | 1, 20, 100, 200 | 3, 38, 198, 398 | 3, 38, 198, 398 |
+| Single observer draft | 1, 1, 1, 1 | 3, 36, 196, 396 | 3, 36, 196, 396 |
+| `96571df` | 1, 1, 1, 1 | 2, 2, 2, 2 | 2, 2, 2, 2 |
+
+The final trial shared a single wake observer and installed a termination
+handler before launching each background relay. It held 17 descriptors
+and one child at each checkpoint. In a standalone control all 80 children
+had exited by three seconds. Without a handler, weak references to all
+80 background process objects and their file handles still resolved.
+With the handler none resolved. These observations concern the test
+host. The [longer memory trials](#host-memory-after-detaching) exercise
+different workloads in optimized builds.
 
 ### Repeated AppKit interruptions
 
@@ -211,7 +323,7 @@ workspace without a verified signing identity. The original ordinary
 shell remained usable. The optimized upgrade test also recovered a
 running v2.7.3 shell and its detached output.
 
-Three more optimized builds each recovered all 32 original shells
+Five more optimized builds each recovered all 32 original shells
 across 100 abrupt exits. Each report contains 101 host lifetimes,
 3,232 verified mounts and eight final workspace shutdown times.
 
@@ -220,6 +332,15 @@ across 100 abrupt exits. Each report contains 101 host lifetimes,
 | [10e7a69](qualification/appkit-recovery-100-10e7a69.json) | 165.323 s | 1.363 s | 1.446 s | 2.046 s | 27–29 ms |
 | [8acf561](qualification/appkit-recovery-100-8acf561.json) | 169.905 s | 1.212 s | 1.473 s | 2.599 s | 24–28 ms |
 | [25ee3b2](qualification/appkit-recovery-100-25ee3b2.json) | 164.080 s | 1.264 s | 1.420 s | 2.727 s | 24–31 ms |
+| [8f40f57](qualification/appkit-recovery-100-8f40f57.json) | 159.332 s | 1.196 s | 1.378 s | 1.919 s | 27–35 ms |
+| [f8ffd84](qualification/appkit-recovery-100-f8ffd84.json) | 155.287 s | 1.184 s | 1.346 s | 1.837 s | 25–30 ms |
+
+At `f8ffd84` the debug and optimized fixtures each passed all 14 actions.
+One upgrade check reused the v2.7.3 shell and its detached output.
+A separate [development upgrade](SIRI.md#test-app-intents-in-a-private-app)
+kept the same daemon, socket, three original shells and read-only summaries.
+The new host rejected expired references and required fresh approval.
+These private host checks leave the installed app untouched.
 
 ### Repeated detach in one AppKit process
 
@@ -525,9 +646,12 @@ Between them the fixture changed the buffer binding for the footprint
 query and moved the query before the descriptor count. Treat them as
 separate trials.
 
-The optimized pair used the same clean source at `ed78b71` and the
-same packaged workspace helper. The moving layout ran first. Each run
-started a fresh host and daemon and checked the original PTY processes.
+The Release pair used clean optimized builds at `ed78b71`. The Cleanup
+pair repeated the same procedure at `f8ffd84` after changes to window
+and process lifetimes. Each pair ran the moving layout first with
+the same packaged workspace helper for both layouts. Each run started
+a fresh host and daemon and checked the original PTY processes. The
+pairs ran at different times with other workloads active on the Mac.
 
 | Workload | Moves | Duration | Notifications | Snapshot replies |
 | --- | ---: | ---: | ---: | ---: |
@@ -535,6 +659,8 @@ started a fresh host and daemon and checked the original PTY processes.
 | [Draft fixed](qualification/appkit-remount-memory-trial-fixed.json) | 0 | 85.342 s | 1,659 | 1,860 |
 | [Release moving](qualification/appkit-remount-memory-quick-moves.json) | 150 | 141.661 s | 2,699 | 3,474 |
 | [Release fixed](qualification/appkit-remount-memory-quick-fixed.json) | 0 | 85.166 s | 1,658 | 1,856 |
+| [Cleanup moving](qualification/appkit-remount-memory-cleanup-moves.json) | 150 | 136.527 s | 2,643 | 3,411 |
+| [Cleanup fixed](qualification/appkit-remount-memory-cleanup-fixed.json) | 0 | 84.710 s | 1,646 | 1,846 |
 
 | Workload | Mounted footprint MiB | Detached footprint MiB | Detached malloc in use MiB | Detached malloc allocated MiB | Detached blocks in use |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -542,6 +668,8 @@ started a fresh host and daemon and checked the original PTY processes.
 | Draft fixed | 299.95 → 300.75 | 32.50 → 42.61 (+31.105%) | 18.78 → 19.50 (+3.853%) | 72.00 → 80.00 (+11.111%) | 43769.00 → 54924.00 (+25.486%) |
 | Release moving | 324.67 → 325.52 | 62.31 → 61.84 (-0.752%) | 18.71 → 19.49 (+4.212%) | 76.00 → 84.00 (+10.526%) | 43963.50 → 54553.00 (+24.087%) |
 | Release fixed | 298.34 → 299.13 | 49.63 → 50.34 (+1.417%) | 18.65 → 19.23 (+3.087%) | 68.00 → 68.00 (+0.000%) | 43460.00 → 50795.00 (+16.878%) |
+| Cleanup moving | 324.96 → 325.48 | 60.92 → 61.65 (+1.193%) | 18.68 → 19.32 (+3.411%) | 72.00 → 72.00 (+0.000%) | 43288.00 → 52076.50 (+20.302%) |
+| Cleanup fixed | 298.95 → 299.31 | 50.30 → 50.68 (+0.761%) | 18.59 → 19.11 (+2.762%) | 72.00 → 76.00 (+5.556%) | 42637.50 → 49815.50 (+16.835%) |
 
 **The fixed debug run triggered the footprint check.** Values changed
 between roughly 32 and 51 MiB even in the first ten rounds. The last
@@ -550,11 +678,14 @@ change between two windows does not establish sustained growth. Both
 draft runs showed more blocks in use at the end. The counts include
 the test host and system frameworks. They cannot identify an owner.
 
-Neither optimized run triggered the footprint or malloc bytes-in-use
-check. In both runs the block count and bytes in use rose in each
-of the last four comparisons. Allocated capacity in the moving run
-grew by 10.526%. These short trials leave open whether memory continues
-to grow with a longer hold and more workspaces.
+All four optimized runs stayed below the review thresholds for
+footprint and malloc bytes in use. The Release moving run grew its
+allocated capacity by 10.526%. Both pairs showed more blocks and more
+bytes in use in each of the last four comparisons. At `f8ffd84`, the
+block counts grew 20.302% with moves and 16.835% on the fixed layout.
+Bytes in use grew 3.411% and 2.762% respectively. These short trials
+cannot establish a leak or predict growth with a longer hold and more
+workspaces.
 
 | Workload and process | Detached resident KiB | Change | Peak KiB | Descriptors | Threads |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -566,6 +697,10 @@ to grow with a longer hold and more workspaces.
 | Release moving helper | 10352 → 10848 | +4.791% | 10848 | 42 → 42 | 10 → 10 |
 | Release fixed host | 94032 → 95000 | +1.029% | 95056 | 8 → 8 | 11 → 12 |
 | Release fixed helper | 9864 → 10304 | +4.461% | 10304 | 42 → 42 | 10 → 10 |
+| Cleanup moving host | 90104 → 91184 | +1.199% | 94976 | 8 → 8 | 14 → 13 |
+| Cleanup moving helper | 10256 → 10688 | +4.212% | 10688 | 42 → 42 | 10 → 10 |
+| Cleanup fixed host | 94928 → 95712 | +0.826% | 95728 | 8 → 8 | 12 → 12 |
+| Cleanup fixed helper | 9912 → 10352 | +4.439% | 10352 | 42 → 42 | 10 → 10 |
 
 ## Reattachment and resource recovery
 
@@ -822,14 +957,15 @@ attach had to recover the original workspace ID, layout, focus, four
 process identities, private shell variables and all delayed lines.
 Review stayed off. All four shells accepted fresh input on every round.
 
-A separate run at `8acf561` used the same checks with three seconds
-idle and at least three seconds disconnected in each round. Both runs
+Two further runs at `8acf561` and `f8ffd84` used three seconds
+idle and at least three seconds disconnected in each round. All three runs
 used an isolated Linux container on the Mac.
 
 | Test | Reconnects | Duration | Attach P50 | Attach P95 | Slowest attach |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [AppKit SSH](qualification/appkit-ssh-reconnects-b18e5b3.json) | 100 | 48,135.282 s | 343.66 ms | 443.54 ms | 713.90 ms |
 | [AppKit SSH at `8acf561`](qualification/appkit-ssh-reconnects-8acf561.json) | 100 | 729.676 s | 314.04 ms | 432.03 ms | 1,201.99 ms |
+| [AppKit SSH at `f8ffd84`](qualification/appkit-ssh-reconnects-f8ffd84.json) | 100 | 728.208 s | 292.04 ms | 418.81 ms | 545.40 ms |
 
 Attach timing ends when all four snapshots contain the delayed output,
 before the follow-up input check. The [reproduction instructions](../CONTRIBUTING.md#optional-qualification-runs)
@@ -842,6 +978,7 @@ medians in rounds 11–20 and 91–100. Peaks include all 100 samples.
 | --- | ---: | ---: | ---: | ---: |
 | AppKit SSH | 105272 → 103160 | 105984 | 17 → 17 | 17 |
 | AppKit SSH at `8acf561` | 108536 → 109008 | 109552 | 17 → 17 | 17 |
+| AppKit SSH at `f8ffd84` | 108376 → 107384 | 109072 | 17 → 17 | 17 |
 
 ## SSH permission review and App Intents
 
@@ -1063,4 +1200,6 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Linux shell cycles after the PTY cleanup change | `10e7a69` | `10e7a69` | `5c118cf03c0ed5bfbfed8352f7d1c05c3fdfcf4530f1ca7ed759cae23ca3c8e2` |
 | Mac packaged helper cycles and host interruptions | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions and display changes | `25ee3b2` | `25ee3b2` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Mac host interruptions after the window close change | `8f40f57` | `8f40f57` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Mac host interruptions after relay cleanup | `f8ffd84` | `f8ffd84` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux shell cycles and SSH interruptions | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
