@@ -246,7 +246,7 @@ final class WorkspaceConnection: @unchecked Sendable {
     init(host: String?, helper: URL? = nil, environment: [String: String]? = nil) throws {
         transport = .relay
         openSibling = { try WorkspaceConnection(host: host, helper: helper, environment: environment) }
-        let command = Process()
+        let command = Process.forBackgroundLaunch()
         sshHost = host
         if let host {
             command.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")

@@ -1,5 +1,7 @@
 # Unreleased
 
+- Repeated workspace connections, Git operations and agent version
+  checks release memory that could linger after a helper exited.
 - Reopening workspaces keeps one Mac wake observer across all windows.
   This prevents power notifications from accumulating with each detach.
   Hidden tabs still check for new output after a wake.

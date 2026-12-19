@@ -96,7 +96,7 @@ struct AgentCLI: Identifiable, Equatable {
     /// and a CLI still running at the deadline is stopped (SIGTERM, then SIGKILL) rather than left behind.
     static func version(of executable: String, timeout: TimeInterval = 5) async -> String? {
         await Task.detached {
-            let process = Process(), output = Pipe()
+            let process = Process.forBackgroundLaunch(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: executable); process.arguments = ["--version"]
             process.standardOutput = output; process.standardError = FileHandle.nullDevice; process.standardInput = FileHandle.nullDevice
             // A minimal environment: enough for a script-based CLI to find its interpreter, nothing else from AkiTTY.

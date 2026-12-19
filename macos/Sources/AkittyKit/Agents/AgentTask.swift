@@ -244,7 +244,7 @@ enum AgentTaskGit {
 
     private static func run(_ arguments: [String], in directory: String, limit: Int = 8192, timeout: TimeInterval = 12,
                             review: Bool = false, acceptsNoMatch: Bool = false) throws -> Output {
-        let process = Process(), out = Pipe(), err = Pipe()
+        let process = Process.forBackgroundLaunch(), out = Pipe(), err = Pipe()
         let pipes = [out, err]
         defer { for pipe in pipes { try? pipe.fileHandleForReading.close(); try? pipe.fileHandleForWriting.close() } }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/git")

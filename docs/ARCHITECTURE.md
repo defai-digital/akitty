@@ -358,6 +358,14 @@ wait for readiness again only when a transfer would block. Replies up to
 uses its own buffer. Short writes advance through the same frame without
 resending a request.
 
+The Mac app starts local and SSH relays, CLI version checks and Git
+helpers on background workers. `Process.forBackgroundLaunch()` installs
+a termination handler with no captures. A worker can finish without
+running a loop to deliver the [Foundation exit notification](https://developer.apple.com/documentation/foundation/process/didterminatenotification).
+This lets the app release the process and streams when their owners
+finish with them. Each caller still handles its own EOF, cancellation,
+timeouts and status checks.
+
 Current helpers can notify the app of terminal changes over a separate
 read-only connection per pane. The data connection issues a single-use offer
 scoped to the pane. For a terminal-only workspace on this Mac the app can
