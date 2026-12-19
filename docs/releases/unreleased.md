@@ -125,6 +125,9 @@
 - Ending a group of panes now stops the selected shells concurrently.
   A final message from a shell's hangup handler no longer delays cleanup
   on the tested Mac.
+- On Linux, a shell that prints its final output and exits between reads
+  could leave a misleading cleanup warning. The helper now checks for a
+  hangup before reporting that read error.
 - Switching to a restored workspace tab focuses the pane you last used
   there, even if a different pane was created last.
 - Use `akitty-workspace --version` and `--capabilities` to inspect the

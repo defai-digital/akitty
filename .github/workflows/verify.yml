@@ -75,6 +75,7 @@ jobs:
           cargo test --locked -p akitty-core --test workspaces
           cargo test --locked -p akitty-core --test lifecycle_stress
           cargo test --locked -p akitty-core --lib workspace::
+          cargo test --locked -p akitty-core --lib session::
           cargo test --locked -p akitty-core --lib media::
 
   shell-hooks:

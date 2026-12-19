@@ -168,6 +168,10 @@ per applied batch rather than once per parsed chunk.
 Session state is mutex protected; logical serialization does not assume
 DispatchQueue calls stay on one OS thread. A close or child exit ends the reader
 with a bounded drain, and a hangup or read failure still flushes its tail.
+On Linux the slave can close between a readability notification and the
+last read of a batch. If that read returns `EIO` without earlier evidence
+of exit or hangup, the reader checks the same master for `POLLHUP` once
+with a zero timeout. Without confirmation it reports the original error.
 Shutdown sends HUP, then KILL if needed, and polls child status with a
 bounded deadline. A shell can print from a hangup handler after the reader
 has finished. During explicit close the worker discards at most one 8 KiB

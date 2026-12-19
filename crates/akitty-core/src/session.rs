@@ -819,12 +819,25 @@ fn read_pty(fd: i32, buffer: &mut [u8], hung_up: bool) -> Result<Option<usize>, 
     // SAFETY: buffer is writable for its length; read reports invalid descriptors as EBADF.
     let count = unsafe { libc::read(fd, buffer.as_mut_ptr().cast(), buffer.len()) };
     if count >= 0 { return Ok(Some(count as usize)); }
-    let error = std::io::Error::last_os_error();
+    classify_pty_read_error(fd, hung_up, std::io::Error::last_os_error())
+}
+
+fn classify_pty_read_error(fd: i32, hung_up: bool, error: std::io::Error) -> Result<Option<usize>, String> {
     if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) {
         return Ok(None);
     }
-    // Some PTYs report EIO on hangup; only an observed hangup authorizes normal EOF.
-    if hung_up && error.raw_os_error() == Some(libc::EIO) { return Ok(Some(0)); }
+    if error.raw_os_error() == Some(libc::EIO) {
+        if hung_up { return Ok(Some(0)); }
+        // Linux can close the slave between a readiness poll and the last
+        // coalesced read. Only treat EIO as EOF with fresh hangup evidence.
+        if cfg!(target_os = "linux") {
+            let mut probe = libc::pollfd { fd, events: 0, revents: 0 };
+            // SAFETY: poll borrows one initialized pollfd while the reader owns the master.
+            if unsafe { libc::poll(&mut probe, 1, 0) } > 0 && probe.revents & libc::POLLHUP != 0 {
+                return Ok(Some(0));
+            }
+        }
+    }
     Err(format!("PTY read failed: {error}"))
 }
 
@@ -1987,6 +2000,37 @@ mod tests {
         assert!(first.stop.load(Ordering::SeqCst) && second.stop.load(Ordering::SeqCst));
         assert!(!other.stop.load(Ordering::SeqCst));
         assert!(first.close().is_ok() && second.close().is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn late_hangup_distinguishes_eof_from_a_live_pty_read_failure() {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+
+        let pair = portable_pty::native_pty_system().openpty(PtySize::default()).unwrap();
+        let fd = pair.master.as_raw_fd().unwrap();
+        // SAFETY: the test owns the master and changes only its status flags.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        assert!(flags >= 0);
+        // SAFETY: this same master stays open for both nonblocking reads.
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) }, 0);
+        let mut slave = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NOCTTY)
+            .open(pair.master.tty_name().unwrap()).unwrap();
+        slave.write_all(b"final").unwrap();
+        let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: the test still owns this master and the pollfd for the entire wait.
+        assert_eq!(unsafe { libc::poll(&mut poll, 1, 1000) }, 1);
+        assert_eq!(poll.revents, libc::POLLIN);
+        let failure = std::io::Error::from_raw_os_error(libc::EIO);
+        assert!(classify_pty_read_error(fd, false, failure).is_err());
+        // Close the slave between the reader's last readiness check and its next read.
+        drop(slave);
+        drop(pair.slave);
+        let mut buffer = [0; 8];
+        assert_eq!(read_pty(fd, &mut buffer, false), Ok(Some(5)));
+        assert_eq!(&buffer[..5], b"final");
+        assert_eq!(read_pty(fd, &mut buffer, false), Ok(Some(0)));
     }
 
     #[test]
