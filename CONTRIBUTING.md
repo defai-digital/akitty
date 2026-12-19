@@ -118,7 +118,7 @@ hot paths, sleep/wake handling, or agent integrations.
 | --- | --- |
 | Longer PTY soak (800 sessions; checks descriptors, threads, and RSS settle) | `AKITTY_STRESS_ROUNDS=100 cargo test --locked -p akitty-core --test lifecycle_stress -- --nocapture` |
 | Headless feed and snapshot timing probe | `cargo test --release --locked -p akitty-core --test hotpath_probe -- --ignored --nocapture` |
-| Manual system sleep/wake | `AKITTY_SLEEP_WAKE_MANUAL=1 swift test --package-path macos --filter AkittyKitTests.SleepWakeTests` |
+| [Manual system sleep and wake](#check-system-sleep-and-wake) | `AKITTY_SLEEP_WAKE_MANUAL=1 swift test --package-path macos --filter SleepWakeTests/testManualSystemSleepWakePreservesSession` |
 | Installed Claude Code, Codex, and AX Code | `AKITTY_LIVE_AGENTS=1 AKITTY_LIVE_AXCODE_MODEL=<model> swift test --package-path macos --filter AgentLiveTests` |
 | Three offline clients and two Mac shells in one local project | `scripts/test-workspace-project.sh` |
 | Interrupt the first AppKit host during the same project run | `scripts/test-workspace-project.sh --interrupt` |
@@ -374,6 +374,30 @@ by more than the larger of four and 10%. These are review thresholds.
 They allow for warm-up and AppKit's worker pools. Inspect the full
 series before drawing conclusions about leaks. For nonzero holds the
 check also reports aggregate CPU during the ready-to-mounted intervals.
+
+#### Check system sleep and wake
+
+Use a Mac you can put to sleep without interrupting other work or timed
+tests. Build the debug helper first with `cargo build --workspace --locked`.
+Run the manual test in the table above from the repo root. Wait for
+**Four test shells ready** before choosing Sleep from the Apple menu.
+Wake the Mac after at least a few seconds and within 15 minutes.
+The test never changes power settings or puts the Mac to sleep.
+
+The [test](macos/Tests/AkittyKitTests/SleepWakeTests.swift) requires
+ordered system sleep and wake notifications and at least one second of
+suspension measured with two clocks. It checks the original shell PIDs
+and shell-local markers in an ordinary terminal and a three-pane local
+workspace, including a hidden tab. It also checks the layout, update
+subscriptions, renderer mode and request opt-in. A simulated notification
+in the regular suite exercises the app observer without sleeping the Mac.
+
+Record the commit, macOS version, test result and measured suspension.
+For SSH, separately check an authorized test workspace with review off.
+Compare the workspace, shell PIDs and output before and after sleeping
+the client. If the connection drops, check that the stale screen is
+identified before reattaching and confirm the remote host and workspace.
+Do not reissue an operation whose result is uncertain.
 
 #### Compare memory during pane moves
 

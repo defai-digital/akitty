@@ -428,6 +428,10 @@ final class WorkspaceTests: XCTestCase {
     }
 
     @MainActor func privateWorkspaceHelper(daemon: Process = Process()) async throws -> (URL, [String: String]) {
+        try await Self.privateWorkspaceHelper(for: self, daemon: daemon)
+    }
+
+    @MainActor static func privateWorkspaceHelper(for test: XCTestCase, daemon: Process = Process()) async throws -> (URL, [String: String]) {
         _ = NSApplication.shared
         let binPath = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"]
             ?? URL(fileURLWithPath: #filePath)
@@ -447,12 +451,16 @@ final class WorkspaceTests: XCTestCase {
         daemon.arguments = ["serve"]
         daemon.environment = testEnv
         try daemon.run()
-        addTeardownBlock {
+        test.addTeardownBlock {
             if daemon.isRunning { daemon.terminate(); daemon.waitUntilExit() }
             try? FileManager.default.removeItem(atPath: directory)
         }
-        for _ in 0..<100 where !FileManager.default.fileExists(atPath: directory + "/session.sock") {
+        let socket = directory + "/session.sock"
+        for _ in 0..<200 where daemon.isRunning && !FileManager.default.fileExists(atPath: socket) {
             try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        guard daemon.isRunning, FileManager.default.fileExists(atPath: socket) else {
+            throw AkittyError.core("The private workspace helper did not start listening.")
         }
         return (helper, testEnv)
     }

@@ -3,6 +3,18 @@ import XCTest
 @testable import AkittyKit
 
 extension WorkspaceTests {
+    /// Let pending prompt output and deferred refreshes drain before requiring
+    /// synchronous wake handling. A subscribed idle pane has a 15-second timer.
+    @MainActor static func waitForIdleWakePanes(_ panes: [TerminalView]) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < deadline {
+            let counts = panes.map(\.workspaceCounters)
+            try await Task.sleep(for: .milliseconds(650))
+            if panes.allSatisfy(\.hasWorkspaceUpdateSource), panes.map(\.workspaceCounters) == counts { return }
+        }
+        throw AkittyError.core("Wake check panes never became idle with updates enabled.")
+    }
+
     @MainActor func testWakeRefreshesBothWorkspaceGroupsAndReleasesAClosedOne() async throws {
         let (helper, env) = try await privateWorkspaceHelper()
         let client = WorkspaceClient(helper: helper, environment: env)
@@ -17,13 +29,7 @@ extension WorkspaceTests {
             return window
         }
         func wake(_ views: [TerminalView], fromWorker: Bool = false) async throws {
-            for _ in 0..<150 where !views.allSatisfy(\.hasWorkspaceUpdateSource) {
-                try await Task.sleep(for: .milliseconds(20))
-            }
-            XCTAssertTrue(views.allSatisfy(\.hasWorkspaceUpdateSource))
-            // Let initial output and the half-second hidden refresh settle.
-            // A subscribed, idle pane otherwise waits 15 seconds for its timer.
-            try await Task.sleep(for: .milliseconds(650))
+            try await Self.waitForIdleWakePanes(views)
             let before = views.map(\.workspaceCounters)
             var starts = Array(repeating: 0, count: views.count)
             for (index, view) in views.enumerated() {

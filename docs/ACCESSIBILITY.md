@@ -163,6 +163,34 @@ these announcements come from visible panes and start with the pane number.
 Progress and animation frames do
 not generate announcements. Assistive technology controls how notifications are spoken.
 
+## Workspace walkthrough
+
+Use test data and a disposable project. Complete the steps with the
+keyboard, then with VoiceOver. Record the app build, macOS version,
+Keyboard Navigation and VoiceOver settings, and the outcome of each
+step. Keep any real commands, output or project paths out of the report.
+
+1. [Create a three-shell workspace and reattach](USER_GUIDE.md#check-a-local-project-after-reattaching).
+   Listen for the machine, workspace and selected pane. Follow focus
+   through both tabs, the split, Find and Agent Overview. Confirm that
+   returning from Overview restores the selected terminal.
+2. Open **End Workspace…**. Check the name, host, pane count and default
+   **Cancel** action. Cancel and confirm that typing returns to the same pane.
+3. In a separate [local review workspace](USER_GUIDE.md#review-requests-in-a-local-workspace),
+   use a trusted test client to request harmless output in two different
+   panes. Check both targets, directories and exact commands by ear.
+   Deny one and confirm the other still awaits a decision. Use **Run Once**
+   only on the intended request. In Request History distinguish the receipt
+   from the command's result.
+4. While the client controls input, focus **Reclaim terminal control**.
+   Narrow the split until only the hand appears. Check the same label and
+   activate it. Verify that input returns to the right pane. Detach and
+   confirm the next attachment starts with request review off.
+
+Record any unexpected focus change, missing announcement, inaccessible
+action or ambiguity between the two targets. Mark a skipped step untested.
+End only the test workspaces when finished.
+
 ## Validation status
 
 Automated checks cover [keyboard focus and accessibility labels after workspace
