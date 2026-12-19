@@ -509,7 +509,7 @@ class WorkspaceReports(unittest.TestCase):
                 else:
                     self.check_ssh(data)
                     if path.name.startswith("workspace-linux-clients-"):
-                        self.check_clients(data, text)
+                        self.check_clients(data, text, path.name)
 
     def check_table(self, row, data):
         # Only look at the result cells. A version or a duration in the link
@@ -681,8 +681,22 @@ class WorkspaceReports(unittest.TestCase):
         self.assertEqual(gaps["mean"], repeat["interval_seconds"])
         self.assertIn(f'{gaps["min"]}–{gaps["max"]} seconds apart', text)
 
-    def check_clients(self, data, text):
+    def check_clients(self, data, text, filename):
         agents = ["claude-code", "codex"]
+        short = json.loads((DOCS / "qualification/workspace-linux-clients-100.json").read_text())
+        self.assertEqual(data["agent_clients"], short["agent_clients"])
+        if filename == "workspace-linux-clients-06e7f06.json":
+            relay = json.loads((DOCS / "qualification/appkit-ssh-reconnects-b18e5b3.json").read_bytes())
+            self.assertEqual(data["helper_sha256"], relay["helper_sha256"])
+            self.assertEqual((data["interval_seconds"], data["rounds"]), (54, 1000))
+            self.assertIn(f'{data["elapsed_seconds"]:,} seconds', text)
+            self.assertEqual(data["verified_idle_polls"], (data["rounds"] - 1) * data["concurrent_hooks"] * 9)
+            resources = data["resources"]
+            self.assertEqual({(s["descriptors"], s["threads"]) for s in resources["samples"]}, {(50, 15)})
+            self.assertEqual((resources["ended"]["descriptors"], resources["ended"]["threads"]), (5, 2))
+        elif filename == "workspace-linux-clients-16h.json":
+            self.assertEqual(data["helper_sha256"], short["helper_sha256"])
+            self.assertEqual((data["interval_seconds"], data["rounds"]), (180, 321))
         self.assertEqual(data["hook_fixtures"], agents)
         self.assertEqual(set(data["agent_clients"]), set(agents))
         for client in data["agent_clients"].values():
@@ -696,9 +710,6 @@ class WorkspaceReports(unittest.TestCase):
             self.assertGreater(data["verified_idle_polls"], 0)
             self.assertEqual(data["verified_idle_polls"] % data["concurrent_hooks"], 0)
             self.assertIn(f'{data["verified_idle_polls"]:,} empty replies', text)
-            short = json.loads((DOCS / "qualification/workspace-linux-clients-100.json").read_text())
-            self.assertEqual(data["agent_clients"], short["agent_clients"])
-            self.assertEqual(data["helper_sha256"], short["helper_sha256"])
         # The clients swap panes every round. Recover per-client totals
         # from that schedule, independently of the receipt counters.
         expected = {agent: Counter() for agent in agents}

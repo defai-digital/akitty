@@ -687,6 +687,7 @@ medians in rounds 11–20 and 91–100. Peaks include all 100 samples.
 | [Linux permission hooks at 0ae4889, 20 hours](qualification/workspace-linux-hooks-0ae4889.json) | 9,001 rounds of 4 concurrent requests. Verified 17,642 allowed replies, 17,642 denials and 720 cancellations after 180 disconnects. |
 | [Linux Claude Code 2.1.346 and Codex 0.177.4](qualification/workspace-linux-clients-100.json) | 100 rounds of 4 concurrent CLI turns. Verified 196 approved writes, 196 denials and 8 cancellations after 2 disconnects. |
 | [Linux Claude Code and Codex, 16 hours](qualification/workspace-linux-clients-16h.json) | 321 rounds of 4 concurrent CLI turns. Verified 628 approved writes, 628 denials and 28 cancellations after 7 disconnects. |
+| [Linux Claude Code and Codex at 06e7f06](qualification/workspace-linux-clients-06e7f06.json) | 1,000 rounds of 4 concurrent CLI turns. Verified 1,960 approved writes, 1,960 denials and 80 cancellations after 20 disconnects. |
 | [AppKit and Linux](../macos/Tests/AkittyKitTests/WorkspaceLinuxTests.swift) | The Mac OpenSSH client connected to Linux through Docker stdio. Both tabs subscribed to output after restoration. The original shell PID survived. Both reclaim and detach withdrew a pending review without sending a decision. |
 | [AppKit, App Intents and both CLI clients](qualification/app-intents-ssh-fcdc8de.json) | The same four workspace actions ran with real Linux clients. Linux verified seven turns, including one after reattachment. |
 
@@ -710,14 +711,14 @@ and two threads. The first run predates support for hooks launched in
 a separate Linux session. The repeat at `0ae4889` also checked 36,000 empty replies
 on idle review channels. Round starts were 7.956–8.039 seconds apart.
 
-Both CLI tests launched the same pinned Linux executables in four
+The CLI tests launched the same pinned Linux executables in four
 persistent shells on two tabs. Each turn started a fresh client and
 used an offline model fixture on loopback. The fixture asked the client
 to append one byte to a new file. The tests checked the review, receipt,
 CLI result and file for each turn. Each approval produced exactly one
 byte. Neither denial nor cancellation produced a file. The clients
 exchanged panes each round. The original shell PIDs survived every
-disconnect in both runs.
+disconnect in each run.
 
 In the 100-round run each client completed 98 approved writes, 98 denied
 turns and four cancellations in 797.324 seconds. In the 16-hour run each
@@ -727,6 +728,13 @@ that the workspace stayed attached and received 43,520 empty replies on
 the four review channels. All 34 retained samples showed 50 descriptors
 and 15 threads while attached. The daemon returned to five descriptors
 and two threads after ending the workspace.
+
+The 1,000-round test at `06e7f06` took 53,951.192 seconds. Each CLI
+completed 980 approved writes, 980 denials and 40 cancellations. Round
+starts were 53.99–54.01 seconds apart. The test checked 35,964 empty replies
+on idle review channels. The 101 retained samples each had 50 descriptors
+and 15 threads. The daemon ended with five descriptors and two threads.
+The Linux helper digest matches the separate [AppKit SSH test](#appkit-recovery-after-ssh-interruptions).
 
 The second Mac test used the same OpenSSH and CLI versions with AkiTTY
 at `fcdc8de`. The test called Swift actions directly and chose responses
@@ -789,6 +797,7 @@ python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 81000 --int
 python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 4 --panes 8 --seconds 68400 --interval 12 --reattach-every 5
 docker run --init --rm --network none akitty-workspace-check --permission-soak 9001 8
 scripts/test-workspace-agent-hooks.sh --rounds 321 --interval 180
+scripts/test-workspace-agent-hooks.sh --rounds 1000 --interval 54
 scripts/build-app.sh release
 scripts/test-app-intents.sh --check-release --soak-muse 54000 "$(command -v muse)"
 scripts/test-app-intents.sh --check-release --soak-muse 3600 "$(command -v muse)"
@@ -857,6 +866,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Runs | Helper source | Harness | Helper SHA-256 |
 | --- | --- | --- | --- |
 | AppKit SSH interruptions | `b18e5b3` | `b18e5b3` | `afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2` |
+| Linux CLI clients, 1,000 rounds | `06e7f06` | `06e7f06` | `afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2` |
 | Mac short shell cycles and continuous run | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
 | Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
