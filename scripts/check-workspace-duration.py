@@ -83,6 +83,14 @@ def summarize(points, period, label, flags, *, mounted_time=False):
     return summary
 
 
+def flagged_sections(result):
+    # The round comparison can catch growth that stopped before hour 24.
+    sections = ["flags"] if result["flags"] else []
+    if result.get("remount", {}).get("flags"):
+        sections.append("remount.flags")
+    return sections
+
+
 def analyze(data):
     flags = []
     result = dict(block_hours=6, flags=flags)
@@ -130,7 +138,7 @@ def analyze(data):
     # The first child reserves a single process-wide reaper for daemon life.
     if after["threads"] > max(2, before["threads"]):
         flags.append("cleanup.threads")
-    result["assessment"] = "inspect" if flags else "within budget"
+    result["assessment"] = "inspect" if flagged_sections(result) else "within budget"
     return result
 
 
@@ -150,7 +158,5 @@ if __name__ == "__main__":
     except (IndexError, KeyError, OSError, TypeError, ValueError, RuntimeError) as error:
         sys.exit(f"Invalid duration report: {error}")
     print(json.dumps(result, indent=2, allow_nan=False))
-    if result["flags"]:
-        sys.exit("Review the flagged observations")
-    if result.get("remount", {}).get("flags"):
-        sys.exit("Review the separate round-based observations")
+    if sections := flagged_sections(result):
+        sys.exit("Review the observations in " + " and ".join(sections))

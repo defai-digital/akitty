@@ -8,6 +8,9 @@ from pathlib import Path
 import re
 import runpy
 from statistics import median
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -78,7 +81,9 @@ class WorkspaceDuration(unittest.TestCase):
                       daemon_samples=[dict(seconds=0, **base)] +
                                      [dict(seconds=s, **live) for s in range(30, seconds + 1, 30)])
         analyze = duration["analyze"]
-        self.assertEqual(analyze(report)["flags"], [])
+        measured = analyze(report)
+        self.assertEqual(measured["flags"], [])
+        self.assertEqual(measured["assessment"], "within budget")
         report["daemon_after"]["threads"] = 3
         report["workspace_windows"][1]["max_send_gap_ns"] = 15_000_000_001
         self.assertEqual(analyze(report)["flags"], ["shell.send_gap_including_setup", "cleanup.threads"])
@@ -86,7 +91,7 @@ class WorkspaceDuration(unittest.TestCase):
         with self.assertRaises(ValueError):
             analyze(report)
 
-    def test_mounted_duration_includes_last_hold_even_after_72_elapsed_hours(self):
+    def mounted_report(self):
         report = json.loads((DOCS / "qualification/appkit-remount-1000.json").read_bytes())
         prototype = report["samples"][0]
         report.update(rounds=1200, hold_seconds=216, elapsed_seconds=1200 * 219, verified_host_mounts=38400)
@@ -98,15 +103,56 @@ class WorkspaceDuration(unittest.TestCase):
                 sample[name]["elapsed_seconds"] = i * 219 + offset
                 for process in ("host", "helper"):
                     sample[name][process]["cpu_seconds"] += i
-            if i >= 1100:
-                sample["mounted"]["host"]["rss_kib"] *= 2
             report["samples"].append(sample)
+        return report
+
+    def test_mounted_duration_includes_last_hold_even_after_72_elapsed_hours(self):
+        report = self.mounted_report()
+        for sample in report["samples"][-100:]:
+            sample["mounted"]["host"]["rss_kib"] *= 2
         measured = duration["analyze"](report)
         self.assertEqual(measured["flags"], ["mounted.host.rss_kib.growth"])
         self.assertEqual(measured["remount"]["flags"], [])
+        self.assertEqual(measured["assessment"], "inspect")
         for phase in ("mounted", "detached"):
             for process in ("host", "helper"):
                 self.assertEqual(measured[f"{phase}.{process}"]["counts"], [100] * 12)
+
+    def test_mounted_assessment_keeps_early_growth_visible_after_a_plateau(self):
+        report = self.mounted_report()
+        self.assertEqual(duration["analyze"](report)["assessment"], "within budget")
+        # The host grows after the second tenth, then stays level from hour 24 onward.
+        for sample in report["samples"][300:]:
+            sample["detached"]["host"]["rss_kib"] *= 2
+        measured = duration["analyze"](report)
+        self.assertEqual(measured["flags"], [])
+        self.assertEqual(measured["remount"]["flags"], ["host.rss_kib"])
+        self.assertEqual(measured["assessment"], "inspect")
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "early-growth.json"
+            path.write_text(json.dumps(report))
+            checker = Path(__file__).with_name("check-workspace-duration.py")
+            result = subprocess.run([sys.executable, "-IB", str(checker), str(path)],
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(json.loads(result.stdout), measured)
+            self.assertIn(b"remount.flags", result.stderr)
+        for sample in report["samples"][-100:]:
+            sample["mounted"]["host"]["rss_kib"] *= 2
+        measured = duration["analyze"](report)
+        self.assertEqual(measured["flags"], ["mounted.host.rss_kib.growth"])
+        self.assertEqual(measured["remount"]["flags"], ["host.rss_kib"])
+        self.assertEqual(measured["assessment"], "inspect")
+        self.assertEqual(duration["flagged_sections"](measured), ["flags", "remount.flags"])
+
+    def test_mounted_report_cannot_claim_success_after_incomplete_helper_cleanup(self):
+        report = self.mounted_report()
+        for key, extra in (("descriptors", 1), ("threads", 2)):
+            with self.subTest(key=key):
+                after = report["daemon_before"].copy()
+                after[key] += extra
+                with self.assertRaisesRegex(ValueError, "did not settle"):
+                    duration["analyze"]({**report, "daemon_after": after})
 
 
 class WorkspaceReports(unittest.TestCase):

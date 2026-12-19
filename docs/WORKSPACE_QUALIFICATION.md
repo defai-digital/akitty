@@ -1162,12 +1162,19 @@ The following review rules were set before completing the long runs.
   starts one [process-wide child reaper](../crates/akitty-agent-core/src/child.rs).
   Retain both cleanup readings. A daemon starting with a single thread
   may retain a second one. Flag any additional threads. The harness
-  also checks that all child processes exited.
+  also checks that all child processes exited. Both harnesses stop
+  without a passing report if descriptors stay above baseline or the
+  helper retains more than one extra thread. The AppKit checker rejects
+  a report claiming success with either condition.
 
-The checker prints the medians and exits unsuccessfully on a flag
-from either the six-hour comparison or the separate round-based check.
-A flag calls for inspection. A single run cannot establish the cause
-of growth or quantify run-to-run variance.
+For a valid report, the checker prints the medians and names each
+list that needs review. The top-level `assessment` is `inspect` and
+the command exits unsuccessfully when either list has entries. Read
+`flags` for time windows, send gaps and cleanup. Read `remount.flags`
+for the separate AppKit comparison by round. That check uses detached
+readings and can identify growth that stopped before hour 24. Inspect
+early changes while mounted in the six-hour medians. A single run
+cannot establish the cause of growth or quantify run-to-run variance.
 
 ## Build identities
 
