@@ -117,6 +117,9 @@
 - See how many panes fit when the local or SSH helper has a low open-file
   limit. The picker, workspace bar and diagnostic summary use the running
   helper's limits. A full workspace keeps its shells when a new pane is refused.
+- When the system runs short of files or threads, AkiTTY can now refuse a
+  new pane before launching its shell. Previously an empty pane could
+  appear to be running. Try again after resources become available.
 - Find a detached workspace with **⌥⌘A → Local Workspaces…**. Agent Overview
   checks this Mac only when asked. It distinguishes windows already open
   here from workspaces attached elsewhere. The picker's accessibility

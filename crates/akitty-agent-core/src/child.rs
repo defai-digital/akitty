@@ -1,32 +1,43 @@
 use portable_pty::{Child, ExitStatus};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 type Process = Box<dyn Child + Send + Sync>;
+type Reaper = mpsc::SyncSender<(Process, ChildSlot)>;
 static CHILDREN: AtomicUsize = AtomicUsize::new(0);
-static REAPER: OnceLock<Result<mpsc::SyncSender<(Process, ChildSlot)>, String>> = OnceLock::new();
+static REAPER: Mutex<Option<Reaper>> = Mutex::new(None);
 
 /// Include deferred cleanup in the child limit, so a stalled OS reaper cannot
 /// accumulate unbounded zombies, queues or threads as windows are reopened.
 /// The private field makes `reserve()` the only constructor, so the count and
 /// the reaper service always exist before a guard holds a slot.
-pub struct ChildSlot(());
+pub struct ChildSlot(Reaper);
 impl ChildSlot {
     pub fn reserve() -> Result<Self, String> {
-        reaper()?;
+        let reaper = reaper()?;
         CHILDREN.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < 64).then_some(n + 1))
             .map_err(|_| "terminal child cleanup limit reached")?;
-        Ok(Self(()))
+        Ok(Self(reaper))
     }
 }
 impl Drop for ChildSlot {
     fn drop(&mut self) { CHILDREN.fetch_sub(1, Ordering::SeqCst); }
 }
 
-fn reaper() -> Result<&'static mpsc::SyncSender<(Process, ChildSlot)>, String> {
-    REAPER.get_or_init(|| {
+// Serialize the first launch. A temporary thread shortage must not permanently
+// prevent every later shell launch in this process. Only keep a live sender.
+fn shared_reaper(cache: &Mutex<Option<Reaper>>, start: impl FnOnce() -> Result<Reaper, String>) -> Result<Reaper, String> {
+    let mut saved = cache.lock().map_err(|_| "terminal child reaper lock unavailable")?;
+    if let Some(sender) = saved.as_ref() { return Ok(sender.clone()); }
+    let sender = start()?;
+    *saved = Some(sender.clone());
+    Ok(sender)
+}
+
+fn reaper() -> Result<Reaper, String> {
+    shared_reaper(&REAPER, || {
         let (tx, rx) = mpsc::sync_channel::<(Process, ChildSlot)>(64);
         thread::Builder::new().name("akitty-reaper".into()).spawn(move || {
             let mut pending: Vec<(Process, ChildSlot)> = Vec::new();
@@ -47,10 +58,10 @@ fn reaper() -> Result<&'static mpsc::SyncSender<(Process, ChildSlot)>, String> {
             }
         }).map_err(|e| format!("cannot start terminal child reaper: {e}"))?;
         Ok(tx)
-    }).as_ref().map_err(Clone::clone)
+    })
 }
 
-/// Owns kill/reap responsibility even when parsing unwinds or worker creation fails.
+/// Owns kill/reap responsibility even when parsing unwinds or worker handoff fails.
 pub struct ChildGuard {
     child: Option<Process>,
     slot: Option<ChildSlot>,
@@ -94,8 +105,8 @@ impl ChildGuard {
         let pid = self.child.as_ref().unwrap().process_id()
             .and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
             .ok_or("terminal child has no valid process id")?;
-        // SAFETY: the PTY is still owned by the worker. On spawn failure its
-        // master has closed; tcgetpgrp then fails without signalling a group.
+        // SAFETY: the host keeps the PTY master open through cleanup, including
+        // when the worker handoff fails and this guard is dropped by the launcher.
         let foreground = unsafe { libc::tcgetpgrp(self.fd) };
         let own_group = unsafe { libc::getpgrp() };
         for signal in [libc::SIGHUP, libc::SIGKILL] {
@@ -118,8 +129,9 @@ impl Drop for ChildGuard {
         if !self.reaped {
             // reserve() initializes this service before spawning. At most 64 slots
             // exist, so the 64-entry queue always has space for this owned slot.
-            let job = (self.child.take().unwrap(), self.slot.take().unwrap());
-            if let Err(error) = reaper().unwrap().try_send(job) {
+            let slot = self.slot.take().unwrap();
+            let sender = slot.0.clone();
+            if let Err(error) = sender.try_send((self.child.take().unwrap(), slot)) {
                 eprintln!("terminal child reaper unavailable: {error}");
             }
         }
@@ -130,6 +142,16 @@ impl Drop for ChildGuard {
 mod tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicBool};
+
+    #[test]
+    fn failed_reaper_start_does_not_poison_the_next_launch() {
+        let cache = Mutex::new(None);
+        let first = shared_reaper(&cache, || Err("no threads available".into()));
+        assert_eq!(first.unwrap_err(), "no threads available");
+        let (tx, _rx) = mpsc::sync_channel(1);
+        shared_reaper(&cache, || Ok(tx)).unwrap();
+        shared_reaper(&cache, || panic!("a running reaper must be reused")).unwrap();
+    }
 
     #[derive(Debug)]
     struct DelayedChild(Arc<AtomicBool>);

@@ -877,11 +877,31 @@ fn peer_is_owner(stream: &UnixStream) -> bool {
 
 // Allow ten long-lived descriptors for a PTY and its workers, plus up to
 // four per-pane connections. Keep stdio, the lock, listener, one accept
-// and the extra handoff connections outside this budget. Always allow an
-// attempt at one shell, the minimum supported by the workspace protocol.
+// and the extra handoff connections outside this budget.
+const DAEMON_FILES: usize = 6 + EXTRA_CONNECTIONS;
+const FILES_PER_PANE: usize = 14;
+
+// Always allow an attempt at one shell, the minimum supported by the workspace protocol.
 fn budget_for_files(files: libc::rlim_t) -> usize {
-    let available = files.saturating_sub((6 + EXTRA_CONNECTIONS) as libc::rlim_t);
-    (available / 14).clamp(1, MAX_SESSIONS as libc::rlim_t) as usize
+    let available = files.saturating_sub(DAEMON_FILES as libc::rlim_t);
+    (available / FILES_PER_PANE as libc::rlim_t).clamp(1, MAX_SESSIONS as libc::rlim_t) as usize
+}
+
+// On macOS a low hard limit can leave the descriptor table smaller than
+// getrlimit reports. Check the last budgeted index before accepting clients.
+#[cfg(target_os = "macos")]
+fn usable_slots(listener: &UnixListener, limit: usize) -> usize {
+    for slots in (2..=limit).rev() {
+        let minimum = (DAEMON_FILES + FILES_PER_PANE * slots - 1) as libc::c_int;
+        // SAFETY: the listener remains open and the index is bounded by the pane cap.
+        let probe = unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_DUPFD_CLOEXEC, minimum) };
+        if probe >= 0 {
+            // SAFETY: the duplicate is owned solely by this startup check.
+            unsafe { libc::close(probe); }
+            return slots;
+        }
+    }
+    1
 }
 
 // Finder-launched processes can inherit a soft limit of 256. Thirty-two PTYs
@@ -912,7 +932,6 @@ fn serve(directory: &Path) -> io::Result<()> {
         eprintln!("cannot read workspace descriptor allowance, limiting to one pane: {error}");
         1
     });
-    let client_limit = CONNECTIONS_PER_PANE * pty_limit + EXTRA_CONNECTIONS;
     private_directory(directory)?;
     let lock = OpenOptions::new()
         .read(true)
@@ -947,6 +966,9 @@ fn serve(directory: &Path) -> io::Result<()> {
     }
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    #[cfg(target_os = "macos")]
+    let pty_limit = usable_slots(&listener, pty_limit);
+    let client_limit = CONNECTIONS_PER_PANE * pty_limit + EXTRA_CONNECTIONS;
     let sessions = Arc::new(Sessions::new(pty_limit));
     let clients = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {

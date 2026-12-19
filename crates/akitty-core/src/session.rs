@@ -247,13 +247,17 @@ impl Session {
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "Akitty");
         cmd.env("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-        let child = pty.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
-        let shell_pid = child.process_id();
-        drop(pty.slave);
-        let child = ChildGuard::new(child, fd, slot);
+        // Acquire the wake pipes and both threads before running shell startup files.
         let wake = Arc::new(Wake::new()?);
-        // Separate from the worker wake: a host reading slowly must never delay the PTY loop.
         let notify = Arc::new(Wake::new()?);
+        let ring = Arc::new(Ring::with_idle_wake()?);
+        let control = Arc::new(ReaderControl {
+            stop: stop.clone(),
+            finish: AtomicBool::new(false),
+            abandon: AtomicBool::new(false),
+            wake: Wake::new()?,
+        });
+        let (launch, startup) = mpsc::sync_channel(1);
         let (tx, rx) = mpsc::sync_channel(4096);
         let model_worker = model.clone();
         let stop_worker = stop.clone();
@@ -267,10 +271,12 @@ impl Session {
         let worker = thread::Builder::new()
             .name("akitty-pty".into())
             .spawn(move || {
+                // Dropping the only sender cancels a failed launch. In particular,
+                // do not enter the status clock without a session to stop it.
+                let Ok(started) = startup.recv() else { return Ok(()); };
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     run(
-                        pty.master,
-                        child,
+                        started,
                         rx,
                         model_worker,
                         stop_worker,
@@ -292,7 +298,30 @@ impl Session {
                 keep_chrome_time(&panic_model, &clock_wake, &panic_notify, &clock_stop, None);
                 result
             })
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("cannot start PTY worker: {e}"))?;
+        let delivered = Arc::new(AtomicBool::new(false));
+        // The open slave keeps the master live before exec. On failure the
+        // reader guard wakes and joins its thread before either end closes.
+        let opening = ReaderThread::start(fd, ring.clone(), control, wake.clone(), delivered.clone())
+            .and_then(|reader| {
+                let child = pty.slave.spawn_command(cmd).map_err(|e| format!("cannot start shell: {e:#}"))?;
+                Ok((reader, child))
+            });
+        let (reader, child) = match opening {
+            Ok(pair) => pair,
+            Err(error) => {
+                // Release the worker's thread slot and wake pipes before the
+                // caller can attempt another launch under the same tight limits.
+                drop(launch);
+                if worker.join().is_err() { return Err(format!("{error}. PTY worker panicked during cleanup.")); }
+                return Err(error);
+            }
+        };
+        let shell_pid = child.process_id();
+        drop(pty.slave);
+        let child = ChildGuard::new(child, fd, slot);
+        let started = StartedPty { reader, child, master: pty.master, fd, ring, delivered };
+        launch.send(started).map_err(|_| "PTY worker stopped during startup. Shell startup files may have run.")?;
         Ok(Self {
             model,
             commands: Some(tx),
@@ -1283,9 +1312,9 @@ const READER_IDLE_MS: libc::c_int = 250;
 /// reader's own wake pipe is separate from the worker's, so a queued command never waits on it.
 struct ReaderControl {
     stop: Arc<AtomicBool>,
-    finish: Arc<AtomicBool>,
-    abandon: Arc<AtomicBool>,
-    wake: Arc<Wake>,
+    finish: AtomicBool,
+    abandon: AtomicBool,
+    wake: Wake,
 }
 impl ReaderControl {
     fn stopping(&self) -> bool {
@@ -1381,6 +1410,21 @@ struct ReaderThread {
     control: Arc<ReaderControl>,
 }
 impl ReaderThread {
+    fn start(
+        fd: i32,
+        ring: Arc<Ring>,
+        control: Arc<ReaderControl>,
+        wake: Arc<Wake>,
+        delivered: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        let thread_control = control.clone();
+        let handle = thread::Builder::new()
+            .name("akitty-pty-read".into())
+            .spawn(move || read_loop(fd, &ring, &thread_control, &wake, &delivered))
+            .map_err(|e| format!("cannot start PTY reader: {e}"))?;
+        Ok(Self { handle: Some(handle), control })
+    }
+
     fn signal(&self) {
         self.control.signal();
     }
@@ -1782,44 +1826,36 @@ fn coalesce(batch: Vec<Command>) -> (Vec<Vec<u8>>, Option<Size>) {
     (inputs, resize)
 }
 
-fn run(
+// Even if the handoff fails, field drop order joins the reader and cleans up
+// the child while the master descriptor is still valid.
+struct StartedPty {
+    reader: ReaderThread,
+    child: ChildGuard,
     master: Box<dyn portable_pty::MasterPty + Send>,
-    mut child: ChildGuard,
+    fd: i32,
+    ring: Arc<Ring>,
+    delivered: Arc<AtomicBool>,
+}
+
+fn run(
+    mut pty: StartedPty,
     rx: mpsc::Receiver<Command>,
     model: Arc<Mutex<Model>>,
     stop: Arc<AtomicBool>,
     pending: Arc<AtomicUsize>,
     Wakes { wake, notify }: Wakes,
 ) -> Result<(), String> {
-    let fd = master.as_raw_fd().ok_or("PTY descriptor missing")?;
-    let ring = Arc::new(Ring::with_idle_wake()?);
-    let finish = Arc::new(AtomicBool::new(false));
-    let delivered = Arc::new(AtomicBool::new(false));
-    // The reader gets its own wake pipe: it must never drain the worker's, or a queued command
-    // would wait for the idle poll.
-    let control = Arc::new(ReaderControl {
-        stop: stop.clone(),
-        finish: finish.clone(),
-        abandon: Arc::new(AtomicBool::new(false)),
-        wake: Arc::new(Wake::new()?),
-    });
-    let reader = {
-        let (ring, control, thread_control, wake, delivered) =
-            (ring.clone(), control.clone(), control.clone(), wake.clone(), delivered.clone());
-        let handle = thread::Builder::new()
-            .name("akitty-pty-read".into())
-            .spawn(move || read_loop(fd, &ring, &thread_control, &wake, &delivered))
-            .map_err(|e| format!("cannot start PTY reader: {e}"))?;
-        // A panic below still releases the reader before the master descriptor closes.
-        ReaderThread { handle: Some(handle), control }
-    };
+    let fd = pty.fd;
+    let ring = pty.ring;
+    let child = &mut pty.child;
+    let reader = pty.reader;
     let mut pump = Pump {
         model: &model,
         ring: &ring,
         output: VecDeque::new(),
         response_pending: 0,
         pending,
-        delivered: delivered.clone(),
+        delivered: pty.delivered,
         fd,
     };
     let mut io_error = None;
@@ -1845,7 +1881,7 @@ fn run(
         if let Some(size) = resize {
             // The cell size is read before the ioctl so TIOCGWINSZ sees it.
             let cell = lock_model(&model).cell_px;
-            if let Err(error) = master.resize(pty_size(size, cell)) {
+            if let Err(error) = pty.master.resize(pty_size(size, cell)) {
                 io_error = Some(error.to_string());
                 break;
             }
@@ -1925,7 +1961,7 @@ fn run(
     let wait = if closing {
         CLOSE_WAIT_MS
     } else {
-        finish.store(true, Ordering::SeqCst);
+        reader.control.finish.store(true, Ordering::SeqCst);
         POST_EXIT_WAIT_MS
     };
     reader.signal();
@@ -1950,7 +1986,6 @@ fn run(
     finalize(&model, child.exit_code(), read_error.as_deref().or(io_error.as_deref()), cleanup_error.as_deref());
     // `finalize` is the last revision bump; a missed exit would strand the pane's status.
     notify.signal();
-    drop(master);
     shutdown_result(read_error, io_error, cleanup_error)
 }
 
@@ -3710,9 +3745,9 @@ mod reply_tests {
         let ring = Ring::new();
         let control = ReaderControl {
             stop: Arc::new(AtomicBool::new(false)),
-            finish: Arc::new(AtomicBool::new(false)),
-            abandon: Arc::new(AtomicBool::new(false)),
-            wake: Arc::new(Wake::new().unwrap()),
+            finish: AtomicBool::new(false),
+            abandon: AtomicBool::new(false),
+            wake: Wake::new().unwrap(),
         };
         let wake = Wake::new().unwrap();
         let delivered = AtomicBool::new(false);

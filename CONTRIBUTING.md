@@ -439,6 +439,18 @@ synthetic Bash permission events through the actual Linux hook, checks allow
 and deny responses, waits for expiry and disconnects each channel. This
 covers the real SSH stdio relay on one machine.
 
+Use the same image to check launch failures with eight process slots.
+The count includes the container init process, Python and each thread.
+The test opens idle connections to leave too few slots for each stage
+of startup in turn. Every refusal must leave the shell startup marker
+absent, release the pane and return to the expected resource counts.
+Each round ends with a successful launch and a reply from the same shell.
+
+```sh
+docker run -i --init --rm --network none --user akittycheck --pids-limit 8 \
+  --entrypoint python3 akitty-workspace-check -IB - <scripts/test-workspace-startup.py
+```
+
 For a longer SSH permission run, use the same disposable image. Each
 round starts four real hooks in distinct shells across two tabs. The
 fixture waits for all four requests, responds in reverse order and

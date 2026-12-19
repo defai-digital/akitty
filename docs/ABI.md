@@ -303,6 +303,13 @@ scrolling the viewport or consuming snapshot events.
 Snapshots add `alternate_scroll`, the current DEC mode 1007 flag. Native scrolling
 in the alternate screen emits cursor keys only while this flag is enabled; mouse
 reporting retains priority and Option bypasses program input.
+
+For non-headless `create`, the core reserves child cleanup, wake pipes and
+both PTY threads before it starts the shell. Failing any of these steps
+returns an error without a session ID. A failed handoff after spawning
+the child warns that shell startup files may have run. Do not retry
+automatically.
+
 Normal PTY termination reports the child exit code. The native UI closes an
 ordinary pane on any reported exit code and leaves engine or PTY failures
 visible for restart. A persistent pane stays open after its shell exits so

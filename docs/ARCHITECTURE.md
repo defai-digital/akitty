@@ -206,10 +206,24 @@ for review. The daemon calculates it once at startup using the soft limit on
 open files. It reserves 22 descriptors for standard streams, the lock, the
 listener, an incoming connection and 16 extra clients. Each pane gets a
 budget of 14 descriptors for the PTY, workers and up to four connections.
-The result is capped at 32 panes per account and eight per workspace.
+On macOS the helper also checks that it can allocate the last budgeted
+descriptor before accepting clients. A low hard limit can leave fewer
+usable descriptors than the reported allowance. The result is capped at
+32 panes per account and eight per workspace.
 The daemon allows one shell attempt even if the allowance is very low or
-unreadable. Other resource limits can still prevent a launch. A refusal
-leaves existing shells in place.
+unreadable. These are upper bounds. Shell launch needs temporary descriptors
+for standard streams and process creation. If open clients or concurrent
+launches exhaust the allowance, the daemon refuses the new pane and leaves
+existing shells in place.
+
+For each real PTY the core reserves child cleanup and allocates all wake
+pipes and both threads before spawning the shell. The reader starts with
+both PTY ends open. The model worker waits for a single handoff and exits
+if the launcher drops its sender. A failed launch releases the reservation.
+A later user action can retry initialization if the shared child reaper
+could not start. After a successful spawn, teardown joins the reader and
+initiates child cleanup before closing the master. Startup files of earlier
+shells can still have run when a multi-pane preset fails partway through.
 
 New panes use the original shell, starting
 directory, integration and scrollback settings. Terminal-reported paths

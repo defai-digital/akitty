@@ -325,6 +325,30 @@ fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually(
 }
 
 #[test]
+fn immediate_shell_exit_keeps_the_first_and_last_output_through_reattach() {
+    let daemon = Daemon::start();
+    let script = daemon.path.join("immediate");
+    // No input or startup handshake. Exercise a fast exit and a burst larger than
+    // a reader slot. Disable wrapping so the first line stays on screen.
+    for burst in ["", "printf '\\033[?7l%81920s\\r\\033[?7h' ''"] {
+        fs::write(&script, format!("#!/bin/sh\nprintf 'FIRST=ready\\n'\n{burst}\nprintf 'LAST=done\\n'\nexit 7\n")).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut data = daemon.connect();
+        ok(data.rpc(json!({"op":"create_layout","name":"group","shell":script,"cwd":daemon.path})));
+        drop(data);
+        let (mut data, _) = reattach(&daemon);
+        let frame = wait(|| {
+            let screen = data.pane_screen(1);
+            (screen["exited"] == true).then_some(screen)
+        });
+        assert_eq!(frame["exit_code"], 7);
+        assert_eq!(line_with(&frame, "FIRST="), Some("ready"));
+        assert_eq!(line_with(&frame, "LAST="), Some("done"));
+        assert_eq!(ok(data.rpc(json!({"op":"end"}))), json!({}));
+    }
+}
+
+#[test]
 fn end_drains_hangup_messages_only_for_selected_panes_and_keeps_natural_exit_output() {
     let daemon = Daemon::start();
     let script = daemon.path.join("on-close");
@@ -425,17 +449,64 @@ fn failed_shell_launch_does_not_leave_a_hidden_pane_or_consume_a_slot() {
     ok(data.rpc(json!({"op":"end"})));
 }
 
-fn small_daemon() -> Daemon {
+fn limited_daemon(files: u32) -> Daemon {
     Daemon::launch(|home| {
         let mut command = Command::new("/bin/sh");
-        command.env("HOME", home).args(["-c", "ulimit -n 96 || exit 1; exec \"$@\"", "_", HELPER]);
+        command.env("HOME", home).args([
+            "-c", "ulimit -n \"$1\" || exit 1; shift; exec \"$@\"", "_", &files.to_string(), HELPER,
+        ]);
         command
     })
 }
 
 #[test]
+fn wake_pipe_pressure_refuses_launch_before_shell_startup_and_releases_the_reservation() {
+    let daemon = limited_daemon(14);
+    let mut client = daemon.connect();
+    let shell = daemon.path.join("fixture-shell");
+    fs::write(&shell, "#!/bin/sh\n: >started\nexec /bin/sh\n").unwrap();
+    fs::set_permissions(&shell, fs::Permissions::from_mode(0o700)).unwrap();
+    let request = json!({"op":"create_layout","name":"group","shell":shell,"cwd":daemon.path});
+    for _ in 0..3 {
+        let refused = client.rpc(request.clone());
+        assert_eq!(refused["ok"], false, "{refused}");
+        assert!(refused["error"].as_str().unwrap().contains("wake pipe"), "{refused}");
+        assert_eq!(ok(client.rpc(json!({"op":"list"}))), json!([]));
+        assert!(!daemon.path.join("started").exists());
+    }
+}
+
+#[test]
+fn reduced_file_table_only_advertises_panes_that_can_start() {
+    for files in [50, 51] {
+        let daemon = limited_daemon(files);
+        let mut data = layout(&daemon);
+        let hello = ok(data.rpc(json!({"op":"hello"})));
+        let count = hello["pty_limit"].as_u64().unwrap();
+        // Some macOS kernels have a smaller usable table at 50 than at 51.
+        if files == 50 && cfg!(target_os = "macos") {
+            assert!((1..=2).contains(&count));
+        } else {
+            assert_eq!(count, 2);
+        }
+        let _first = data.watch(&daemon, 1);
+        let second = data.rpc(json!({"op":"add_pane","relative_to":1,"placement":"split"}));
+        if count == 1 {
+            assert!(second["error"].as_str().unwrap().contains("limit"), "{second}");
+        } else {
+            assert_eq!(ok(second)["pane"], 2);
+            let _watch = data.watch(&daemon, 2);
+            data.pane_call(2, json!({"op":"input","text":"printf '\\nREADY=%s\\n' \"$$\"\r"}));
+            wait(|| line_with(&data.pane_screen(2), "READY=")?.parse::<u32>().ok());
+        }
+        assert_eq!(ok(data.rpc(json!({"op":"list"})))[0]["pane_count"], count);
+        assert_eq!(ok(data.rpc(json!({"op":"end"}))), json!({}));
+    }
+}
+
+#[test]
 fn final_account_slot_has_one_winner_across_workspace_writers() {
-    let daemon = small_daemon();
+    let daemon = limited_daemon(96);
     let mut left = layout(&daemon);
     let mut right = daemon.connect();
     let duplicate = right.rpc(json!({"op":"attach_layout","name":"group"}));
@@ -467,7 +538,7 @@ fn final_account_slot_has_one_winner_across_workspace_writers() {
 
 #[test]
 fn fd_limit_pane_capacity_is_explicit_and_returns_after_end() {
-    let daemon = small_daemon();
+    let daemon = limited_daemon(96);
     let mut data = daemon.connect();
     let hello = ok(data.rpc(json!({"op":"hello"})));
     assert_eq!(hello["pty_limit"], 5);
