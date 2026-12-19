@@ -53,8 +53,9 @@ stability claims need stress-test evidence. Work in progress:
 - Report unexpected I/O and cleanup errors in the pane's status instead of
   discarding them, and distinguish them from an expected PTY close.
 - [Workspace trials](WORKSPACE_QUALIFICATION.md) reached 22 hours on macOS
-  and 22.5 hours on Linux with 32 live shells. A separate run held 32 Muse
-  Code processes for 19 hours using a local echo provider. Repeat the
+  and 22.5 hours on Linux with 32 live shells. Separate runs kept 32 Muse
+  Code processes for 19 hours and [four for 21 hours](WORKSPACE_QUALIFICATION.md#swift-app-intents-over-21-hours)
+  using a local echo provider. Repeat the
   [qualification runs](../CONTRIBUTING.md#optional-qualification-runs)
   for 24 hours at eight workspaces, then 72 hours at 32 workspaces. Record
   memory for the app, daemon and agents separately. Keep live provider

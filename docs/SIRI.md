@@ -444,6 +444,9 @@ checked 5,401 rounds of list and status calls. It also exposed memory
 growth on the workspace notification connection, which led to a fix
 in `7194aee`. A [one-hour repeat](qualification/app-intents-muse-1h.json)
 on that revision verified all 361 rounds and 1,444 pane outputs.
+The [21-hour repeat](WORKSPACE_QUALIFICATION.md#swift-app-intents-over-21-hours)
+at `13d6a30` checked 30,244 pane outputs. Host RSS finished below its
+starting value. The four CLI processes grew in aggregate over the run.
 
 With Docker available, [test the four workspace actions over SSH](../CONTRIBUTING.md#optional-qualification-runs)
 using `scripts/test-workspace-ssh-mac.sh`. The test lists two Linux panes,

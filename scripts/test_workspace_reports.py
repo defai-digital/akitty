@@ -123,7 +123,30 @@ class WorkspaceReports(unittest.TestCase):
             row = " | ".join(f"{value:,}" for value in (first_hour[0], max(first_hour), first_hour[-1]))
             self.assertIn(f"| `{data['source'][:7]}` | {row} |", text)
 
-    def check_shortcuts_run(self, hours, source):
+    def test_timed_app_intents_record_each_pane_and_sample_clock(self):
+        data = self.check_shortcuts_run(21, "13d6a30807abba1cf26570a84267c3e926e60c03", host_descriptors=13)
+        earlier = json.loads((DOCS / "qualification/app-intents-muse-1h.json").read_bytes())
+        for field in ("agent", "metadata_sha256"):
+            self.assertEqual(data[field], earlier[field])
+        driver = runpy.run_path(str(Path(__file__).with_name("qualify-intent-workspace.py")))
+        driver["check_updates"](data["updates"], data["rounds"])
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        for name in ("notifications", "snapshotReplies", "timerTicks"):
+            self.assertIn(f'{sum(pane[name] for pane in data["updates"]):,}', text)
+        for name in ("snapshotFailures", "queueRejections", "fallbackTransitions"):
+            self.assertTrue(all(pane[name] == 0 for pane in data["updates"]))
+        times = [sample["elapsed_seconds"] for sample in data["samples"]]
+        self.assertTrue(0 < times[0] < times[-1] <= data["elapsed_seconds"])
+        self.assertTrue(all(a < b for a, b in zip(times, times[1:])))
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        self.assertIn(f"{min(gaps):.2f}–{max(gaps):.2f} seconds apart", text)
+        for label, process in (("Host", "host"), ("Helper", "daemon"), ("Muse processes", None)):
+            values = [sample[process]["rss_kib"] if process else sample["agents_rss_kib"]
+                      for sample in data["samples"]]
+            row = " | ".join(f"{n:,}" for n in (values[0], values[12], values[180], max(values), values[-1]))
+            self.assertIn(f"| {label} | {row} |", text)
+
+    def check_shortcuts_run(self, hours, source, *, host_descriptors=12):
         report = DOCS / f"qualification/app-intents-muse-{hours}h.json"
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"(qualification/{report.name})", text)
@@ -145,7 +168,7 @@ class WorkspaceReports(unittest.TestCase):
             self.assertIn(f'{data[key]:,}', text)
         for sample in data["samples"]:
             self.assertGreater(sample["agents_rss_kib"], 0)
-            self.assertEqual((sample["host"]["descriptors"], sample["daemon"]["descriptors"]), (12, 51))
+            self.assertEqual((sample["host"]["descriptors"], sample["daemon"]["descriptors"]), (host_descriptors, 51))
             for process in ["host", "daemon"]:
                 for key in ["descriptors", "rss_kib", "threads"]:
                     self.assertGreater(sample[process][key], 0)
@@ -246,6 +269,9 @@ class WorkspaceReports(unittest.TestCase):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
     def test_longer_attachments_keep_the_original_shells_and_split_geometry(self):
+        self.check_remount(
+            "appkit-remount-19h.json", 1200, 2, 57, source="c708fca", schema=1,
+            helper="46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633")
         self.check_remount(
             "appkit-remount-fixed64.json", 1000, 8, 64, source="28feaf0", schema=1,
             helper="46a153dae68a1c89b58c413b8abdb82c3bba3ab79ee0556e8983031cc8bce633")

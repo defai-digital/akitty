@@ -1,0 +1,3864 @@
+{
+  "schema": 1,
+  "result": "pass",
+  "fixture_sha256": "56cbf7be530583c6f94424e597115be6fa2a748edc402c6bb111dae76a360d84",
+  "macos": "27.2.1",
+  "architecture": "arm64",
+  "agent": "Muse Code 1.5.0 (1.5.0-R11039.1)",
+  "provider": "echo",
+  "helper_sha256": "36ce709a585dea325c07cdddd7326b7874c22c18c3ca8c404ff4cd133e940a86",
+  "metadata_sha256": "931a143ac483492c332d27f5ffc69ac66a279c1f294af42116da9a7ba02557f0",
+  "requested_seconds": 75600,
+  "interval_seconds": 10,
+  "daemon_baseline": {
+    "rss_kib": 6048,
+    "descriptors": 6,
+    "threads": 1
+  },
+  "daemon_after": {
+    "rss_kib": 8992,
+    "descriptors": 6,
+    "threads": 2
+  },
+  "elapsed_seconds": 75603.257,
+  "samples": [
+    {
+      "round": 1,
+      "elapsed_seconds": 1.005,
+      "host": {
+        "rss_kib": 92432,
+        "descriptors": 13,
+        "threads": 19
+      },
+      "daemon": {
+        "rss_kib": 9440,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 788928
+    },
+    {
+      "round": 31,
+      "elapsed_seconds": 301.492,
+      "host": {
+        "rss_kib": 88048,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 9888,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 858816
+    },
+    {
+      "round": 61,
+      "elapsed_seconds": 601.312,
+      "host": {
+        "rss_kib": 88096,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 895168
+    },
+    {
+      "round": 91,
+      "elapsed_seconds": 901.296,
+      "host": {
+        "rss_kib": 88160,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 915520
+    },
+    {
+      "round": 121,
+      "elapsed_seconds": 1201.643,
+      "host": {
+        "rss_kib": 88176,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 945808
+    },
+    {
+      "round": 151,
+      "elapsed_seconds": 1501.589,
+      "host": {
+        "rss_kib": 88160,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10192,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 972544
+    },
+    {
+      "round": 181,
+      "elapsed_seconds": 1801.538,
+      "host": {
+        "rss_kib": 88192,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10192,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1018288
+    },
+    {
+      "round": 211,
+      "elapsed_seconds": 2101.41,
+      "host": {
+        "rss_kib": 88160,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10192,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1044016
+    },
+    {
+      "round": 241,
+      "elapsed_seconds": 2401.295,
+      "host": {
+        "rss_kib": 88144,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10192,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1075536
+    },
+    {
+      "round": 271,
+      "elapsed_seconds": 2701.548,
+      "host": {
+        "rss_kib": 88160,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10192,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1082864
+    },
+    {
+      "round": 301,
+      "elapsed_seconds": 3001.526,
+      "host": {
+        "rss_kib": 88176,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1088896
+    },
+    {
+      "round": 331,
+      "elapsed_seconds": 3301.495,
+      "host": {
+        "rss_kib": 88160,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1094784
+    },
+    {
+      "round": 361,
+      "elapsed_seconds": 3601.465,
+      "host": {
+        "rss_kib": 93824,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10240,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1141440
+    },
+    {
+      "round": 391,
+      "elapsed_seconds": 3901.216,
+      "host": {
+        "rss_kib": 93872,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10256,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1176480
+    },
+    {
+      "round": 421,
+      "elapsed_seconds": 4201.265,
+      "host": {
+        "rss_kib": 93824,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10256,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1179952
+    },
+    {
+      "round": 451,
+      "elapsed_seconds": 4501.494,
+      "host": {
+        "rss_kib": 93824,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1226448
+    },
+    {
+      "round": 481,
+      "elapsed_seconds": 4801.303,
+      "host": {
+        "rss_kib": 93792,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1237792
+    },
+    {
+      "round": 511,
+      "elapsed_seconds": 5101.515,
+      "host": {
+        "rss_kib": 93840,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1260928
+    },
+    {
+      "round": 541,
+      "elapsed_seconds": 5401.743,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1290144
+    },
+    {
+      "round": 571,
+      "elapsed_seconds": 5701.089,
+      "host": {
+        "rss_kib": 93888,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1333936
+    },
+    {
+      "round": 601,
+      "elapsed_seconds": 6001.869,
+      "host": {
+        "rss_kib": 93888,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1365504
+    },
+    {
+      "round": 631,
+      "elapsed_seconds": 6301.724,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1375232
+    },
+    {
+      "round": 661,
+      "elapsed_seconds": 6601.497,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1386256
+    },
+    {
+      "round": 691,
+      "elapsed_seconds": 6901.308,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1392048
+    },
+    {
+      "round": 721,
+      "elapsed_seconds": 7201.639,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1415568
+    },
+    {
+      "round": 751,
+      "elapsed_seconds": 7501.517,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1433200
+    },
+    {
+      "round": 781,
+      "elapsed_seconds": 7801.599,
+      "host": {
+        "rss_kib": 94000,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1445520
+    },
+    {
+      "round": 811,
+      "elapsed_seconds": 8101.355,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1447920
+    },
+    {
+      "round": 841,
+      "elapsed_seconds": 8401.683,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1449520
+    },
+    {
+      "round": 871,
+      "elapsed_seconds": 8701.423,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1452656
+    },
+    {
+      "round": 901,
+      "elapsed_seconds": 9001.202,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1477856
+    },
+    {
+      "round": 931,
+      "elapsed_seconds": 9301.419,
+      "host": {
+        "rss_kib": 93920,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1493536
+    },
+    {
+      "round": 961,
+      "elapsed_seconds": 9601.528,
+      "host": {
+        "rss_kib": 93920,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1532224
+    },
+    {
+      "round": 991,
+      "elapsed_seconds": 9901.285,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1550256
+    },
+    {
+      "round": 1021,
+      "elapsed_seconds": 10201.336,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1559504
+    },
+    {
+      "round": 1051,
+      "elapsed_seconds": 10501.227,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1595200
+    },
+    {
+      "round": 1081,
+      "elapsed_seconds": 10801.557,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1642416
+    },
+    {
+      "round": 1111,
+      "elapsed_seconds": 11101.56,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1652592
+    },
+    {
+      "round": 1141,
+      "elapsed_seconds": 11401.488,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10272,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1655440
+    },
+    {
+      "round": 1171,
+      "elapsed_seconds": 11701.324,
+      "host": {
+        "rss_kib": 93888,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1657424
+    },
+    {
+      "round": 1201,
+      "elapsed_seconds": 12001.798,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1658672
+    },
+    {
+      "round": 1231,
+      "elapsed_seconds": 12301.61,
+      "host": {
+        "rss_kib": 93888,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1667568
+    },
+    {
+      "round": 1261,
+      "elapsed_seconds": 12601.394,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1675680
+    },
+    {
+      "round": 1291,
+      "elapsed_seconds": 12901.782,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1706656
+    },
+    {
+      "round": 1321,
+      "elapsed_seconds": 13201.69,
+      "host": {
+        "rss_kib": 93904,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1726080
+    },
+    {
+      "round": 1351,
+      "elapsed_seconds": 13501.612,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1754336
+    },
+    {
+      "round": 1381,
+      "elapsed_seconds": 13801.487,
+      "host": {
+        "rss_kib": 93920,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10208,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1772720
+    },
+    {
+      "round": 1411,
+      "elapsed_seconds": 14101.463,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1801744
+    },
+    {
+      "round": 1441,
+      "elapsed_seconds": 14401.318,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1820112
+    },
+    {
+      "round": 1471,
+      "elapsed_seconds": 14701.693,
+      "host": {
+        "rss_kib": 94016,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1822704
+    },
+    {
+      "round": 1501,
+      "elapsed_seconds": 15001.271,
+      "host": {
+        "rss_kib": 94032,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1828768
+    },
+    {
+      "round": 1531,
+      "elapsed_seconds": 15301.793,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1831952
+    },
+    {
+      "round": 1561,
+      "elapsed_seconds": 15601.426,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1835680
+    },
+    {
+      "round": 1591,
+      "elapsed_seconds": 15901.305,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1835584
+    },
+    {
+      "round": 1621,
+      "elapsed_seconds": 16201.24,
+      "host": {
+        "rss_kib": 94016,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1836176
+    },
+    {
+      "round": 1651,
+      "elapsed_seconds": 16501.732,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1842112
+    },
+    {
+      "round": 1681,
+      "elapsed_seconds": 16801.559,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1852528
+    },
+    {
+      "round": 1711,
+      "elapsed_seconds": 17101.483,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1852656
+    },
+    {
+      "round": 1741,
+      "elapsed_seconds": 17401.537,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1879424
+    },
+    {
+      "round": 1771,
+      "elapsed_seconds": 17701.251,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1888912
+    },
+    {
+      "round": 1801,
+      "elapsed_seconds": 18001.737,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1933904
+    },
+    {
+      "round": 1831,
+      "elapsed_seconds": 18301.587,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1969168
+    },
+    {
+      "round": 1861,
+      "elapsed_seconds": 18601.39,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 1988048
+    },
+    {
+      "round": 1891,
+      "elapsed_seconds": 18901.307,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2055904
+    },
+    {
+      "round": 1921,
+      "elapsed_seconds": 19201.607,
+      "host": {
+        "rss_kib": 94016,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2084624
+    },
+    {
+      "round": 1951,
+      "elapsed_seconds": 19501.528,
+      "host": {
+        "rss_kib": 93968,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2084880
+    },
+    {
+      "round": 1981,
+      "elapsed_seconds": 19801.39,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2092272
+    },
+    {
+      "round": 2011,
+      "elapsed_seconds": 20101.695,
+      "host": {
+        "rss_kib": 94016,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2092336
+    },
+    {
+      "round": 2041,
+      "elapsed_seconds": 20401.565,
+      "host": {
+        "rss_kib": 94032,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2092464
+    },
+    {
+      "round": 2071,
+      "elapsed_seconds": 20701.953,
+      "host": {
+        "rss_kib": 93984,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2097056
+    },
+    {
+      "round": 2101,
+      "elapsed_seconds": 21001.724,
+      "host": {
+        "rss_kib": 94000,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2097232
+    },
+    {
+      "round": 2131,
+      "elapsed_seconds": 21301.347,
+      "host": {
+        "rss_kib": 94272,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2118448
+    },
+    {
+      "round": 2161,
+      "elapsed_seconds": 21601.777,
+      "host": {
+        "rss_kib": 94256,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2191792
+    },
+    {
+      "round": 2191,
+      "elapsed_seconds": 21901.59,
+      "host": {
+        "rss_kib": 94304,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2248416
+    },
+    {
+      "round": 2221,
+      "elapsed_seconds": 22201.452,
+      "host": {
+        "rss_kib": 94272,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2250560
+    },
+    {
+      "round": 2251,
+      "elapsed_seconds": 22501.782,
+      "host": {
+        "rss_kib": 94288,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274464
+    },
+    {
+      "round": 2281,
+      "elapsed_seconds": 22801.618,
+      "host": {
+        "rss_kib": 94304,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274480
+    },
+    {
+      "round": 2311,
+      "elapsed_seconds": 23101.576,
+      "host": {
+        "rss_kib": 94304,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274480
+    },
+    {
+      "round": 2341,
+      "elapsed_seconds": 23401.905,
+      "host": {
+        "rss_kib": 94320,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274624
+    },
+    {
+      "round": 2371,
+      "elapsed_seconds": 23701.759,
+      "host": {
+        "rss_kib": 94304,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274736
+    },
+    {
+      "round": 2401,
+      "elapsed_seconds": 24001.604,
+      "host": {
+        "rss_kib": 94304,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274832
+    },
+    {
+      "round": 2431,
+      "elapsed_seconds": 24301.427,
+      "host": {
+        "rss_kib": 94304,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2274976
+    },
+    {
+      "round": 2461,
+      "elapsed_seconds": 24601.727,
+      "host": {
+        "rss_kib": 94288,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2285360
+    },
+    {
+      "round": 2491,
+      "elapsed_seconds": 24901.581,
+      "host": {
+        "rss_kib": 94288,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2285552
+    },
+    {
+      "round": 2521,
+      "elapsed_seconds": 25201.897,
+      "host": {
+        "rss_kib": 94336,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2287984
+    },
+    {
+      "round": 2551,
+      "elapsed_seconds": 25501.581,
+      "host": {
+        "rss_kib": 96816,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2295392
+    },
+    {
+      "round": 2581,
+      "elapsed_seconds": 25801.664,
+      "host": {
+        "rss_kib": 96816,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2305824
+    },
+    {
+      "round": 2611,
+      "elapsed_seconds": 26101.972,
+      "host": {
+        "rss_kib": 96816,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2322336
+    },
+    {
+      "round": 2641,
+      "elapsed_seconds": 26401.837,
+      "host": {
+        "rss_kib": 96800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2345360
+    },
+    {
+      "round": 2671,
+      "elapsed_seconds": 26701.22,
+      "host": {
+        "rss_kib": 96832,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2345728
+    },
+    {
+      "round": 2701,
+      "elapsed_seconds": 27001.595,
+      "host": {
+        "rss_kib": 96800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2346176
+    },
+    {
+      "round": 2731,
+      "elapsed_seconds": 27301.418,
+      "host": {
+        "rss_kib": 96800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2353616
+    },
+    {
+      "round": 2761,
+      "elapsed_seconds": 27601.777,
+      "host": {
+        "rss_kib": 96800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2361328
+    },
+    {
+      "round": 2791,
+      "elapsed_seconds": 27901.565,
+      "host": {
+        "rss_kib": 96800,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2376320
+    },
+    {
+      "round": 2821,
+      "elapsed_seconds": 28201.79,
+      "host": {
+        "rss_kib": 96816,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2376800
+    },
+    {
+      "round": 2851,
+      "elapsed_seconds": 28501.808,
+      "host": {
+        "rss_kib": 96832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2369104
+    },
+    {
+      "round": 2881,
+      "elapsed_seconds": 28802.053,
+      "host": {
+        "rss_kib": 96832,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2378704
+    },
+    {
+      "round": 2911,
+      "elapsed_seconds": 29101.631,
+      "host": {
+        "rss_kib": 96832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2380144
+    },
+    {
+      "round": 2941,
+      "elapsed_seconds": 29401.569,
+      "host": {
+        "rss_kib": 96848,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2392976
+    },
+    {
+      "round": 2971,
+      "elapsed_seconds": 29701.601,
+      "host": {
+        "rss_kib": 96848,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2416240
+    },
+    {
+      "round": 3001,
+      "elapsed_seconds": 30001.703,
+      "host": {
+        "rss_kib": 96816,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2420128
+    },
+    {
+      "round": 3031,
+      "elapsed_seconds": 30301.671,
+      "host": {
+        "rss_kib": 96672,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2434848
+    },
+    {
+      "round": 3061,
+      "elapsed_seconds": 30601.56,
+      "host": {
+        "rss_kib": 96704,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2498288
+    },
+    {
+      "round": 3091,
+      "elapsed_seconds": 30901.437,
+      "host": {
+        "rss_kib": 96640,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2505952
+    },
+    {
+      "round": 3121,
+      "elapsed_seconds": 31201.817,
+      "host": {
+        "rss_kib": 96672,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2505856
+    },
+    {
+      "round": 3151,
+      "elapsed_seconds": 31501.674,
+      "host": {
+        "rss_kib": 96656,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2505952
+    },
+    {
+      "round": 3181,
+      "elapsed_seconds": 31801.851,
+      "host": {
+        "rss_kib": 96640,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2506096
+    },
+    {
+      "round": 3211,
+      "elapsed_seconds": 32101.559,
+      "host": {
+        "rss_kib": 96672,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2506432
+    },
+    {
+      "round": 3241,
+      "elapsed_seconds": 32401.888,
+      "host": {
+        "rss_kib": 96752,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2506656
+    },
+    {
+      "round": 3271,
+      "elapsed_seconds": 32701.357,
+      "host": {
+        "rss_kib": 96688,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2506592
+    },
+    {
+      "round": 3301,
+      "elapsed_seconds": 33001.548,
+      "host": {
+        "rss_kib": 96704,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2512144
+    },
+    {
+      "round": 3331,
+      "elapsed_seconds": 33301.528,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2513040
+    },
+    {
+      "round": 3361,
+      "elapsed_seconds": 33601.559,
+      "host": {
+        "rss_kib": 96704,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2517584
+    },
+    {
+      "round": 3391,
+      "elapsed_seconds": 33901.532,
+      "host": {
+        "rss_kib": 96736,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2544288
+    },
+    {
+      "round": 3421,
+      "elapsed_seconds": 34201.478,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2564720
+    },
+    {
+      "round": 3451,
+      "elapsed_seconds": 34501.411,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2644880
+    },
+    {
+      "round": 3481,
+      "elapsed_seconds": 34801.906,
+      "host": {
+        "rss_kib": 96736,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2651616
+    },
+    {
+      "round": 3511,
+      "elapsed_seconds": 35101.987,
+      "host": {
+        "rss_kib": 96736,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2602368
+    },
+    {
+      "round": 3541,
+      "elapsed_seconds": 35401.498,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2602336
+    },
+    {
+      "round": 3571,
+      "elapsed_seconds": 35701.783,
+      "host": {
+        "rss_kib": 96768,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2602336
+    },
+    {
+      "round": 3601,
+      "elapsed_seconds": 36001.428,
+      "host": {
+        "rss_kib": 96704,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2706064
+    },
+    {
+      "round": 3631,
+      "elapsed_seconds": 36301.427,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2757120
+    },
+    {
+      "round": 3661,
+      "elapsed_seconds": 36601.896,
+      "host": {
+        "rss_kib": 96688,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2848336
+    },
+    {
+      "round": 3691,
+      "elapsed_seconds": 36902.391,
+      "host": {
+        "rss_kib": 96736,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2849632
+    },
+    {
+      "round": 3721,
+      "elapsed_seconds": 37201.641,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2850112
+    },
+    {
+      "round": 3751,
+      "elapsed_seconds": 37501.67,
+      "host": {
+        "rss_kib": 96704,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2901568
+    },
+    {
+      "round": 3781,
+      "elapsed_seconds": 37801.688,
+      "host": {
+        "rss_kib": 96752,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2902080
+    },
+    {
+      "round": 3811,
+      "elapsed_seconds": 38101.529,
+      "host": {
+        "rss_kib": 96736,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2902576
+    },
+    {
+      "round": 3841,
+      "elapsed_seconds": 38401.486,
+      "host": {
+        "rss_kib": 96720,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2920320
+    },
+    {
+      "round": 3871,
+      "elapsed_seconds": 38701.942,
+      "host": {
+        "rss_kib": 96768,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2926208
+    },
+    {
+      "round": 3901,
+      "elapsed_seconds": 39001.606,
+      "host": {
+        "rss_kib": 96704,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2926944
+    },
+    {
+      "round": 3931,
+      "elapsed_seconds": 39301.6,
+      "host": {
+        "rss_kib": 94832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2898000
+    },
+    {
+      "round": 3961,
+      "elapsed_seconds": 39601.682,
+      "host": {
+        "rss_kib": 94784,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2943664
+    },
+    {
+      "round": 3991,
+      "elapsed_seconds": 39901.745,
+      "host": {
+        "rss_kib": 94832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2945184
+    },
+    {
+      "round": 4021,
+      "elapsed_seconds": 40201.815,
+      "host": {
+        "rss_kib": 94816,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2965168
+    },
+    {
+      "round": 4051,
+      "elapsed_seconds": 40501.894,
+      "host": {
+        "rss_kib": 94800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2983264
+    },
+    {
+      "round": 4081,
+      "elapsed_seconds": 40801.945,
+      "host": {
+        "rss_kib": 94800,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2984208
+    },
+    {
+      "round": 4111,
+      "elapsed_seconds": 41101.79,
+      "host": {
+        "rss_kib": 94832,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3014944
+    },
+    {
+      "round": 4141,
+      "elapsed_seconds": 41401.921,
+      "host": {
+        "rss_kib": 94800,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3015920
+    },
+    {
+      "round": 4171,
+      "elapsed_seconds": 41701.5,
+      "host": {
+        "rss_kib": 94784,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3019424
+    },
+    {
+      "round": 4201,
+      "elapsed_seconds": 42001.623,
+      "host": {
+        "rss_kib": 94832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3023744
+    },
+    {
+      "round": 4231,
+      "elapsed_seconds": 42301.635,
+      "host": {
+        "rss_kib": 94816,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3044928
+    },
+    {
+      "round": 4261,
+      "elapsed_seconds": 42601.645,
+      "host": {
+        "rss_kib": 94784,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3078016
+    },
+    {
+      "round": 4291,
+      "elapsed_seconds": 42901.715,
+      "host": {
+        "rss_kib": 94832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3095984
+    },
+    {
+      "round": 4321,
+      "elapsed_seconds": 43201.762,
+      "host": {
+        "rss_kib": 94800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3134320
+    },
+    {
+      "round": 4351,
+      "elapsed_seconds": 43501.801,
+      "host": {
+        "rss_kib": 94800,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3134736
+    },
+    {
+      "round": 4381,
+      "elapsed_seconds": 43801.816,
+      "host": {
+        "rss_kib": 94832,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3135184
+    },
+    {
+      "round": 4411,
+      "elapsed_seconds": 44101.819,
+      "host": {
+        "rss_kib": 94800,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3135632
+    },
+    {
+      "round": 4441,
+      "elapsed_seconds": 44401.819,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3136224
+    },
+    {
+      "round": 4471,
+      "elapsed_seconds": 44701.774,
+      "host": {
+        "rss_kib": 93936,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3136720
+    },
+    {
+      "round": 4501,
+      "elapsed_seconds": 45001.738,
+      "host": {
+        "rss_kib": 93952,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3137440
+    },
+    {
+      "round": 4531,
+      "elapsed_seconds": 45302.085,
+      "host": {
+        "rss_kib": 94016,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 10224,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3145872
+    },
+    {
+      "round": 4561,
+      "elapsed_seconds": 45601.42,
+      "host": {
+        "rss_kib": 70416,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8288,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2862960
+    },
+    {
+      "round": 4591,
+      "elapsed_seconds": 45901.988,
+      "host": {
+        "rss_kib": 70416,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8288,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2868080
+    },
+    {
+      "round": 4621,
+      "elapsed_seconds": 46201.884,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2872944
+    },
+    {
+      "round": 4651,
+      "elapsed_seconds": 46501.714,
+      "host": {
+        "rss_kib": 70448,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2902912
+    },
+    {
+      "round": 4681,
+      "elapsed_seconds": 46801.75,
+      "host": {
+        "rss_kib": 70448,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2945232
+    },
+    {
+      "round": 4711,
+      "elapsed_seconds": 47101.84,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2970800
+    },
+    {
+      "round": 4741,
+      "elapsed_seconds": 47401.965,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2971344
+    },
+    {
+      "round": 4771,
+      "elapsed_seconds": 47701.642,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2971744
+    },
+    {
+      "round": 4801,
+      "elapsed_seconds": 48001.442,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2972432
+    },
+    {
+      "round": 4831,
+      "elapsed_seconds": 48301.98,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2972784
+    },
+    {
+      "round": 4861,
+      "elapsed_seconds": 48602.074,
+      "host": {
+        "rss_kib": 70448,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2976144
+    },
+    {
+      "round": 4891,
+      "elapsed_seconds": 48901.61,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 2990240
+    },
+    {
+      "round": 4921,
+      "elapsed_seconds": 49201.679,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3021280
+    },
+    {
+      "round": 4951,
+      "elapsed_seconds": 49501.78,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3032096
+    },
+    {
+      "round": 4981,
+      "elapsed_seconds": 49801.865,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3054560
+    },
+    {
+      "round": 5011,
+      "elapsed_seconds": 50101.515,
+      "host": {
+        "rss_kib": 70448,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3059728
+    },
+    {
+      "round": 5041,
+      "elapsed_seconds": 50401.712,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3061936
+    },
+    {
+      "round": 5071,
+      "elapsed_seconds": 50701.798,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3064096
+    },
+    {
+      "round": 5101,
+      "elapsed_seconds": 51001.864,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8352,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3067056
+    },
+    {
+      "round": 5131,
+      "elapsed_seconds": 51301.575,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3069152
+    },
+    {
+      "round": 5161,
+      "elapsed_seconds": 51601.742,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3125584
+    },
+    {
+      "round": 5191,
+      "elapsed_seconds": 51901.863,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3127488
+    },
+    {
+      "round": 5221,
+      "elapsed_seconds": 52201.944,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3143952
+    },
+    {
+      "round": 5251,
+      "elapsed_seconds": 52501.962,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3148656
+    },
+    {
+      "round": 5281,
+      "elapsed_seconds": 52801.454,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3156096
+    },
+    {
+      "round": 5311,
+      "elapsed_seconds": 53101.995,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3172944
+    },
+    {
+      "round": 5341,
+      "elapsed_seconds": 53401.64,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3196944
+    },
+    {
+      "round": 5371,
+      "elapsed_seconds": 53701.698,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3224496
+    },
+    {
+      "round": 5401,
+      "elapsed_seconds": 54001.783,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3225024
+    },
+    {
+      "round": 5431,
+      "elapsed_seconds": 54301.818,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3226608
+    },
+    {
+      "round": 5461,
+      "elapsed_seconds": 54601.951,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3274672
+    },
+    {
+      "round": 5491,
+      "elapsed_seconds": 54901.564,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8416,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3275680
+    },
+    {
+      "round": 5521,
+      "elapsed_seconds": 55201.655,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8448,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3278848
+    },
+    {
+      "round": 5551,
+      "elapsed_seconds": 55501.76,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8448,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3285664
+    },
+    {
+      "round": 5581,
+      "elapsed_seconds": 55801.887,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8448,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3287664
+    },
+    {
+      "round": 5611,
+      "elapsed_seconds": 56101.999,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8448,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3294496
+    },
+    {
+      "round": 5641,
+      "elapsed_seconds": 56401.595,
+      "host": {
+        "rss_kib": 70464,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3297872
+    },
+    {
+      "round": 5671,
+      "elapsed_seconds": 56701.724,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3309760
+    },
+    {
+      "round": 5701,
+      "elapsed_seconds": 57001.832,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3316272
+    },
+    {
+      "round": 5731,
+      "elapsed_seconds": 57301.466,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3322784
+    },
+    {
+      "round": 5761,
+      "elapsed_seconds": 57601.61,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3347104
+    },
+    {
+      "round": 5791,
+      "elapsed_seconds": 57901.67,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3348112
+    },
+    {
+      "round": 5821,
+      "elapsed_seconds": 58201.794,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3385696
+    },
+    {
+      "round": 5851,
+      "elapsed_seconds": 58502.03,
+      "host": {
+        "rss_kib": 70480,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3387184
+    },
+    {
+      "round": 5881,
+      "elapsed_seconds": 58801.788,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3389344
+    },
+    {
+      "round": 5911,
+      "elapsed_seconds": 59101.809,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3395040
+    },
+    {
+      "round": 5941,
+      "elapsed_seconds": 59401.913,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3425072
+    },
+    {
+      "round": 5971,
+      "elapsed_seconds": 59701.965,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3431792
+    },
+    {
+      "round": 6001,
+      "elapsed_seconds": 60001.642,
+      "host": {
+        "rss_kib": 70496,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3464336
+    },
+    {
+      "round": 6031,
+      "elapsed_seconds": 60301.732,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3464736
+    },
+    {
+      "round": 6061,
+      "elapsed_seconds": 60601.8,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3481456
+    },
+    {
+      "round": 6091,
+      "elapsed_seconds": 60901.849,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3482960
+    },
+    {
+      "round": 6121,
+      "elapsed_seconds": 61201.883,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8512,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3483120
+    },
+    {
+      "round": 6151,
+      "elapsed_seconds": 61502.014,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3519888
+    },
+    {
+      "round": 6181,
+      "elapsed_seconds": 61801.695,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3552176
+    },
+    {
+      "round": 6211,
+      "elapsed_seconds": 62101.895,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3553088
+    },
+    {
+      "round": 6241,
+      "elapsed_seconds": 62402.085,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3558576
+    },
+    {
+      "round": 6271,
+      "elapsed_seconds": 62701.649,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3559072
+    },
+    {
+      "round": 6301,
+      "elapsed_seconds": 63001.682,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3559120
+    },
+    {
+      "round": 6331,
+      "elapsed_seconds": 63301.736,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3583360
+    },
+    {
+      "round": 6361,
+      "elapsed_seconds": 63601.798,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3583520
+    },
+    {
+      "round": 6391,
+      "elapsed_seconds": 63901.87,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3583504
+    },
+    {
+      "round": 6421,
+      "elapsed_seconds": 64201.921,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3597632
+    },
+    {
+      "round": 6451,
+      "elapsed_seconds": 64502.011,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3597696
+    },
+    {
+      "round": 6481,
+      "elapsed_seconds": 64802.042,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3599200
+    },
+    {
+      "round": 6511,
+      "elapsed_seconds": 65102.129,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3625952
+    },
+    {
+      "round": 6541,
+      "elapsed_seconds": 65401.697,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3626064
+    },
+    {
+      "round": 6571,
+      "elapsed_seconds": 65701.901,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3626192
+    },
+    {
+      "round": 6601,
+      "elapsed_seconds": 66001.952,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3661264
+    },
+    {
+      "round": 6631,
+      "elapsed_seconds": 66301.965,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8576,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3666592
+    },
+    {
+      "round": 6661,
+      "elapsed_seconds": 66602.023,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3699232
+    },
+    {
+      "round": 6691,
+      "elapsed_seconds": 66901.594,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3727408
+    },
+    {
+      "round": 6721,
+      "elapsed_seconds": 67201.697,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3727600
+    },
+    {
+      "round": 6751,
+      "elapsed_seconds": 67502.253,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3731568
+    },
+    {
+      "round": 6781,
+      "elapsed_seconds": 67801.773,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3731856
+    },
+    {
+      "round": 6811,
+      "elapsed_seconds": 68101.799,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3737664
+    },
+    {
+      "round": 6841,
+      "elapsed_seconds": 68401.869,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3754976
+    },
+    {
+      "round": 6871,
+      "elapsed_seconds": 68701.938,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3755680
+    },
+    {
+      "round": 6901,
+      "elapsed_seconds": 69002.008,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3755792
+    },
+    {
+      "round": 6931,
+      "elapsed_seconds": 69302.083,
+      "host": {
+        "rss_kib": 70512,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3756016
+    },
+    {
+      "round": 6961,
+      "elapsed_seconds": 69601.878,
+      "host": {
+        "rss_kib": 70528,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3770144
+    },
+    {
+      "round": 6991,
+      "elapsed_seconds": 69901.821,
+      "host": {
+        "rss_kib": 70544,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3798000
+    },
+    {
+      "round": 7021,
+      "elapsed_seconds": 70201.842,
+      "host": {
+        "rss_kib": 70608,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3798224
+    },
+    {
+      "round": 7051,
+      "elapsed_seconds": 70501.948,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3798688
+    },
+    {
+      "round": 7081,
+      "elapsed_seconds": 70801.672,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3852992
+    },
+    {
+      "round": 7111,
+      "elapsed_seconds": 71102.028,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3860496
+    },
+    {
+      "round": 7141,
+      "elapsed_seconds": 71402.117,
+      "host": {
+        "rss_kib": 70560,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 3869088
+    },
+    {
+      "round": 7171,
+      "elapsed_seconds": 71702.081,
+      "host": {
+        "rss_kib": 70576,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4105040
+    },
+    {
+      "round": 7201,
+      "elapsed_seconds": 72001.973,
+      "host": {
+        "rss_kib": 70592,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4128272
+    },
+    {
+      "round": 7231,
+      "elapsed_seconds": 72301.929,
+      "host": {
+        "rss_kib": 70608,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4139984
+    },
+    {
+      "round": 7261,
+      "elapsed_seconds": 72601.909,
+      "host": {
+        "rss_kib": 70656,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4165920
+    },
+    {
+      "round": 7291,
+      "elapsed_seconds": 72902.056,
+      "host": {
+        "rss_kib": 70624,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4262848
+    },
+    {
+      "round": 7321,
+      "elapsed_seconds": 73201.971,
+      "host": {
+        "rss_kib": 70656,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4263392
+    },
+    {
+      "round": 7351,
+      "elapsed_seconds": 73501.926,
+      "host": {
+        "rss_kib": 70672,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4326752
+    },
+    {
+      "round": 7381,
+      "elapsed_seconds": 73801.846,
+      "host": {
+        "rss_kib": 70656,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4356608
+    },
+    {
+      "round": 7411,
+      "elapsed_seconds": 74101.751,
+      "host": {
+        "rss_kib": 70608,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4357296
+    },
+    {
+      "round": 7441,
+      "elapsed_seconds": 74401.699,
+      "host": {
+        "rss_kib": 70704,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4412592
+    },
+    {
+      "round": 7471,
+      "elapsed_seconds": 74702.097,
+      "host": {
+        "rss_kib": 70640,
+        "descriptors": 13,
+        "threads": 12
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4414848
+    },
+    {
+      "round": 7501,
+      "elapsed_seconds": 75001.997,
+      "host": {
+        "rss_kib": 71408,
+        "descriptors": 13,
+        "threads": 13
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4416240
+    },
+    {
+      "round": 7531,
+      "elapsed_seconds": 75301.881,
+      "host": {
+        "rss_kib": 71376,
+        "descriptors": 13,
+        "threads": 11
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4417232
+    },
+    {
+      "round": 7561,
+      "elapsed_seconds": 75601.805,
+      "host": {
+        "rss_kib": 71328,
+        "descriptors": 13,
+        "threads": 10
+      },
+      "daemon": {
+        "rss_kib": 8640,
+        "descriptors": 51,
+        "threads": 15
+      },
+      "agents_rss_kib": 4420832
+    }
+  ],
+  "updates": [
+    {
+      "queueRejections": 0,
+      "snapshotReplies": 20169,
+      "timerTicks": 5040,
+      "notifications": 7568,
+      "snapshotFailures": 0,
+      "fallbackTransitions": 0
+    },
+    {
+      "queueRejections": 0,
+      "snapshotReplies": 20181,
+      "timerTicks": 5040,
+      "notifications": 7580,
+      "snapshotFailures": 0,
+      "fallbackTransitions": 0
+    },
+    {
+      "queueRejections": 0,
+      "snapshotReplies": 20177,
+      "timerTicks": 5040,
+      "notifications": 7575,
+      "snapshotFailures": 0,
+      "fallbackTransitions": 0
+    },
+    {
+      "queueRejections": 0,
+      "snapshotReplies": 20175,
+      "timerTicks": 5040,
+      "notifications": 7573,
+      "snapshotFailures": 0,
+      "fallbackTransitions": 0
+    }
+  ],
+  "verified_outputs": 30244,
+  "verified_agent_exits": 4,
+  "list_calls": 15122,
+  "rounds": 7561,
+  "status_calls": 30244,
+  "ordered_queries": 7561,
+  "source": "13d6a30807abba1cf26570a84267c3e926e60c03",
+  "configuration": "release",
+  "modified_source": false
+}

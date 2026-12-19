@@ -5,7 +5,7 @@ M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
 development revisions. The longest continuous shell run lasted 22.5 hours
-and the longest concurrent CLI run lasted 19 hours. No run here qualifies
+and the longest concurrent CLI run lasted 21 hours. No run here qualifies
 a full day, multiple days or a production release.
 
 The [instructions](../CONTRIBUTING.md#optional-qualification-runs) explain
@@ -360,6 +360,11 @@ released every view on detach. The duration includes the time spent
 restoring and releasing the windows. The [commands and layout checks](../CONTRIBUTING.md#optional-qualification-runs)
 describe what the host observed.
 
+At `c708fca`, the host kept eight PTYs in two workspaces with four
+panes each. The 1,200 rounds included 57 seconds of attached output
+per round, totaling 19 hours of holds and 9,600 pane mounts. Its
+medians cover rounds 121–240 and 1,081–1,200.
+
 At `28feaf0`, each of eight workspaces kept four panes in two tabs.
 Each of 1,000 rounds included 64 seconds of attached output. An earlier
 attempt at `d5a0418` stopped with a broken pipe on the test driver's
@@ -388,6 +393,7 @@ Visible rendering is measured [separately](PERFORMANCE.md#workspace-output-acros
 
 | Workload | Moves | Duration | Notifications | Snapshot replies |
 | --- | ---: | ---: | ---: | ---: |
+| [Two workspaces](qualification/appkit-remount-19h.json) | 0 | 70,419.896 s | 2,877,180 | 2,897,050 |
 | [Fixed splits](qualification/appkit-remount-fixed64.json) | 0 | 65,935.278 s | 10,707,472 | 10,800,862 |
 | [Mixed starters](qualification/appkit-remount-starters.json) | 0 | 62,007.584 s | 10,058,785 | 10,152,148 |
 | [Direct updates](qualification/appkit-remount-direct.json) | 0 | 62,801.832 s | 8,231,342 | 8,344,269 |
@@ -402,6 +408,8 @@ time. Their CPU percentages cannot isolate the cost of a layout.
 
 | Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads | Active CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two workspaces host | 99744 → 96480 | -3.272% | 107184 | 8 → 8 | 14 → 15 | 2.922% |
+| Two workspaces helper | 12720 → 10400 | -18.239% | 12864 | 79 → 79 | 19 → 19 | 0.594% |
 | Fixed splits host | 153856 → 149696 | -2.704% | 162304 | 8 → 8 | 43 → 44 | 10.106% |
 | Fixed splits helper | 25904 → 19248 | -25.695% | 26176 | 294 → 294 | 66 → 66 | 2.564% |
 | Mixed starters host | 152696 → 157408 | +3.086% | 163520 | 8 → 8 | 44 → 45 | 9.798% |
@@ -671,6 +679,35 @@ The private host invoked Swift directly. The test did not exercise
 Shortcuts discovery, spoken Siri recognition or delivery through macOS.
 See the [system test instructions](SIRI.md#test-app-intents-in-a-private-app).
 
+## Swift App Intents over 21 hours
+
+The [longer repeat at `13d6a30`](qualification/app-intents-muse-21h.json)
+used the same Muse Code version, local echo provider and App Intents
+metadata as the one-hour run. It recorded elapsed time with each sample
+and separate update counts for each pane. Its helper and AppKit code
+changed, so this is a separate observation after the notification fix.
+
+All 7,561 rounds completed in 75,603.257 seconds, with 15,122 list calls,
+7,561 ordered queries, 30,244 status calls and 30,244 matching outputs.
+The four panes counted 30,296 notifications, 80,702 snapshot replies
+and 20,160 timer ticks. No pane reported a failed snapshot, rejected
+queue submission or switch to polling. All four clients exited normally.
+Swift called the actions directly in a hidden window.
+
+| Process RSS (KiB) | First sample | Hour 1 | Hour 15 | Peak | Hour 21 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Host | 92,432 | 93,824 | 70,496 | 96,848 | 71,328 |
+| Helper | 9,440 | 10,240 | 8,416 | 10,272 | 8,640 |
+| Muse processes | 788,928 | 1,141,440 | 3,225,024 | 4,420,832 | 4,420,832 |
+
+The 253 samples were 299.25–300.78 seconds apart. Each showed 13 host
+descriptors and 51 helper descriptors. After shutdown the helper had
+six descriptors and two threads. The host did not repeat the earlier
+15-hour RSS increase. The four clients together reached 4.22 GiB at
+the last sample with their conversations open. Summed RSS can double
+count shared pages and cannot establish how much memory would be freed
+by closing one conversation.
+
 ## AppKit recovery after SSH interruptions
 
 At `b18e5b3`, a private debug host used OpenSSH 10.5p1 and four live
@@ -823,6 +860,7 @@ scripts/test-workspace-agent-hooks.sh --rounds 1000 --interval 54
 scripts/build-app.sh release
 scripts/test-app-intents.sh --check-release --soak-muse 54000 "$(command -v muse)"
 scripts/test-app-intents.sh --check-release --soak-muse 3600 "$(command -v muse)"
+scripts/test-app-intents.sh --check-release --soak-muse 75600 "$(command -v muse)"
 ```
 
 ### Review a 72-hour run
@@ -894,6 +932,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
 | Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
 | Swift App Intents and Muse, 1 hour | `7194aee` | `7194aee` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
+| Swift App Intents and Muse, 21 hours | `13d6a30` | `13d6a30` | `36ce709a585dea325c07cdddd7326b7874c22c18c3ca8c404ff4cd133e940a86` |
 | Linux hourly cycles | `fbb64ec` | `fcd7402` | `7e202cbf832f58c3dd6113975d57dbd182366acda25253d0839fa005cca7f5a1` |
 | Linux continuous run | `46409d1` | `46409d1` | `b17a41acd732a0db1bb725153384fdce4795a62f3b7c0337d402537216277b70` |
 | Mac Vim and Muse | `3d0b429` | `552bfe3` for Vim and the two-cycle run, `4e945f0` for 32 agents | `b40343e02b30c10465cf2a25c26052271af36b58d18f00d61d4fffc40a66f7c9` |
