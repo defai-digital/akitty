@@ -251,6 +251,12 @@ class WorkspaceReports(unittest.TestCase):
             helper="8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a")
         self.assertEqual(data["verified_host_mounts"], 32000)
 
+    def test_long_mixed_starters_restore_all_four_pairs_of_projects(self):
+        helper = "2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2"
+        data = self.check_remount("appkit-remount-starters.json", 1000, 8, 60,
+                                  source="2f3cbc9", helper=helper, schema=2)
+        self.assertEqual(data["starter_pane_counts"], [3, 5] * 4)
+
     def test_two_projects_keep_the_same_eight_shells_across_detach(self):
         data = self.check_remount(
             "appkit-remount-project-pair.json", 1000, 2, 2, source="ed62246", schema=2,
@@ -579,6 +585,25 @@ class WorkspaceReports(unittest.TestCase):
             self.assertCountEqual(data["remote_permissions"]["cancelled_by"],
                                   ["writer_disconnect", "control_disconnect", "deadline"])
             self.assertEqual(data["remote_permissions"]["reattach_receipts"], 2)
+
+    def test_appkit_restores_the_four_linux_shells_after_each_long_disconnect(self):
+        filename = "qualification/appkit-ssh-reconnects-b18e5b3.json"
+        ssh = runpy.run_path(str(Path(__file__).with_name("check-ssh-reconnects.py")))
+        report = ssh["load_report"](DOCS / filename)
+        summary = ssh["validate"](report)
+        self.assertEqual((summary["rounds"], summary["hold_seconds"]), (100, 480))
+        self.assertEqual(summary["flags"], [])
+        self.assertEqual(report["source"], "b18e5b3a934068b7c62d4cecd8cc56fe702ac1a4")
+        self.assertIs(report["modified_source"], False)
+        self.assertEqual(report["helper_sha256"], "afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2")
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(report["helper_sha256"], text)
+        latency = summary["reconnect_ms"]
+        self.assertIn(f'({filename}) | {summary["rounds"]} | {summary["elapsed_seconds"]:,.3f} s | '
+                      f'{latency["p50"]:.2f} ms | {latency["p95"]:.2f} ms | {latency["max"]:.2f} ms |', text)
+        rss, fd = summary["host_rss_kib"], summary["descriptors"]
+        self.assertIn(f'| AppKit SSH | {rss["warm_median"]:g} → {rss["final_median"]:g} | {rss["max"]} | '
+                      f'{fd["warm_median"]:g} → {fd["final_median"]:g} | {fd["max"]} |', text)
 
     def test_repeated_permission_soak_includes_idle_channels_and_the_same_receipt_counts(self):
         first, repeat = (json.loads((DOCS / f"qualification/workspace-linux-hooks-{run}.json").read_bytes())

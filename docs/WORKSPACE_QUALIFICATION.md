@@ -30,7 +30,7 @@ tests verify execution separately with files written by private shells.
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
 | Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 shells per run. | Repeat on the distribution candidate. Compare memory after the history cap is reached. |
-| Q4. 100 SSH interruptions | [OpenSSH reconnects](#reattachment-and-resource-recovery) use the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
+| Q4. 100 SSH interruptions | [Four-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
 | Q7. Visible output P95 ≤ 50 ms | [Three display modes](PERFORMANCE.md#workspace-output-across-displays) show repeated passes at 75 and 120 Hz. [Per-frame measurements](PERFORMANCE.md#workspace-presentation-by-frame) confirm the 30 Hz delay. | The 30 Hz result remains outside the target. |
@@ -353,11 +353,18 @@ the daemon returned to six descriptors and two threads.
 
 ### Longer AppKit attachments
 
-Each release run used one private AppKit process. The host restored
-offscreen windows, checked fresh output from the original shells and
+Each release run used one private AppKit process. Each PTY ran a
+Python counter in place of the interactive shell. The host restored
+offscreen windows, checked new output from the same processes and
 released every view on detach. The duration includes the time spent
 restoring and releasing the windows. The [commands and layout checks](../CONTRIBUTING.md#optional-qualification-runs)
 describe what the host observed.
+
+At `2f3cbc9`, the host restored four pairs of three-pane and five-pane
+workspaces. Each round kept all eight windows attached for 60 seconds.
+The 1,000 rounds covered 32,000 pane mounts, including each starter's
+last single-pane tab. This helper had SHA-256
+`2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2`.
 
 At `10647a8`, eight workspaces repeated four split layouts with unequal
 column widths and row heights. Each of 1,000 rounds included 36 seconds
@@ -368,15 +375,19 @@ Visible rendering is measured [separately](PERFORMANCE.md#workspace-output-acros
 
 | Workload | Moves | Duration | Notifications | Snapshot replies |
 | --- | ---: | ---: | ---: | ---: |
+| [Mixed starters](qualification/appkit-remount-starters.json) | 0 | 62,007.584 s | 10,058,785 | 10,152,148 |
 | [Stacked splits](qualification/appkit-remount-stacks.json) | 0 | 38,519.089 s | 6,669,789 | 6,782,555 |
 
-The first and last columns of each pair compare post-detach medians
-in the second and final tenths of the run. Peaks include warm-up.
-Active CPU covers only the attached intervals, in units of one core.
-The stacked run ended with six helper descriptors and two threads.
+Each pair compares post-detach medians in the second and final tenths
+of the run. Peaks include warm-up. Active CPU covers only the attached
+intervals, in units of one core. Each helper finished with six descriptors
+and two threads. The runs used different workloads and overlapped in
+time. Their CPU percentages cannot isolate the cost of a layout.
 
 | Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads | Active CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Mixed starters host | 152696 → 157408 | +3.086% | 163520 | 8 → 8 | 44 → 45 | 9.798% |
+| Mixed starters helper | 25696 → 19264 | -25.031% | 26000 | 294 → 294 | 66 → 66 | 2.536% |
 | Stacked splits host | 149280 → 157664 | +5.616% | 162448 | 8 → 8 | 43 → 46 | 12.093% |
 | Stacked splits helper | 26048 → 20784 | -20.209% | 26304 | 294 → 294 | 66 → 66 | 2.430% |
 
@@ -551,6 +562,32 @@ resident pages. They do not predict memory use over 15 hours.
 The private host invoked Swift directly. The test did not exercise
 Shortcuts discovery, spoken Siri recognition or delivery through macOS.
 See the [system test instructions](SIRI.md#test-app-intents-in-a-private-app).
+
+## AppKit recovery after SSH interruptions
+
+At `b18e5b3`, a private debug host used OpenSSH 10.5p1 and four live
+Linux shells across two tabs. Each round included four minutes idle,
+then at least four minutes disconnected. The test closed the disposable
+proxy pipes. After the Mac reported a disconnection and Linux confirmed
+it, each shell wrote a line. The old views stayed frozen. An explicit
+attach had to recover the original workspace ID, layout, focus, four
+process identities, private shell variables and all delayed lines.
+Review stayed off. All four shells accepted fresh input on every round.
+
+| Test | Reconnects | Duration | Attach P50 | Attach P95 | Slowest attach |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [AppKit SSH](qualification/appkit-ssh-reconnects-b18e5b3.json) | 100 | 48,135.282 s | 343.66 ms | 443.54 ms | 713.90 ms |
+
+Attach timing ends when all four snapshots contain the delayed output,
+before the follow-up input check. The [reproduction instructions](../CONTRIBUTING.md#optional-qualification-runs)
+describe the Docker stdio connection. The timings exclude the disconnected
+interval and do not measure WAN performance or visible presentation.
+The [report checker](../scripts/check-ssh-reconnects.py) compares host
+medians in rounds 11–20 and 91–100. Peaks include all 100 samples.
+
+| Test | Resident KiB | Peak KiB | Descriptors | Peak descriptors |
+| --- | ---: | ---: | ---: | ---: |
+| AppKit SSH | 105272 → 103160 | 105984 | 17 → 17 | 17 |
 
 ## SSH permission review and App Intents
 
@@ -731,6 +768,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 
 | Runs | Helper source | Harness | Helper SHA-256 |
 | --- | --- | --- | --- |
+| AppKit SSH interruptions | `b18e5b3` | `b18e5b3` | `afab5927a05682ff6979b8db7fca0f45b7e466999930db29393161c7b0ea18d2` |
 | Mac short shell cycles and continuous run | `33aff22` | `fcd7402` | `24e2c4d866015019461b06686f0892a288b79a0a48b312b63604d99b6e2b542f` |
 | Mac hourly cycles | `fbb64ec` | `fcd7402` | `a83e2079ccf2ba65f3bc94c26e747509a0b2a834a5995d1fb0dec97c579091d0` |
 | Swift App Intents and Muse, 15 hours | `beece34` | `beece34` | `48194ef0dee5de947e9ca472a2d068380e4bba93181f6907e980e14cd5e7baa6` |
