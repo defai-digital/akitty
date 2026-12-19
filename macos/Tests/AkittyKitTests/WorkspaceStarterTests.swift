@@ -275,7 +275,9 @@ extension WorkspaceTests {
                     opening.discard()
                     XCTFail("Unexpected success for \(scenario)")
                 } catch {
-                    if ["small", "account", "newer"].contains(scenario) { XCTAssertTrue(error is WorkspaceClient.UnsupportedStarter) }
+                    if scenario == "small" { XCTAssertEqual(error as? WorkspaceClient.UnsupportedStarter, .capacity(2)) }
+                    if scenario == "account" { XCTAssertEqual(error as? WorkspaceClient.UnsupportedStarter, .capacity(4)) }
+                    if scenario == "newer" { XCTAssertEqual(error as? WorkspaceClient.UnsupportedStarter, .layout) }
                     if scenario == "refused" { XCTAssertEqual(error.localizedDescription, "Limit reached.") }
                     if scenario == "attach" || scenario == "ssh" {
                         XCTAssertTrue(error.localizedDescription.contains("only when creating"))

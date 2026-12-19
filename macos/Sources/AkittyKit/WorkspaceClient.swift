@@ -1,6 +1,17 @@
 import Darwin
 import Foundation
 
+extension WorkspaceConnection.Features {
+    var limits: (panes: Int, account: Int)? {
+        let layouts = workspace_layouts == true
+        let group = pane_limit ?? (layouts ? WorkspaceLayout.limit : 1)
+        let account = pty_limit ?? 32
+        guard (1...WorkspaceLayout.limit).contains(group), (1...32).contains(account),
+              workspace_ids != true || (layouts && pane_limit != nil && pty_limit != nil) else { return nil }
+        return (layouts ? min(group, account) : 1, account)
+    }
+}
+
 struct WorkspaceCatalog: Sendable {
     let entries: [WorkspaceListing]
     let capacity: String
@@ -25,23 +36,20 @@ struct WorkspaceCatalog: Sendable {
 
     init(entries: [WorkspaceListing], features: WorkspaceConnection.Features, remote: Bool) throws {
         let identified = features.workspace_ids == true
-        let groupLimit = features.pane_limit ?? (features.workspace_layouts == true ? WorkspaceLayout.limit : 1)
-        let accountLimit = features.pty_limit ?? 32
-        guard (1...WorkspaceLayout.limit).contains(groupLimit), (1...32).contains(accountLimit),
-              !identified || (features.workspace_layouts == true && features.pane_limit != nil && features.pty_limit != nil),
-              entries.count <= accountLimit, Set(entries.map(\.name)).count == entries.count,
+        guard let limits = features.limits,
+              entries.count <= limits.account, Set(entries.map(\.name)).count == entries.count,
               Set(entries.compactMap(\.workspace_id)).count == (identified ? entries.count : 0),
               entries.allSatisfy({ entry in
-                  WorkspaceTarget.validName(entry.name) && (1...groupLimit).contains(entry.pane_count ?? 1)
+                  WorkspaceTarget.validName(entry.name) && (1...limits.panes).contains(entry.pane_count ?? 1)
                       && (!identified || entry.pane_count != nil)
                       && (entry.workspace_id.map(WorkspaceTarget.validID) ?? !identified)
                       && (entry.approval_instance.map { !remote && features.local_approval == true && WorkspaceTarget.validID($0) } ?? true)
               }) else { throw AkittyError.core("Invalid workspace list. Check the workspace helper.") }
         let count = entries.reduce(0) { $0 + ($1.pane_count ?? 1) }
-        guard count <= accountLimit else { throw AkittyError.core("Workspace list exceeds the account limit.") }
+        guard count <= limits.account else { throw AkittyError.core("Workspace list exceeds the account limit.") }
         self.entries = entries
         capacity = identified
-            ? "\(count) of \(accountLimit) pane slots listed on this account. Up to \(groupLimit) per workspace."
+            ? "\(count) of \(limits.account) pane slots listed on this account. Up to \(limits.panes) per workspace."
             : "Older helper. Terminal-only workspaces are selected by name. Verify the name before attaching."
     }
 }
@@ -160,11 +168,12 @@ struct WorkspaceClient: Sendable {
         }
     }
 
-    enum UnsupportedStarter: LocalizedError {
-        case layout, review
+    enum UnsupportedStarter: LocalizedError, Equatable {
+        case layout, review, capacity(Int)
         var errorDescription: String? {
             switch self {
             case .layout: return "The running helper cannot create this layout. Choose 1 shell or try again with a compatible helper."
+            case let .capacity(limit): return "This helper's pane limit is \(limit) per workspace. Choose a smaller layout."
             case .review: return "The running helper does not support local reviews. Use a compatible helper or turn off review for this workspace."
             }
         }
@@ -180,14 +189,13 @@ struct WorkspaceClient: Sendable {
             let layouts = features.workspace_layouts == true
             let identified = features.workspace_ids == true
             let stacks = layouts && identified && features.workspace_stacks == true
+            guard let limits = features.limits else {
+                if starter != nil { throw UnsupportedStarter.layout }
+                throw AkittyError.core("Invalid pane limits. Check the workspace helper.")
+            }
             if let starter {
-                // Match WorkspaceCatalog's bounds. Never start a group that
-                // this client would then refuse to list for attachment.
-                guard features.workspace_starters == true, layouts, identified,
-                      let panes = features.pane_limit, (starter.count...WorkspaceLayout.limit).contains(panes),
-                      let account = features.pty_limit, (starter.count...32).contains(account) else {
-                    throw UnsupportedStarter.layout
-                }
+                guard features.workspace_starters == true, layouts, identified else { throw UnsupportedStarter.layout }
+                guard starter.count <= limits.panes else { throw UnsupportedStarter.capacity(limits.panes) }
                 if allowRequests && features.local_approval != true { throw UnsupportedStarter.review }
             }
             guard (!identified || layouts),
@@ -206,7 +214,7 @@ struct WorkspaceClient: Sendable {
                                                   preferences: preferences, directory: directory, helper: helper,
                                                   environment: environment ?? ProcessInfo.processInfo.environment, layouts: layouts,
                                                   workspaceID: workspaceID, requireID: identified, starter: starter, supportsStacks: stacks,
-                                                  onConnect: pending.track)
+                                                  paneLimit: limits.panes, onConnect: pending.track)
             }
             let operation = create ? "create" : "attach"
             var command: [String: Any] = ["op": layouts ? operation + "_layout" : operation, "name": target.name]
@@ -216,7 +224,7 @@ struct WorkspaceClient: Sendable {
                 command["scrollback"] = preferences.scrollback
                 if let starter {
                     return try WorkspaceAttachment.start(starter, target: target, data: connection, settings: command,
-                                                         reviewed: false, supportsStacks: stacks)
+                                                         reviewed: false, supportsStacks: stacks, paneLimit: limits.panes)
                 }
             } else if let workspaceID {
                 command["op"] = "attach_listed"
@@ -226,7 +234,8 @@ struct WorkspaceClient: Sendable {
             let response = try connection.payload(command, limit: 32_768)
             if layouts {
                 return try WorkspaceAttachment.open(target, data: connection, response: response,
-                                                    workspaceID: workspaceID, requireID: identified, supportsStacks: stacks)
+                                                    workspaceID: workspaceID, requireID: identified, supportsStacks: stacks,
+                                                    paneLimit: limits.panes)
             }
             // A new client starts without a snapshot revision and waits for the
             // shell's keyboard and mouse modes before accepting input.

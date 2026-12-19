@@ -22,7 +22,8 @@ struct WorkspaceDiagnostics: Encodable {
         transport = target.host == nil ? .local : .ssh
         tabs = window.tabs.numberOfTabViewItems
         panes = views.count
-        paneLimit = views.first?.session.workspacePane == nil ? 1 : WorkspaceLayout.limit
+        paneLimit = views.first?.session.workspacePane?.attachment.paneLimit ?? 1
+        guard panes <= paneLimit else { return nil }
         displayStates = Dictionary(grouping: states, by: \.rawValue).mapValues(\.count)
         softwareFallbacks = views.count { $0.health.failure != nil }
         totals = views.reduce(into: WorkspaceCounters()) { $0.include($1.workspaceCounters) }

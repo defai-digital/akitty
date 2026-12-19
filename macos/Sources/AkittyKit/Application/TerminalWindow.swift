@@ -1193,6 +1193,7 @@ import AppKit
         let waiting = refreshWorkspaceSummaries(requests: app?.agentRequests)
         guard let terminal = focusedTerminal, let state = terminal.workspaceDisplayState else { return }
         workspaceBar.update(target: workspace, pane: terminal.session.workspacePane?.id,
+                            paneLimit: terminal.session.workspacePane?.attachment.paneLimit ?? 1,
                             count: panes.count, state: state, exit: terminal.snapshot?.exit_code,
                             waiting: waiting, editing: workspaceEditing, note: app?.workspacePaneLabels.label(for: terminal.session),
                             hasScreen: terminal.hasWorkspaceScreen)
@@ -1319,9 +1320,9 @@ import AppKit
     }
 
     var canSplitWorkspaceBelow: Bool {
-        guard focusedTerminal?.session.workspacePane?.attachment.supportsStacks == true,
+        guard let attachment = focusedTerminal?.session.workspacePane?.attachment, attachment.supportsStacks,
               let layout = editableWorkspaceLayout else { return false }
-        return layout.ids.count < WorkspaceLayout.limit
+        return layout.ids.count < attachment.paneLimit
     }
 
     func splitWorkspaceBelow() {
@@ -1383,14 +1384,15 @@ import AppKit
         guard !closing, !workspaceEditing, let source, !source.session.workspaceDisconnected,
               let item = tabs.tabViewItems.first(where: { $0.view === source.tabSplit }),
               let container = item.view as? NSSplitView else { return }
-        guard let controller = workspaceController, let id = source.session.workspacePane?.id else {
+        guard let controller = workspaceController, let pane = source.session.workspacePane else {
             source.show(AkittyError.core("This helper supports one pane. Use a newer workspace helper for tabs and splits."))
             return
         }
-        guard panes.count < WorkspaceLayout.limit else {
-            source.show(AkittyError.core("This workspace already has 8 panes."))
+        guard panes.count < pane.attachment.paneLimit else {
+            source.show(AkittyError.core(pane.attachment.limitMessage))
             return
         }
+        let id = pane.id
         controller.edit({ try $0.add(relativeTo: id, placement: placement, layout: $1) }) { window, addition, before in
             let index = window.tabs.indexOfTabViewItem(item)
             guard index != NSNotFound, let newID = addition.session.workspacePane?.id else {

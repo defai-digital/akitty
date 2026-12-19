@@ -208,7 +208,9 @@ impl Session {
             let _opening = OPEN_PTY.lock().map_err(|_| "terminal allocation lock unavailable")?;
             portable_pty::native_pty_system()
                 .openpty(pty_size(size, (0, 0)))
-                .map_err(|e| e.to_string())?
+                .map_err(|error| if workspace {
+                    format!("could not open a workspace terminal. Check this host's PTY and file limits. ({error})")
+                } else { error.to_string() })?
         };
         let fd = pty.master.as_raw_fd().ok_or("PTY has no file descriptor")?;
         let tty_device = pty.master.tty_name().and_then(|path| {

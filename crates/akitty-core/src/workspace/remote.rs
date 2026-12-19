@@ -168,7 +168,7 @@ pub(super) struct Channel {
 pub(super) fn offer(owner: &Attachment<'_>, id: u32, writer: &Arc<UnixStream>) -> Result<Value, String> {
     owner.require_layout()?;
     let channel = {
-        let mut entries = owner.sessions.lock().unwrap();
+        let mut entries = owner.sessions.entries();
         let pane = owner.pane(&mut entries, Some(id))?;
         if pane.remote.is_none() {
             pane.remote = Some(Arc::new(Channel {
@@ -369,7 +369,7 @@ fn control(stream: &UnixStream, channel: &Channel, key: String) -> io::Result<()
 pub(super) fn serve(stream: &UnixStream, bytes: &[u8], sessions: &Sessions) -> io::Result<()> {
     match decode(bytes) {
         Ok(Operation::Bind { name, pane, key }) => {
-            let channel = sessions.lock().unwrap().get(&name)
+            let channel = sessions.entries().get(&name)
                 .and_then(Slot::ready).filter(|entry| entry.attached)
                 .and_then(|entry| entry.panes.get(&pane)?.remote.clone());
             match channel {

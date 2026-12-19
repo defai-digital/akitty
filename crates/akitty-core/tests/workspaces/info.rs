@@ -62,9 +62,12 @@ fn version_and_help_work_offline_without_creating_files() {
 }
 
 #[test]
-fn capabilities_report_platform_and_match_fresh_hello() {
+fn installed_capabilities_match_live_features_and_bound_runtime_capacity() {
     let daemon = Daemon::start();
     let hello = ok(daemon.connect().rpc(json!({"op": "hello"})));
+    let live = hello["pty_limit"].as_u64().unwrap();
+    assert!((1..=32).contains(&live));
+    assert_eq!(hello["pane_limit"], live.min(8));
     assert_eq!(hello["protocol"], 1);
     assert_eq!(hello["ssh_permission_protocol"], json!(cfg!(target_os = "linux").then_some(3)));
     let review = if cfg!(target_os = "linux") {
@@ -80,7 +83,10 @@ fn capabilities_report_platform_and_match_fresh_hello() {
         assert_eq!(report["os"], std::env::consts::OS);
         assert_eq!(report["arch"], std::env::consts::ARCH);
         assert_eq!(report["ssh_permission_review"], review);
-        assert_eq!(report["capabilities"], hello);
+        let mut installed = hello.clone();
+        installed["pane_limit"] = json!(8);
+        installed["pty_limit"] = json!(32);
+        assert_eq!(report["capabilities"], installed);
     }
 }
 

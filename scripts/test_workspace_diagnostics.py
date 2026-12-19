@@ -26,6 +26,15 @@ def cli(*args):
 
 
 class WorkspaceDiagnostics(unittest.TestCase):
+    def test_reduced_helper_capacity_still_bounds_active_panes(self):
+        for limit in range(1, 9):
+            raw = report(panes=limit, paneLimit=limit, displayStates={"notifications": limit})
+            matches, lines = analyze(raw, expected=limit)
+            self.assertTrue(matches)
+            self.assertIn(f"(limit {limit})", lines[0])
+            with self.assertRaises(ValueError):
+                analyze(report(panes=limit + 1, paneLimit=limit, displayStates={"notifications": limit + 1}))
+
     def test_only_the_exported_display_states_determine_the_active_count(self):
         active = report(transport="ssh", tabs=3, panes=5, paneLimit=8, softwareFallbacks=1,
                         displayStates={"notifications": 4, "polling": 1},
@@ -69,7 +78,8 @@ class WorkspaceDiagnostics(unittest.TestCase):
             with self.assertRaises(ValueError):
                 analyze(report(), n)
         for change in (dict(extra=1), dict(schema=True), dict(schema=2), dict(transport="remote"),
-                       dict(paneLimit=2), dict(paneLimit=True), dict(tabs=0), dict(tabs=True), dict(tabs=2),
+                       dict(paneLimit=0), dict(paneLimit=9), dict(paneLimit=True), dict(paneLimit=2.0),
+                       dict(tabs=0), dict(tabs=True), dict(tabs=2),
                        dict(panes=0), dict(panes=2, displayStates={"notifications": 2}),
                        dict(softwareFallbacks=-1), dict(softwareFallbacks=2), dict(softwareFallbacks=0.0)):
             with self.subTest(change=change), self.assertRaises(ValueError):

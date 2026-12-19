@@ -192,12 +192,22 @@ native renderer as ordinary terminals.
 
 `akitty-workspace --version` and `--capabilities` read the installed build
 without resolving a socket, starting a service or looking up a workspace.
-The latter wraps the same capabilities a new daemon would send in `hello`.
-The app negotiates with the running daemon, which may predate that executable.
+The latter reports the build's maximum capacities. The app reads the effective
+limits from the running daemon's `hello` on each connection. That daemon may
+predate the installed executable or have less capacity.
 
 The daemon reserves capacity before starting each shell outside the registry
-lock. The 32-pane limit per account includes pending launches and exited
-panes retained for review. New panes use the original shell, starting
+lock. The account limit includes pending launches and exited panes retained
+for review. The daemon calculates it once at startup using the soft limit on
+open files. It reserves 22 descriptors for standard streams, the lock, the
+listener, an incoming connection and 16 extra clients. Each pane gets a
+budget of 14 descriptors for the PTY, workers and up to four connections.
+The result is capped at 32 panes per account and eight per workspace.
+The daemon allows one shell attempt even if the allowance is very low or
+unreadable. Other resource limits can still prevent a launch. A refusal
+leaves existing shells in place.
+
+New panes use the original shell, starting
 directory, integration and scrollback settings. Terminal-reported paths
 cannot change those launch settings. Each session drains its PTY and
 handles terminal replies while detached.
@@ -453,12 +463,13 @@ live task by its socket's audit token still works after an in-place update
 removes the original executable. If either check fails, the app closes the
 connection before sending a workspace request.
 
-The macOS daemon permits 112 simultaneous connections. Each group has one data
+The macOS daemon permits three connections per account slot plus 16 extra
+connections, up to 112 in total. Each group has one data
 socket and up to one notification socket and one control socket per pane.
 Even 32 separate reviewed workspaces leave room for listing, startup and
 reconnection. On macOS the daemon raises its own
 file descriptor soft limit to at most 768 when needed, within the existing
-hard limit. The limit on the number of PTYs stays at 32.
+hard limit, before calculating capacity.
 
 The data socket returns to the terminal operation allowlist after the
 handshake. Each reviewed pane binds its own socket to the same app process
@@ -529,8 +540,9 @@ The user chooses a pane and confirms its SSH destination and workspace on
 the Mac. The attached data writer prepares a short-lived offer. A second
 OpenSSH relay to the same destination consumes it. The app checks the
 returned instance and attachment against the writer's offer before
-reading a request. The Linux daemon permits 144 simultaneous connections,
-including room for one waiting hook per pane.
+reading a request. The Linux daemon uses the inherited file limit. It permits
+four connections per account slot plus 16 extra connections, up to 144 in
+total, including room for one waiting hook per pane.
 
 A hook uses the existing Unix socket on the Linux host. It cannot select
 a target. The daemon reads the peer PID and account from the socket and

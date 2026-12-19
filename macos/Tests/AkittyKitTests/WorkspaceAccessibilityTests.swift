@@ -104,11 +104,11 @@ final class WorkspaceAccessibilityTests: XCTestCase {
                                      bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                                      bar.bottomAnchor.constraint(equalTo: view.bottomAnchor)])
         let target = WorkspaceTarget(host: "build@lab.example", name: "demo")
-        bar.update(target: target, pane: 2, count: 3, state: .stale, exit: nil, waiting: 1, editing: false, note: "Tests")
+        bar.update(target: target, pane: 2, paneLimit: 5, count: 3, state: .stale, exit: nil, waiting: 1, editing: false, note: "Tests")
         window.orderFront(nil)
         let rows = try await readWindow(window, showing: "Stale screen")
         let spoken = Audit.spoken(rows)
-        XCTAssertTrue(spoken.contains("Pane 2, SSH workspace demo on build@lab.example, 3 of 8 panes, label: Tests"), spoken)
+        XCTAssertTrue(spoken.contains("Pane 2, SSH workspace demo on build@lab.example, 3 of 5 panes, label: Tests"), spoken)
         XCTAssertTrue(rows.contains { $0.role == kAXStaticTextRole && $0.value.contains("Stale screen") &&
                                       $0.help == WorkspaceDisplayState.delayedInput }, spoken)
         try control(rows, "Show 1 pending request for \(target.title) in Agent Overview")

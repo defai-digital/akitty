@@ -231,6 +231,10 @@ final class WorkspaceAttachment: @unchecked Sendable {
     private let allowRequests: Bool
     let workspaceID: String?
     let supportsStacks: Bool
+    let paneLimit: Int
+    var limitMessage: String {
+        "This workspace has reached its limit of \(paneLimit) \(paneLimit == 1 ? "pane" : "panes")."
+    }
     private let lock = NSLock()
     private var live: Set<UInt32> = []
     private var finalLayout: WorkspaceLayout?
@@ -239,20 +243,25 @@ final class WorkspaceAttachment: @unchecked Sendable {
     private static let limit = 32_768
 
     private init(_ target: WorkspaceTarget, data: WorkspaceConnection, local: Bool, allowRequests: Bool,
-                 workspaceID: String?, supportsStacks: Bool) {
+                 workspaceID: String?, supportsStacks: Bool, paneLimit: Int) {
         self.target = target
         self.data = data
         self.local = local
         self.allowRequests = allowRequests
         self.workspaceID = workspaceID
         self.supportsStacks = supportsStacks
+        self.paneLimit = paneLimit
     }
 
     static func open(_ target: WorkspaceTarget, data: WorkspaceConnection, response: Data, local: Bool = false,
                      instance: String? = nil, allowRequests: Bool = false, workspaceID: String? = nil,
-                     requireID: Bool = false, supportsStacks: Bool = false) throws -> WorkspaceOpening {
+                     requireID: Bool = false, supportsStacks: Bool = false,
+                     paneLimit: Int = WorkspaceLayout.limit) throws -> WorkspaceOpening {
         do {
             let value = try decode(response)
+            guard (1...WorkspaceLayout.limit).contains(paneLimit), value.layout.ids.count <= paneLimit else {
+                throw AkittyError.core("Workspace layout exceeds the helper's pane limit. List workspaces again.")
+            }
             guard (!supportsStacks || value.workspace_id != nil), supportsStacks || !value.layout.hasStacks else {
                 throw AkittyError.core("The helper returned incompatible workspace columns. List workspaces again.")
             }
@@ -263,7 +272,8 @@ final class WorkspaceAttachment: @unchecked Sendable {
                 throw AkittyError.core("Workspace identity changed. List workspaces again.")
             }
             let attachment = WorkspaceAttachment(target, data: data, local: local, allowRequests: allowRequests,
-                                                 workspaceID: value.workspace_id, supportsStacks: supportsStacks)
+                                                 workspaceID: value.workspace_id, supportsStacks: supportsStacks,
+                                                 paneLimit: paneLimit)
             let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
             return WorkspaceOpening(layout: value.layout, sessions: sessions)
         } catch {
@@ -292,8 +302,12 @@ final class WorkspaceAttachment: @unchecked Sendable {
     }
 
     static func start(_ starter: WorkspaceStarter, target: WorkspaceTarget, data: WorkspaceConnection,
-                      settings: [String: Any], reviewed: Bool, supportsStacks: Bool = false) throws -> WorkspaceOpening {
+                      settings: [String: Any], reviewed: Bool, supportsStacks: Bool = false,
+                      paneLimit: Int = WorkspaceLayout.limit) throws -> WorkspaceOpening {
         guard target.host == nil else { throw WorkspaceClient.UnsupportedStarter.layout }
+        guard (starter.count...WorkspaceLayout.limit).contains(paneLimit) else {
+            throw WorkspaceClient.UnsupportedStarter.capacity(paneLimit)
+        }
         let raw: Data
         do { raw = try data.starterReply(starter, settings: settings, reviewed: reviewed) }
         catch {
@@ -315,7 +329,8 @@ final class WorkspaceAttachment: @unchecked Sendable {
                 throw AkittyError.core("The helper returned a different layout.")
             }
             let attachment = WorkspaceAttachment(target, data: data, local: reviewed, allowRequests: reviewed,
-                                                 workspaceID: identity, supportsStacks: supportsStacks)
+                                                 workspaceID: identity, supportsStacks: supportsStacks,
+                                                 paneLimit: paneLimit)
             let sessions = try attachment.install(ids: value.layout.ids, controls: value.controls)
             return WorkspaceOpening(layout: value.layout, sessions: sessions)
         } catch {
@@ -360,6 +375,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
 
     func save(_ layout: WorkspaceLayout) throws {
         try layout.validate()
+        guard layout.ids.count <= paneLimit else { throw AkittyError.core(limitMessage) }
         guard supportsStacks || !layout.hasStacks else { throw AkittyError.core("This helper cannot save stacked panes.") }
         let fields = try JSONSerialization.jsonObject(with: JSONEncoder().encode(layout))
         _ = try data.payload(["op": "save_layout", "layout": fields], limit: Self.limit)
@@ -373,6 +389,7 @@ final class WorkspaceAttachment: @unchecked Sendable {
         guard layout.ids.contains(source) else {
             throw AkittyError.core("Choose an existing workspace pane.")
         }
+        guard layout.ids.count < paneLimit else { throw AkittyError.core(limitMessage) }
         try save(layout)
         let raw = try data.addPaneReply(relativeTo: source, placement: placement, limit: Self.limit)
         let reply = try? JSONDecoder().decode(Creation.self, from: raw)

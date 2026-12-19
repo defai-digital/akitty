@@ -404,7 +404,7 @@ impl Reviews {
 }
 
 fn lookup(sessions: &Sessions, name: &str, instance: &str) -> Result<Arc<Workspace>, String> {
-    sessions.lock().unwrap().get(name).and_then(Slot::ready)
+    sessions.entries().get(name).and_then(Slot::ready)
         .and_then(|entry| entry.panes.values().filter_map(|pane| pane.local.as_ref())
             .find(|workspace| workspace.instance == instance).cloned())
         .ok_or_else(|| STALE.into())
@@ -470,7 +470,7 @@ fn open<'a>(
 
 fn open_reviews(terminal: &mut Attachment<'_>, data: UnixStream, peer: peer::Token) -> Result<Value, String> {
     let panes = {
-        let mut entries = terminal.sessions.lock().unwrap();
+        let mut entries = terminal.sessions.entries();
         terminal.entry(&mut entries)?.panes.iter().map(|(&id, pane)| {
             Ok((id, pane.local.clone().ok_or(STALE)?))
         }).collect::<Result<Vec<_>, String>>()?
@@ -591,7 +591,7 @@ mod tests {
         // authority must already be revoked, but the client must not see EOF yet.
         client.set_nonblocking(true).unwrap();
         let before = std::thread::scope(|scope| {
-            let registry = sessions.lock().unwrap();
+            let registry = sessions.entries();
             let worker = scope.spawn(move || drop(attached));
             let deadline = Instant::now() + Duration::from_secs(5);
             while workspace.state.lock().unwrap().owner.is_some() {
@@ -605,7 +605,7 @@ mod tests {
         });
         assert!(matches!(before, Err(ref e) if e.kind() == io::ErrorKind::WouldBlock), "{before:?}");
         assert_eq!(client.read(&mut [0]).unwrap(), 0);
-        assert!(!sessions.lock().unwrap()["handoff"].ready().unwrap().attached);
+        assert!(!sessions.entries()["handoff"].ready().unwrap().attached);
         // Let the test shell exit normally. The lifecycle suite covers killing
         // live PTY children and verifies that deferred cleanup reaps them.
         workspace.session.input("exit 0\n".into(), false).unwrap();

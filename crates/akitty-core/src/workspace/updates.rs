@@ -59,7 +59,7 @@ impl Subscription {
 pub(super) fn serve(stream: &UnixStream, sessions: &Sessions, name: &str, key: &str) -> io::Result<()> {
     let socket = stream.as_raw_fd();
     let acquired = (|| {
-        let entries = sessions.lock().unwrap();
+        let entries = sessions.entries();
         let entry = entries.get(name).and_then(Slot::ready)
             .filter(|entry| entry.attached).ok_or("Workspace update offer is unavailable.")?;
         let (id, pane, subscription) = entry.panes.iter().find_map(|(&id, pane)| {
@@ -102,7 +102,7 @@ pub(super) fn serve(stream: &UnixStream, sessions: &Sessions, name: &str, key: &
     })();
     // Hold the registry while clearing only our own offer. A later attachment
     // may have replaced it after revoking our socket.
-    let mut entries = sessions.lock().unwrap();
+    let mut entries = sessions.entries();
     subscription.revoke();
     if let Some(Slot::Ready(entry)) = entries.get_mut(name)
         && let Some(pane) = entry.panes.get_mut(&id)

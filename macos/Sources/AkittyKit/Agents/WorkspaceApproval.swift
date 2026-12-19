@@ -70,6 +70,7 @@ final class WorkspaceApproval: @unchecked Sendable {
                      environment: [String: String] = ProcessInfo.processInfo.environment,
                      layouts: Bool = false, workspaceID: String? = nil, requireID: Bool = false,
                      starter: WorkspaceStarter? = nil, supportsStacks: Bool = false,
+                     paneLimit: Int = WorkspaceLayout.limit,
                      onConnect: ((WorkspaceConnection) throws -> Void)? = nil) throws -> WorkspaceOpening {
         guard starter == nil || (layouts && requireID && instance == nil && workspaceID == nil && allowRequests) else {
             throw WorkspaceClient.UnsupportedStarter.layout
@@ -99,14 +100,15 @@ final class WorkspaceApproval: @unchecked Sendable {
             if let directory { request["cwd"] = directory }
             if let starter {
                 return try WorkspaceAttachment.start(starter, target: target, data: data, settings: request,
-                                                     reviewed: true, supportsStacks: supportsStacks)
+                                                     reviewed: true, supportsStacks: supportsStacks, paneLimit: paneLimit)
             }
         }
         let response = try CoreBridge.payload(data.localRequest(request))
         if layouts {
             return try WorkspaceAttachment.open(target, data: data, response: response, local: true,
                                                 instance: instance, allowRequests: allowRequests,
-                                                workspaceID: workspaceID, requireID: requireID, supportsStacks: supportsStacks)
+                                                workspaceID: workspaceID, requireID: requireID, supportsStacks: supportsStacks,
+                                                paneLimit: paneLimit)
         }
         let opened = try JSONDecoder().decode(Opened.self, from: response)
         guard instance == nil || instance == opened.instance, opened.valid else {

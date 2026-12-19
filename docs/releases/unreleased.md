@@ -114,6 +114,9 @@
   tab order, divider positions and focus. Reopening a workspace preserves
   the original split proportions across displays. Close the window to detach, or
   confirm which panes to end. Local approvals stay separate for each shell.
+- See how many panes fit when the local or SSH helper has a low open-file
+  limit. The picker, workspace bar and diagnostic summary use the running
+  helper's limits. A full workspace keeps its shells when a new pane is refused.
 - Find a detached workspace with **⌥⌘A → Local Workspaces…**. Agent Overview
   checks this Mac only when asked. It distinguishes windows already open
   here from workspaces attached elsewhere. The picker's accessibility

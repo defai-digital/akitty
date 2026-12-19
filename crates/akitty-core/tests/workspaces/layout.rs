@@ -424,3 +424,86 @@ fn failed_shell_launch_does_not_leave_a_hidden_pane_or_consume_a_slot() {
     assert_eq!(ok(data.rpc(json!({"op":"list"})))[0]["pane_count"], 8);
     ok(data.rpc(json!({"op":"end"})));
 }
+
+fn small_daemon() -> Daemon {
+    Daemon::launch(|home| {
+        let mut command = Command::new("/bin/sh");
+        command.env("HOME", home).args(["-c", "ulimit -n 96 || exit 1; exec \"$@\"", "_", HELPER]);
+        command
+    })
+}
+
+#[test]
+fn final_account_slot_has_one_winner_across_workspace_writers() {
+    let daemon = small_daemon();
+    let mut left = layout(&daemon);
+    let mut right = daemon.connect();
+    let duplicate = right.rpc(json!({"op":"attach_layout","name":"group"}));
+    assert!(duplicate["error"].as_str().unwrap().contains("already attached"));
+    ok(right.rpc(json!({"op":"create_layout","name":"right","shell":"/bin/sh"})));
+    left.add(1, "split");
+    right.add(1, "split");
+
+    let start = std::sync::Barrier::new(2);
+    let add = |writer: &mut Client| {
+        start.wait();
+        writer.rpc(json!({"op":"add_pane","relative_to":1,"placement":"tab"}))
+    };
+    let replies = std::thread::scope(|scope| {
+        let first = scope.spawn(|| add(&mut left));
+        let second = add(&mut right);
+        [first.join().unwrap(), second]
+    });
+    assert_eq!(replies.iter().filter(|r| r["ok"] == true).count(), 1, "{replies:?}");
+    let refused = replies.iter().find(|r| r["ok"] == false).unwrap();
+    assert!(refused["error"].as_str().unwrap().contains("5 of 5"));
+    let list = ok(left.rpc(json!({"op":"list"})));
+    let mut sizes: Vec<_> = list.as_array().unwrap().iter().map(|row| row["pane_count"].as_u64().unwrap()).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [2, 3]);
+    ok(left.rpc(json!({"op":"end"})));
+    ok(right.rpc(json!({"op":"end"})));
+}
+
+#[test]
+fn fd_limit_pane_capacity_is_explicit_and_returns_after_end() {
+    let daemon = small_daemon();
+    let mut data = daemon.connect();
+    let hello = ok(data.rpc(json!({"op":"hello"})));
+    assert_eq!(hello["pty_limit"], 5);
+    assert_eq!(hello["pane_limit"], 5);
+
+    let opened = ok(data.rpc(json!({"op":"create_starter", "name":"group",
+        "starter":"five", "shell":"/bin/sh", "cwd":daemon.path})));
+    let initial = opened["layout"].clone();
+    let watchers: Vec<_> = (1..=5).map(|id| data.watch(&daemon, id)).collect();
+    assert_eq!(ok(data.rpc(json!({"op":"list"})))[0]["pane_count"], 5);
+    data.pane_call(1, json!({"op":"input","text":"printf '\\nBEFORE=%s\\n' \"$$\"\r"}));
+    let pid = wait(|| line_with(&data.pane_screen(1), "BEFORE=")?.parse::<u32>().ok());
+
+    let assert_limit = |response: Value| {
+        assert_eq!(response["ok"], false, "{response}");
+        let error = response["error"].as_str().unwrap().to_ascii_lowercase();
+        assert!(error.contains("pane") && error.contains("limit"), "{response}");
+    };
+    assert_limit(data.rpc(json!({"op":"add_pane","relative_to":1,"placement":"split"})));
+    let mut other = daemon.connect();
+    assert_limit(other.rpc(json!({"op":"create","name":"other","shell":"/bin/sh"})));
+    drop(other);
+    let listed = ok(data.rpc(json!({"op":"list"})));
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["pane_count"], 5);
+    drop(watchers);
+    drop(data);
+
+    let (mut data, current) = reattach(&daemon);
+    assert_eq!(current, initial);
+    data.pane_call(1, json!({"op":"input","text":"printf '\\nAFTER=%s\\n' \"$$\"\r"}));
+    let after = wait(|| line_with(&data.pane_screen(1), "AFTER=")?.parse::<u32>().ok());
+    assert_eq!(after, pid);
+    ok(data.rpc(json!({"op":"end"})));
+
+    let mut fresh = daemon.connect();
+    ok(fresh.rpc(json!({"op":"create","name":"other","shell":"/bin/sh"})));
+    ok(fresh.rpc(json!({"op":"end"})));
+}

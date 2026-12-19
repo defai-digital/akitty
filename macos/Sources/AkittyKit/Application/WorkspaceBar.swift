@@ -104,17 +104,18 @@ import AppKit
         NSLayoutConstraint.activate(next ? narrow : wide)
     }
 
-    func update(target: WorkspaceTarget, pane: UInt32?, count: Int, state: WorkspaceDisplayState,
+    func update(target: WorkspaceTarget, pane: UInt32?, paneLimit: Int = WorkspaceLayout.limit, count: Int, state: WorkspaceDisplayState,
                 exit: UInt32?, waiting: Int, editing: Bool, note: String? = nil, hasScreen: Bool = false) {
         let lost = state == .disconnected
         location.stringValue = target.host == nil ? "Local" : "SSH"
         location.textColor = target.host == nil ? .secondaryLabelColor : .labelColor
-        let capacity = pane == nil ? 1 : WorkspaceLayout.limit
+        let capacity = pane == nil ? 1 : paneLimit
         let label = "\(target.title) · Pane \(pane ?? 1) · \(count)/\(capacity)"
         identity.stringValue = label
         let detail = note.map { ", label: \($0)" } ?? ""
-        identity.toolTip = "\(location.stringValue) · \(label) panes" + detail
-        identity.setSpokenName("\(target.spokenPane(pane)), \(count) of \(capacity) panes" + detail)
+        let unit = capacity == 1 ? "pane" : "panes"
+        identity.toolTip = "\(location.stringValue) · \(label) \(unit)" + detail
+        identity.setSpokenName("\(target.spokenPane(pane)), \(count) of \(capacity) \(unit)" + detail)
         switch state {
         case .exited: status.stringValue = exit.map { "Exited (\($0))" } ?? state.label
         case .connecting: status.stringValue = "Connecting · Input unavailable"

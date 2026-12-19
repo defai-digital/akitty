@@ -315,6 +315,34 @@ final class WorkspaceTests: XCTestCase {
         return try WorkspaceConnection(host: nil, helper: helper, environment: env)
     }
 
+    func testServingLimitRejectsOversizedLayoutsAndStopsEditsBeforeSaving() async throws {
+        let target = WorkspaceTarget(host: nil, name: "small")
+        let log = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: log) }
+        let start = Data(#"{"layout":{"tabs":[{"panes":[1],"focused":1,"weights":[1]}],"selected":1}}"#.utf8)
+        let two = Data(#"{"layout":{"tabs":[{"panes":[1,2],"focused":1,"weights":[1,1]}],"selected":1}}"#.utf8)
+        let nine = Data(#"{"layout":{"tabs":[{"panes":[1,2,3,4,5,6,7,8,9],"focused":1,"weights":[1,1,1,1,1,1,1,1,1]}],"selected":1}}"#.utf8)
+        for (limit, reply) in [(0, start), (1, two), (8, nine), (9, start)] {
+            let stale = try editConnection(reply: "{}", log: log)
+            defer { stale.disconnect() }
+            XCTAssertThrowsError(try WorkspaceAttachment.open(target, data: stale, response: reply, paneLimit: limit))
+            XCTAssertFalse(stale.isConnected)
+        }
+        let connection = try editConnection(reply: "{}", log: log)
+        defer { connection.disconnect() }
+        let opening = try WorkspaceAttachment.open(target, data: connection, response: start, paneLimit: 1)
+        defer { opening.discard() }
+        let writer = try XCTUnwrap(opening.sessions.first?.workspacePane?.attachment)
+        let layout = try XCTUnwrap(opening.layout)
+        let expanded = try XCTUnwrap(layout.addingPane(2, relativeTo: 1, placement: .split))
+        XCTAssertThrowsError(try writer.save(expanded))
+        XCTAssertThrowsError(try writer.add(relativeTo: 1, placement: .tab, layout: layout)) {
+            XCTAssertEqual($0.localizedDescription, "This workspace has reached its limit of 1 pane.")
+        }
+        XCTAssertTrue(connection.isConnected)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.path))
+    }
+
     func testPaneCreationKeepsWriterOnlyAfterAValidRefusalOrMatchingLayout() async throws {
         let initial = Data(#"{"layout":{"tabs":[{"panes":[1],"focused":1,"weights":[1]}],"selected":1}}"#.utf8)
         let valid = #"{"version":1,"ok":true,"data":{"pane":2,"layout":{"tabs":[{"panes":[1,2],"focused":2,"weights":[1,1]}],"selected":2}}}"#

@@ -61,7 +61,7 @@ impl Origin {
         let sid = session_id(pid)?;
         // Snapshot at most 32 panes. A direct match takes precedence even
         // when detached or opted out. Never look up procfs under the lock.
-        let panes: Vec<_> = sessions.lock().unwrap().values().filter_map(Slot::ready)
+        let panes: Vec<_> = sessions.entries().values().filter_map(Slot::ready)
             .flat_map(|entry| entry.panes.values().map(move |pane| {
                 (pane.session.shell_pid, if entry.attached { pane.remote.clone() } else { None })
             })).collect();

@@ -14,7 +14,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const VERSION: u32 = 1;
@@ -22,7 +22,8 @@ const MAX_SESSIONS: usize = 32;
 // Data, optional approvals, and optional output notifications each get a
 // connection. The remaining slots cover listings, startup, and handoff.
 // Linux also accepts one waiting permission hook from each shell session.
-const MAX_CONNECTIONS: usize = (3 + cfg!(target_os = "linux") as usize) * MAX_SESSIONS + 16;
+const CONNECTIONS_PER_PANE: usize = 3 + cfg!(target_os = "linux") as usize;
+const EXTRA_CONNECTIONS: usize = 16;
 const MAX_IMAGE: usize = 32 * 1024 * 1024;
 const FRAME_TIMEOUT: Duration = Duration::from_secs(20);
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
@@ -236,15 +237,38 @@ impl Slot {
 }
 
 type Registry = BTreeMap<String, Slot>;
-type Sessions = Mutex<Registry>;
+struct Sessions {
+    registry: Mutex<Registry>,
+    pty_limit: usize,
+}
 
-fn check_capacity(entries: &Registry, count: usize) -> Result<(), String> {
+impl Sessions {
+    fn new(pty_limit: usize) -> Self {
+        Self { registry: Mutex::default(), pty_limit }
+    }
+
+    fn entries(&self) -> MutexGuard<'_, Registry> {
+        self.registry.lock().unwrap()
+    }
+}
+
+#[cfg(test)]
+impl Default for Sessions {
+    fn default() -> Self {
+        Self::new(MAX_SESSIONS)
+    }
+}
+
+fn check_capacity(entries: &Registry, count: usize, limit: usize) -> Result<(), String> {
     let in_use: usize = entries.values().map(|slot| match slot {
         Slot::Starting(reserved) => *reserved,
         Slot::Ready(entry) => entry.panes.len() + usize::from(entry.starting),
     }).sum();
-    if count > MAX_SESSIONS.saturating_sub(in_use) {
-        return Err("Workspace limit reached. End a pane or workspace before creating another.".into());
+    if count > limit.saturating_sub(in_use) {
+        let reason = if limit < MAX_SESSIONS { " (limited by available file descriptors)" } else { "" };
+        return Err(format!(
+            "Workspace pane limit exceeded. This account is using {in_use} of {limit} slots{reason}. End unused panes or choose a smaller layout."
+        ));
     }
     Ok(())
 }
@@ -259,14 +283,14 @@ impl<'a> StartingWorkspace<'a> {
     fn reserve(sessions: &'a Sessions, name: &str, starter: Option<Starter>) -> Result<Self, String> {
         workspace_name(name)?;
         let count = starter.map_or(1, Starter::count);
-        let mut entries = sessions.lock().unwrap();
+        let mut entries = sessions.entries();
         if let Some(slot) = entries.get(name) {
             return Err(match slot {
                 Slot::Starting(_) => "This workspace is still starting. List workspaces again shortly.",
                 Slot::Ready(_) => "A workspace with this name already exists. Attach to it instead.",
             }.into());
         }
-        check_capacity(&entries, count)?;
+        check_capacity(&entries, count, sessions.pty_limit)?;
         entries.insert(name.into(), Slot::Starting(count));
         Ok(Self { sessions, name: name.into() })
     }
@@ -274,7 +298,7 @@ impl<'a> StartingWorkspace<'a> {
 
 impl Drop for StartingWorkspace<'_> {
     fn drop(&mut self) {
-        let mut entries = self.sessions.lock().unwrap();
+        let mut entries = self.sessions.entries();
         if matches!(entries.get(&self.name), Some(Slot::Starting(_))) {
             entries.remove(&self.name);
         }
@@ -315,7 +339,7 @@ impl Drop for Attachment<'_> {
     fn drop(&mut self) {
         #[cfg(target_os = "macos")]
         let retired = self.reviews.take().map(local::Reviews::revoke).unwrap_or_default();
-        if let Ok(entry) = self.entry(&mut self.sessions.lock().unwrap()) {
+        if let Ok(entry) = self.entry(&mut self.sessions.entries()) {
             for pane in entry.panes.values_mut() { pane.revoke_channels(); }
             entry.starting = false;
             entry.attached = false;
@@ -350,17 +374,17 @@ impl Attachment<'_> {
     }
 
     fn session(&self, id: Option<u32>) -> Result<Arc<Session>, String> {
-        Ok(Arc::clone(&self.pane(&mut self.sessions.lock().unwrap(), id)?.session))
+        Ok(Arc::clone(&self.pane(&mut self.sessions.entries(), id)?.session))
     }
 
     fn layout(&self) -> Result<Layout, String> {
         self.require_layout()?;
-        Ok(self.entry(&mut self.sessions.lock().unwrap())?.layout.clone())
+        Ok(self.entry(&mut self.sessions.entries())?.layout.clone())
     }
 
     fn save(&self, layout: Layout) -> Result<(), String> {
         self.require_layout()?;
-        let mut entries = self.sessions.lock().unwrap();
+        let mut entries = self.sessions.entries();
         let entry = self.entry(&mut entries)?;
         layout.validate(entry.panes.keys().copied())?;
         entry.layout = layout;
@@ -370,8 +394,8 @@ impl Attachment<'_> {
     fn add(&mut self, relative_to: u32, placement: Placement) -> Result<serde_json::Value, String> {
         self.require_layout()?;
         let (id, layout) = {
-            let mut entries = self.sessions.lock().unwrap();
-            check_capacity(&entries, 1)?;
+            let mut entries = self.sessions.entries();
+            check_capacity(&entries, 1, self.sessions.pty_limit)?;
             let entry = self.entry(&mut entries)?;
             if entry.panes.len() >= layout::MAX_PANES {
                 return Err("This workspace already has 8 panes.".into());
@@ -398,7 +422,7 @@ impl Attachment<'_> {
             } else { reply };
             Ok::<_, String>((pane, reply))
         })();
-        let mut entries = self.sessions.lock().unwrap();
+        let mut entries = self.sessions.entries();
         let entry = self.entry(&mut entries)?;
         entry.starting = false;
         let (pane, reply) = outcome?;
@@ -409,7 +433,7 @@ impl Attachment<'_> {
 
     fn end(&mut self, panes: Option<Vec<u32>>) -> Result<serde_json::Value, String> {
         let (next, closing) = {
-            let mut entries = self.sessions.lock().unwrap();
+            let mut entries = self.sessions.entries();
             let entry = self.entry(&mut entries)?;
             let next = if let Some(ids) = &panes {
                 self.require_layout()?;
@@ -431,7 +455,7 @@ impl Attachment<'_> {
         // reaper. Closing has committed even if cleanup produces a warning.
         let warnings = Session::close_group(closing.iter().map(|(_, session)| session.as_ref()));
         let mut reply = json!({});
-        let mut entries = self.sessions.lock().unwrap();
+        let mut entries = self.sessions.entries();
         let entry = self.entry(&mut entries)?;
         if let Some(layout) = next {
             for (id, _) in &closing { entry.panes.remove(id); }
@@ -486,7 +510,7 @@ fn create<'a>(
         integration,
     });
     let entry = Entry::start(Arc::clone(&template), starter, Template::launch)?;
-    sessions.lock().unwrap().insert(name.clone(), Slot::Ready(entry));
+    sessions.entries().insert(name.clone(), Slot::Ready(entry));
     Ok(Attachment {
         sessions, name, template, layouts,
         #[cfg(target_os = "macos")]
@@ -507,7 +531,7 @@ fn attach<'a>(
     client: ClientLayout,
 ) -> Result<Attachment<'a>, String> {
     workspace_name(&name)?;
-    let mut entries = sessions.lock().unwrap();
+    let mut entries = sessions.entries();
     let entry = entries
         .get_mut(&name)
         .ok_or("Workspace is unavailable. Its daemon may have stopped.")?
@@ -543,7 +567,7 @@ fn attach<'a>(
     Ok(attachment)
 }
 
-fn helper_capabilities() -> serde_json::Value {
+fn helper_capabilities(pty_limit: usize) -> serde_json::Value {
     #[cfg(target_os = "linux")]
     let permission_protocol = Some(remote::VERSION);
     #[cfg(not(target_os = "linux"))]
@@ -553,7 +577,7 @@ fn helper_capabilities() -> serde_json::Value {
         "local_approval": cfg!(target_os = "macos"),
         "output_updates": true, "workspace_layouts": true, "workspace_starters": true,
         "workspace_ids": true, "workspace_stacks": true,
-        "pane_limit": layout::MAX_PANES, "pty_limit": MAX_SESSIONS,
+        "pane_limit": layout::MAX_PANES.min(pty_limit), "pty_limit": pty_limit,
         "ssh_permission_protocol": permission_protocol,
     })
 }
@@ -565,10 +589,10 @@ fn handle_action<'a>(
     _writer: Option<&Arc<UnixStream>>,
 ) -> Result<Reply, String> {
     let data = match action {
-        Action::Hello => helper_capabilities(),
+        Action::Hello => helper_capabilities(sessions.pty_limit),
         Action::List => {
             // Never wait for a terminal model under the shared registry lock.
-            let entries = sessions.lock().unwrap().iter().filter_map(|(name, entry)| {
+            let entries = sessions.entries().iter().filter_map(|(name, entry)| {
                 let entry = entry.ready()?;
                 let models = entry.panes.values().map(|pane| Arc::clone(&pane.session)).collect::<Vec<_>>();
                 Some((name.clone(), entry.template.id.clone(), entry.attached, models, entry.instance().map(str::to_owned)))
@@ -650,7 +674,7 @@ fn handle_action<'a>(
             let attachment = attached.as_ref().ok_or("Attach to a workspace first.")?;
             let id = if let Action::PreparePaneUpdates { pane } = action { Some(pane) } else { None };
             let key = random_id()?;
-            let mut entries = sessions.lock().unwrap();
+            let mut entries = sessions.entries();
             let pane = attachment.pane(&mut entries, id)?;
             if pane.updates.is_some() {
                 return Err("This attachment already requested updates.".into());
@@ -851,33 +875,44 @@ fn peer_is_owner(stream: &UnixStream) -> bool {
     }
 }
 
+// Allow ten long-lived descriptors for a PTY and its workers, plus up to
+// four per-pane connections. Keep stdio, the lock, listener, one accept
+// and the extra handoff connections outside this budget. Always allow an
+// attempt at one shell, the minimum supported by the workspace protocol.
+fn budget_for_files(files: libc::rlim_t) -> usize {
+    let available = files.saturating_sub((6 + EXTRA_CONNECTIONS) as libc::rlim_t);
+    (available / 14).clamp(1, MAX_SESSIONS as libc::rlim_t) as usize
+}
+
 // Finder-launched processes can inherit a soft limit of 256. Thirty-two PTYs
 // with workers and paired sockets need over 400 descriptors, plus room for
 // simultaneous shell launches. Never change the hard limit or lower a higher
 // soft limit. A constrained account can still serve smaller workspaces.
-#[cfg(target_os = "macos")]
-fn prepare_descriptors() -> io::Result<()> {
+fn prepare_descriptors() -> io::Result<usize> {
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     // SAFETY: getrlimit writes a single initialized rlimit.
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let target = limit.rlim_max.min(768);
-    if limit.rlim_cur < target {
-        limit.rlim_cur = target;
-        // SAFETY: limit is a valid rlimit with the unchanged kernel hard limit.
-        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
-            return Err(io::Error::last_os_error());
+    #[cfg(target_os = "macos")]
+    if limit.rlim_cur < limit.rlim_max.min(768) {
+        let raised = libc::rlimit { rlim_cur: limit.rlim_max.min(768), ..limit };
+        // SAFETY: raised is a valid rlimit with the unchanged kernel hard limit.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } == 0 {
+            limit = raised;
+        } else {
+            eprintln!("workspace descriptor allowance remains limited: {}", io::Error::last_os_error());
         }
     }
-    Ok(())
+    Ok(budget_for_files(limit.rlim_cur))
 }
 
 fn serve(directory: &Path) -> io::Result<()> {
-    #[cfg(target_os = "macos")]
-    if let Err(error) = prepare_descriptors() {
-        eprintln!("workspace descriptor allowance remains limited: {error}");
-    }
+    let pty_limit = prepare_descriptors().unwrap_or_else(|error| {
+        eprintln!("cannot read workspace descriptor allowance, limiting to one pane: {error}");
+        1
+    });
+    let client_limit = CONNECTIONS_PER_PANE * pty_limit + EXTRA_CONNECTIONS;
     private_directory(directory)?;
     let lock = OpenOptions::new()
         .read(true)
@@ -912,7 +947,7 @@ fn serve(directory: &Path) -> io::Result<()> {
     }
     let listener = UnixListener::bind(&path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    let sessions = Arc::new(Sessions::default());
+    let sessions = Arc::new(Sessions::new(pty_limit));
     let clients = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = match stream {
@@ -924,7 +959,7 @@ fn serve(directory: &Path) -> io::Result<()> {
                 continue;
             }
         };
-        if !peer_is_owner(&stream) || clients.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+        if !peer_is_owner(&stream) || clients.load(Ordering::Relaxed) >= client_limit {
             continue;
         }
         let (sessions, count) = (Arc::clone(&sessions), Arc::clone(&clients));
@@ -1207,7 +1242,7 @@ pub fn run() -> io::Result<()> {
             let report = json!({
                 "scope": "installed_helper", "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
                 "ssh_permission_review": if cfg!(target_os = "linux") { "preview" } else { "unavailable" },
-                "capabilities": helper_capabilities(),
+                "capabilities": helper_capabilities(MAX_SESSIONS),
             });
             writeln!(io::stdout().lock(), "{report}")
         }
@@ -1236,6 +1271,24 @@ mod tests {
     }
 
     #[test]
+    fn descriptor_budget_reserves_handoff_slots_and_never_raises_the_pane_ceiling() {
+        for (files, total) in [(0, 1), (49, 1), (50, 2), (64, 3), (96, 5), (128, 7),
+                               (256, 16), (469, 31), (470, 32), (768, 32), (libc::RLIM_INFINITY, 32)] {
+            assert_eq!(budget_for_files(files), total);
+            let hello = helper_capabilities(total);
+            assert_eq!(hello["pty_limit"], total);
+            assert_eq!(hello["pane_limit"], total.min(8));
+        }
+        let sessions = Sessions::new(5);
+        let first = StartingWorkspace::reserve(&sessions, "three", Some(Starter::Three)).unwrap();
+        let error = StartingWorkspace::reserve(&sessions, "more", Some(Starter::Three)).err().unwrap();
+        assert!(error.contains("3 of 5") && error.contains("file descriptors"));
+        assert_eq!(sessions.entries().len(), 1);
+        drop(first);
+        let _full = StartingWorkspace::reserve(&sessions, "more", Some(Starter::Five)).unwrap();
+    }
+
+    #[test]
     fn starter_reserves_all_slots_before_launch_and_does_not_hold_the_registry() {
         let sessions = Sessions::default();
         let mut held = Vec::new();
@@ -1254,14 +1307,14 @@ mod tests {
                 assert!(StartingWorkspace::reserve(&sessions, "another", None).is_err());
                 assert!(attach(&sessions, "last".into(), None, None, ClientLayout::Tabs { supports_stacks: false })
                     .err().unwrap().contains("starting"));
-                let entries = sessions.lock().unwrap();
+                let entries = sessions.entries();
                 assert!(entries.values().all(|slot| slot.ready().is_none()));
                 assert!(!entries.contains_key("excess"));
             }).join().unwrap();
             drop(last);
         });
         drop(held);
-        assert!(sessions.lock().unwrap().is_empty());
+        assert!(sessions.entries().is_empty());
     }
 
     #[test]
@@ -1275,7 +1328,7 @@ mod tests {
             let mut launched = Vec::new();
             let reservation = StartingWorkspace::reserve(&sessions, "batch", Some(Starter::Five)).unwrap();
             let result = Entry::start(template, Some(Starter::Five), |template| {
-                assert!(sessions.lock().unwrap()["batch"].ready().is_none());
+                assert!(sessions.entries()["batch"].ready().is_none());
                 if launched.len() + 1 == failed { return Err("fixture failure".into()); }
                 let pane = template.launch()?;
                 launched.push(Arc::downgrade(&pane.session));
@@ -1287,7 +1340,7 @@ mod tests {
             assert_eq!(launched.len(), failed - 1);
             assert!(launched.iter().all(|session| session.upgrade().is_none()));
             drop(reservation);
-            assert!(sessions.lock().unwrap().is_empty());
+            assert!(sessions.entries().is_empty());
         }
     }
 
@@ -1304,7 +1357,7 @@ mod tests {
             #[cfg(target_os = "macos")]
             local: None,
         })).unwrap();
-        sessions.lock().unwrap().insert(name.into(), Slot::Ready(entry));
+        sessions.entries().insert(name.into(), Slot::Ready(entry));
         Attachment {
             sessions, name: name.into(), template, layouts: false,
             #[cfg(target_os = "macos")]
@@ -1357,7 +1410,7 @@ mod tests {
             panic!("expected a JSON reply");
         };
         assert!(attached.is_none());
-        assert!(sessions.lock().unwrap().is_empty());
+        assert!(sessions.entries().is_empty());
         let response: serde_json::Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response, json!({"version":1, "ok":true, "data":{"cleanup_warning":warning}}));
 
@@ -1390,7 +1443,7 @@ mod tests {
                 // It cannot finish its model access until we release the guard.
                 let deadline = Instant::now() + Duration::from_secs(2);
                 let available = loop {
-                    if Arc::strong_count(&session) > 2 && sessions.try_lock().is_ok() {
+                    if Arc::strong_count(&session) > 2 && sessions.registry.try_lock().is_ok() {
                         break true;
                     }
                     if Instant::now() >= deadline {

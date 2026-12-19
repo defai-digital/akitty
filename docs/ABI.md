@@ -373,8 +373,11 @@ group has multiple panes. A layout attachment must use pane-specific
 operations even while only one pane exists. A request's nested core `id`
 does not select a workspace pane.
 
-With `workspace_ids: true`, `hello` also reports `pane_limit` (8 per
-workspace) and `pty_limit` (32 per account). Each list entry and layout
+With `workspace_ids: true`, `hello` also reports `pane_limit` (1–8 per
+workspace) and `pty_limit` (1–32 per account). Use the smaller of the
+two for a single workspace. Both are ceilings for the running daemon.
+The daemon checks availability again when reserving a slot, including
+pending launches and retained panes. Each list entry and layout
 opening includes a public `workspace_id` of 64 lowercase hexadecimal digits.
 It survives closing the first pane and changes on recreation, even under
 the same name. An ID confers no control or approval rights. Use
@@ -537,7 +540,8 @@ completion remain untrusted. [Architecture](ARCHITECTURE.md#local-workspace-appr
 `akitty-workspace --capabilities` prints one JSON object. Its `scope` is
 `installed_helper`, `os` and `arch` describe the build target, and
 `ssh_permission_review` is `preview` on Linux and `unavailable` on macOS.
-`capabilities` contains the protocol 1 `hello` data for this build. This
+`capabilities` contains the protocol 1 features and build maxima of 8 and
+32. Only a live `hello` reports the daemon's effective pane limits. This
 offline diagnostic cannot establish daemon compatibility or grant approval.
 
 The Linux helper advertises `ssh_permission_protocol: 3` in its version 1

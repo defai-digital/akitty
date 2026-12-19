@@ -158,8 +158,14 @@ startup files may have run.
 **Tabs and splits in the current source build.** With a matching helper,
 use **⌘T** for a new tab or **⌘D** for a side-by-side pane. Each starts its
 own shell on the same machine, using the original workspace's shell,
-starting folder and scrollback setting. You can have eight panes across
-all tabs in a workspace and 32 panes in total per account on that machine.
+starting folder and scrollback setting. You can have up to eight panes across
+all tabs in a workspace and up to 32 panes per account on that machine.
+If the helper can open fewer files, those limits can be lower. Check the
+workspace bar for the current workspace limit and **Shell → Attach
+Workspace…** for account usage. Detached panes and exited shells kept for
+review still occupy slots. If there is no room, choose a smaller layout or
+end a pane you no longer need. Detaching leaves its slot in use.
+
 Reorder tabs in the same window and drag the dividers to resize the panes.
 When you press **⌘D**, the new column goes on the right and the
 existing columns keep their relative widths.
@@ -445,7 +451,8 @@ Look for `scope` set to `installed_helper`, `os` set to `linux` and
 `capabilities.protocol` equal to `1`. The Preview below needs
 `capabilities.ssh_permission_protocol` equal to `3`. Development builds may
 share a version number. Older helpers may lack these options. The app checks
-the **running daemon** separately on connection. Replacing the executable
+the **running daemon** separately on connection. Its pane limits may be
+lower than the installed helper's maximums. Replacing the executable
 does not upgrade an existing daemon. If the running helper lacks support,
 keep using the terminal with review off until you can finish the upgrade.
 Restart a managed service explicitly, then reconnect.

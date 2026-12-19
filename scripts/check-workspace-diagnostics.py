@@ -40,7 +40,7 @@ def analyze(raw, expected=None):
         raise ValueError("Unknown workspace report")
     tabs, panes, limit = data["tabs"], data["panes"], data["paneLimit"]
     states, totals = data["displayStates"], data["totals"]
-    if (data["transport"] not in ("local", "ssh") or type(limit) is not int or limit not in (1, 8)
+    if (data["transport"] not in ("local", "ssh") or not count(limit, 1, 8)
             or not count(panes, 1, limit) or not count(tabs, 1, panes)
             or not count(data["softwareFallbacks"], 0, panes)
             or not isinstance(states, dict) or not set(states).issubset(STATES)

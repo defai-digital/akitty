@@ -17,7 +17,7 @@ import XCTest
         let target = WorkspaceTarget(host: nil, name: "build-local")
         var socket: String { root.appendingPathComponent("requests.sock").path }
 
-        init(previous: URL? = nil) throws {
+        init(previous: URL? = nil, constrained: Bool = false) throws {
             _ = NSApplication.shared
             let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().deletingLastPathComponent()
@@ -46,7 +46,7 @@ import XCTest
                                     store: AgentEventStore(directory: root.appendingPathComponent("events")),
                                     path: root.appendingPathComponent("requests.sock").path, approvalDefaults: defaults)
             service.cooldownInterval = 0
-            try startDaemon()
+            try startDaemon(constrained: constrained)
             try service.setEnabled(true)
         }
 
@@ -62,11 +62,17 @@ import XCTest
             service.archive.flush()
         }
 
-        func startDaemon() throws {
+        func startDaemon(constrained: Bool = false) throws {
             guard !daemon.isRunning else { throw AkittyError.core("The test daemon is still running.") }
             daemon = Process()
-            daemon.executableURL = helper
-            daemon.arguments = ["serve"]
+            if constrained {
+                // Set both limits on the child only. The daemon normally raises the soft limit on macOS.
+                daemon.executableURL = URL(fileURLWithPath: "/bin/sh")
+                daemon.arguments = ["-c", #"ulimit -n 96 || exit 1; exec "$1" serve"#, "workspace-test", helper.path]
+            } else {
+                daemon.executableURL = helper
+                daemon.arguments = ["serve"]
+            }
             daemon.environment = environment
             try daemon.run()
         }
@@ -1456,6 +1462,38 @@ import XCTest
         terminal.send("\r")
         try await fixture.wait { terminal.poll(); return terminal.snapshot?.control?.prompt_edited == false }
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
+    }
+
+    func testServingDaemonLimitFollowsReviewedPanesIntoTerminalOnlyReattachment() async throws {
+        let fixture = try Fixture(constrained: true)
+        defer { fixture.shutdown() }
+        let owner = try await fixture.startReviewedProject()
+        let catalog = try await fixture.app.workspaceClient.catalog(host: nil)
+        XCTAssertEqual(catalog.capacity, "5 of 5 pane slots listed on this account. Up to 5 per workspace.")
+        let id = try XCTUnwrap(catalog.entries.first?.workspace_id)
+        let layout = try XCTUnwrap(owner.workspaceLayout())
+        let pane = try XCTUnwrap(owner.active?.session.workspacePane)
+        XCTAssertTrue(owner.panes.allSatisfy { $0.terminal.session.workspaceApproval?.connected == true })
+        XCTAssertFalse(owner.canSplitWorkspaceBelow)
+        XCTAssertEqual(WorkspaceDiagnostics(window: owner)?.paneLimit, 5)
+        do {
+            _ = try await Task.detached {
+                try pane.attachment.add(relativeTo: pane.id, placement: .below, layout: layout)
+            }.value
+            XCTFail("A sixth pane cannot fit on this daemon.")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "This workspace has reached its limit of 5 panes.")
+        }
+        let live = try await fixture.list()
+        XCTAssertEqual(live.count, 5)
+        owner.window?.close()
+        let restored = try await fixture.reopenProjectWithoutReview()
+        XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.session.workspacePane?.attachment.paneLimit == 5 })
+        XCTAssertFalse(restored.canSplitWorkspaceBelow)
+        XCTAssertEqual(restored.workspaceLayout()?.ids, layout.ids)
+        let session = try XCTUnwrap(restored.active?.session)
+        XCTAssertEqual(session.workspacePane?.attachment.workspaceID, id)
+        _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
     func testStarterCreatesDistinctLocalReviewBindingsAndReattachmentDefaultsToOff() async throws {
