@@ -239,6 +239,7 @@ class WorkspaceReports(unittest.TestCase):
         runs = [
             ("detach-100-f8ffd84", "Window close after cleanup", 100, 1),
             ("interrupt-100-f8ffd84", "Host exit after cleanup", 100, 1),
+            ("detach-24h-13e24d2", "Two-hour pauses", 12, 7200),
             ("detach-100-dfcc3cc", "Shared group window close", 100, 1),
             ("interrupt-100-dfcc3cc", "Shared group host exit", 100, 1),
             ("detach-repeat-100-8f40f57", "Window close", 100, 1),

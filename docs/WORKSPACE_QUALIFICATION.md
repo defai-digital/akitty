@@ -4,9 +4,10 @@ These development runs started on 17–19 December 2026 UTC. The Mac was an Appl
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
-development revisions. The longest continuous shell run lasted 22 hours
-48 minutes and the longest concurrent CLI run lasted 21 hours. No run here qualifies
-a full day, multiple days or a production release.
+development revisions. One local project kept its five shells through
+12 two-hour pauses. The longest run with 32 live shells lasted 22 hours
+48 minutes. A separate test kept four CLI processes alive for 21 hours.
+The full 72-hour target and production qualification remain open.
 
 The [instructions](../CONTRIBUTING.md#optional-qualification-runs) explain
 how to repeat the tests. Linked JSON reports retain the measurements used
@@ -184,6 +185,7 @@ recorded intervals, each rounded down to whole milliseconds.
 | [Shared group host exit](qualification/appkit-project-interrupt-100-dfcc3cc.json) | `dfcc3cc` | 100 × 1 | 1,497.247 | 781.542 | 201 | 603 |
 | [Window close after cleanup](qualification/appkit-project-detach-100-f8ffd84.json) | `f8ffd84` | 100 × 1 | 1,469.169 | 783.492 | 201 | 603 |
 | [Host exit after cleanup](qualification/appkit-project-interrupt-100-f8ffd84.json) | `f8ffd84` | 100 × 1 | 1,501.311 | 783.448 | 201 | 603 |
+| [Two-hour pauses](qualification/appkit-project-detach-24h-13e24d2.json) | `13e24d2` | 12 × 7,200 | 86,561.032 | 86,482.940 | 25 | 75 |
 
 The Mac measures each interval from verified detach through the next
 set of pending requests. Each Linux client measures its own gap from
@@ -200,6 +202,13 @@ shortest observed gap in milliseconds.
 | Shared group host exit | 7,625 | 8,197 | 5,057 | 6,233 | 1,240 |
 | Window close after cleanup | 7,613 | 8,660 | 5,109 | 6,236 | 1,239 |
 | Host exit after cleanup | 7,575 | 9,260 | 5,077 | 6,229 | 1,237 |
+| Two-hour pauses | 7,206,652 | 7,207,102 | 7,204,107 | 7,205,316 | 7,200,193 |
+
+During the day-long project test, all five shells survived each window
+close. Together the 12 detached intervals covered 86,482.940 seconds.
+Each of the 25 turns launched fresh AX Code, Claude Code and Codex
+processes against an offline fixture. The receipts verify the response
+in each pane. The test did not keep three agent processes alive for a day.
 
 Two window close attempts stopped before completing their 100 cycles.
 

@@ -55,7 +55,9 @@ stability claims need stress-test evidence. Work in progress:
 - [Workspace trials](WORKSPACE_QUALIFICATION.md) reached 22 hours 48 minutes on macOS
   and 22.5 hours on Linux with 32 live shells. Separate runs kept 32 Muse
   Code processes for 19 hours and [four for 21 hours](WORKSPACE_QUALIFICATION.md#swift-app-intents-over-21-hours)
-  using a local echo provider. Repeat the
+  using a local echo provider. A [five-pane project](WORKSPACE_QUALIFICATION.md#repeated-window-closes-with-three-coding-clients)
+  retained its shells through 12 two-hour pauses with fresh clients on each turn.
+  Repeat the
   [qualification runs](../CONTRIBUTING.md#optional-qualification-runs)
   for 24 hours at eight workspaces, then 72 hours at 32 workspaces. Record
   memory for the app, daemon and agents separately. Keep live provider
