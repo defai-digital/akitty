@@ -99,13 +99,23 @@ scrollback, and behavior during sustained output. See
 
 ## Persistent workspace integration
 
-The current source build includes output notifications and persistent tabs
-and splits for local and SSH helpers. Each pane owns its PTY, scrollback and
-input lease. Reattaching restores the layout and original shells. Shortcuts
-can open the attachment picker, list, inspect and focus panes. Older helpers retain the
-single-pane polling path. The [workspace release checks](WORKSPACE_QUALIFICATION.md#workspace-release-checks)
-list the proposed targets, measured limitations and outstanding hardware
-and human verification for this build.
+The following workflows are in the development build. The
+[workspace release checks](WORKSPACE_QUALIFICATION.md#workspace-release-checks)
+track each target, observed limitations and outstanding hardware and human
+verification. SSH review and Web distribution have separate release decisions.
+
+| Workflow | Available in source | Limit to check |
+| --- | --- | --- |
+| [Start a project](USER_GUIDE.md#keep-a-workspace-running) | Start with one, three or five shells locally or one over SSH. Add tabs and splits with independent PTYs and scrollback. | Up to eight panes per workspace and 32 per account on a host, subject to available resources. Detached panes and retained exited shells use slots. |
+| [Reattach](ARCHITECTURE.md#persistent-workspaces) | Recover the layout and original surviving shells. Distinguish live updates, polling, stale screens and lost connections. | Older helpers keep their single-pane polling path. A replacement workspace cannot stand in for the original. |
+| [Check recovery](USER_GUIDE.md#check-a-local-project-after-reattaching) | Export a local diagnostic report and check how many panes are attached and updating. | State and counts cannot establish that a command succeeded. |
+| [Review locally](USER_GUIDE.md#review-requests-in-a-local-workspace) | Opt in when attaching. Check the target pane, deny, approve once or reclaim input. | **Run Once** queues input at an idle prompt. **Allow Once** answers an agent's permission request. Neither confirms execution. |
+| [Review over SSH](USER_GUIDE.md#review-a-remote-bash-permission-request) | In Preview, configure the Claude Code or Codex Bash hook on the trusted Linux host. Choose **Review This Pane** on the Mac. | Review covers one selected pane. Detach, reclaim or disconnect stops it. Start again explicitly. |
+| [Check a receipt](USER_GUIDE.md#find-a-request-and-check-its-receipt) | For a request from this launch, re-enable review in the original workspace or SSH pane to check delivery. | Optional local summaries omit commands, paths, hostnames and workspace names. They support neither receipt checks nor retries. Up to 1,024 are kept for 30 days. |
+| [Embed the Web terminal](../packages/akitty-web/README.md#reproduce-a-desktop-source-import) | Pin a private source export or build a standalone browser module from the shared VT engine. | The host owns the PTY and permission decisions. Public package distribution requires approval. |
+
+Shortcuts can open the attachment picker, list, inspect and focus panes.
+The next checks cover conditions outside the local test environment.
 
 1. Extend the [workspace results](WORKSPACE_QUALIFICATION.md) to more
    environments using the [workspace tests](../CONTRIBUTING.md#optional-qualification-runs).

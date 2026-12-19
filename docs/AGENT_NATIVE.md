@@ -387,8 +387,14 @@ before the subcommand selects a different local test/instance endpoint.
 **Settings → Agents** (**AkiTTY → Agent Integrations…**) lists Claude Code, Codex,
 AX Code, Grok, Muse Code, Kimi Code and AGY. For each it shows where the CLI was found (the inherited PATH, then
 the usual install folders such as `~/.local/bin` and `/opt/homebrew/bin`), the
-version `--version` prints, and the workflows available for that agent. A missing
-CLI links to its install instructions.
+version when available, and the workflows available for that agent.
+A missing CLI links to its install instructions.
+
+AkiTTY runs each detected CLI with `--version` when its row appears.
+It reads up to 4 KiB, shows the first line and gives up after five
+seconds. If the check fails or times out, the row still shows the path.
+Refreshing the list checks for a replaced executable, including a changed
+symlink target. Closing the panel cancels outstanding version checks.
 
 **Desktop Apps and Other Agents** shows the bundled companion's absolute path.
 Desktop assistants with shell access, such as Grok Bot, can use that path for
