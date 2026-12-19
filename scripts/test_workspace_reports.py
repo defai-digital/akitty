@@ -223,7 +223,8 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
         self.check_native_ssh("fcdc8de", "100")
-        for source in ("5cc46ac", "6bd4a64", "19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2", "f8ffd84"):
+        for source in ("5cc46ac", "6bd4a64", "19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2",
+                       "f8ffd84", "52ec221"):
             with self.subTest(source=source):
                 self.check_native_ssh(source, "0ae4889")
 
@@ -422,7 +423,7 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
-        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2", "8f40f57", "f8ffd84"):
+        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2", "8f40f57", "f8ffd84", "52ec221"):
             with self.subTest(source=source):
                 self.check_recovery(source, f"appkit-recovery-100-{source}.json")
 

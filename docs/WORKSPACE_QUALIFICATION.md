@@ -85,6 +85,7 @@ cannot rule out slower growth.
 | [Mac AppKit after PTY startup changes](qualification/app-intents-ssh-8acf561.json) | All seven turns passed at `8acf561` in 31.334 s of XCTest time. |
 | [Mac AppKit after display changes](qualification/app-intents-ssh-25ee3b2.json) | All seven turns passed at `25ee3b2` in 31.780 s of XCTest time. |
 | [Mac AppKit after relay cleanup](qualification/app-intents-ssh-f8ffd84.json) | All seven turns passed at `f8ffd84` in 31.379 s of XCTest time. |
+| [Mac AppKit after status overlay changes](qualification/app-intents-ssh-52ec221.json) | All seven turns passed at `52ec221` in 31.445 s of XCTest time. |
 
 The Mac-to-Linux fixture passed at `0682e82` using synthetic hooks
 and at `5cc46ac` with the pinned Claude Code 2.1.346 and Codex 0.177.4
@@ -323,7 +324,7 @@ workspace without a verified signing identity. The original ordinary
 shell remained usable. The optimized upgrade test also recovered a
 running v2.7.3 shell and its detached output.
 
-Five more optimized builds each recovered all 32 original shells
+Six more optimized builds each recovered all 32 original shells
 across 100 abrupt exits. Each report contains 101 host lifetimes,
 3,232 verified mounts and eight final workspace shutdown times.
 
@@ -334,8 +335,10 @@ across 100 abrupt exits. Each report contains 101 host lifetimes,
 | [25ee3b2](qualification/appkit-recovery-100-25ee3b2.json) | 164.080 s | 1.264 s | 1.420 s | 2.727 s | 24–31 ms |
 | [8f40f57](qualification/appkit-recovery-100-8f40f57.json) | 159.332 s | 1.196 s | 1.378 s | 1.919 s | 27–35 ms |
 | [f8ffd84](qualification/appkit-recovery-100-f8ffd84.json) | 155.287 s | 1.184 s | 1.346 s | 1.837 s | 25–30 ms |
+| [52ec221](qualification/appkit-recovery-100-52ec221.json) | 167.911 s | 1.349 s | 1.476 s | 2.065 s | 24–25 ms |
 
-At `f8ffd84` the debug and optimized fixtures each passed all 14 actions.
+At both `f8ffd84` and `52ec221` the debug and optimized fixtures passed
+all 14 actions. Each revision also passed two separate upgrade checks.
 One upgrade check reused the v2.7.3 shell and its detached output.
 A separate [development upgrade](SIRI.md#test-app-intents-in-a-private-app)
 kept the same daemon, socket, three original shells and read-only summaries.
@@ -1209,4 +1212,5 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac host interruptions and display changes | `25ee3b2` | `25ee3b2` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after the window close change | `8f40f57` | `8f40f57` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after relay cleanup | `f8ffd84` | `f8ffd84` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Mac host interruptions after status overlay changes | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux shell cycles and SSH interruptions | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
