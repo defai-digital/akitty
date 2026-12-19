@@ -1,5 +1,7 @@
 # Unreleased
 
+- Worktree review stops if a Git settings query is interrupted by a
+  signal, even when the signal number matches Git's "no match" status.
 - Repeated workspace connections, Git operations and agent version
   checks release memory that could linger after a helper exited.
 - Reopening workspaces keeps one Mac wake observer across all windows.

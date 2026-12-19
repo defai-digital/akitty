@@ -3,6 +3,13 @@ import XCTest
 @testable import AkittyKit
 
 final class AgentTaskTests: XCTestCase {
+    func testGitNoMatchRequiresANormalExitWithEmptyDiagnostics() {
+        XCTAssertNoThrow(try AgentTaskGit.checkExit(reason: .exit, status: 1, diagnostics: Data(), acceptsNoMatch: true))
+        XCTAssertThrowsError(try AgentTaskGit.checkExit(reason: .uncaughtSignal, status: SIGHUP, diagnostics: Data(), acceptsNoMatch: true))
+        XCTAssertThrowsError(try AgentTaskGit.checkExit(reason: .exit, status: 1, diagnostics: Data([10]), acceptsNoMatch: true))
+        XCTAssertThrowsError(try AgentTaskGit.checkExit(reason: .exit, status: 1, diagnostics: Data(), acceptsNoMatch: false))
+    }
+
     private func fixture() throws -> (URL, AgentTaskGit.Repository) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("Akitty task \(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

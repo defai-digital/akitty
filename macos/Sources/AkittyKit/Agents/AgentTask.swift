@@ -242,6 +242,15 @@ enum AgentTaskGit {
         }
     }
 
+    static func checkExit(reason: Process.TerminationReason, status: Int32, diagnostics: Data,
+                          acceptsNoMatch: Bool) throws {
+        guard reason == .exit else { throw AkittyError.core("Git was interrupted by signal \(status).") }
+        guard status == 0 || (acceptsNoMatch && status == 1 && diagnostics.isEmpty) else {
+            let detail = display(Output(data: diagnostics).line)
+            throw AkittyError.core(detail.isEmpty ? "Git exited with status \(status)." : detail)
+        }
+    }
+
     private static func run(_ arguments: [String], in directory: String, limit: Int = 8192, timeout: TimeInterval = 12,
                             review: Bool = false, acceptsNoMatch: Bool = false) throws -> Output {
         let process = Process.forBackgroundLaunch(), out = Pipe(), err = Pipe()
@@ -274,10 +283,8 @@ enum AgentTaskGit {
                 // The process may have exited between the first read and the status check.
                 if output.drain(outFD, limit: limit) { continue }
                 if diagnostics.drain(errFD, limit: 4096) { continue }
-                guard process.terminationStatus == 0 || (acceptsNoMatch && process.terminationStatus == 1 && diagnostics.data.isEmpty) else {
-                    let detail = display(diagnostics.line)
-                    throw AkittyError.core(detail.isEmpty ? "Git exited with status \(process.terminationStatus)." : detail)
-                }
+                try checkExit(reason: process.terminationReason, status: process.terminationStatus,
+                              diagnostics: diagnostics.data, acceptsNoMatch: acceptsNoMatch)
                 return output
             }
             Thread.sleep(forTimeInterval: 0.01)
