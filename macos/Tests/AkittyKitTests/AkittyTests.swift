@@ -1108,6 +1108,7 @@ final class AkittyTests: XCTestCase {
         for _ in 0..<50 where window.attachedSheet != nil { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(controller.panes.count, 1)
         XCTAssertNoThrow(try terminal.session.snapshot())
+        XCTAssertEqual(window.animationBehavior, .default)
         // A cancelled request must release the guard, allowing the next close.
         controller.perform(.closePane, target: terminal)
         let second = try XCTUnwrap(window.attachedSheet)

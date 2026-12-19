@@ -3,6 +3,27 @@ import AppKit
 @testable import AkittyKit
 
 final class WindowLayoutTests: XCTestCase {
+    @MainActor func testClosePreservesAnimationsOnlyWhenPartOfTheWindowIsVisible() throws {
+        final class ClosingWindow: NSWindow {
+            var visibility: NSWindow.OcclusionState = []
+            override var occlusionState: NSWindow.OcclusionState { visibility }
+        }
+        _ = NSApplication.shared
+        let app = AkittyApplication()
+        for visible in [true, false] {
+            let controller = try TerminalWindow(app: app, headless: true, createInitialTab: false)
+            defer { controller.window?.close() }
+            // Drive the delegate with both possible states on any test display.
+            let host = ClosingWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+            host.isReleasedWhenClosed = false
+            host.visibility = visible ? [.visible] : []
+            host.animationBehavior = .documentWindow
+            host.delegate = controller
+            host.close()
+            XCTAssertEqual(host.animationBehavior, visible ? .documentWindow : .none)
+        }
+    }
+
     private func isolatedDefaults() throws -> (UserDefaults, String) {
         let suite = "akitty-window-layout-" + UUID().uuidString
         return (try XCTUnwrap(UserDefaults(suiteName: suite)), suite)

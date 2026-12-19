@@ -1475,5 +1475,10 @@ import AppKit
         closing = true; tabChips.forEach { $0.cancelDrag() }; cancelTabDrag()
         if let sheet = paneLabelEditor?.prompt.window { sheet.sheetParent?.endSheet(sheet, returnCode: .abort) }
         closeConfirmation.cancel(); for pane in panes { pane.terminal.shutdown() }; app?.remove(self)
+        // A locked display can leave one AppKit animation worker waiting per
+        // close. Suppress only the hidden window's transition after ending sheets.
+        if let host = notification.object as? NSWindow, !host.occlusionState.contains(.visible) {
+            host.animationBehavior = .none
+        }
     }
 }

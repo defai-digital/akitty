@@ -934,6 +934,40 @@ final class WorkspaceTests: XCTestCase {
         XCTFail("Workspace polling did not pick up delayed output")
     }
 
+    @MainActor func testOccludedWindowClosesWithoutAnimationAndReopensTheOriginalShell() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let app = AkittyApplication(workspaceClient: client)
+        defer { app.windows.forEach { $0.window?.close() } }
+        let target = WorkspaceTarget(host: nil, name: "occluded")
+        let opening = try await client.open(target, create: true, directory: nil, instance: nil,
+                                            allowRequests: false, preferences: .init(), starter: .three)
+        let original = try app.mountWorkspace(opening)
+        try await waitForLayout(original, count: 3)
+        let window = try XCTUnwrap(original.window)
+        let pane = try XCTUnwrap(original.active)
+        let identity = try XCTUnwrap(pane.session.workspacePane?.attachment.workspaceID)
+        pane.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        let before = try await waitForScreen(pane) { Self.pid($0) != nil }
+        let pid = try XCTUnwrap(Self.pid(before))
+        XCTAssertFalse(window.occlusionState.contains(.visible))
+        XCTAssertEqual(window.animationBehavior, .default)
+        window.close()
+        XCTAssertEqual(window.animationBehavior, .none)
+        XCTAssertTrue(app.windows.isEmpty)
+
+        let restored = try await reattach(app, helper: helper, env: env, target: target)
+        let shown = try XCTUnwrap(restored.window)
+        let active = try XCTUnwrap(restored.active)
+        XCTAssertEqual(shown.animationBehavior, .default)
+        XCTAssertTrue(shown.firstResponder === active)
+        XCTAssertEqual(active.session.workspacePane?.attachment.workspaceID, identity)
+        _ = try await waitForScreen(active) { Self.pid($0) == pid }
+        let session = active.session
+        let warning = try await Task.detached { try session.endWorkspace() }.value
+        XCTAssertNil(warning)
+    }
+
     @MainActor func testWindowCloseDetachesAndNativePaneReattaches() async throws {
         let (app, helper, testEnv) = try await newWorkspace()
         let window = try XCTUnwrap(app.windows.last)

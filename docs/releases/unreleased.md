@@ -1,5 +1,8 @@
 # Unreleased
 
+- Closing a fully covered terminal window skips its animation. This
+  avoids a stall seen when repeatedly detaching and reopening a project
+  while the Mac was locked. Visible windows keep their usual animations.
 - Busy workspaces spend less time checking the connection before
   exchanging updates. Notification frequency and frame limits stay the same.
 - The SSH relay restores the original blocking mode of shared input and

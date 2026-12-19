@@ -639,6 +639,11 @@ change when the pane has no wake source. Panes that
 become hidden, occluded, minimized, or detached stop rasterizing, release window-sized bitmap/texture retention,
 and force a full repaint when they become visible again. Focus/visibility changes re-evaluate the pending deadline,
 and shutdown invalidates it before closing the session.
+When a terminal window is about to close and AppKit reports that it is
+fully occluded, the window skips its automatic close animation. This keeps
+repeated detachments from tying up animation workers on a locked display.
+The decision runs in `windowWillClose` after any close confirmation.
+Visible windows keep their usual transitions.
 Metal updates a same-sized bitmap texture in place when no GPU frame is pending, including when every pixel row
 needs replacement. Software fallback frames are always full. A raster that finishes after the backing scale
 changes is discarded and redrawn before publication.
