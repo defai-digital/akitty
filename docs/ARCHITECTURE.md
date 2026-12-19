@@ -433,9 +433,12 @@ Hidden tabs can have zero width or height during layout. Their saved
 shares apply once the split has room. A split records the lengths
 AppKit assigned when applying the shares. If the lengths stay the
 same, a later save reuses the exact weights so pixel rounding on one
-display does not change a layout for another display. Before resizing
-a tab, AkiTTY records any new divider positions on both axes, including
-edits still waiting for a save. After AppKit lays out the new frame,
+display does not change a layout for another display. AppKit can also
+round subviews to a new pixel grid without changing the tab's bounds.
+Before resizing or changing backing properties, AkiTTY records new
+divider positions on both axes, including edits still waiting for a
+save. It ignores frames in a hidden column until the saved proportions
+have been applied at least once. After AppKit lays out the new frame,
 it restores the column widths and then each column's row heights. This
 prevents repeated window resizing from shifting the dividers and keeps
 width-only changes from undoing a row edit. PTY resize uses the settled

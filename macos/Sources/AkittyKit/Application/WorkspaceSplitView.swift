@@ -143,19 +143,33 @@ import AppKit
             (isVertical ? size.width : size.height) > dividerThickness * CGFloat(max(0, arrangedSubviews.count - 1))
     }
 
-    override func setFrameSize(_ newSize: NSSize) {
+    private func prepareToRestoreShares() {
         // A drag may still be waiting for the coalesced save. Capture
         // both axes before AppKit rounds them to the new tab size. Each
         // nested split can also be temporarily sized to zero on its own.
-        if let shares, !restoreWhenSized, newSize != bounds.size, isVertical || !hasRoom(newSize) {
-            if window != nil, shares.panes == ids {
-                _ = proportions(selected: true)
-                for case let column as WorkspaceSplitView in arrangedSubviews {
-                    _ = column.proportions(selected: true)
-                }
+        guard let shares, !restoreWhenSized, shares.panes == ids,
+              shares.weights.count == arrangedSubviews.count else { return }
+        if window != nil {
+            _ = proportions(selected: true)
+            for case let column as WorkspaceSplitView in arrangedSubviews {
+                // Its own backing callback can arrive after the first
+                // round of pixel snapping. Preserve both axes now.
+                column.prepareToRestoreShares()
             }
-            restoreWhenSized = true
         }
+        restoreWhenSized = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+        // Switching displays can snap both axes to a new pixel grid
+        // without resizing the split. Keep the pre-layout proportions.
+        prepareToRestoreShares()
+        super.viewDidChangeBackingProperties()
+        if restoreWhenSized { needsLayout = true }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        if newSize != bounds.size, isVertical || !hasRoom(newSize) { prepareToRestoreShares() }
         super.setFrameSize(newSize)
     }
 
@@ -186,8 +200,10 @@ import AppKit
         let lengths = paneLengths
         let measurable = !restoreWhenSized && hasRoom(bounds.size) &&
             lengths.allSatisfy { $0.isFinite && $0 > 0 }
+        // A hidden column can retain old frames until AppKit first
+        // applies the saved row heights. Those frames are not an edit.
         if let shares, shares.panes == ids, shares.weights.count == count,
-           !selected || !measurable || appliedLengths == lengths { return shares.weights }
+           !selected || !measurable || appliedLengths == nil || appliedLengths == lengths { return shares.weights }
         guard measurable else { return Array(repeating: 1, count: count) }
         let total = lengths.reduce(0, +)
         let weights = lengths.map { UInt32(max(1, min(1_000_000, ($0 / total * 1_000_000).rounded()))) }

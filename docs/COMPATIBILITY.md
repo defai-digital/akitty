@@ -74,6 +74,12 @@ the PID written by the approved shell. These cases do not call a model.
 The [divider tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift)
 compare the actual widths of four restored views to their saved ratios,
 including a leading or trailing pane spanning 70 percent of the row.
+The [display change tests](../macos/Tests/AkittyKitTests/WorkspaceBackingTests.swift)
+check a hidden tab, simulated half-point rounding on both axes, saved
+proportions after reattachment and one-point edits awaiting a save,
+including the last column after closing its neighbour.
+When two available screens have different backing scales and room for
+the window, the suite also moves an invisible test window between them.
 [Pane move tests](../macos/Tests/AkittyKitTests/WorkspacePaneMoveTests.swift)
 check both tabs' proportions at the eight-pane limit, activity callbacks,
 stale menu choices, Find focus and the last saved grouping after a lost

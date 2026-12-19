@@ -193,9 +193,13 @@ import AppKit
             try await check("confirmed")
         }
         for (window, layout) in zip(windows, layouts) {
-            guard window.workspaceLayout() == layout, window.window?.firstResponder === window.active,
+            let actual = window.workspaceLayout()
+            guard actual == layout else {
+                throw AkittyError.core("Layout changed under live output in round \(round). Expected \(layout), got \(String(describing: actual)).")
+            }
+            guard window.window?.firstResponder === window.active,
                   window.active?.session.workspacePane?.id == layout.selected else {
-                throw AkittyError.core("Layout or keyboard focus changed under live output.")
+                throw AkittyError.core("Lost keyboard focus on pane \(layout.selected) in round \(round).")
             }
             // Save the final frames. A correct first layout may change when
             // the next asynchronous snapshot or resize reaches a hidden tab.
