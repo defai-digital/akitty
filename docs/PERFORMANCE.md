@@ -10,7 +10,7 @@ Native Mac app and browser rendering need separate measurements.
 - [Persistent workspace presentation](#persistent-workspace-presentation)
   measures local output and foreground input with eight busy panes on
   120 Hz and 30 Hz displays. [Workspace PTY and headless checks](#workspace-pty-and-headless-checks)
-  cover 24 pairs against 2.7.3.
+  cover two separate sets of 24 pairs against 2.7.3.
 - [Hidden workspace CPU and memory](#hidden-workspace-cpu-and-memory)
   compares background updates at 1, 8 and 32 panes.
 - [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
@@ -629,6 +629,57 @@ ranges. The last column counts individual pairs more than 5% slower.
 | WASM resize | long-lines | 649.76 | 634.84 | -2.51% | -3.53 to -1.35 | -5.31 to +2.55 | 1 |
 | WASM resize | alternate-screen | 612.72 | 610.80 | -0.38% | -0.46 to -0.17 | -2.15 to +0.85 | 0 |
 | WASM resize | synchronized-screen | 18,561.48 | 18,590.30 | +0.00% | -0.15 to +0.70 | -2.06 to +5.55 | 0 |
+
+### Repeat after workspace transport changes
+
+On 19 December 2026 UTC, [another 24 pairs](../benchmarks/results/workspace-core-ed62246-2026-12-19.json)
+compared clean release builds of `62e5da1` and `ed62246`. This repeat
+used the [same procedure](../benchmarks/README.md#paired-workspace-throughput)
+on the same Mac, alternating the first build in each pair. Three endurance
+tests and two project recovery tests were active. Both builds ran the same
+workloads and agreed on the resulting terminal state. Each side's VT source
+and WASM hashes matched its own 18 December hashes. Native executables
+were rebuilt. The numbers below use the units and paired calculation above.
+
+All three PTY medians declined by less than 1%. The largest median
+loss among the 27 comparisons was 3.96% for native synchronized-screen
+feed. Eleven of 24 pairs lost more than 5%. Splitting at the same point
+as on 18 December gives a 7.44% median loss for the first eight pairs
+and a loss of 3.55% for the remaining sixteen. Grouping all pairs by
+run order gives −4.99% baseline first and −3.12% candidate first.
+The repeat reinforces the need
+to track that workload. The native ANSI feed also slowed by 3.14%.
+The PTY test and the headless test measure different paths.
+
+| Operation | Workload | Baseline | Candidate | Change | Middle 12 | Range | Losses >5% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PTY feed | ascii | 234.08 | 232.36 | -0.80% | -2.38 to +0.76 | -5.56 to +4.31 | 1 |
+| PTY feed | ansi | 212.05 | 210.97 | -0.59% | -1.20 to +0.55 | -5.46 to +4.20 | 1 |
+| PTY feed | unicode | 228.36 | 227.28 | -0.29% | -1.35 to +1.55 | -4.85 to +8.81 | 0 |
+| Native feed | ascii | 999.84 | 999.39 | -0.32% | -2.84 to +1.04 | -7.70 to +3.29 | 1 |
+| Native feed | ansi | 547.81 | 530.84 | -3.14% | -3.90 to -1.51 | -8.31 to +2.41 | 3 |
+| Native feed | unicode | 173.30 | 172.81 | -0.29% | -1.32 to +0.59 | -2.98 to +2.89 | 0 |
+| Native feed | long-lines | 826.33 | 812.68 | -1.45% | -3.46 to +0.46 | -5.05 to +2.98 | 1 |
+| Native feed | alternate-screen | 204.80 | 200.03 | -2.63% | -3.32 to -1.47 | -4.15 to +0.89 | 0 |
+| Native feed | synchronized-screen | 1,271.46 | 1,209.35 | -3.96% | -7.66 to -1.90 | -10.70 to +7.36 | 11 |
+| Native resize | ascii | 748.01 | 751.44 | +0.61% | -0.99 to +2.09 | -2.45 to +4.66 | 0 |
+| Native resize | ansi | 716.60 | 719.91 | +0.62% | -0.96 to +1.83 | -5.59 to +5.72 | 1 |
+| Native resize | unicode | 692.51 | 702.56 | +1.51% | +0.37 to +2.10 | -2.77 to +5.47 | 0 |
+| Native resize | long-lines | 746.14 | 750.69 | +0.62% | -1.00 to +2.63 | -4.07 to +4.69 | 0 |
+| Native resize | alternate-screen | 670.88 | 678.04 | +1.00% | -0.04 to +3.33 | -2.98 to +5.12 | 0 |
+| Native resize | synchronized-screen | 22,048.89 | 22,008.13 | +0.80% | -2.34 to +4.61 | -4.59 to +7.99 | 0 |
+| WASM feed | ascii | 550.47 | 554.43 | +0.21% | -0.75 to +3.25 | -3.68 to +4.07 | 0 |
+| WASM feed | ansi | 303.25 | 297.67 | -2.16% | -2.92 to -1.10 | -6.09 to +0.63 | 1 |
+| WASM feed | unicode | 89.01 | 87.91 | -1.18% | -1.61 to -0.34 | -3.95 to +2.97 | 0 |
+| WASM feed | long-lines | 445.56 | 443.21 | -0.68% | -1.13 to +0.58 | -2.68 to +6.51 | 0 |
+| WASM feed | alternate-screen | 132.43 | 129.46 | -1.97% | -2.81 to -1.38 | -6.08 to -0.29 | 1 |
+| WASM feed | synchronized-screen | 734.32 | 735.66 | +0.01% | -1.57 to +1.97 | -4.49 to +7.66 | 0 |
+| WASM resize | ascii | 611.09 | 611.14 | -0.37% | -1.00 to +0.72 | -2.58 to +2.71 | 0 |
+| WASM resize | ansi | 591.02 | 588.65 | -0.03% | -0.86 to +1.08 | -2.89 to +3.15 | 0 |
+| WASM resize | unicode | 570.46 | 575.73 | +0.18% | -0.93 to +2.25 | -2.83 to +5.59 | 0 |
+| WASM resize | long-lines | 620.08 | 606.18 | -1.54% | -3.65 to -0.12 | -5.81 to +1.43 | 1 |
+| WASM resize | alternate-screen | 579.37 | 579.65 | +0.14% | -1.02 to +0.94 | -4.68 to +2.04 | 0 |
+| WASM resize | synchronized-screen | 17,621.14 | 17,738.21 | +0.85% | -0.74 to +3.49 | -8.00 to +9.01 | 3 |
 
 ## First throughput pass
 

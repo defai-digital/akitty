@@ -43,8 +43,10 @@ the feed and the narrow/restore pair.
 ## Paired workspace throughput
 
 For the [24 pairs from 18 December](../docs/PERFORMANCE.md#workspace-pty-and-headless-checks),
-use separate clean checkouts at `62e5da1` and `0ae4889`. Keep Node
-22.24.0 on PATH and use the latter checkout's `scripts/rust-toolchain.sh`
+use separate clean checkouts at `62e5da1` and `0ae4889`. For the
+[19 December repeat](../docs/PERFORMANCE.md#repeat-after-workspace-transport-changes),
+keep `62e5da1` and use `ed62246` as the candidate. Keep Node
+22.24.0 on PATH and use the candidate's `scripts/rust-toolchain.sh`
 for both builds. Its loader setup lets Rust 1.100.1 find the matching
 LLVM library when stripping binaries on macOS. In Bash, set `BASE` and
 `CANDIDATE` to absolute paths to those two checkouts and run
@@ -76,9 +78,11 @@ done
 
 Build both versions before timing. Check the PTY logs for all three
 payloads and the JSON for state agreement. Keep the entire series.
-The [sample archive](results/workspace-core-2026-12-18.json) groups
-repeated build and workload metadata once. `python3 scripts/test_workspace_benchmarks.py`
-recomputes the published comparisons from that archive.
+The archives for [18 December](results/workspace-core-2026-12-18.json)
+and [19 December](results/workspace-core-ed62246-2026-12-19.json) group
+repeated build and workload metadata once per series.
+`python3 scripts/test_workspace_benchmarks.py` recomputes each comparison
+and checks that the bytes per workload and final state digests match.
 
 ## Broader product measurements
 

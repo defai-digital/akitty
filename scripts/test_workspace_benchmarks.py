@@ -446,14 +446,26 @@ class WorkspaceBenchmarks(unittest.TestCase):
         self.assertLessEqual(start, end)
 
     def test_paired_pty_and_headless_workloads(self):
-        path = RESULTS / "workspace-core-2026-12-18.json"
+        first, repeat = performance_section("Workspace PTY and headless checks").split(
+            "\n### Repeat after workspace transport changes\n")
+        previous = self.check_workloads("workspace-core-2026-12-18.json", "0ae4889", first)
+        current = self.check_workloads("workspace-core-ed62246-2026-12-19.json", "ed62246", repeat)
+        for key in ("host", "configuration", "pty_bytes", "workloads", "workload_sha256",
+                    "harness_sha256", "rust", "profile"):
+            self.assertEqual(previous[key], current[key], key)
+        for build in ("baseline", "candidate"):
+            for key in ("source_sha256", "wasm_sha256"):
+                self.assertEqual(previous["builds"][build][key], current["builds"][build][key])
+
+    def check_workloads(self, filename, candidate, text):
+        path = RESULTS / filename
         data = json.loads(path.read_bytes())
-        text = performance_section("Workspace PTY and headless checks")
         self.assertIn(f"(../benchmarks/results/{path.name})", text)
         builds = ["baseline", "candidate"]
-        for name in builds:
+        for name, commit in zip(builds, ["62e5da1", candidate]):
             build = data["builds"][name]
             self.assertRegex(build["git_commit"], r"^[0-9a-f]{40}$")
+            self.assertEqual(build["git_commit"][:7], commit)
             self.assertIn(build["git_commit"][:7], text)
             for field in ("source", "native", "wasm", "pty"):
                 self.assertRegex(build[f"{field}_sha256"], r"^[0-9a-f]{64}$")
@@ -482,8 +494,9 @@ class WorkspaceBenchmarks(unittest.TestCase):
         for engine in ("pty", "native", "wasm"):
             for workload in pty if engine == "pty" else workloads:
                 for op in (["feed"] if engine == "pty" else ["feed", "resize_pair"]):
-                    with self.subTest(engine=engine, workload=workload, op=op):
+                    with self.subTest(candidate=candidate, engine=engine, workload=workload, op=op):
                         self.check_throughput(data, engine, workload, op, text)
+        return data
 
     def check_throughput(self, data, engine, workload, op, text):
         scores = {"baseline": [], "candidate": []}
