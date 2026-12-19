@@ -264,6 +264,41 @@ class WorkspaceReports(unittest.TestCase):
         self.assertEqual(data["starter_pane_counts"], [3, 5])
         self.assertEqual(data["verified_host_mounts"], 8000)
 
+    def test_memory_counter_trials_distinguish_footprint_from_rss_growth(self):
+        debug = "93f9448625780008b709c3c918bf0f5dde1b4f118c0c3dfa74606b47d9a5da5c"
+        release = "384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd"
+        for run, label, sha, helper, moves, flags in (
+            ("trial-moves", "Draft moving", "601f37c", debug, 150, []),
+            ("trial-fixed", "Draft fixed", "63db8e0", debug, 0, ["host_memory.footprint_bytes"]),
+            ("quick-moves", "Release moving", "ed78b71", release, 150, []),
+            ("quick-fixed", "Release fixed", "ed78b71", release, 0, []),
+        ):
+            with self.subTest(run=run):
+                data = self.check_remount(f"appkit-remount-memory-{run}.json", 100, 1, 0,
+                                          source=sha, helper=helper, schema=3 if moves else 1, moves=moves,
+                                          debug=helper == debug, modified=helper == debug, flags=flags)
+                self.check_memory_table(label, data)
+                if helper == release:
+                    memory = analyze_remount(data)["host_memory"]
+                    for field in ("malloc_blocks_in_use", "malloc_in_use_bytes"):
+                        self.assertEqual(memory[field]["late_rises"], 4)
+
+    def check_memory_table(self, label, data):
+        self.assertEqual(data["host_memory_schema"], 1)
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        window = data["rounds"] // 10
+        windows = [data["samples"][window:2 * window], data["samples"][-window:]]
+
+        def medians(phase, metric, scale):
+            return [median(row[phase]["host_memory"][metric] for row in part) / scale for part in windows]
+
+        first, last = medians("mounted", "footprint_bytes", 2**20)
+        cells = [label, f"{first:.2f} → {last:.2f}"]
+        for key in ("footprint_bytes", "malloc_in_use_bytes", "malloc_allocated_bytes", "malloc_blocks_in_use"):
+            first, last = medians("detached", key, 1 if key == "malloc_blocks_in_use" else 2**20)
+            cells.append(f"{first:.2f} → {last:.2f} ({100 * (last - first) / first:+.3f}%)")
+        self.assertIn("| " + " | ".join(cells) + " |", text)
+
     def test_repeated_pane_moves_preserve_the_debug_growth_findings(self):
         for run, moves in (("fixed", 0), ("moving", 12000)):
             with self.subTest(run=run):

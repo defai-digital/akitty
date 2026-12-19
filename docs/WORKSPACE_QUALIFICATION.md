@@ -35,7 +35,7 @@ tests verify execution separately with files written by private shells.
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
 | Q7. Visible output P95 ≤ 50 ms | [Three display modes](PERFORMANCE.md#workspace-output-across-displays) show repeated passes at 75 and 120 Hz. [Per-frame measurements](PERFORMANCE.md#workspace-presentation-by-frame) confirm the 30 Hz delay. | The 30 Hz result remains outside the target. |
 | Q8. Foreground input P95 ≤ 100 ms | [Input under output](PERFORMANCE.md#workspace-output-across-displays) uses eight continuously updating background panes. | Check performance on the second Mac. The probe excludes hardware keyboard and panel response time. |
-| Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment) and [interactive workloads](PERFORMANCE.md#workspace-output-across-displays) cover different costs. | Review both the combined process totals and individual increases above 10%. Inspect long-run trends separately from startup. |
+| Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment), [detached host counters](#host-memory-after-detaching) and [interactive workloads](PERFORMANCE.md#workspace-output-across-displays) cover different costs. | Review both the combined process totals and individual increases above 10%. Inspect long-run trends separately from startup. |
 | Q10. Paired throughput | [Real PTY and headless checks](PERFORMANCE.md#workspace-pty-and-headless-checks) preserve the samples and paired changes. | Investigate any reproducible decline over 5% on the candidate. |
 | Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, graphics and input regressions. | Exercise real input methods and third-party programs interactively. |
 | Q12. Local decisions | [Approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) cover concurrent decisions, cancellation, expiry, detach and uncertain delivery. The [private host](SIRI.md#test-app-intents-in-a-private-app) checks refusal when a signing identity cannot be verified. | Confirm the target, one-shot decision and receipt in the Developer ID signed app. Keep SSH preview assessment separate. |
@@ -390,6 +390,64 @@ time. Their CPU percentages cannot isolate the cost of a layout.
 | Mixed starters helper | 25696 → 19264 | -25.031% | 26000 | 294 → 294 | 66 → 66 | 2.536% |
 | Stacked splits host | 149280 → 157664 | +5.616% | 162448 | 8 → 8 | 43 → 46 | 12.093% |
 | Stacked splits helper | 26048 → 20784 | -20.209% | 26304 | 294 → 294 | 66 → 66 | 2.430% |
+
+### Host memory after detaching
+
+The [optional host counters](../CONTRIBUTING.md#compare-memory-during-pane-moves)
+distinguish resident memory, physical footprint and bytes in use in
+malloc zones. The short runs below each used four PTYs in one workspace
+for 100 rounds with no timed hold. Each run verified 400 pane mounts,
+including release of the views and controllers. The medians compare
+rounds 11–20 with 91–100. Peaks include the first ten rounds.
+
+The draft measurements used modified debug builds based on `601f37c`
+and `63db8e0`, respectively. Both used helper SHA-256
+`93f9448625780008b709c3c918bf0f5dde1b4f118c0c3dfa74606b47d9a5da5c`.
+Between them the fixture changed the buffer binding for the footprint
+query and moved the query before the descriptor count. Treat them as
+separate trials.
+
+The optimized pair used the same clean source at `ed78b71` and the
+same packaged workspace helper. The moving layout ran first. Each run
+started a fresh host and daemon and checked the original PTY processes.
+
+| Workload | Moves | Duration | Notifications | Snapshot replies |
+| --- | ---: | ---: | ---: | ---: |
+| [Draft moving](qualification/appkit-remount-memory-trial-moves.json) | 150 | 141.398 s | 2,685 | 3,464 |
+| [Draft fixed](qualification/appkit-remount-memory-trial-fixed.json) | 0 | 85.342 s | 1,659 | 1,860 |
+| [Release moving](qualification/appkit-remount-memory-quick-moves.json) | 150 | 141.661 s | 2,699 | 3,474 |
+| [Release fixed](qualification/appkit-remount-memory-quick-fixed.json) | 0 | 85.166 s | 1,658 | 1,856 |
+
+| Workload | Mounted footprint MiB | Detached footprint MiB | Detached malloc in use MiB | Detached malloc allocated MiB | Detached blocks in use |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Draft moving | 327.09 → 327.15 | 62.66 → 61.25 (-2.244%) | 18.94 → 19.74 (+4.237%) | 84.00 → 84.00 (+0.000%) | 49550.00 → 65669.50 (+32.532%) |
+| Draft fixed | 299.95 → 300.75 | 32.50 → 42.61 (+31.105%) | 18.78 → 19.50 (+3.853%) | 72.00 → 80.00 (+11.111%) | 43769.00 → 54924.00 (+25.486%) |
+| Release moving | 324.67 → 325.52 | 62.31 → 61.84 (-0.752%) | 18.71 → 19.49 (+4.212%) | 76.00 → 84.00 (+10.526%) | 43963.50 → 54553.00 (+24.087%) |
+| Release fixed | 298.34 → 299.13 | 49.63 → 50.34 (+1.417%) | 18.65 → 19.23 (+3.087%) | 68.00 → 68.00 (+0.000%) | 43460.00 → 50795.00 (+16.878%) |
+
+**The fixed debug run triggered the footprint check.** Values changed
+between roughly 32 and 51 MiB even in the first ten rounds. The last
+five ten-round medians were 51.6, 51.8, 44.1, 51.9 and 42.6 MiB. The
+change between two windows does not establish sustained growth. Both
+draft runs showed more blocks in use at the end. The counts include
+the test host and system frameworks. They cannot identify an owner.
+
+Neither optimized run triggered the footprint or malloc bytes-in-use
+check. In both runs the block count and bytes in use rose in each
+of the last four comparisons. Allocated capacity in the moving run
+grew by 10.526%. These short trials leave open whether memory continues
+to grow with a longer hold and more workspaces.
+
+| Workload and process | Detached resident KiB | Change | Peak KiB | Descriptors | Threads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Draft moving host | 93888 → 94864 | +1.040% | 94992 | 8 → 8 | 13 → 12 |
+| Draft moving helper | 12632 → 12992 | +2.850% | 12992 | 42 → 42 | 10 → 10 |
+| Draft fixed host | 97296 → 93088 | -4.325% | 97952 | 8 → 8 | 13 → 12 |
+| Draft fixed helper | 12064 → 12512 | +3.714% | 12512 | 42 → 42 | 10 → 10 |
+| Release moving host | 90248 → 91352 | +1.223% | 95472 | 8 → 8 | 14 → 14 |
+| Release moving helper | 10352 → 10848 | +4.791% | 10848 | 42 → 42 | 10 → 10 |
+| Release fixed host | 94032 → 95000 | +1.029% | 95056 | 8 → 8 | 11 → 12 |
+| Release fixed helper | 9864 → 10304 | +4.461% | 10304 | 42 → 42 | 10 → 10 |
 
 ## Reattachment and resource recovery
 
