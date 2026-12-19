@@ -282,7 +282,7 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_long_mixed_starters_restore_all_four_pairs_of_projects(self):
         helper = "2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2"
-        for run, sha, hold in (("starters", "2f3cbc9", 60), ("direct", "26ecba1", 60)):
+        for run, sha, hold in (("starters", "2f3cbc9", 60), ("direct", "26ecba1", 60), ("tabs", "6bd4a64", 56)):
             with self.subTest(run=run):
                 data = self.check_remount(f"appkit-remount-{run}.json", 1000, 8, hold,
                                           source=sha, helper=helper, schema=2)

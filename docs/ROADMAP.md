@@ -52,7 +52,7 @@ stability claims need stress-test evidence. Work in progress:
   descriptors, threads, and memory settle afterwards.
 - Report unexpected I/O and cleanup errors in the pane's status instead of
   discarding them, and distinguish them from an expected PTY close.
-- [Workspace trials](WORKSPACE_QUALIFICATION.md) reached 22 hours on macOS
+- [Workspace trials](WORKSPACE_QUALIFICATION.md) reached 22 hours 48 minutes on macOS
   and 22.5 hours on Linux with 32 live shells. Separate runs kept 32 Muse
   Code processes for 19 hours and [four for 21 hours](WORKSPACE_QUALIFICATION.md#swift-app-intents-over-21-hours)
   using a local echo provider. Repeat the

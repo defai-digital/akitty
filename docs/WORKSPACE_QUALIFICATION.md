@@ -4,8 +4,8 @@ These development runs started on 17 and 18 December 2026 UTC. The Mac was an Ap
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
-development revisions. The longest continuous shell run lasted 22.5 hours
-and the longest concurrent CLI run lasted 21 hours. No run here qualifies
+development revisions. The longest continuous shell run lasted 22 hours
+48 minutes and the longest concurrent CLI run lasted 21 hours. No run here qualifies
 a full day, multiple days or a production release.
 
 The [instructions](../CONTRIBUTING.md#optional-qualification-runs) explain
@@ -376,7 +376,9 @@ At `2f3cbc9`, the host restored four pairs of three-pane and five-pane
 workspaces. Each round kept all eight windows attached for 60 seconds.
 The 1,000 rounds covered 32,000 pane mounts, including each starter's
 last single-pane tab. The repeat at `26ecba1` used direct local
-notifications with the same layout and hold. Both used helper SHA-256
+notifications with the same layout and hold. The build at `6bd4a64`
+included per-tab activity and used 56 seconds per round. All three
+used helper SHA-256
 `2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2`.
 
 At `4a1a745`, the host repeated the [pane moves](#moving-live-panes-between-tabs)
@@ -397,6 +399,7 @@ Visible rendering is measured [separately](PERFORMANCE.md#workspace-output-acros
 | [Fixed splits](qualification/appkit-remount-fixed64.json) | 0 | 65,935.278 s | 10,707,472 | 10,800,862 |
 | [Mixed starters](qualification/appkit-remount-starters.json) | 0 | 62,007.584 s | 10,058,785 | 10,152,148 |
 | [Direct updates](qualification/appkit-remount-direct.json) | 0 | 62,801.832 s | 8,231,342 | 8,344,269 |
+| [Tab status](qualification/appkit-remount-tabs.json) | 0 | 58,764.353 s | 7,694,829 | 7,797,741 |
 | [Moving panes](qualification/appkit-remount-held-moves.json) | 12,000 | 44,839.967 s | 6,671,503 | 6,787,326 |
 | [Stacked splits](qualification/appkit-remount-stacks.json) | 0 | 38,519.089 s | 6,669,789 | 6,782,555 |
 
@@ -416,6 +419,8 @@ time. Their CPU percentages cannot isolate the cost of a layout.
 | Mixed starters helper | 25696 → 19264 | -25.031% | 26000 | 294 → 294 | 66 → 66 | 2.536% |
 | Direct updates host | 151664 → 155312 | +2.405% | 160192 | 8 → 8 | 42 → 44 | 8.906% |
 | Direct updates helper | 25600 → 19136 | -25.250% | 25872 | 294 → 294 | 66 → 66 | 2.088% |
+| Tab status host | 151392 → 159760 | +5.527% | 163744 | 8 → 8 | 43 → 44 | 9.018% |
+| Tab status helper | 25704 → 21744 | -15.406% | 25776 | 294 → 294 | 66 → 66 | 2.160% |
 | Moving panes host | 161344 → 178352 | +10.541% | 179184 | 8 → 8 | 46 → 46 | 10.648% |
 | Moving panes helper | 26496 → 22384 | -15.519% | 26768 | 294 → 294 | 66 → 66 | 2.422% |
 | Stacked splits host | 149280 → 157664 | +5.616% | 162448 | 8 → 8 | 43 → 46 | 12.093% |
@@ -500,6 +505,7 @@ to grow with a longer hold and more workspaces.
 | [Linux, 20 hours](qualification/workspace-linux-cycles-20h.json) | 32 workspaces × 1 pane, 20 cycles on one daemon | 640 PTYs created and ended, 767,328 output checks and 18,560 reattachments in 72,047.64 s |
 | [macOS, 22 hours](qualification/workspace-macos-22h.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 842,699 output checks and 21,056 reattachments in 79,202.789 s |
 | [Linux, 22.5 hours](qualification/workspace-linux-22h30.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 1,290,000 output checks and 8,061 reattachments in 81,001.216 s |
+| [macOS, 22 hours 48 minutes](qualification/workspace-macos-22h48.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 1,306,600 output checks and 8,164 reattachments in 82,082.193 s |
 | [Linux, 20 hours with grouped panes](qualification/workspace-linux-20h-e74733e.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 766,528 output checks and 38,325 reattachments in 72,003.057 s |
 | [macOS, 100 cycles over 20 hours](qualification/workspace-macos-cycles-20h-e74733e.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 1,147,440 output checks and 14,000 reattachments in 72,136.041 s |
 | [macOS Vim 9.1](qualification/workspace-macos-vim.json) | Vim and a shell in one tab | 1,000 reattachments, 1,000 file checks, 2,000 grid checks and 1,000 shell resize signals |
@@ -527,6 +533,13 @@ at 25,364 KiB and finished at 13,104 KiB. Two Linux output checks took
 over one second and at most 2.5 seconds. Both daemons finished with five
 descriptors and two threads. These runs did not include machine sleep,
 a daemon restart or a network interruption.
+
+The Mac also kept four workspaces of eight original shells for 22 hours
+48 minutes at `bc36199`. The harness checked each pane every two seconds
+and reattached every twentieth round. Of 1,306,600 input-to-snapshot
+checks, 364 took over 50 ms and at most 100 ms. One took over 100 ms
+and at most 250 ms. The daemon peaked at 26,592 KiB resident and ended
+at 23,168 KiB with five descriptors and two threads.
 
 The 20-hour Linux run at `e74733e` kept the original shells across
 eight workspaces, checking output every three seconds and reattaching
@@ -851,6 +864,7 @@ python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 3600 --cycl
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 3600 --cycles 20 --interval 3 --reattach-every 40
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 79200 --interval 3 --reattach-every 40
 python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 81000 --interval 2 --reattach-every 20
+python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 82080 --interval 2 --reattach-every 20
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 72000 --interval 3 --reattach-every 5
 python3 scripts/workspace-soak.py --workspaces 4 --panes 8 --seconds 720 --cycles 100 --interval 2 --reattach-every 10
 python3 scripts/workspace-soak.py --muse-echo "$(command -v muse)" --workspaces 4 --panes 8 --seconds 68400 --interval 12 --reattach-every 5
