@@ -154,6 +154,14 @@ layout, focus and individual responses before the third round can finish.
 Each client invocation uses a fresh prompt. This covers terminal continuity.
 Live providers, conversation resume and permission hooks have separate tests.
 
+Each recipe runs in the foreground in the private Mac shell's process
+group. The launcher temporarily turns off job control for that recipe
+to avoid intermittent child process group warnings from macOS sh. It
+restores the shell's original monitor setting on success or failure.
+Every extra nonblank transcript line still fails the test. Ordinary
+terminal sessions keep their shell settings. The project fixture does
+not exercise interactive job control.
+
 With `--interrupt` the parent test owns the private daemon. A separate
 XCTest process owns the first window and interrupts itself with SIGKILL
 only after the parent observes all five panes attached and the second

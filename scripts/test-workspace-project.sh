@@ -123,13 +123,24 @@ project_role() {
 project_role
 ROLE
 cat >"$root/project/start" <<'START'
+# Interactive macOS sh can print a child setpgid warning even for one
+# foreground job. Keep this private recipe in its shell's group, then
+# restore the original monitor setting before the shell takes more input.
+case $- in
+    *m*) restore_monitor=1; set +m ;;
+    *) restore_monitor=0 ;;
+esac
 printf '\nBEGIN-%s-%s\n' "$role" "$$"
-if /bin/sh ./run-role "$role"; then
+role_result=0
+/bin/sh ./run-role "$role" || role_result=$?
+if [ "$restore_monitor" = 1 ]; then set -m; fi
+if [ "$role_result" = 0 ]; then
     printf '\nEND-%s-%s\n' "$role" "$$"
     : > "done-$role"
 else
     : > "failed-$role"
     : > failed
+    return "$role_result"
 fi
 START
 AKITTY_TEST_PROJECT="$root/project" AKITTY_TEST_PROJECT_MODE="$mode" LIBDISPATCH_COOPERATIVE_POOL_STRICT=1 \

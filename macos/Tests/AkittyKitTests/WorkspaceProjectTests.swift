@@ -230,7 +230,10 @@ extension WorkspaceTests {
                 guard body == expected, actual.filter({ $0.hasPrefix("OK-") }) == expected else {
                     let mismatch = zip(body, expected).prefix { $0 == $1 }.count
                     let length = mismatch < body.count ? String(body[mismatch].utf8.count) : "missing"
-                    XCTFail("Pane \(pane.id) through turn \(turn) had \(body.count) rows, first mismatch at \(mismatch + 1) (\(length) bytes)")
+                    // Identify a known shell diagnostic without logging terminal text or skipping a row.
+                    let group = body.dropFirst(mismatch).first?.hasPrefix("sh: child setpgid (") == true
+                    let hint = group ? ", sh child setpgid prefix" : ""
+                    XCTFail("Pane \(pane.id) through turn \(turn) had \(body.count) rows, first mismatch at \(mismatch + 1) (\(length) bytes\(hint))")
                     throw AkittyError.core("Unexpected project transcript in pane \(pane.id) through turn \(turn)")
                 }
             }

@@ -1,8 +1,10 @@
 """Offline checks for the CLI outcome assertions. No client binaries or Docker required."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -16,6 +18,57 @@ spec.loader.exec_module(project)
 
 
 class ProjectReplies(unittest.TestCase):
+    def test_foreground_recipe_shares_the_private_shell_group_and_restores_job_control(self):
+        script = Path(__file__).with_name("test-workspace-project.sh").read_text()
+        launch = script.split("<<'START'\n", 1)[1].split("\nSTART\n", 1)[0]
+        # Claim the private PTY in the new session before starting interactive
+        # sh. Keep the parent's controlling terminal and job control untouched.
+        runner = """import fcntl, os, sys, termios
+fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+os.execv("/bin/sh", ["sh", "-i", "-c", *sys.argv[1:]])
+"""
+        command = """set "$1"
+case $- in *m*) current=-m ;; *) current=+m ;; esac
+[ "$1" = "$current" ] || exit 41
+before=$-
+role=2
+. ./start
+rc=$?
+[ "$before" = "$-" ] || exit 42
+exit "$rc"
+"""
+        recipe = """exec "$PYTHON" -IB -c '
+import os, sys
+print("GROUP", sys.argv[1], os.getpgrp(), os.tcgetpgrp(0))
+sys.exit(int(os.environ["RECIPE_STATUS"]))
+' "$1"
+"""
+        for enabled in (False, True):
+            for code in (0, 23):
+                with self.subTest(enabled=enabled, code=code), tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    (root / "run-role").write_text(recipe)
+                    (root / "start").write_text(launch + "\n")
+                    env = dict(HOME=folder, PATH="/bin:/usr/bin", PYTHON=sys.executable, RECIPE_STATUS=str(code))
+                    master, slave = os.openpty()
+                    try:
+                        result = subprocess.run(
+                            [sys.executable, "-IB", "-c", runner, command, "sh", "-m" if enabled else "+m"],
+                            env=env, cwd=root, stdin=slave, start_new_session=True,
+                            capture_output=True, text=True, timeout=10)
+                    finally:
+                        os.close(slave)
+                        os.close(master)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertIn(result.stderr.strip(), ("", "exit"))
+                    lines = result.stdout.split()
+                    self.assertRegex(lines[0], r"^BEGIN-2-[1-9]\d*$")
+                    pid = lines[0].split("-")[-1]
+                    self.assertEqual(lines[1:], ["GROUP", "2", pid, pid] + ([] if code else [f"END-2-{pid}"]))
+                    self.assertEqual((root / "done-2").exists(), not code)
+                    for marker in ("failed", "failed-2"):
+                        self.assertEqual((root / marker).exists(), bool(code))
+
     def test_detached_cycles_are_bounded_before_build_or_container_start(self):
         self.assertEqual(project.parse_cycles(None), (1, 0))
         self.assertEqual(project.parse_cycles(["100", "1"]), (100, 1))
