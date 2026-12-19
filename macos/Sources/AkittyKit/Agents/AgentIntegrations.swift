@@ -91,51 +91,83 @@ struct AgentCLI: Identifiable, Equatable {
         }
         return nil
     }
-    /// The first line `<cli> --version` prints, or nil if it fails or takes longer than `timeout`.
-    /// Output is read while the CLI runs (at most 4 KiB), so a large or never-closed output cannot hang the probe,
-    /// and a CLI still running at the deadline is stopped (SIGTERM, then SIGKILL) rather than left behind.
-    static func version(of executable: String, timeout: TimeInterval = 5) async -> String? {
-        await Task.detached {
-            let process = Process.forBackgroundLaunch(), output = Pipe()
-            process.executableURL = URL(fileURLWithPath: executable); process.arguments = ["--version"]
-            process.standardOutput = output; process.standardError = FileHandle.nullDevice; process.standardInput = FileHandle.nullDevice
-            // A minimal environment: enough for a script-based CLI to find its interpreter, nothing else from AkiTTY.
-            let inherited = ProcessInfo.processInfo.environment
-            var environment = ["PATH": searchPath().joined(separator: ":")]
-            for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"] { if let value = inherited[key] { environment[key] = value } }
-            process.environment = environment
-            let reader = output.fileHandleForReading
-            defer { try? reader.close() }
-            guard (try? process.run()) != nil else { return nil }
-            try? output.fileHandleForWriting.close()
-            let fd = reader.fileDescriptor
-            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
-            var data = Data(), buffer = [UInt8](repeating: 0, count: 1024)
-            let deadline = Date().addingTimeInterval(timeout)
-            var finished = false
-            while Date() < deadline && data.count < 4096 {
-                let count = read(fd, &buffer, buffer.count)
-                if count > 0 { data.append(contentsOf: buffer[0..<count]); continue }
-                if count == 0 { finished = !process.isRunning; if finished { break } }      // EOF
-                else if errno != EAGAIN && errno != EINTR { break }
-                // Exited: what it wrote is already in the pipe, even if a child it left keeps the pipe open.
-                if !process.isRunning { finished = true; if read(fd, &buffer, buffer.count) <= 0 { break } else { continue } }
-                try? await Task.sleep(nanoseconds: 20_000_000)
+    /// Cache display text only while the same installation is present.
+    /// Follow package-manager symlinks, keeping the user's path for display.
+    struct Installation: Equatable {
+        let path: String
+        private let device: dev_t
+        private let inode: ino_t
+        private let size: off_t
+        private let seconds: time_t
+        private let nanoseconds: Int
+
+        init?(_ path: String) {
+            var info = stat()
+            guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+            self.path = path
+            device = info.st_dev; inode = info.st_ino; size = info.st_size
+            seconds = info.st_mtimespec.tv_sec; nanoseconds = info.st_mtimespec.tv_nsec
+        }
+    }
+
+    /// A child can close stdout before a failing exit, or leave the pipe
+    /// open in a descendant. Wait for the CLI itself and drain available bytes.
+    static func readVersionOutput(_ fd: Int32, deadline: TimeInterval, isRunning: () -> Bool) async -> Data? {
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 1024)
+        while data.count < 4096 {
+            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
+            // Observe exit before reading. A last write between EAGAIN and
+            // exit must pass through the same bounded append as every other read.
+            let running = isRunning()
+            let count = read(fd, &buffer, min(buffer.count, 4096 - data.count))
+            if count > 0 { data.append(contentsOf: buffer.prefix(count)); continue }
+            if count < 0 && errno == EINTR { continue }
+            guard count == 0 || errno == EAGAIN || errno == EWOULDBLOCK else { return nil }
+            if !running { break }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return nil }
+        }
+        return data
+    }
+
+    /// Read the first version line off the UI thread. Cancelling the
+    /// settings task also stops its probe and discards any partial result.
+    @concurrent static func version(of executable: String, timeout: TimeInterval = 5) async -> String? {
+        guard !Task.isCancelled, timeout.isFinite, timeout > 0 else { return nil }
+        let process = Process.forBackgroundLaunch(), output = Pipe()
+        process.executableURL = URL(fileURLWithPath: executable); process.arguments = ["--version"]
+        process.standardOutput = output; process.standardError = FileHandle.nullDevice; process.standardInput = FileHandle.nullDevice
+        // A minimal environment: enough for a script-based CLI to find its interpreter, nothing else from AkiTTY.
+        let inherited = ProcessInfo.processInfo.environment
+        var environment = ["PATH": searchPath().joined(separator: ":")]
+        for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG"] { if let value = inherited[key] { environment[key] = value } }
+        process.environment = environment
+        let reader = output.fileHandleForReading
+        defer { try? reader.close() }
+        let fd = reader.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0,
+              !Task.isCancelled, (try? process.run()) != nil else { return nil }
+        try? output.fileHandleForWriting.close()
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let bytes = await readVersionOutput(fd, deadline: deadline) { process.isRunning }
+        if process.isRunning {
+            process.terminate()
+            // Preserve the grace period even when the task is cancelled.
+            await withCheckedContinuation { resume in
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(500)) { resume.resume() }
             }
-            if process.isRunning {
-                // Still writing past 4 KiB, or past the deadline: a complete first line is enough; otherwise give up.
-                process.terminate()
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-                guard data.contains(10) else { return nil }
-            } else {
-                guard process.terminationStatus == 0 else { return nil }
-            }
-            // Drop ANSI escape sequences before the remaining control characters are filtered.
-            let text = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\u{1b}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
-            let line = text.split(whereSeparator: \.isNewline).first.map(String.init)
-            return line.map { String(ProgramStatusRecord.displayText($0).prefix(80)) }.flatMap { $0.isEmpty ? nil : $0 }
-        }.value
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            // Only a noisy CLI that hit the byte cap may supply a complete
+            // line before exit. Discard even a full line on timeout.
+            guard bytes?.contains(10) == true else { return nil }
+        } else {
+            guard process.terminationReason == .exit, process.terminationStatus == 0 else { return nil }
+        }
+        guard !Task.isCancelled, let data = bytes else { return nil }
+        // Drop ANSI escape sequences before the remaining control characters are filtered.
+        let text = String(decoding: data, as: UTF8.self).replacingOccurrences(of: "\u{1b}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init)
+        return line.map { String(ProgramStatusRecord.displayText($0).prefix(80)) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -155,8 +187,11 @@ enum AgentRequestsLaunchSetting {
 /// removal. Changes apply at once; they do not wait for Settings' Apply button.
 @MainActor struct AgentIntegrationsView: View {
     struct Row: Equatable {
-        var path: String?
-        var version: String?
+        var installation: AgentCLI.Installation? { didSet { if installation != oldValue { version = nil } } }
+        private(set) var version: String?
+        mutating func acceptVersion(_ value: String?, from executable: AgentCLI.Installation) {
+            if installation == executable { version = value }
+        }
         var hooks: AgentHookSettings.State?
         var hooksPath: String?
         var lastReport: String?
@@ -172,8 +207,6 @@ enum AgentRequestsLaunchSetting {
     @State private var trustNotice = ""
     @State private var savedApprovalCount = 0
     @State private var confirmClearApprovals = false
-    /// CLIs whose version is being read, so reopening the tab never starts a second probe of the same path.
-    @State private var probing: Set<String> = []
     @State private var selectedCLI = "claude-code"
     @State private var quickStartMessage = ""
 
@@ -274,7 +307,7 @@ enum AgentRequestsLaunchSetting {
             }
             .accessibilityLabel("Agent")
             .onChange(of: selectedCLI) { _, _ in quickStartMessage = "" }
-            if let path = row.path {
+            if let path = row.installation?.path {
                 let ready = row.hooks == .installed && requestsOn
                 LabeledContent("Integration", value: describe(row.hooks))
                 if let report = row.lastReport { LabeledContent("Last connection", value: report) }
@@ -351,8 +384,14 @@ enum AgentRequestsLaunchSetting {
     @ViewBuilder private func section(for cli: AgentCLI) -> some View {
         let row = rows[cli.id] ?? Row()
         Section(cli.name) {
-            if let path = row.path {
-                LabeledContent("Installed", value: row.version.map { "\($0) · \(path)" } ?? path)
+            if let executable = row.installation {
+                LabeledContent("Installed", value: row.version.map { "\($0) · \(executable.path)" } ?? executable.path)
+                    .task(id: executable) {
+                        guard row.version == nil else { return }
+                        let version = await AgentCLI.version(of: executable.path)
+                        guard !Task.isCancelled, AgentCLI.Installation(executable.path) == executable else { return }
+                        rows[cli.id]?.acceptVersion(version, from: executable)
+                    }
             } else {
                 HStack {
                     Text("Not found in PATH or the usual install folders.").foregroundStyle(.secondary)
@@ -424,7 +463,7 @@ enum AgentRequestsLaunchSetting {
         requestsOn = app?.agentRequests.enabled == true
         for cli in AgentCLI.all {
             var row = rows[cli.id] ?? Row()
-            row.path = AgentCLI.locate(cli.executable)
+            row.installation = AgentCLI.locate(cli.executable).flatMap(AgentCLI.Installation.init)
             if let hooks = cli.hooks {
                 // Without the companion there is no command to recognize as this copy's, so no state is claimed.
                 row.hooksPath = hooks.defaultSettingsPath
@@ -435,10 +474,6 @@ enum AgentRequestsLaunchSetting {
             }
             row.lastReport = app?.agentRequests.lastReport(agent: cli.id)
             rows[cli.id] = row
-            if let path = row.path, row.version == nil, !probing.contains(path) {
-                probing.insert(path)
-                Task { let version = await AgentCLI.version(of: path); rows[cli.id]?.version = version }
-            }
         }
     }
 }

@@ -59,6 +59,113 @@ final class AgentIntegrationsTests: XCTestCase {
         XCTAssertNil(silentVersion)
     }
 
+    func testVersionRequiresASuccessfulExitEvenAfterANewlineOrEarlyEOF() async throws {
+        let folder = try directory()
+        let hanging = try script("hanging", in: folder, body: "echo 'Waiting for login'; exec /bin/sleep 4")
+        let partial = await AgentCLI.version(of: hanging, timeout: 0.3)
+        XCTAssertNil(partial)
+        let closing = try script("closing", in: folder, body: "echo 9.9; exec 1>&-; /bin/sleep 0.1; exit 3")
+        let failed = await AgentCLI.version(of: closing)
+        XCTAssertNil(failed)
+    }
+
+    private func versionPipe() throws -> Pipe {
+        let pipe = Pipe(), fd = pipe.fileHandleForReading.fileDescriptor
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw POSIXError(.EIO) }
+        return pipe
+    }
+
+    @MainActor func testVersionBelongsToTheInstalledExecutableEvenWhenAnOldProbeFinishesLate() throws {
+        let folder = try directory()
+        let first = try XCTUnwrap(AgentCLI.Installation(script("first", in: folder, body: "echo 1.0")))
+        let second = try XCTUnwrap(AgentCLI.Installation(script("replacement", in: folder, body: "echo 2.0")))
+        var row = AgentIntegrationsView.Row()
+        row.installation = first
+        row.acceptVersion("1.0", from: first)
+        row.installation = AgentCLI.Installation(first.path)
+        XCTAssertEqual(row.version, "1.0")
+        row.installation = second
+        XCTAssertNil(row.version)
+        row.acceptVersion("2.0", from: second)
+        row.acceptVersion("1.0", from: first)
+        XCTAssertEqual(row.version, "2.0")
+        let updated = try XCTUnwrap(AgentCLI.Installation(script("replacement", in: folder, body: "echo 3.0-beta")))
+        XCTAssertEqual(updated.path, second.path)
+        row.installation = updated
+        XCTAssertNil(row.version)
+        row.acceptVersion("3.0-beta", from: updated)
+        row.acceptVersion("2.0", from: second)
+        XCTAssertEqual(row.version, "3.0-beta")
+        row.installation = nil
+        row.acceptVersion("3.0-beta", from: updated)
+        XCTAssertNil(row.version)
+    }
+
+    func testVersionOutputKeepsTheLastWriteWhenAChildStillHoldsThePipe() async throws {
+        let pipe = try versionPipe()
+        let final = Data(("agent 2.4.1\n" + String(repeating: "x", count: 2048)).utf8)
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        var sent = false
+        let result = await AgentCLI.readVersionOutput(pipe.fileHandleForReading.fileDescriptor, deadline: deadline) {
+            if !sent {
+                sent = true
+                do { try pipe.fileHandleForWriting.write(contentsOf: final) } catch { XCTFail(error.localizedDescription) }
+            }
+            return false
+        }
+        XCTAssertEqual(result, final)
+        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime, deadline)
+    }
+
+    func testPartialVersionReadsLeaveBytesBeyondTheLimitInThePipe() async throws {
+        let pipe = try versionPipe()
+        let bytes = Data((0..<4160).map { UInt8(truncatingIfNeeded: $0) })
+        try pipe.fileHandleForWriting.write(contentsOf: bytes.prefix(1500))
+        var checks = 0
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        let result = await AgentCLI.readVersionOutput(pipe.fileHandleForReading.fileDescriptor, deadline: deadline) {
+            checks += 1
+            if checks == 3 {
+                do { try pipe.fileHandleForWriting.write(contentsOf: bytes.dropFirst(1500)) } catch { XCTFail(error.localizedDescription) }
+            }
+            return true
+        }
+        try pipe.fileHandleForWriting.close()
+        XCTAssertEqual(result, bytes.prefix(4096))
+        XCTAssertEqual(try pipe.fileHandleForReading.readToEnd(), bytes.suffix(64))
+    }
+
+    func testCancellingAVersionProbeStopsTheChildAndDiscardsAPartialResult() async throws {
+        let cli = try script("cancel", in: directory(), body: """
+            echo 'old version'
+            echo $$ > "$0.pid"
+            exec /bin/sleep 8
+            """)
+        let task = Task { await AgentCLI.version(of: cli, timeout: 4) }
+        defer { task.cancel() }
+        let marker = cli + ".pid"
+        var pid: Int32?
+        for _ in 0..<200 {
+            if let text = try? String(contentsOfFile: marker, encoding: .utf8), text.hasSuffix("\n") {
+                pid = Int32(text.dropLast())
+                break
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let child = try XCTUnwrap(pid)
+        XCTAssertGreaterThan(child, 1)
+        let start = ContinuousClock.now
+        task.cancel()
+        let version = await task.value
+        XCTAssertNil(version)
+        XCTAssertLessThan(start.duration(to: .now), .seconds(2))
+        for _ in 0..<100 where kill(child, 0) == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let result = kill(child, 0), error = errno
+        XCTAssertEqual(result, -1)
+        XCTAssertEqual(error, ESRCH)
+    }
+
     func testCapabilitiesMatchWhatAkiTTYImplements() {
         let byID = Dictionary(uniqueKeysWithValues: AgentCLI.all.map { ($0.id, $0) })
         XCTAssertEqual(byID["claude-code"]?.hooks, .claudeCode)

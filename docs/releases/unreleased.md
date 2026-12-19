@@ -1,5 +1,8 @@
 # Unreleased
 
+- Agent settings recheck a replaced CLI on refresh, even at the same
+  path. Closing the panel stops its version checks. Late or timed-out
+  replies no longer appear as the installed version.
 - Worktree review stops if a Git settings query is interrupted by a
   signal, even when the signal number matches Git's "no match" status.
 - Repeated workspace connections, Git operations and agent version
