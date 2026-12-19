@@ -1,6 +1,7 @@
 """Recompute workspace presentation, throughput and resource measurements."""
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import io
 import json
 import math
@@ -9,6 +10,7 @@ from pathlib import Path
 import random
 import runpy
 from statistics import median
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -24,6 +26,11 @@ frames = runpy.run_path(str(ROOT / "scripts/pair-workspace-frames.py"))
 def performance_section(title):
     document = (ROOT / "docs/PERFORMANCE.md").read_text()
     return document.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
+
+
+def read_timestamp(value):
+    # The system Python on macOS requires a numeric UTC offset.
+    return datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
 
 
 def resource_fixture():
@@ -62,6 +69,83 @@ def frame_fixture(early):
 
 
 class FrameAnalysis(unittest.TestCase):
+    def test_failure_keeps_samples_through_the_rejected_batch_and_stops(self):
+        for early in (True, False):
+            for warmup in (True, False):
+                report = frame_fixture(early)
+                samples = report["trials"][0]["samples"]
+                calls = []
+
+                def tick(origin, step, index):
+                    calls.append((origin, step, index))
+                    return samples[step]
+
+                samples[2][1] = 3 * frames["PERIOD"]
+                progress = {}
+                with self.assertRaisesRegex(ValueError, "batch 3"):
+                    frames["batches"](tick, 42, 5, True, early, progress, warmup=warmup)
+                offset = 0 if warmup else frames["WARMUP"]
+                self.assertEqual(calls, [(42, i, offset + i) for i in range(3)])
+                self.assertEqual(progress["phase"], "warmup" if warmup else "measured")
+                self.assertEqual(progress["samples"], samples[:3])
+
+    def test_trial_keeps_the_original_failure_when_daemon_cleanup_times_out(self):
+        for late in (True, False):
+            report = frame_fixture(True)
+            samples = report["trials"][0]["samples"]
+            report["trials"] = []
+            samples[2][1] = 3 * frames["PERIOD"]
+
+            def tick(origin, step, index):
+                if not late and step == 2:
+                    raise RuntimeError("Missing notification")
+                return samples[step]
+
+            def fail(*args):
+                frames["batches"](tick, 0, 5, True, True, args[-1])
+
+            with tempfile.TemporaryDirectory() as folder:
+                record = frames["record_trial"]
+                with (patch.dict(record.__globals__, collect=fail), patch("subprocess.Popen") as launch,
+                      patch("tempfile.TemporaryDirectory") as temporary):
+                    temporary.return_value.__enter__.return_value = folder
+                    daemon = launch.return_value
+                    daemon.poll.return_value = None
+                    daemon.wait.side_effect = [subprocess.TimeoutExpired("fixture", 5), 0]
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        record(report, Path(folder), "helper", "producer", "reader", 1, "before")
+                    daemon.kill.assert_called_once()
+                saved = json.loads((Path(folder) / "incomplete.json").read_bytes())
+                failure = saved["incomplete"]
+                self.assertEqual(failure["error"], "TimeoutExpired")
+                self.assertEqual(failure["batch_error"], "ValueError" if late else "RuntimeError")
+                self.assertEqual(failure["batch"], 3)
+                self.assertEqual(failure["samples"], samples[:3 if late else 2])
+                with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+                    frames["analyze"](saved)
+
+    def test_trial_rejects_a_counter_reset_or_different_snapshot_before_recording_success(self):
+        for change in ("counter", "screen"):
+            report = frame_fixture(False)
+            rejected = report["trials"][1]
+            report["trials"] = report["trials"][:1]
+            if change == "counter":
+                rejected["after"][4] = 0
+            else:
+                rejected["hashes"][2] = "a" * 64
+            with tempfile.TemporaryDirectory() as folder:
+                output = Path(folder)
+                helper = output / "helper"
+                helper.write_bytes(b"fixture")
+                report["helpers"]["after"] = sha256(helper.read_bytes()).hexdigest()
+                record = frames["record_trial"]
+                with patch.dict(record.__globals__, trial=lambda *args: rejected), self.assertRaises(ValueError):
+                    record(report, output, helper, "producer", "reader", 1, "after")
+                self.assertFalse((output / "1-after.json").exists())
+                saved = json.loads((output / "incomplete.json").read_bytes())
+                self.assertEqual(saved["trials"], report["trials"])
+                self.assertEqual(saved["incomplete"]["rejected"], rejected)
+
     def test_cpu_includes_user_and_kernel_time_per_measured_snapshot(self):
         for early in (True, False):
             self.assertEqual(frames["analyze"](frame_fixture(early)),
@@ -69,6 +153,7 @@ class FrameAnalysis(unittest.TestCase):
 
     def test_rejects_incomplete_or_incomparable_trials(self):
         for case, edit in [
+            ("marked incomplete", lambda r: r.update(incomplete={})),
             ("missing role", lambda r: r["trials"].pop()),
             ("wrong repeat", lambda r: r["helpers"].update(repeat="3" * 64)),
             ("same build", lambda r: r["helpers"].update(after="1" * 64)),
@@ -390,6 +475,71 @@ class PairedWorkspaceReports(unittest.TestCase):
 
 
 class WorkspaceBenchmarks(unittest.TestCase):
+    def test_saved_failure_replays_the_entire_interrupted_phase(self):
+        path = RESULTS / "workspace-frames-capture-2026-12-19.json"
+        self.assertIn(f"(../benchmarks/results/{path.name})", performance_section("Workspace frame CPU"))
+        complete, stopped = json.loads(path.read_bytes())
+        frames["analyze"](complete)
+        self.assertEqual((complete["early"], stopped["early"]), (True, False))
+        self.assertEqual(complete["helpers"], stopped["helpers"])
+        with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+            frames["analyze"](stopped)
+        self.assertEqual(len(stopped["trials"]), 1)
+        frames["check_trial"](stopped["trials"][0], 0, complete["trials"][0]["hashes"], 29, False)
+        failure = stopped["incomplete"]
+        self.assertEqual((failure["pair"], failure["role"], failure["phase"]), (1, "after", "measured"))
+        samples = failure["samples"]
+        self.assertEqual(len(samples), 18)
+        for step, sample in enumerate(samples[:-1]):
+            frames["check_timing"](sample, step, True, False)
+        with self.assertRaisesRegex(ValueError, "batch 18"):
+            frames["check_timing"](samples[-1], 17, True, False)
+
+    def test_frame_archives_from_single_sample_error_logs_keep_completed_trials(self):
+        text = performance_section("Workspace frame CPU")
+        cases = {
+            "workspace-frames-incomplete-2026-12-18.json": [(22, (6, "repeat", 109)), (17, (5, "repeat", 7))],
+            "workspace-frames-incomplete-2026-12-19.json": [(9, (3, "poll", 269)), (4, (2, "repeat", 252))],
+        }
+        helpers = hashes = None
+        for filename, aborts in cases.items():
+            path = RESULTS / filename
+            self.assertIn(f"(../benchmarks/results/{path.name})", text)
+            reports = json.loads(path.read_bytes())
+            self.assertEqual([r["early"] for r in reports], [True, False])
+            for report, (finished, expected) in zip(reports, aborts):
+                trials, failure = report["trials"], report["incomplete"]
+                if helpers is None:
+                    helpers, hashes = report["helpers"], trials[0]["hashes"]
+                self.assertEqual(report["helpers"], helpers)
+                self.assertEqual(frames["check_workload"](report), hashes)
+                self.assertEqual((report["rounds"], report["seconds"], report["rate"]), (8, 10, 29))
+                with self.subTest(file=filename, early=report["early"]):
+                    self.assertEqual(len(trials), finished)
+                    self.assertLess(finished, report["rounds"] * len(frames["ROLES"]))
+                    with self.assertRaisesRegex(ValueError, "incomplete comparison"):
+                        frames["analyze"](report)
+                    self.assertEqual(set(failure), {"pair", "role", "batch", "base_ns", "sample"})
+                    self.assertEqual((failure["pair"], failure["role"], failure["batch"]), expected)
+                    count = report["seconds"] * frames["RATE"]
+                    for index, row in enumerate(trials):
+                        frames["check_trial"](row, index, hashes, count, report["early"])
+                    period = frames["PERIOD"]
+                    base = (expected[2] - 1) * period
+                    self.assertEqual(failure["base_ns"], base)
+                    with self.assertRaisesRegex(ValueError, "missed cadence"):
+                        frames["check_timing"](failure["sample"], expected[2] - 1,
+                                               expected[1] != "poll", report["early"])
+                    full, pos = divmod(finished, len(frames["ROLES"]))
+                    self.assertEqual(expected[:2], (full + 1, frames["order"](full)[pos]))
+                    trigger = failure["sample"][1] - base
+                    end = failure["sample"][3] - base
+                    late = max(trigger - period * 3 // 4, end - period * 3 // 2)
+                    self.assertGreater(late, 0)
+                    wait = "Before output" if report["early"] else "At collection"
+                    self.assertIn(f"{path.name}) | {wait} | {finished} | {full + 1} {expected[1]} | "
+                                  f"{expected[2]} | {trigger / 1e6:.3f} | {end / 1e6:.3f} | {late / 1e6:.3f} |", text)
+
     def test_detached_memory_comparison_includes_every_round_and_history_cap(self):
         text = performance_section("Memory during repeated workspace attachment")
         path = RESULTS / "workspace-retention-2026-12-18.json"
@@ -407,7 +557,7 @@ class WorkspaceBenchmarks(unittest.TestCase):
             self.assertRegex(digest, r"^[0-9a-f]{64}$")
         remaining = {(build, mode, cap) for build in helpers for mode, cap in
                      [("quiet", 100), ("rewrite", 100), ("clear", 0), ("clear", 100), ("clear", 400)]}
-        start, end = (datetime.fromisoformat(data[key]) for key in ("start_utc", "end_utc"))
+        start, end = (read_timestamp(data[key]) for key in ("start_utc", "end_utc"))
         for trial in data["trials"]:
             build, mode, cap = (trial[k] for k in ("configuration", "output", "history_limit"))
             self.assertIn((build, mode, cap), remaining)
@@ -417,7 +567,7 @@ class WorkspaceBenchmarks(unittest.TestCase):
             self.assertEqual((trial["verified_shells"], trial["verified_grids"]), (32, 32000))
             self.assertEqual([(trial[k]["descriptors"], trial[k]["threads"]) for k in ("before", "after")],
                              [(6, 2), (6, 3)])
-            current = datetime.fromisoformat(trial["start_utc"])
+            current = read_timestamp(trial["start_utc"])
             self.assertLessEqual(start, current)
             # Outer process timestamps were recorded to the nearest second.
             start = current + timedelta(seconds=trial["elapsed_seconds"] - 1)
@@ -482,8 +632,7 @@ class WorkspaceBenchmarks(unittest.TestCase):
         previous = None
         for run in runs:
             self.assertIs(run["state_agreement"], True)
-            start, headless, end = [datetime.fromisoformat(run[key].replace("Z", "+00:00"))
-                                    for key in ("start_utc", "headless_utc", "end_utc")]
+            start, headless, end = [read_timestamp(run[key]) for key in ("start_utc", "headless_utc", "end_utc")]
             self.assertTrue(start <= headless < end + timedelta(seconds=1))
             if previous:
                 self.assertLessEqual(previous, start)

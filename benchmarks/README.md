@@ -395,7 +395,10 @@ The driver requests eight compact 35 × 7 screens with binary cells
 at 29 batches per second. It
 checks the expected rows, sequence, revisions and encoding, hashes each
 screen stream including the warmup and requires each pane to match
-the same pane in every trial. The eight streams must remain distinct.
+the same pane in every trial. A full frame and a partial frame that
+omits a blank row have different payloads. Mixing them across builds
+would change the measured work, so the driver rejects that comparison.
+The eight streams must remain distinct.
 These measurements exclude AppKit, visible presentation and human input.
 
 Build the three helper binaries in a fresh local clone. Run from the
@@ -436,9 +439,15 @@ describe the client's send order. They do not establish the instant a
 worker entered or left a wait. A missing notification, missed cadence
 or inconsistent screen fails the comparison. Each trial also checks that
 the same daemon is alive with the same descriptor and thread counts.
-Preserve failed attempts and rerun the complete comparison in a new
-directory. The driver writes each completed trial to a separate file.
-It writes `paired.json` only when the full schedule completes.
+Preserve failed attempts. If repeating a comparison, run the complete
+schedule in a new directory. The driver writes each completed trial to
+a separate file. It writes `paired.json` only when the full schedule
+completes. A timing failure stops the run and writes `incomplete.json`
+with the completed trials and every sample from the interrupted phase
+through the failure. If a batch failed before producing a sample, the
+archive identifies that batch and retains the preceding samples. Failed
+post-trial checks keep the rejected trial separate. The report command
+rejects incomplete data.
 
 Each trial discards twenty warmup batches from CPU timing. It reads
 the daemon's cumulative user and kernel counters around the next ten

@@ -71,7 +71,22 @@ def counters(reader, daemon):
     return values
 
 
-def collect(stack, root, producer, reader, daemon, events, count, early):
+def batches(tick, origin, count, events, early, progress, *, warmup=False):
+    samples = []
+    progress.update(phase="warmup" if warmup else "measured", samples=samples)
+    for step in range(count):
+        try:
+            sample = tick(origin, step, step if warmup else WARMUP + step)
+            samples.append(sample)
+            check_timing(sample, step, events, early)
+        except Exception as error:
+            # The outer driver still has the samples if cleanup raises a second error.
+            progress.update(batch=step + 1, batch_error=type(error).__name__)
+            raise
+    return samples
+
+
+def collect(stack, root, producer, reader, daemon, events, count, early, progress):
     path = root / "daemon/session.sock"
     wait_for(lambda: path.exists() or daemon.poll() is not None)
     data, watchers, triggers = [], [], []
@@ -150,21 +165,16 @@ def collect(stack, root, producer, reader, daemon, events, count, early):
             hashes[i].update(block)
             revisions[i] = screen["revision"]
             total += length
-        sample = [queued, trigger, started, time.monotonic_ns() - origin, total]
-        check_timing(sample, step, events, early)
-        return sample
+        return [queued, trigger, started, time.monotonic_ns() - origin, total]
 
-    warm = time.monotonic_ns()
-    for i in range(WARMUP):
-        tick(warm, i, i)
+    batches(tick, time.monotonic_ns(), WARMUP, events, early, progress, warmup=True)
     start = stamp()
     before = counters(reader, daemon)
     origin = time.monotonic_ns()
-    samples = [tick(origin, i, WARMUP + i) for i in range(count)]
+    samples = batches(tick, origin, count, events, early, progress)
     elapsed = time.monotonic_ns() - origin
     after = counters(reader, daemon)
-    if before[0] != after[0] or before[3:5] != after[3:5] or any(a > b for a, b in zip(before[-2:], after[-2:])):
-        raise RuntimeError("Daemon identity, descriptors, threads or counters changed unexpectedly")
+    progress["phase"] = "cleanup"
     for channel in data:
         rpc(channel, "end")
     with connect(path) as listing:
@@ -188,49 +198,64 @@ def check_timing(sample, index, events, early):
         raise ValueError(f"Invalid frame or missed cadence at batch {index + 1} (base {base}, sample {sample})")
 
 
-def analyze(report):
-    """Validate an entire comparison before computing daemon CPU per measured screen."""
+def check_trial(row, index, hashes, count, early):
+    """Check a finished trial, including one from a round that later stopped."""
+    pair, position = divmod(index, len(ROLES))
+    role = order(pair)[position]
+    if (row["role"] != role or row["pair"] != pair + 1 or len(row["samples"]) != count
+            or row["hashes"] != hashes):
+        raise ValueError("Wrong trial order, sample count or screen content")
+    end = 0
+    for j, sample in enumerate(row["samples"]):
+        check_timing(sample, j, role != "poll", early)
+        if role != "poll" and early and sample[0] < end:
+            raise ValueError("Overlapping waits")
+        end = sample[3]
+    if type(row["elapsed_ns"]) is not int or not end <= row["elapsed_ns"] < (count + 1) * PERIOD:
+        raise ValueError("Invalid measured duration")
+    start, finish = row["daemon_start"]
+    if type(start) is not int or start <= 0 or finish != start:
+        raise ValueError("Daemon identity changed")
+    a, b = row["before"], row["after"]
+    if (len(a) != len(COUNTERS) or len(b) != len(COUNTERS)
+            or any(type(n) is not int or n < 0 for n in a + b)
+            or min(a[:4] + b[:4]) <= 0 or a[2:4] != b[2:4] or a[4] > b[4] or a[5] > b[5]):
+        raise ValueError("Invalid daemon counters")
+    cpu = sum(b[4:]) - sum(a[4:])
+    if not cpu:
+        raise ValueError("Missing CPU time")
+    return role, cpu
+
+
+def check_workload(report):
     rounds, seconds, early = report["rounds"], report["seconds"], report["early"]
     if (report["schema"] != 1 or report["panes"] != PANES or report["rate"] != RATE
             or report["warmup"] != WARMUP or report["columns"] != COLUMNS or report["counters"] != COUNTERS
             or type(rounds) is not int or not 1 <= rounds <= 24 or type(seconds) is not int or not 1 <= seconds <= 20
-            or type(early) is not bool or len(report["trials"]) != rounds * len(ROLES)):
-        raise ValueError("Unexpected workload or incomplete comparison")
+            or type(early) is not bool):
+        raise ValueError("Unexpected workload")
     helpers = report["helpers"]
     if (set(helpers) != set(ROLES) or helpers["before"] != helpers["repeat"] or len(set(helpers.values())) != 3
             or not all(re.fullmatch("[0-9a-f]{64}", digest) for digest in helpers.values())):
         raise ValueError("Invalid helper identity or repeat control")
+    if not report["trials"]:
+        return None
     hashes = report["trials"][0]["hashes"]
     if (len(hashes) != PANES or len(set(hashes)) != PANES
             or not all(re.fullmatch("[0-9a-f]{64}", digest) for digest in hashes)):
         raise ValueError("Missing or repeated screen hash")
+    return hashes
+
+
+def analyze(report):
+    """Validate an entire comparison before computing daemon CPU per measured screen."""
+    hashes = check_workload(report)
+    if "incomplete" in report or len(report["trials"]) != report["rounds"] * len(ROLES):
+        raise ValueError("Unexpected workload or incomplete comparison")
     results = {role: [] for role in ROLES}
-    count = seconds * RATE
+    count = report["seconds"] * RATE
     for i, row in enumerate(report["trials"]):
-        pair, position = divmod(i, len(ROLES))
-        role = order(pair)[position]
-        if (row["role"] != role or row["pair"] != pair + 1 or len(row["samples"]) != count
-                or row["hashes"] != hashes):
-            raise ValueError("Wrong trial order, sample count or screen content")
-        end = 0
-        for j, sample in enumerate(row["samples"]):
-            check_timing(sample, j, role != "poll", early)
-            if role != "poll" and early and sample[0] < end:
-                raise ValueError("Overlapping waits")
-            end = sample[3]
-        if type(row["elapsed_ns"]) is not int or not end <= row["elapsed_ns"] < (count + 1) * PERIOD:
-            raise ValueError("Invalid measured duration")
-        start, finish = row["daemon_start"]
-        if type(start) is not int or start <= 0 or finish != start:
-            raise ValueError("Daemon identity changed")
-        a, b = row["before"], row["after"]
-        if (len(a) != len(COUNTERS) or len(b) != len(COUNTERS)
-                or any(type(n) is not int or n < 0 for n in a + b)
-                or min(a[:4] + b[:4]) <= 0 or a[2:4] != b[2:4] or a[4] > b[4] or a[5] > b[5]):
-            raise ValueError("Invalid daemon counters")
-        cpu = sum(b[4:]) - sum(a[4:])
-        if not cpu:
-            raise ValueError("Missing CPU time")
+        role, cpu = check_trial(row, i, hashes, count, report["early"])
         results[role].append(cpu / (count * PANES * 1000))
     return results
 
@@ -245,7 +270,7 @@ def summarize(report):
     print(f"Paired change: {median(changes):+.2f}% median, {min(changes):+.2f}% to {max(changes):+.2f}%")
 
 
-def trial(helper, producer, reader, events, count, early):
+def trial(helper, producer, reader, events, count, early, progress):
     with tempfile.TemporaryDirectory(prefix="ak-frame-", dir="/private/tmp") as temp:
         root = Path(temp)
         env = dict(PATH="/bin:/usr/bin", HOME=temp, AKITTY_WORKSPACE_DIR=str(root / "daemon"))
@@ -253,7 +278,7 @@ def trial(helper, producer, reader, events, count, early):
                                   stdout=subprocess.DEVNULL)
         try:
             with ExitStack() as stack:
-                return collect(stack, root, producer, reader, daemon, events, count, early)
+                return collect(stack, root, producer, reader, daemon, events, count, early, progress)
         finally:
             if daemon.poll() is None:
                 daemon.terminate()
@@ -263,6 +288,28 @@ def trial(helper, producer, reader, events, count, early):
                     daemon.kill()
                     daemon.wait()
                     raise
+
+
+def record_trial(report, output, helper, producer, reader, pair, role):
+    progress = dict(pair=pair, role=role, phase="setup")
+    count = RATE * report["seconds"]
+    completed = report["trials"]
+    try:
+        result = trial(helper, producer, reader, role != "poll", count, report["early"], progress)
+        result.update(role=role, pair=pair)
+        progress = dict(pair=pair, role=role, phase="validation", rejected=result)
+        if sha256(helper.read_bytes()).hexdigest() != report["helpers"][role]:
+            raise RuntimeError(f"Changed helper for {role}")
+        hashes = (completed[0] if completed else result)["hashes"]
+        if len(set(hashes)) != PANES:
+            raise ValueError("Repeated screen hash")
+        check_trial(result, len(completed), hashes, count, report["early"])
+    except Exception as error:
+        report["incomplete"] = dict(progress, stopped=stamp(), error=type(error).__name__)
+        (output / "incomplete.json").write_text(json.dumps(report, separators=(",", ":")) + "\n")
+        raise
+    (output / f"{pair}-{role}.json").write_text(json.dumps(result) + "\n")
+    completed.append(result)
 
 
 def main():
@@ -297,14 +344,7 @@ def main():
         for i in range(args.rounds):
             for role in order(i):
                 print(stamp(), i + 1, role, flush=True)
-                result = trial(helpers[role], producer, reader, role != "poll", RATE * args.seconds, args.early)
-                result.update(role=role, pair=i + 1)
-                if sha256(helpers[role].read_bytes()).hexdigest() != digests[role]:
-                    raise RuntimeError(f"Changed helper for {role}")
-                report["trials"].append(result)
-                if len(set(result["hashes"])) != PANES or result["hashes"] != report["trials"][0]["hashes"]:
-                    raise RuntimeError("The screen hashes disagree")
-                (args.output / f"{i + 1}-{role}.json").write_text(json.dumps(result) + "\n")
+                record_trial(report, args.output, helpers[role], producer, reader, i + 1, role)
     summarize(report)
     (args.output / "paired.json").write_text(json.dumps(report, separators=(",", ":")) + "\n")
 

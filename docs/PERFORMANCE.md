@@ -511,6 +511,61 @@ short samples cannot establish 24–72 hour growth, energy use or behavior
 on lower-memory hardware. For longer lifecycle tests see
 [workspace qualification](WORKSPACE_QUALIFICATION.md).
 
+## Workspace frame CPU
+
+**Inconclusive.** On 18 and 19 December 2026 UTC the M3 Max attempted
+four [daemon comparisons](../benchmarks/README.md#workspace-frame-cpu).
+Each required 32 trials, rotating the order of four roles across eight
+rounds. We compared `683897e` with the frame transport changes at
+`995b788`, repeated `683897e` as a control and requested the same screens
+from `62e5da1` without notifications (poll). The old app polled at a
+different rate. Other endurance tests were active on this Mac.
+
+In one schedule the client sent notification requests before triggering
+output. In the other it sent them at collection time. Both requested eight
+35 × 7 screens 29 times per second, with 20 warmup batches and 290 measured
+batches per trial. All 52 completed trials had the same eight distinct
+screen hashes. Each attempt stopped at the first timing violation.
+The table gives offsets from the start of the affected batch in milliseconds.
+The latest permitted trigger was 25.862 ms and the latest end was 51.724 ms.
+
+| Attempt | Wait sent | Trials completed | Round and role | Batch | Trigger | End | Late by |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| [18 Dec](../benchmarks/results/workspace-frames-incomplete-2026-12-18.json) | Before output | 22 | 6 repeat | 109 | 17.482 | 51.803 | 0.079 |
+| [18 Dec](../benchmarks/results/workspace-frames-incomplete-2026-12-18.json) | At collection | 17 | 5 repeat | 7 | 40.871 | 44.774 | 15.009 |
+| [19 Dec](../benchmarks/results/workspace-frames-incomplete-2026-12-19.json) | Before output | 9 | 3 poll | 269 | 28.156 | 35.672 | 2.294 |
+| [19 Dec](../benchmarks/results/workspace-frames-incomplete-2026-12-19.json) | At collection | 4 | 2 repeat | 252 | 26.454 | 35.818 | 0.592 |
+
+These four runs used the driver at `229a76b`. We assembled a JSON array
+per date, before-output first and collection-time second. Each entry
+contains all completed trial files in execution order. Its `incomplete`
+object combines the round and role from the last progress line with
+the batch number, time origin and single sample from the error message.
+Earlier batches in the aborted trial were not saved. None of the
+four attempts covered the full rotation. The partial data cannot establish
+the effect of the transport changes on CPU or identify the cause of the
+delays. The [hidden workspace measurements](#hidden-workspace-cpu-and-memory)
+use a separate workload.
+
+After changing the driver to retain the interrupted phase, we ran two
+[one-second recording checks](../benchmarks/results/workspace-frames-capture-2026-12-19.json)
+on 19 December. One round completed in the before-output check. In the
+collection-time check the second trial stopped at measured batch 18.
+The linked array contains the new driver's `paired.json` and
+`incomplete.json` in that order. The second entry's `incomplete.samples`
+includes all 17 earlier measured batches and the delayed trigger.
+These short checks test recording and rejection of incomplete data only.
+
+For a final check, wait until the endurance and project tests have ended.
+Over one minute, record the one- and five-minute system load averages
+every 15 seconds. Proceed only if both stay below eight on this 16-core
+Mac for all five readings. Otherwise leave the comparison inconclusive.
+Run the before-output schedule once, followed by the collection-time
+schedule once. Keep the same binaries, timing limits, priority and trial
+order. Record the interrupted phase through any missed batch. Only
+interpret CPU if both schedules complete. Do not substitute trials,
+combine attempts or retry.
+
 ## Memory during repeated workspace attachment
 
 The [short debug runs](WORKSPACE_QUALIFICATION.md#moving-live-panes-between-tabs)
