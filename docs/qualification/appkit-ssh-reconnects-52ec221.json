@@ -1,0 +1,917 @@
+{
+  "elapsed_seconds": 730.8047904581763,
+  "hold_seconds": 6,
+  "panes": 4,
+  "result": "pass",
+  "samples": [
+    {
+      "connected_seconds": 3.0574154583737254,
+      "descriptors": 17,
+      "detached_seconds": 3.3765490003861487,
+      "elapsed_seconds": 7.4219533749856055,
+      "host_rss_kib": 100112,
+      "reconnect_ms": 326.14691695198417,
+      "round": 1
+    },
+    {
+      "connected_seconds": 3.0769561249762774,
+      "descriptors": 17,
+      "detached_seconds": 3.321024499833584,
+      "elapsed_seconds": 14.81133283302188,
+      "host_rss_kib": 100816,
+      "reconnect_ms": 317.39112501963973,
+      "round": 2
+    },
+    {
+      "connected_seconds": 3.0757097913883626,
+      "descriptors": 17,
+      "detached_seconds": 3.179125833325088,
+      "elapsed_seconds": 22.084363124798983,
+      "host_rss_kib": 101264,
+      "reconnect_ms": 335.1029581390321,
+      "round": 3
+    },
+    {
+      "connected_seconds": 3.0670022079721093,
+      "descriptors": 17,
+      "detached_seconds": 3.1991479163989425,
+      "elapsed_seconds": 29.338608124759048,
+      "host_rss_kib": 101376,
+      "reconnect_ms": 319.132583681494,
+      "round": 4
+    },
+    {
+      "connected_seconds": 3.0826778751797974,
+      "descriptors": 17,
+      "detached_seconds": 3.218645458575338,
+      "elapsed_seconds": 36.59203595807776,
+      "host_rss_kib": 101840,
+      "reconnect_ms": 300.10720854625106,
+      "round": 5
+    },
+    {
+      "connected_seconds": 3.10071958322078,
+      "descriptors": 17,
+      "detached_seconds": 3.208683999720961,
+      "elapsed_seconds": 43.86113837501034,
+      "host_rss_kib": 101568,
+      "reconnect_ms": 300.3823747858405,
+      "round": 6
+    },
+    {
+      "connected_seconds": 3.080943875014782,
+      "descriptors": 17,
+      "detached_seconds": 3.218210708349943,
+      "elapsed_seconds": 51.12520887469873,
+      "host_rss_kib": 101936,
+      "reconnect_ms": 315.0335834361613,
+      "round": 7
+    },
+    {
+      "connected_seconds": 3.0836544167250395,
+      "descriptors": 17,
+      "detached_seconds": 3.215068083256483,
+      "elapsed_seconds": 58.40978099964559,
+      "host_rss_kib": 101728,
+      "reconnect_ms": 324.74274979904294,
+      "round": 8
+    },
+    {
+      "connected_seconds": 3.0662374165840447,
+      "descriptors": 17,
+      "detached_seconds": 3.19636895833537,
+      "elapsed_seconds": 65.65204420825467,
+      "host_rss_kib": 101840,
+      "reconnect_ms": 330.59016708284616,
+      "round": 9
+    },
+    {
+      "connected_seconds": 3.080632208380848,
+      "descriptors": 17,
+      "detached_seconds": 3.2056257920339704,
+      "elapsed_seconds": 72.89730466669425,
+      "host_rss_kib": 102240,
+      "reconnect_ms": 311.9066250510514,
+      "round": 10
+    },
+    {
+      "connected_seconds": 3.100615166593343,
+      "descriptors": 17,
+      "detached_seconds": 3.1980405836366117,
+      "elapsed_seconds": 80.16356383310631,
+      "host_rss_kib": 102288,
+      "reconnect_ms": 311.9872501119971,
+      "round": 11
+    },
+    {
+      "connected_seconds": 3.00664083333686,
+      "descriptors": 17,
+      "detached_seconds": 3.2603402915410697,
+      "elapsed_seconds": 87.42429841635749,
+      "host_rss_kib": 102400,
+      "reconnect_ms": 301.89037462696433,
+      "round": 12
+    },
+    {
+      "connected_seconds": 3.001240000128746,
+      "descriptors": 17,
+      "detached_seconds": 3.2757331668399274,
+      "elapsed_seconds": 94.67495604138821,
+      "host_rss_kib": 102464,
+      "reconnect_ms": 299.2429998703301,
+      "round": 13
+    },
+    {
+      "connected_seconds": 3.0133780417963862,
+      "descriptors": 17,
+      "detached_seconds": 3.2940372498705983,
+      "elapsed_seconds": 101.95517295831814,
+      "host_rss_kib": 102496,
+      "reconnect_ms": 306.6019997932017,
+      "round": 14
+    },
+    {
+      "connected_seconds": 3.092214333359152,
+      "descriptors": 17,
+      "detached_seconds": 3.2195762917399406,
+      "elapsed_seconds": 109.27381312474608,
+      "host_rss_kib": 102576,
+      "reconnect_ms": 335.32958338037133,
+      "round": 15
+    },
+    {
+      "connected_seconds": 3.0063682082109153,
+      "descriptors": 17,
+      "detached_seconds": 3.194271083455533,
+      "elapsed_seconds": 116.44236479140818,
+      "host_rss_kib": 102336,
+      "reconnect_ms": 318.59354162588716,
+      "round": 16
+    },
+    {
+      "connected_seconds": 3.076887625269592,
+      "descriptors": 17,
+      "detached_seconds": 3.1748907500877976,
+      "elapsed_seconds": 123.70755174988881,
+      "host_rss_kib": 102128,
+      "reconnect_ms": 348.6791248433292,
+      "round": 17
+    },
+    {
+      "connected_seconds": 3.0099160000681877,
+      "descriptors": 17,
+      "detached_seconds": 3.191507833544165,
+      "elapsed_seconds": 130.89819524995983,
+      "host_rss_kib": 102384,
+      "reconnect_ms": 324.5047917589545,
+      "round": 18
+    },
+    {
+      "connected_seconds": 3.014418624807149,
+      "descriptors": 17,
+      "detached_seconds": 3.1827166667208076,
+      "elapsed_seconds": 138.08204662473872,
+      "host_rss_kib": 102192,
+      "reconnect_ms": 323.14037531614304,
+      "round": 19
+    },
+    {
+      "connected_seconds": 3.0023368750698864,
+      "descriptors": 17,
+      "detached_seconds": 3.2953034164384007,
+      "elapsed_seconds": 145.35779270809144,
+      "host_rss_kib": 102784,
+      "reconnect_ms": 310.91754138469696,
+      "round": 20
+    },
+    {
+      "connected_seconds": 3.101699166931212,
+      "descriptors": 17,
+      "detached_seconds": 3.183555791620165,
+      "elapsed_seconds": 152.63237112481147,
+      "host_rss_kib": 102832,
+      "reconnect_ms": 343.2691670022905,
+      "round": 21
+    },
+    {
+      "connected_seconds": 3.0817105416208506,
+      "descriptors": 17,
+      "detached_seconds": 3.1600540415383875,
+      "elapsed_seconds": 159.86571783339605,
+      "host_rss_kib": 102864,
+      "reconnect_ms": 314.4699167460203,
+      "round": 22
+    },
+    {
+      "connected_seconds": 3.0974366664886475,
+      "descriptors": 17,
+      "detached_seconds": 3.1940206666477025,
+      "elapsed_seconds": 167.10658358316869,
+      "host_rss_kib": 102624,
+      "reconnect_ms": 299.3025416508317,
+      "round": 23
+    },
+    {
+      "connected_seconds": 3.097332499921322,
+      "descriptors": 17,
+      "detached_seconds": 3.2049192497506738,
+      "elapsed_seconds": 174.37773941643536,
+      "host_rss_kib": 103008,
+      "reconnect_ms": 308.06570826098323,
+      "round": 24
+    },
+    {
+      "connected_seconds": 3.0063419584184885,
+      "descriptors": 17,
+      "detached_seconds": 3.2888745833188295,
+      "elapsed_seconds": 181.67816929146647,
+      "host_rss_kib": 102736,
+      "reconnect_ms": 339.18208349496126,
+      "round": 25
+    },
+    {
+      "connected_seconds": 3.0229271249845624,
+      "descriptors": 17,
+      "detached_seconds": 3.2613482498563826,
+      "elapsed_seconds": 188.98537741648033,
+      "host_rss_kib": 102944,
+      "reconnect_ms": 335.74979193508625,
+      "round": 26
+    },
+    {
+      "connected_seconds": 3.015354750212282,
+      "descriptors": 17,
+      "detached_seconds": 3.3277808749116957,
+      "elapsed_seconds": 196.31639187503606,
+      "host_rss_kib": 102992,
+      "reconnect_ms": 335.784041788429,
+      "round": 27
+    },
+    {
+      "connected_seconds": 3.007291458081454,
+      "descriptors": 17,
+      "detached_seconds": 3.3148268330842257,
+      "elapsed_seconds": 203.62357349973172,
+      "host_rss_kib": 103008,
+      "reconnect_ms": 333.72733322903514,
+      "round": 28
+    },
+    {
+      "connected_seconds": 3.007042166776955,
+      "descriptors": 17,
+      "detached_seconds": 3.212044708430767,
+      "elapsed_seconds": 210.84671295806766,
+      "host_rss_kib": 102736,
+      "reconnect_ms": 341.96404181420803,
+      "round": 29
+    },
+    {
+      "connected_seconds": 3.018642833456397,
+      "descriptors": 17,
+      "detached_seconds": 3.3471566666848958,
+      "elapsed_seconds": 218.21952445805073,
+      "host_rss_kib": 102784,
+      "reconnect_ms": 339.93850043043494,
+      "round": 30
+    },
+    {
+      "connected_seconds": 3.1083147497847676,
+      "descriptors": 17,
+      "detached_seconds": 3.1977724167518318,
+      "elapsed_seconds": 225.5313060414046,
+      "host_rss_kib": 102800,
+      "reconnect_ms": 329.0460417047143,
+      "round": 31
+    },
+    {
+      "connected_seconds": 3.0026523335836828,
+      "descriptors": 17,
+      "detached_seconds": 3.3301035831682384,
+      "elapsed_seconds": 232.83787204138935,
+      "host_rss_kib": 102832,
+      "reconnect_ms": 308.2864582538605,
+      "round": 32
+    },
+    {
+      "connected_seconds": 3.0172721249982715,
+      "descriptors": 17,
+      "detached_seconds": 3.285731208510697,
+      "elapsed_seconds": 240.1517605832778,
+      "host_rss_kib": 102832,
+      "reconnect_ms": 346.2254167534411,
+      "round": 33
+    },
+    {
+      "connected_seconds": 3.0813537500798702,
+      "descriptors": 17,
+      "detached_seconds": 3.2760946666821837,
+      "elapsed_seconds": 247.52858866658062,
+      "host_rss_kib": 103120,
+      "reconnect_ms": 345.04954190924764,
+      "round": 34
+    },
+    {
+      "connected_seconds": 3.091599500272423,
+      "descriptors": 17,
+      "detached_seconds": 3.19334266660735,
+      "elapsed_seconds": 254.8172211246565,
+      "host_rss_kib": 102832,
+      "reconnect_ms": 309.1757916845381,
+      "round": 35
+    },
+    {
+      "connected_seconds": 3.0029382915236056,
+      "descriptors": 17,
+      "detached_seconds": 3.3736772085539997,
+      "elapsed_seconds": 262.228096249979,
+      "host_rss_kib": 102832,
+      "reconnect_ms": 319.92970826104283,
+      "round": 36
+    },
+    {
+      "connected_seconds": 3.02781429188326,
+      "descriptors": 17,
+      "detached_seconds": 3.2111419164575636,
+      "elapsed_seconds": 269.4478507498279,
+      "host_rss_kib": 102848,
+      "reconnect_ms": 311.61858327686787,
+      "round": 37
+    },
+    {
+      "connected_seconds": 3.051953208632767,
+      "descriptors": 17,
+      "detached_seconds": 3.3474555830471218,
+      "elapsed_seconds": 276.8618874163367,
+      "host_rss_kib": 102560,
+      "reconnect_ms": 334.8374580964446,
+      "round": 38
+    },
+    {
+      "connected_seconds": 3.0089267501607537,
+      "descriptors": 17,
+      "detached_seconds": 3.3002409585751593,
+      "elapsed_seconds": 284.1645824997686,
+      "host_rss_kib": 102848,
+      "reconnect_ms": 325.3882499411702,
+      "round": 39
+    },
+    {
+      "connected_seconds": 3.026642166543752,
+      "descriptors": 17,
+      "detached_seconds": 3.315974041353911,
+      "elapsed_seconds": 291.5192624581978,
+      "host_rss_kib": 102624,
+      "reconnect_ms": 317.2921249642968,
+      "round": 40
+    },
+    {
+      "connected_seconds": 3.016440249979496,
+      "descriptors": 17,
+      "detached_seconds": 3.3042223332449794,
+      "elapsed_seconds": 298.835796458181,
+      "host_rss_kib": 103200,
+      "reconnect_ms": 314.06458327546716,
+      "round": 41
+    },
+    {
+      "connected_seconds": 3.0132055836729705,
+      "descriptors": 17,
+      "detached_seconds": 3.2870410000905395,
+      "elapsed_seconds": 306.1272656666115,
+      "host_rss_kib": 102912,
+      "reconnect_ms": 327.57474994286895,
+      "round": 42
+    },
+    {
+      "connected_seconds": 3.0043633333407342,
+      "descriptors": 17,
+      "detached_seconds": 3.325749875046313,
+      "elapsed_seconds": 313.4343520416878,
+      "host_rss_kib": 103056,
+      "reconnect_ms": 316.41812482848763,
+      "round": 43
+    },
+    {
+      "connected_seconds": 3.0183807918801904,
+      "descriptors": 17,
+      "detached_seconds": 3.3247357080690563,
+      "elapsed_seconds": 320.7792893331498,
+      "host_rss_kib": 103072,
+      "reconnect_ms": 332.73729169741273,
+      "round": 44
+    },
+    {
+      "connected_seconds": 3.0099857915192842,
+      "descriptors": 17,
+      "detached_seconds": 3.3017094996757805,
+      "elapsed_seconds": 328.0780766666867,
+      "host_rss_kib": 103088,
+      "reconnect_ms": 330.74574964120984,
+      "round": 45
+    },
+    {
+      "connected_seconds": 3.0252820416353643,
+      "descriptors": 17,
+      "detached_seconds": 3.2901126253418624,
+      "elapsed_seconds": 335.4095640415326,
+      "host_rss_kib": 103072,
+      "reconnect_ms": 331.18770830333233,
+      "round": 46
+    },
+    {
+      "connected_seconds": 3.00676287477836,
+      "descriptors": 17,
+      "detached_seconds": 3.290895416866988,
+      "elapsed_seconds": 342.72911383304745,
+      "host_rss_kib": 103120,
+      "reconnect_ms": 348.28849975019693,
+      "round": 47
+    },
+    {
+      "connected_seconds": 3.101012208033353,
+      "descriptors": 17,
+      "detached_seconds": 3.190686249639839,
+      "elapsed_seconds": 350.0014951247722,
+      "host_rss_kib": 103184,
+      "reconnect_ms": 318.36362509056926,
+      "round": 48
+    },
+    {
+      "connected_seconds": 3.0002610003575683,
+      "descriptors": 17,
+      "detached_seconds": 3.298304541502148,
+      "elapsed_seconds": 357.302586582955,
+      "host_rss_kib": 103472,
+      "reconnect_ms": 317.74058332666755,
+      "round": 49
+    },
+    {
+      "connected_seconds": 3.0040207086130977,
+      "descriptors": 17,
+      "detached_seconds": 3.293565458152443,
+      "elapsed_seconds": 364.5786677915603,
+      "host_rss_kib": 103472,
+      "reconnect_ms": 302.652083337307,
+      "round": 50
+    },
+    {
+      "connected_seconds": 3.0039491248317063,
+      "descriptors": 17,
+      "detached_seconds": 3.376903208438307,
+      "elapsed_seconds": 371.9202448329888,
+      "host_rss_kib": 103408,
+      "reconnect_ms": 308.6355831474066,
+      "round": 51
+    },
+    {
+      "connected_seconds": 3.04239537473768,
+      "descriptors": 17,
+      "detached_seconds": 3.308543666265905,
+      "elapsed_seconds": 379.2884928332642,
+      "host_rss_kib": 103120,
+      "reconnect_ms": 339.27304204553366,
+      "round": 52
+    },
+    {
+      "connected_seconds": 3.018201374914497,
+      "descriptors": 17,
+      "detached_seconds": 3.313527583144605,
+      "elapsed_seconds": 386.6017545829527,
+      "host_rss_kib": 103424,
+      "reconnect_ms": 308.43945825472474,
+      "round": 53
+    },
+    {
+      "connected_seconds": 3.0061984583735466,
+      "descriptors": 17,
+      "detached_seconds": 3.2252387083135545,
+      "elapsed_seconds": 393.81340291630477,
+      "host_rss_kib": 103424,
+      "reconnect_ms": 309.0096665546298,
+      "round": 54
+    },
+    {
+      "connected_seconds": 3.008485124912113,
+      "descriptors": 17,
+      "detached_seconds": 3.3026987914927304,
+      "elapsed_seconds": 401.1026165415533,
+      "host_rss_kib": 103136,
+      "reconnect_ms": 305.9346666559577,
+      "round": 55
+    },
+    {
+      "connected_seconds": 3.0024552498944104,
+      "descriptors": 17,
+      "detached_seconds": 3.2015766664408147,
+      "elapsed_seconds": 408.31553883338347,
+      "host_rss_kib": 103152,
+      "reconnect_ms": 330.5556667037308,
+      "round": 56
+    },
+    {
+      "connected_seconds": 3.00210529146716,
+      "descriptors": 17,
+      "detached_seconds": 3.3026268747635186,
+      "elapsed_seconds": 415.6233461666852,
+      "host_rss_kib": 103184,
+      "reconnect_ms": 338.5798749513924,
+      "round": 57
+    },
+    {
+      "connected_seconds": 3.0119559164159,
+      "descriptors": 17,
+      "detached_seconds": 3.3221885417588055,
+      "elapsed_seconds": 422.93396637495607,
+      "host_rss_kib": 103216,
+      "reconnect_ms": 304.8039167188108,
+      "round": 58
+    },
+    {
+      "connected_seconds": 3.018388958182186,
+      "descriptors": 17,
+      "detached_seconds": 3.2989372913725674,
+      "elapsed_seconds": 430.27749899961054,
+      "host_rss_kib": 103216,
+      "reconnect_ms": 353.22083346545696,
+      "round": 59
+    },
+    {
+      "connected_seconds": 3.0055341250263155,
+      "descriptors": 17,
+      "detached_seconds": 3.2664946666918695,
+      "elapsed_seconds": 437.5216903332621,
+      "host_rss_kib": 103504,
+      "reconnect_ms": 303.17041650414467,
+      "round": 60
+    },
+    {
+      "connected_seconds": 3.0351421665400267,
+      "descriptors": 17,
+      "detached_seconds": 3.3082700418308377,
+      "elapsed_seconds": 444.8277568332851,
+      "host_rss_kib": 103216,
+      "reconnect_ms": 299.44316670298576,
+      "round": 61
+    },
+    {
+      "connected_seconds": 3.0327236666344106,
+      "descriptors": 17,
+      "detached_seconds": 3.280190708115697,
+      "elapsed_seconds": 452.1361029581167,
+      "host_rss_kib": 103296,
+      "reconnect_ms": 311.8300000205636,
+      "round": 62
+    },
+    {
+      "connected_seconds": 3.019264000002295,
+      "descriptors": 17,
+      "detached_seconds": 3.310344625264406,
+      "elapsed_seconds": 459.49272654158995,
+      "host_rss_kib": 103312,
+      "reconnect_ms": 334.9279169924557,
+      "round": 63
+    },
+    {
+      "connected_seconds": 3.0224130833521485,
+      "descriptors": 17,
+      "detached_seconds": 3.2839699583128095,
+      "elapsed_seconds": 466.78309683315456,
+      "host_rss_kib": 103408,
+      "reconnect_ms": 312.9792087711394,
+      "round": 64
+    },
+    {
+      "connected_seconds": 3.012243874836713,
+      "descriptors": 17,
+      "detached_seconds": 3.349319458473474,
+      "elapsed_seconds": 474.1641884581186,
+      "host_rss_kib": 103424,
+      "reconnect_ms": 324.1675836034119,
+      "round": 65
+    },
+    {
+      "connected_seconds": 3.0045909164473414,
+      "descriptors": 17,
+      "detached_seconds": 3.210198708344251,
+      "elapsed_seconds": 481.36748170806095,
+      "host_rss_kib": 103696,
+      "reconnect_ms": 321.76079181954265,
+      "round": 66
+    },
+    {
+      "connected_seconds": 3.0422173333354294,
+      "descriptors": 17,
+      "detached_seconds": 3.3044351250864565,
+      "elapsed_seconds": 488.7110016667284,
+      "host_rss_kib": 103616,
+      "reconnect_ms": 312.91899969801307,
+      "round": 67
+    },
+    {
+      "connected_seconds": 3.031341874971986,
+      "descriptors": 17,
+      "detached_seconds": 3.3697873749770224,
+      "elapsed_seconds": 496.1098032500595,
+      "host_rss_kib": 104080,
+      "reconnect_ms": 317.50283343717456,
+      "round": 68
+    },
+    {
+      "connected_seconds": 3.0366023336537182,
+      "descriptors": 17,
+      "detached_seconds": 3.2860489170998335,
+      "elapsed_seconds": 503.41945387469605,
+      "host_rss_kib": 104016,
+      "reconnect_ms": 316.9145416468382,
+      "round": 69
+    },
+    {
+      "connected_seconds": 3.0469849999062717,
+      "descriptors": 17,
+      "detached_seconds": 3.27932154154405,
+      "elapsed_seconds": 510.7159359580837,
+      "host_rss_kib": 103728,
+      "reconnect_ms": 315.7606250606477,
+      "round": 70
+    },
+    {
+      "connected_seconds": 3.0276622916571796,
+      "descriptors": 17,
+      "detached_seconds": 3.3704517083242536,
+      "elapsed_seconds": 518.2903155414388,
+      "host_rss_kib": 103600,
+      "reconnect_ms": 436.21824961155653,
+      "round": 71
+    },
+    {
+      "connected_seconds": 3.087904874701053,
+      "descriptors": 17,
+      "detached_seconds": 3.3066861666738987,
+      "elapsed_seconds": 525.6947040832601,
+      "host_rss_kib": 104064,
+      "reconnect_ms": 333.84383376687765,
+      "round": 72
+    },
+    {
+      "connected_seconds": 3.0115310419350863,
+      "descriptors": 17,
+      "detached_seconds": 3.296265000011772,
+      "elapsed_seconds": 533.0641213748604,
+      "host_rss_kib": 104096,
+      "reconnect_ms": 361.4130415953696,
+      "round": 73
+    },
+    {
+      "connected_seconds": 3.0795781668275595,
+      "descriptors": 17,
+      "detached_seconds": 3.2163465418852866,
+      "elapsed_seconds": 540.3542007915676,
+      "host_rss_kib": 103808,
+      "reconnect_ms": 313.83629189804196,
+      "round": 74
+    },
+    {
+      "connected_seconds": 3.0211412915959954,
+      "descriptors": 17,
+      "detached_seconds": 3.2980490000918508,
+      "elapsed_seconds": 547.6820087498054,
+      "host_rss_kib": 103520,
+      "reconnect_ms": 338.79187516868114,
+      "round": 75
+    },
+    {
+      "connected_seconds": 3.008423541672528,
+      "descriptors": 17,
+      "detached_seconds": 3.397316874936223,
+      "elapsed_seconds": 555.0948161664419,
+      "host_rss_kib": 103808,
+      "reconnect_ms": 316.17033341899514,
+      "round": 76
+    },
+    {
+      "connected_seconds": 3.0175934582948685,
+      "descriptors": 17,
+      "detached_seconds": 3.30518054170534,
+      "elapsed_seconds": 562.4096261663362,
+      "host_rss_kib": 103760,
+      "reconnect_ms": 300.4349167458713,
+      "round": 77
+    },
+    {
+      "connected_seconds": 3.033680375199765,
+      "descriptors": 17,
+      "detached_seconds": 3.3188782082870603,
+      "elapsed_seconds": 569.7794596664608,
+      "host_rss_kib": 104048,
+      "reconnect_ms": 342.8757917135954,
+      "round": 78
+    },
+    {
+      "connected_seconds": 3.024997250176966,
+      "descriptors": 17,
+      "detached_seconds": 3.307628625072539,
+      "elapsed_seconds": 577.1202492499724,
+      "host_rss_kib": 104064,
+      "reconnect_ms": 326.127250213176,
+      "round": 79
+    },
+    {
+      "connected_seconds": 3.042103750165552,
+      "descriptors": 17,
+      "detached_seconds": 3.3039821246638894,
+      "elapsed_seconds": 584.4847059999593,
+      "host_rss_kib": 104032,
+      "reconnect_ms": 332.37462490797043,
+      "round": 80
+    },
+    {
+      "connected_seconds": 3.0009035831317306,
+      "descriptors": 17,
+      "detached_seconds": 3.2946344586089253,
+      "elapsed_seconds": 591.7780495830812,
+      "host_rss_kib": 104048,
+      "reconnect_ms": 333.11945851892233,
+      "round": 81
+    },
+    {
+      "connected_seconds": 3.0170735414139926,
+      "descriptors": 17,
+      "detached_seconds": 3.305185416713357,
+      "elapsed_seconds": 599.0974090830423,
+      "host_rss_kib": 104240,
+      "reconnect_ms": 316.9574164785445,
+      "round": 82
+    },
+    {
+      "connected_seconds": 3.0441127913072705,
+      "descriptors": 17,
+      "detached_seconds": 3.3305447082966566,
+      "elapsed_seconds": 606.467431041412,
+      "host_rss_kib": 104256,
+      "reconnect_ms": 309.66129153966904,
+      "round": 83
+    },
+    {
+      "connected_seconds": 3.033457458484918,
+      "descriptors": 17,
+      "detached_seconds": 3.335383291821927,
+      "elapsed_seconds": 613.8268264164217,
+      "host_rss_kib": 103984,
+      "reconnect_ms": 326.30374981090426,
+      "round": 84
+    },
+    {
+      "connected_seconds": 3.016256541479379,
+      "descriptors": 17,
+      "detached_seconds": 3.2720255414023995,
+      "elapsed_seconds": 621.1050412082113,
+      "host_rss_kib": 104000,
+      "reconnect_ms": 318.16970836371183,
+      "round": 85
+    },
+    {
+      "connected_seconds": 3.01082762517035,
+      "descriptors": 17,
+      "detached_seconds": 3.3129242500290275,
+      "elapsed_seconds": 628.3956447499804,
+      "host_rss_kib": 104320,
+      "reconnect_ms": 313.82395839318633,
+      "round": 86
+    },
+    {
+      "connected_seconds": 3.008777833543718,
+      "descriptors": 17,
+      "detached_seconds": 3.199650499969721,
+      "elapsed_seconds": 635.5744140832685,
+      "host_rss_kib": 103984,
+      "reconnect_ms": 305.4802920669317,
+      "round": 87
+    },
+    {
+      "connected_seconds": 3.036189000122249,
+      "descriptors": 17,
+      "detached_seconds": 3.319482541643083,
+      "elapsed_seconds": 642.9185230415314,
+      "host_rss_kib": 104336,
+      "reconnect_ms": 307.58262518793344,
+      "round": 88
+    },
+    {
+      "connected_seconds": 3.023666875436902,
+      "descriptors": 17,
+      "detached_seconds": 3.3182687084190547,
+      "elapsed_seconds": 650.3114697081037,
+      "host_rss_kib": 104352,
+      "reconnect_ms": 333.9084582403302,
+      "round": 89
+    },
+    {
+      "connected_seconds": 3.1036374582909048,
+      "descriptors": 17,
+      "detached_seconds": 3.1866363333538175,
+      "elapsed_seconds": 657.5672267079353,
+      "host_rss_kib": 103776,
+      "reconnect_ms": 291.82125022634864,
+      "round": 90
+    },
+    {
+      "connected_seconds": 3.0275552915409207,
+      "descriptors": 17,
+      "detached_seconds": 3.3082328750751913,
+      "elapsed_seconds": 664.9287489582784,
+      "host_rss_kib": 104352,
+      "reconnect_ms": 335.231666918844,
+      "round": 91
+    },
+    {
+      "connected_seconds": 3.0007862499915063,
+      "descriptors": 17,
+      "detached_seconds": 3.2852958333678544,
+      "elapsed_seconds": 672.1955013331026,
+      "host_rss_kib": 104064,
+      "reconnect_ms": 321.76370825618505,
+      "round": 92
+    },
+    {
+      "connected_seconds": 3.0100124166347086,
+      "descriptors": 17,
+      "detached_seconds": 3.204171166755259,
+      "elapsed_seconds": 679.4157359581441,
+      "host_rss_kib": 104368,
+      "reconnect_ms": 338.89520820230246,
+      "round": 93
+    },
+    {
+      "connected_seconds": 3.0151345832273364,
+      "descriptors": 17,
+      "detached_seconds": 3.2551946248859167,
+      "elapsed_seconds": 686.699952124618,
+      "host_rss_kib": 104096,
+      "reconnect_ms": 307.7772087417543,
+      "round": 94
+    },
+    {
+      "connected_seconds": 3.0268754581920803,
+      "descriptors": 17,
+      "detached_seconds": 3.3802539999596775,
+      "elapsed_seconds": 694.1321792500094,
+      "host_rss_kib": 104096,
+      "reconnect_ms": 326.56554132699966,
+      "round": 95
+    },
+    {
+      "connected_seconds": 3.0468422919511795,
+      "descriptors": 17,
+      "detached_seconds": 3.2479680832475424,
+      "elapsed_seconds": 701.4349039997905,
+      "host_rss_kib": 104096,
+      "reconnect_ms": 301.6348332166672,
+      "round": 96
+    },
+    {
+      "connected_seconds": 3.0255047497339547,
+      "descriptors": 17,
+      "detached_seconds": 3.2938999165780842,
+      "elapsed_seconds": 708.7280221246183,
+      "host_rss_kib": 104096,
+      "reconnect_ms": 309.4168333336711,
+      "round": 97
+    },
+    {
+      "connected_seconds": 3.0085857082158327,
+      "descriptors": 17,
+      "detached_seconds": 3.2786373333074152,
+      "elapsed_seconds": 716.0393222915009,
+      "host_rss_kib": 104384,
+      "reconnect_ms": 342.82750030979514,
+      "round": 98
+    },
+    {
+      "connected_seconds": 3.0073639997281134,
+      "descriptors": 17,
+      "detached_seconds": 3.271064625121653,
+      "elapsed_seconds": 723.322062375024,
+      "host_rss_kib": 103824,
+      "reconnect_ms": 333.71879160404205,
+      "round": 99
+    },
+    {
+      "connected_seconds": 3.006713083013892,
+      "descriptors": 17,
+      "detached_seconds": 3.2845557085238397,
+      "elapsed_seconds": 730.6290095830336,
+      "host_rss_kib": 104144,
+      "reconnect_ms": 335.9741251915693,
+      "round": 100
+    }
+  ],
+  "schema": 1,
+  "ssh_reconnects": 100,
+  "tabs": 2,
+  "unique_shells": 4,
+  "source": "52ec221132beb7faaa04e1e7ffb67bda45f264c2",
+  "modified_source": false,
+  "helper_sha256": "55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581",
+  "os_version": "27.2.1",
+  "arch": "arm64"
+}

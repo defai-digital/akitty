@@ -927,6 +927,8 @@ class WorkspaceReports(unittest.TestCase):
                               cycles["helper_sha256"])
         self.check_reconnects("f8ffd84dc7f998ed3430a9139f5c3638a96cd6ad", 6, "AppKit SSH at `f8ffd84`",
                               cycles["helper_sha256"])
+        self.check_reconnects("52ec221132beb7faaa04e1e7ffb67bda45f264c2", 6, "AppKit SSH at `52ec221`",
+                              cycles["helper_sha256"])
 
     def check_reconnects(self, source, hold, label, helper):
         filename = f"qualification/appkit-ssh-reconnects-{source[:7]}.json"

@@ -960,15 +960,16 @@ attach had to recover the original workspace ID, layout, focus, four
 process identities, private shell variables and all delayed lines.
 Review stayed off. All four shells accepted fresh input on every round.
 
-Two further runs at `8acf561` and `f8ffd84` used three seconds
-idle and at least three seconds disconnected in each round. All three runs
-used an isolated Linux container on the Mac.
+Runs at `8acf561`, `f8ffd84` and `52ec221` used three seconds idle and
+at least three seconds disconnected in each round. All runs used an
+isolated Linux container on the Mac.
 
 | Test | Reconnects | Duration | Attach P50 | Attach P95 | Slowest attach |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [AppKit SSH](qualification/appkit-ssh-reconnects-b18e5b3.json) | 100 | 48,135.282 s | 343.66 ms | 443.54 ms | 713.90 ms |
 | [AppKit SSH at `8acf561`](qualification/appkit-ssh-reconnects-8acf561.json) | 100 | 729.676 s | 314.04 ms | 432.03 ms | 1,201.99 ms |
 | [AppKit SSH at `f8ffd84`](qualification/appkit-ssh-reconnects-f8ffd84.json) | 100 | 728.208 s | 292.04 ms | 418.81 ms | 545.40 ms |
+| [AppKit SSH at `52ec221`](qualification/appkit-ssh-reconnects-52ec221.json) | 100 | 730.805 s | 319.13 ms | 346.23 ms | 436.22 ms |
 
 Attach timing ends when all four snapshots contain the delayed output,
 before the follow-up input check. The [reproduction instructions](../CONTRIBUTING.md#optional-qualification-runs)
@@ -982,6 +983,7 @@ medians in rounds 11–20 and 91–100. Peaks include all 100 samples.
 | AppKit SSH | 105272 → 103160 | 105984 | 17 → 17 | 17 |
 | AppKit SSH at `8acf561` | 108536 → 109008 | 109552 | 17 → 17 | 17 |
 | AppKit SSH at `f8ffd84` | 108376 → 107384 | 109072 | 17 → 17 | 17 |
+| AppKit SSH at `52ec221` | 102392 → 104096 | 104384 | 17 → 17 | 17 |
 
 ## SSH permission review and App Intents
 
