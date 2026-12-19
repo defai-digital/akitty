@@ -150,6 +150,10 @@ struct RenderReuse: Equatable {
     /// program could leave its words wearing the host's style (or hide the host's) by matching its text.
     private var lastStatus: PaneStatus?
     private let imageStore = ImageStore()
+    // The snapshot queue loads new pixels. Software requests bitmaps
+    // lazily, while Metal reads the converted pixels without making CGImages.
+    var imageBitmaps: [UInt32: CGImage] { imageStore.images }
+    var imageEntries: [UInt32: ImageStore.Entry] { imageStore.entries }
     private var lastCellPixels: (Int, Int) = (0, 0)
     private static let workspaceRequestLimit = 64
     private var workspaceResizeScheduled = false
@@ -920,7 +924,7 @@ struct RenderReuse: Equatable {
         if imageOnly, let presenter, presenter.layered, !(snapshot.images ?? []).isEmpty, pendingDamage == [], !rasterInFlight {
             do {
                 presenter.startFrame(revision: snapshot.revision)
-                try presenter.updateImages(placements: snapshot.images ?? [], pixels: imageStore.entries,
+                try presenter.updateImages(placements: snapshot.images ?? [], pixels: imageEntries,
                                            grid: GridGeometry(cols: snapshot.cols, rows: snapshot.rows, cell: cellSize, scale: backingScale))
                 onNativeFrameEvent?(.handedOff(snapshot.revision))
             } catch { renderFailed(error.localizedDescription) }
@@ -942,7 +946,7 @@ struct RenderReuse: Equatable {
                                     previousText: lastTextFramed)
         lastLayered = layered
         let damage = plan.cpuDamage, textDamage = plan.textDamage, scroll = plan.cpuScroll, textScroll = gridDamage.scroll
-        let rasterizer = self.rasterizer, composer = textComposer, images = layered ? [:] : imageStore.images, appearance = renderAppearance
+        let rasterizer = self.rasterizer, composer = textComposer, images = layered ? [:] : imageBitmaps, appearance = renderAppearance
         // Reuse the bitmap only when the GPU path copies it out before the next frame starts drawing into it.
         let reuse = presenter != nil
         let grid = GridGeometry(cols: snapshot.cols, rows: snapshot.rows, cell: cells, scale: scale)
@@ -987,7 +991,7 @@ struct RenderReuse: Equatable {
                         if size == self.bounds.size, self.paneVisible, let presenter = self.presenter {
                             presenter.startFrame(revision: snapshot.revision)
                             try presenter.updateLayers(background: frame.background, foreground: frame.foreground, damage: frame.damage, grid: grid,
-                                                       placements: self.snapshot?.images ?? snapshot.images ?? [], pixels: self.imageStore.entries)
+                                                       placements: self.snapshot?.images ?? snapshot.images ?? [], pixels: self.imageEntries)
                             self.lastTextFramed = false
                             self.onNativeFrameEvent?(.handedOff(snapshot.revision))
                         } else { self.pendingDamage = nil }
