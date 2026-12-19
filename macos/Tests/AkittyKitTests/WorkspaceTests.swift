@@ -1480,6 +1480,15 @@ final class WorkspaceTests: XCTestCase {
             XCTAssertGreaterThan(available, 100)
             XCTAssertEqual(restored.workspaceLayout(), saved)
             XCTAssertEqual(split.arrangedSubviews.count, 4)
+            // Vary the overlay after restoring the dividers. AppKit must keep
+            // their positions without a second request to restore the layout.
+            let frames = split.arrangedSubviews.map(\.frame)
+            for kind in [PaneStatus.Kind.agent, .problem, .program] {
+                restored.panes.forEach { $0.receive(PaneStatus(text: String(repeating: "status ", count: 32), kind: kind)) }
+                restored.window?.layoutIfNeeded()
+                XCTAssertEqual(split.arrangedSubviews.map(\.frame), frames)
+                XCTAssertEqual(restored.workspaceLayout(), saved)
+            }
             for (view, weight) in zip(split.arrangedSubviews, weights) {
                 XCTAssertEqual(view.frame.width, available * CGFloat(weight) / 10, accuracy: 1, "\(weights)")
             }

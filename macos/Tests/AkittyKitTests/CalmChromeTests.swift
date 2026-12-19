@@ -128,7 +128,10 @@ final class CalmChromeTests: XCTestCase {
             }
             let button = try XCTUnwrap(split.terminalPanes.first?.capsule.reclaimButton)
             if kind == .agent { XCTAssertTrue(window.makeFirstResponder(button)) }
-            for width in [1000.0, 640, 400, 1800, 1000] {
+            // Account for divider pixels when stepping across the 92 and 176 point
+            // pane widths where Reclaim gains its short and full text.
+            let dividers = 3 * split.dividerThickness
+            for width in [1000, 640, 400, 910 + dividers, 920 + dividers, 1300, 1750 + dividers, 1760 + dividers, 1800, 800] {
                 window.setContentSize(NSSize(width: width, height: 240))
                 split.setTerminalShares(weights)
                 window.layoutIfNeeded()
@@ -146,11 +149,12 @@ final class CalmChromeTests: XCTestCase {
                         XCTAssertGreaterThanOrEqual(action.frame.width, 32)
                         XCTAssertEqual(action.accessibilityLabel(), "Reclaim terminal control")
                         XCTAssertTrue(action.target === pane.terminal)
-                        if pane.frame.width <= 65 {
+                        if pane.frame.width < 92 {
                             XCTAssertEqual(action.imagePosition, .imageOnly)
                             XCTAssertNotNil(action.image)
-                        } else if pane.frame.width < 110 {
+                        } else if pane.frame.width < 176 {
                             XCTAssertEqual(action.title, "Reclaim")
+                            XCTAssertEqual(action.imagePosition, .noImage)
                         } else {
                             XCTAssertEqual(action.title, "Reclaim Input")
                             XCTAssertFalse(badge.label.isHidden)
@@ -163,6 +167,13 @@ final class CalmChromeTests: XCTestCase {
                         XCTAssertNil(badge.reclaimButton.target)
                     }
                 }
+            }
+            if kind == .agent {
+                let first = try XCTUnwrap(split.terminalPanes.first)
+                XCTAssertEqual(button.imagePosition, .imageOnly)
+                first.receive(PaneStatus(text: "80 cols × 24 rows", kind: .geometry))
+                XCTAssertTrue(window.firstResponder === first.terminal)
+                XCTAssertNil(button.target)
             }
         }
     }
