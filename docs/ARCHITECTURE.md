@@ -386,6 +386,13 @@ wakes, a compatible watcher that exhausted its retry can subscribe again
 on the existing attachment. An active watcher gets one fresh retry. The
 retry delay is interruptible and a cancelled watcher cannot restart.
 
+The first persistent pane registers one process-wide observer for Mac
+wake notifications. On the main queue it takes a snapshot of weak
+references to the attached panes, including tabs in the background.
+Each pane checks its writer before resuming updates. Closing a pane or
+losing its writer removes it from the group. No wake grants approval or
+reattaches an ended session.
+
 All panes observe the lifetime of the same data connection. Input, IME
 composition, drops and pastes wait for the first screen. Once a live
 screen exists, a failed refresh or a snapshot outstanding for two seconds

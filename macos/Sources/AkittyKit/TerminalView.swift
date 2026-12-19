@@ -46,6 +46,17 @@ struct RenderReuse: Equatable {
 }
 
 @MainActor public final class TerminalView: NSView, @preconcurrency NSTextInputClient {
+    // Repeatedly adding and removing the last wake observer can leave a
+    // power notifier behind in AppKit. Register once, on the first workspace.
+    private static let wakingPanes = NSHashTable<TerminalView>.weakObjects()
+    private static let wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { _ in
+        MainActor.assumeIsolated {
+            for view in TerminalView.wakingPanes.allObjects { view.workspaceDidWake() }
+        }
+    }
+
     private var sessionStorage: TerminalSession?
     public var session: TerminalSession { sessionStorage! }
     public var onExit: (() -> Void)?
@@ -326,8 +337,8 @@ struct RenderReuse: Equatable {
         if let lifetime = session.workspaceWriterLifetime {
             workspaceScreenDeadline = WorkspaceScreenDeadline { [weak self] in self?.workspacePollDelayed() }
             NotificationCenter.default.addObserver(self, selector: #selector(writerDidEnd), name: WorkspaceConnection.writerEnded, object: lifetime)
-            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(workspaceDidWake),
-                                                              name: NSWorkspace.didWakeNotification, object: nil)
+            _ = Self.wakeObserver
+            Self.wakingPanes.add(self)
         }
         // Un-occluding or un-hiding must not wait for the safety tick.
         NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: NSWindow.didChangeOcclusionStateNotification, object: nil)
@@ -345,7 +356,6 @@ struct RenderReuse: Equatable {
         timer?.invalidate(); refreshLink?.invalidate()
         workspaceUpdates?.cancel()
         NotificationCenter.default.removeObserver(self)
-        if sessionStorage?.workspace != nil { NSWorkspace.shared.notificationCenter.removeObserver(self) }
     }
     @objc private func preferencesChanged() {
         // A stopped terminal has no session behind it; a late notification must not surface an error.
@@ -364,6 +374,7 @@ struct RenderReuse: Equatable {
             sshReview?.stop()
             onWillShutdown?(); onWillShutdown = nil
             stopped = true
+            if session.workspace != nil { Self.wakingPanes.remove(self) }
             automaticRefresh.invalidate()
             workspaceScreenDeadline = nil
             timer?.invalidate(); timer = nil
@@ -576,10 +587,13 @@ struct RenderReuse: Equatable {
         }
         requestAutomaticRefresh()
     }
-    @objc private func workspaceDidWake(_ note: Notification) {
+    private func workspaceDidWake() {
+        guard !stopped, !workspaceDisconnectReported else { return }
+        // Poll first so a writer lost during sleep retires its watcher
+        // before we consider restarting a parked subscription.
+        poll()
         guard !stopped, !workspaceDisconnectReported else { return }
         workspaceUpdates?.resumeAfterWake()
-        poll()
         if paneVisible { redraw() }
     }
     @objc private func writerDidEnd(_ note: Notification) {
@@ -597,6 +611,7 @@ struct RenderReuse: Equatable {
     private func reportWorkspaceDisconnect() {
         guard !stopped, !workspaceDisconnectReported else { return }
         workspaceDisconnectReported = true
+        Self.wakingPanes.remove(self)
         workspaceSnapshotStale = false
         workspaceScreenDeadline = nil
         sshReview?.stop()

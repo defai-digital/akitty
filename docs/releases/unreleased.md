@@ -1,5 +1,8 @@
 # Unreleased
 
+- Reopening workspaces keeps one Mac wake observer across all windows.
+  This prevents power notifications from accumulating with each detach.
+  Hidden tabs still check for new output after a wake.
 - Closing a fully covered terminal window skips its animation. This
   avoids a stall seen when repeatedly detaching and reopening a project
   while the Mac was locked. Visible windows keep their usual animations.
