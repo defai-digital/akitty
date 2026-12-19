@@ -502,6 +502,24 @@ daemon, AppKit view or renderer. They cover 41 client runs over three
 short intervals. The paired study schedules 984 client runs across 72
 measurements. The control does not rule out occasional late wakes.
 
+The [third and final attempt](../benchmarks/results/workspace-background-frames-final-stopped-2026-12-19.json)
+ran on 19 December from 03:38 to 04:20 UTC after the shorter tests had
+ended. The three 72-hour tests and both project fixtures were active.
+The executable and driver hashes matched the second attempt. The archive
+adds the time of each trial launch and the one-, five- and fifteen-minute
+system load averages sampled at launch. The one-minute readings ranged
+from 4.22 to 10.35. These observations do not measure the load at a
+particular producer tick.
+
+Five pairs and the next single-pane candidate finished. The single-pane
+baseline stopped at active sample 15. At tick 242 the producer was already
+127,181,958 ns late before writing and 127,200,166 ns late after writing.
+The 18,208 ns difference again leaves the delay before output unexplained.
+The archive includes the unpaired candidate, the baseline's 101 idle
+endpoints and 15 active endpoints. **The 12-round comparison at `ed62246`
+is inconclusive.** All three attempts remain separate and excluded from
+the completed comparisons above.
+
 Run `python3 scripts/report-workspace-resources.py` with an archive path
 to recompute the statistics. Add `--include-interrupted` to inspect an
 incomplete attempt. The archives preserve each one-second observation,

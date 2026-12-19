@@ -279,9 +279,12 @@ class PairedWorkspaceReports(unittest.TestCase):
             ("background-longer", "97a04be", 12, 100, None),
             ("background-frames-latest-stopped", "ed62246", 12, 100, 2),
             ("background-frames-late-wake", "ed62246", 12, 100, 2),
+            ("background-frames-final-stopped", "ed62246", 12, 100, 2),
         ]
         for name, revision, rounds, seconds, stop in archives:
-            path = RESULTS / f"workspace-{name}-2026-12-18.json"
+            final = name == "background-frames-final-stopped"
+            day = 19 if final else 18
+            path = RESULTS / f"workspace-{name}-2026-12-{day}.json"
             data = json.loads(path.read_bytes())
             self.assertIn(f"(../benchmarks/results/{path.name})", text)
             self.assertRegex(data["baseline"], "^62e5da1[0-9a-f]{33}$")
@@ -292,15 +295,20 @@ class PairedWorkspaceReports(unittest.TestCase):
             if stop:
                 failed = data["interruption"]
                 role = "candidate" if name == "background-frames-latest-stopped" else "baseline"
-                panes = 1 if name == "background-frames-late-wake" else 8
+                panes = 1 if final or name == "background-frames-late-wake" else 8
                 self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, panes, role))
                 if role == "candidate":
                     self.assertIn("active sample 0 at 0.000 s, pane 1: client exited", failed["reason"])
                 if panes == 1:
-                    self.assertIn("status 27 (late wake at tick 924, wake +138812541 ns, finish +138829625 ns)", failed["reason"])
+                    tick, wake, finish, active = ((242, 127181958, 127200166, 15) if final
+                                                 else (924, 138812541, 138829625, 83))
+                    self.assertIn(f"status 27 (late wake at tick {tick}, wake +{wake} ns, finish +{finish} ns)",
+                                  failed["reason"])
                     endpoints = failed["partial_endpoints"]
-                    self.assertEqual((len(endpoints["idle"]), len(endpoints["active"])), (101, 83))
+                    self.assertEqual((len(endpoints["idle"]), len(endpoints["active"])), (101, active))
                     self.assertEqual(failed["preceding"]["report"]["panes"], 1)
+                    if final:
+                        self.check_final_attempt(data, text)
                 self.assertEqual(len(data["pairs"]), (stop - 1) * 3 + (2 if panes == 1 else 1))
                 with self.assertRaisesRegex(ValueError, "Interrupted trial"):
                     compare(data)
@@ -327,6 +335,27 @@ class PairedWorkspaceReports(unittest.TestCase):
                         if field == "cpu_percent":
                             cells.append(" to ".join(f"{n:+.1f}%" for n in metric["range_percent"]))
                     self.assertIn("| " + " | ".join(cells) + " |", text)
+
+    def check_final_attempt(self, data, text):
+        previous = json.loads((RESULTS / "workspace-background-frames-late-wake-2026-12-18.json").read_bytes())
+        for role in ("baseline", "candidate"):
+            for key in ("producer_sha256", "helper_sha256", "probe_sha256"):
+                self.assertEqual(previous["pairs"][0][role]["report"][key], data["pairs"][0][role]["report"][key])
+        failed = data["interruption"]
+        expected = [(pair["pair"], pair["panes"], role, pair[role]["start"])
+                    for pair in data["pairs"] for role in pair["order"]]
+        expected.extend([(2, 1, "candidate", failed["preceding"]["start"]), (2, 1, "baseline", failed["start"])])
+        starts = data["trial_starts"]
+        self.assertEqual(len(starts), len(expected))
+        for entry, (pair, panes, role, start) in zip(starts, expected):
+            self.assertEqual((entry["pair"], entry["panes"], entry["role"]), (pair, panes, role))
+            delta = (read_timestamp(start) - read_timestamp(entry["utc"])).total_seconds()
+            self.assertTrue(0 <= delta < 5)
+            self.assertEqual(len(entry["load"]), 3)
+            self.assertTrue(all(math.isfinite(n) and n >= 0 for n in entry["load"]))
+        loads = [s["load"][0] for s in starts]
+        self.assertIn(f"{min(loads):.2f} to {max(loads):.2f}", text)
+        self.assertEqual(starts[-1]["utc"], failed["start"])
 
     def check_daemon_rss(self, data, panes, text):
         column = data["sample_columns"].index("daemon.rss_bytes")
