@@ -1,0 +1,31 @@
+{
+  "panes": 4,
+  "tabs": 2,
+  "reattachments": 1000,
+  "verified_files_after_writes": 2000,
+  "verified_program_grids": 4000,
+  "verified_shell_resize_signals": 2000,
+  "versions": {
+    "vim": "VIM - Vi IMproved 9.0 (2022 Jun 28, compiled Feb 16 2025 05:23:41)",
+    "nvim": "NVIM v0.7.2",
+    "tmux": "tmux 3.3a"
+  },
+  "daemon_before": {
+    "rss_kib": 2308,
+    "descriptors": 5,
+    "threads": 1
+  },
+  "daemon_after": {
+    "rss_kib": 5900,
+    "descriptors": 5,
+    "threads": 2
+  },
+  "schema": 1,
+  "helper_sha256": "55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581",
+  "platform": "Linux",
+  "os_release": "6.8.0-117-generic",
+  "architecture": "aarch64",
+  "detached_seconds_per_round": 60.0,
+  "elapsed_seconds": 60021.467,
+  "result": "pass"
+}

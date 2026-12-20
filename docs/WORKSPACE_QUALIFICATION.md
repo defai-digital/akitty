@@ -39,7 +39,7 @@ tests verify execution separately with files written by private shells.
 | Q8. Foreground input P95 ≤ 100 ms | [Input under output](PERFORMANCE.md#workspace-output-across-displays) uses eight continuously updating background panes. | Check performance on the second Mac. The probe excludes hardware keyboard and panel response time. |
 | Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment), [500 shutdowns](PERFORMANCE.md#daemon-memory-after-workspace-shutdown), [detached host counters](#host-memory-after-detaching) and [interactive workloads](PERFORMANCE.md#workspace-output-across-displays) cover different costs. | The hidden comparison at `ed62246` stopped three times and remains inconclusive. Review individual increases above 10%, including the Mac's 52.177% post-shutdown RSS increase, separately from combined totals and long-run growth. |
 | Q10. Paired throughput | [Two sets of 24 pairs](PERFORMANCE.md#workspace-pty-and-headless-checks) against 2.7.3. The [repeat](PERFORMANCE.md#repeat-after-workspace-transport-changes) found a 3.96% median drop in native synchronized-screen throughput with 11 losses over 5%. | Track that workload and investigate any reproducible decline over 5% on the candidate. |
-| Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, offscreen software and Metal image replacement across tabs, and input regressions. | Exercise real input methods and third-party programs interactively. |
+| Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, offscreen software and Metal image replacement across tabs, and input regressions. [Live editors](#editor-and-shell-checks-after-the-pty-startup-changes) cover file writes and resize signals. | Exercise real input methods and third-party programs interactively. |
 | Q12. Local decisions | [Approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) cover concurrent decisions, cancellation, expiry, detach and uncertain delivery. The [private host](SIRI.md#test-app-intents-in-a-private-app) checks refusal when a signing identity cannot be verified. | Confirm the target, one-shot decision and receipt in the Developer ID signed app. Keep SSH preview assessment separate. |
 | Q13. Wake and helper loss | [Delayed screens](../macos/Tests/AkittyKitTests/WorkspaceDelayTests.swift), [two groups of panes](../macos/Tests/AkittyKitTests/WorkspaceWakeTests.swift) and [four shell identities](../macos/Tests/AkittyKitTests/SleepWakeTests.swift) use simulated wake. [Reconnection](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) checks replacement and removal. | Run the [physical sleep and wake checks](../CONTRIBUTING.md#check-system-sleep-and-wake) with local and SSH workspaces. |
 | Q14. Accessibility | [System accessibility audit](../macos/Tests/AkittyKitTests/WorkspaceAccessibilityTests.swift) and keyboard tests exercise review controls and workspace selection. | Have a person complete the [VoiceOver and keyboard walkthrough](ACCESSIBILITY.md#workspace-walkthrough) and record the outcome. |
@@ -910,6 +910,39 @@ to five descriptors and two threads after the last pane closed. This
 earlier harness checked the dimensions reported by the shell and tmux
 without counting their resize signals.
 
+### Editor and shell checks after the PTY startup changes
+
+The immediate and one-minute tests used separate daemons. Each started
+on 19 December. The two Linux runs overlapped for about four minutes.
+The Mac used the packaged helper. The isolated Linux containers used
+the same helper binary as the Linux startup checks. The Rust sources and
+both harness scripts were identical at `8acf561` and `52ec221`. The last
+column gives reattachments, file comparisons, program grid checks and
+resize signals, in that order. Compare counts across the four tests.
+Elapsed times include detached waits and do not measure input latency.
+
+| Run | Programs | Elapsed s | Reattaches · files · grids · signals |
+| --- | --- | ---: | ---: |
+| [Mac, immediate](qualification/workspace-macos-vim-quick-52ec221.json) | Vim 9.1 and a shell | 21.171 | 1,000 · 1,000 · 2,000 · 1,000 |
+| [Mac, 60 seconds away](qualification/workspace-macos-vim-away-52ec221.json) | Vim 9.1 and a shell | 60,031.137 | 1,000 · 1,000 · 2,000 · 1,000 |
+| [Linux, immediate](qualification/workspace-linux-editors-quick-52ec221.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell | 251.204 | 1,000 · 2,000 · 4,000 · 2,000 |
+| [Linux, 60 seconds away](qualification/workspace-linux-editors-away-52ec221.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell | 60,021.467 | 1,000 · 2,000 · 4,000 · 2,000 |
+
+Each longer test requested a 60-second wait after confirming that the
+workspace was detached on each of 1,000 rounds. These reports record the
+requested delay and total time only. They cannot reconstruct the length
+of each pause or explain the difference in Linux time outside the
+requested pauses. The two Linux runs used separate containers.
+
+All four trials checked the original process IDs, including the shell
+inside tmux on Linux. One grid check counts one verified marker per
+program and round. The marker included the PID and dimensions. Each
+editor write had to preserve the earlier file and append the expected
+Chinese text and dimensions. Both shell cases checked a resize flag
+that was reset after each marker. It could also be set between rounds.
+These checks use scripted input. Physical input methods, visual rendering
+and custom editor configurations need separate tests.
+
 ## Concurrent agent sessions
 
 | Run | Simultaneous Muse Code processes | Verified ACP responses on screen | Reattachments | Clean exits |
@@ -1190,9 +1223,12 @@ throughput or keyboard-to-screen latency.
 ## Reproduce the longer runs
 
 Use the revisions below to repeat the recorded checks. The current editor
-harness also checks resize signals during the longer test.
+harness also checks resize signals during the longer test. For the
+immediate editor runs use `--detached-seconds 0`. The first command uses
+the Mac app bundle. The second uses the release helper on Linux.
 
 ```sh
+python3 scripts/qualify-workspace-tools.py --helper build/Akitty.app/Contents/MacOS/akitty-workspace --tools vim --rounds 1000 --detached-seconds 60
 python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux --rounds 1000 --detached-seconds 60
 python3 scripts/workspace-soak.py --workspaces 8 --panes 4 --seconds 3600 --cycles 20 --interval 2 --reattach-every 20
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 3600 --cycles 20 --interval 3 --reattach-every 40
@@ -1305,6 +1341,8 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac packaged helper cycles and host interruptions | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions and display changes | `25ee3b2` | `25ee3b2` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after the window close change | `8f40f57` | `8f40f57` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Mac editor reattachments, immediate and one minute | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Linux editor reattachments, immediate and one minute | `8acf561` | `52ec221` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
 | Mac host interruptions after relay cleanup | `f8ffd84` | `f8ffd84` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after status overlay changes | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux shell cycles and SSH interruptions | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |

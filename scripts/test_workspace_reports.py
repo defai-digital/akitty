@@ -960,6 +960,34 @@ class WorkspaceReports(unittest.TestCase):
                 self.assertGreaterEqual(times[-1], data["requested_seconds"] / cycles)
                 self.assertLessEqual(times[-1], data["elapsed_seconds"])
 
+    def test_editor_runs_match_the_helper_and_separate_immediate_and_minute_detaches(self):
+        base = DOCS / "qualification"
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        for name, platform, title, previous, reference in (
+            ("macos-vim", "Darwin", "Mac", "bc36199", "appkit-recovery-100-52ec221"),
+            ("linux-editors", "Linux", "Linux", "0ae4889", "workspace-linux-cycles-8acf561"),
+        ):
+            earlier = json.loads((base / f"workspace-{name}-{previous}.json").read_bytes())
+            helper = json.loads((base / f"{reference}.json").read_bytes())["helper_sha256"]
+            versions = earlier["versions"]
+            tools = versions["vim"].split(" (", 1)[0].replace("VIM - Vi IMproved ", "Vim ")
+            if platform == "Linux":
+                nvim = versions["nvim"].replace("NVIM v", "Neovim ")
+                tools += f", {nvim}, {versions['tmux']}"
+            system = set()
+            for mode, label, seconds in (("quick", "immediate", 0), ("away", "60 seconds away", 60)):
+                filename = f"workspace-{name}-{mode}-52ec221.json"
+                with self.subTest(report=filename):
+                    data = json.loads((base / filename).read_bytes())
+                    self.assertEqual((data["platform"], data["helper_sha256"]), (platform, helper))
+                    system.add(data["os_release"])
+                    for key in ("versions", "panes", "tabs", "architecture"):
+                        self.assertEqual(data[key], earlier[key])
+                    self.assertEqual((data["reattachments"], data["detached_seconds_per_round"]), (1000, seconds))
+                    self.assertIn(f"| [{title}, {label}](qualification/{filename}) | {tools} and a shell | "
+                                  f"{data['elapsed_seconds']:,.3f} |", text)
+            self.assertEqual(len(system), 1)
+
     def check_programs(self, data, filename):
         rounds = data["reattachments"]
         editors = len({"vim", "nvim"} & data["versions"].keys())
