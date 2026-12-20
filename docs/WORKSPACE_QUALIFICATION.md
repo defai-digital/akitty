@@ -32,7 +32,7 @@ tests verify execution separately with files written by private shells.
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [display scale changes](#restoring-splits-across-display-scales), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
 | Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fully covered windows](#fully-covered-windows), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | The [long memory comparison](#long-memory-comparisons-with-moving-and-fixed-panes) flagged growth with moves after an earlier 10.541% RSS increase. Repeat on the distribution candidate. |
-| Q4. 100 SSH interruptions | [Short and four-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
+| Q4. 100 SSH interruptions | [Short, four-minute and five-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions), [repeated window closes](#repeated-window-closes-with-three-coding-clients) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
 | Q7. Visible output P95 ≤ 50 ms | [Three display modes](PERFORMANCE.md#workspace-output-across-displays) show repeated passes at 75 and 120 Hz. [Per-frame measurements](PERFORMANCE.md#workspace-presentation-by-frame) confirm the 30 Hz delay. | The 30 Hz result remains outside the target. |
@@ -1085,9 +1085,11 @@ attach had to recover the original workspace ID, layout, focus, four
 process identities, private shell variables and all delayed lines.
 Review stayed off. All four shells accepted fresh input on every round.
 
-Runs at `8acf561`, `f8ffd84` and `52ec221` used three seconds idle and
-at least three seconds disconnected in each round. All runs used an
-isolated Linux container on the Mac.
+The short runs at `8acf561`, `f8ffd84` and `52ec221` used three seconds
+idle and at least three seconds disconnected in each round. A second
+run at `52ec221` used the same helper build for 100 more interruptions
+with five minutes idle and at least five minutes disconnected each time.
+All runs used an isolated Linux container on the Mac.
 
 | Test | Reconnects | Duration | Attach P50 | Attach P95 | Slowest attach |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -1095,6 +1097,7 @@ isolated Linux container on the Mac.
 | [AppKit SSH at `8acf561`](qualification/appkit-ssh-reconnects-8acf561.json) | 100 | 729.676 s | 314.04 ms | 432.03 ms | 1,201.99 ms |
 | [AppKit SSH at `f8ffd84`](qualification/appkit-ssh-reconnects-f8ffd84.json) | 100 | 728.208 s | 292.04 ms | 418.81 ms | 545.40 ms |
 | [AppKit SSH at `52ec221`](qualification/appkit-ssh-reconnects-52ec221.json) | 100 | 730.805 s | 319.13 ms | 346.23 ms | 436.22 ms |
+| [AppKit SSH at `52ec221`, five minutes away](qualification/appkit-ssh-reconnects-52ec221-long.json) | 100 | 60,125.767 s | 309.04 ms | 350.34 ms | 449.86 ms |
 
 Attach timing ends when all four snapshots contain the delayed output,
 before the follow-up input check. The [reproduction instructions](../CONTRIBUTING.md#optional-qualification-runs)
@@ -1109,6 +1112,7 @@ medians in rounds 11–20 and 91–100. Peaks include all 100 samples.
 | AppKit SSH at `8acf561` | 108536 → 109008 | 109552 | 17 → 17 | 17 |
 | AppKit SSH at `f8ffd84` | 108376 → 107384 | 109072 | 17 → 17 | 17 |
 | AppKit SSH at `52ec221` | 102392 → 104096 | 104384 | 17 → 17 | 17 |
+| AppKit SSH at `52ec221`, five minutes away | 99144 → 104472 | 104768 | 17 → 17 | 17 |
 
 ## SSH permission review and App Intents
 
@@ -1211,6 +1215,7 @@ scripts/test-workspace-agent-hooks.sh --rounds 100 --interval 8
 scripts/test-workspace-ssh-mac.sh
 scripts/test-workspace-ssh-mac.sh --agents
 scripts/test-workspace-ssh-mac.sh --reconnects 100 6
+scripts/test-workspace-ssh-mac.sh --reconnects 100 600
 # From a clean release build at the measured revision
 scripts/test-app-intents.sh --check-release --check-interruptions 100 8
 ```

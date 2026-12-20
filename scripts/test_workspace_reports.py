@@ -1061,9 +1061,11 @@ class WorkspaceReports(unittest.TestCase):
                               cycles["helper_sha256"])
         self.check_reconnects("52ec221132beb7faaa04e1e7ffb67bda45f264c2", 6, "AppKit SSH at `52ec221`",
                               cycles["helper_sha256"])
+        self.check_reconnects("52ec221132beb7faaa04e1e7ffb67bda45f264c2", 600,
+                              "AppKit SSH at `52ec221`, five minutes away", cycles["helper_sha256"], suffix="-long")
 
-    def check_reconnects(self, source, hold, label, helper):
-        filename = f"qualification/appkit-ssh-reconnects-{source[:7]}.json"
+    def check_reconnects(self, source, hold, label, helper, *, suffix=""):
+        filename = f"qualification/appkit-ssh-reconnects-{source[:7]}{suffix}.json"
         ssh = runpy.run_path(str(Path(__file__).with_name("check-ssh-reconnects.py")))
         report = ssh["load_report"](DOCS / filename)
         summary = ssh["validate"](report)
@@ -1075,7 +1077,7 @@ class WorkspaceReports(unittest.TestCase):
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(report["helper_sha256"], text)
         latency = summary["reconnect_ms"]
-        self.assertIn(f'({filename}) | {summary["rounds"]} | {summary["elapsed_seconds"]:,.3f} s | '
+        self.assertIn(f'| [{label}]({filename}) | {summary["rounds"]} | {summary["elapsed_seconds"]:,.3f} s | '
                       f'{latency["p50"]:.2f} ms | {latency["p95"]:.2f} ms | {latency["max"]:,.2f} ms |', text)
         rss, fd = summary["host_rss_kib"], summary["descriptors"]
         self.assertIn(f'| {label} | {rss["warm_median"]:g} → {rss["final_median"]:g} | {rss["max"]} | '
