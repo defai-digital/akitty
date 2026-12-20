@@ -2,6 +2,7 @@
 
 from collections import Counter
 from copy import deepcopy
+from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
@@ -17,6 +18,18 @@ import unittest
 DOCS = Path(__file__).resolve().parents[1] / "docs"
 analyze_remount = runpy.run_path(str(Path(__file__).with_name("check-remount.py")))["analyze"]
 duration = runpy.run_path(str(Path(__file__).with_name("check-workspace-duration.py")))
+
+
+def compare_detached_growth(moving, fixed):
+    """Apply the move investigation rule to one metric using exact half-byte medians."""
+    def growth(measured):
+        return 100 * (Fraction(measured["end_median"]) / Fraction(measured["start_median"]) - 1)
+
+    change = growth(moving)
+    gap = change - growth(fixed)
+    late = moving["late_medians"]
+    investigate = change > 10 and gap >= 5 and moving["late_rises"] >= 3 and late[-1] > late[0]
+    return gap, investigate
 
 
 class WorkspaceDuration(unittest.TestCase):
@@ -515,6 +528,83 @@ class WorkspaceReports(unittest.TestCase):
         self.assertGreater(change, 10)
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
         self.assertIn(f"{change:.3f}% increase, from {first:,g} to {later:,g} KiB", " ".join(text.split()))
+
+    def test_moving_growth_uses_unrounded_percentage_points_and_strict_late_increases(self):
+        def compare(last, control, prefix=(101, 102, 102, 103)):
+            late = [*prefix, last]
+            moving = dict(start_median=100, end_median=last, late_medians=late,
+                          late_rises=sum(b > a for a, b in zip(late, late[1:])))
+            return compare_detached_growth(moving, dict(start_median=100, end_median=control))
+
+        self.assertEqual(compare(110, 90), (20, False))
+        self.assertEqual(compare(111, 106), (5, True))
+        self.assertEqual(compare(111, 90), (21, True))
+        self.assertFalse(compare(111, 106, (101, 101, 101, 103))[1])
+        self.assertFalse(compare(111, 106, (111, 112, 113, 114))[1])
+        moving = dict(start_median=500000, end_median=560000, late_rises=4,
+                      late_medians=[520000, 530000, 540000, 550000, 560000])
+        fixed = dict(start_median=500000, end_median=535000.5)
+        gap, investigate = compare_detached_growth(moving, fixed)
+        self.assertEqual(f"{float(gap):.3f}", "5.000")
+        self.assertFalse(investigate)
+        fixed["end_median"] = 500000
+        for last, expected in ((549999.5, False), (550000, False), (550000.5, True)):
+            moving["end_median"] = moving["late_medians"][-1] = last
+            self.assertEqual(compare_detached_growth(moving, fixed)[1], expected)
+
+    def check_memory_pair(self, tag, label, source, helper, moving, fixed):
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        builds, memory = [], []
+        for mode, suffix, moves, (fixture, flags) in (
+            ("moving", "moves", 12000, moving), ("fixed", "fixed", 0, fixed)
+        ):
+            filename = f"appkit-remount-memory-{tag}-{suffix}.json"
+            data = self.check_remount(filename, 1000, 8, 42, source=source, helper=helper, moves=moves,
+                                      schema=3 if moves else 1, flags=flags)
+            self.assertEqual(data["fixture_sha256"], fixture)
+            builds.append((data["source"], data["macos"], data["architecture"]))
+            workload = f"{label} {mode}"
+            self.assertIn(f"| [{workload}](qualification/{filename}) |", text)
+            self.check_memory_table(workload, data)
+            summary = analyze_remount(data)
+            memory.append(summary["host_memory"])
+            before, after = data["daemon_before"], data["daemon_after"]
+            changes = [f"{before[k]} → {after[k]}" for k in ("descriptors", "threads", "rss_kib")]
+            warnings = ", ".join(f"`{field}`" for field in flags) or "None"
+            self.assertIn("| " + " | ".join([workload, *changes, warnings]) + " |", text)
+            for process in ("host", "helper"):
+                stats = summary[process]
+                cells = [f"{workload} {process}"]
+                for key in ("rss_kib", "descriptors", "threads"):
+                    pair = stats[key]
+                    cells.append(f"{pair['start_median']:g} → {pair['end_median']:g}")
+                    if key == "rss_kib":
+                        cells.extend([f"{pair['change_percent']:+.3f}%", str(pair["peak"])])
+                cells.append(f"{stats['active_cpu_percent']:.3f}%")
+                self.assertIn("| " + " | ".join(cells) + " |", text)
+        self.assertEqual(builds[0], builds[1])
+        first, second = memory
+
+        def late(stats):
+            values = stats["late_medians"]
+            self.assertEqual(len(values), 5)
+            self.assertEqual(stats["late_rises"], sum(b > a for a, b in zip(values, values[1:])))
+            return ", ".join(f"{v / 2**20:.2f}" for v in values) + f" ({stats['late_rises']}/4)"
+
+        for key, name in (("footprint_bytes", "Footprint"), ("malloc_in_use_bytes", "Malloc in use")):
+            gap, investigate = compare_detached_growth(first[key], second[key])
+            self.assertIn(f"| `{source}` | {name} | {float(gap):+.3f} | {late(first[key])} | "
+                          f"{late(second[key])} | {'Yes' if investigate else 'No'} |", text)
+
+    def test_long_remount_pairs_keep_the_individual_flags_and_move_investigations(self):
+        self.check_memory_pair(
+            "long", "Long", "ed78b71",
+            "384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd",
+            ("294aea1487fb5c8a5038fb82d8e3694e9b7ddc38b16f51c908254a6a303d23f4",
+             ["host_memory.footprint_bytes", "host_memory.malloc_in_use_bytes", "host.rss_kib"]),
+            ("bbccb8c24b4046b61b56220e1ca98359b6842ed96718744e7adf4786f83dabff",
+             []),
+        )
 
     def test_memory_counter_trials_distinguish_footprint_from_rss_growth(self):
         debug = "93f9448625780008b709c3c918bf0f5dde1b4f118c0c3dfa74606b47d9a5da5c"

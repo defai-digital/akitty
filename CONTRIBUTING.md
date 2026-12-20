@@ -428,10 +428,13 @@ last five windows and counts strict increases between neighbors. The
 allocated byte and block counts provide context. A larger allocation
 can reflect retained capacity even when fewer bytes are in use.
 
-Investigate the move path first if either flagged counter grows at
-least five percentage points more than in the fixed layout, rises in
-at least three of the four late comparisons and ends above its first
-late median. Inspect comparable growth in both runs for shared causes.
+Evaluate footprint and malloc bytes in use separately using unrounded
+medians. Investigate moves first if growth on the moving layout
+exceeds 10%, is at least five percentage points higher than on the
+fixed layout and shows a late increase. For that last condition, the
+moving median must rise in at least three of four late comparisons
+and end above the first late median. Inspect comparable growth in
+both runs for shared causes.
 A single pair cannot separate run order, changes in background load
 or allocator behavior from a change in retained objects. Confirm a
 retained object or an allocation site before proposing a runtime fix.
