@@ -23,6 +23,40 @@ SPEC.loader.exec_module(echo)
 ssh_report = runpy.run_path(str(ROOT / "scripts/check-ssh-reconnects.py"))
 
 
+class WorkspaceToolTests(unittest.TestCase):
+    def test_detached_wait_records_the_actual_interval_and_rejects_short_pauses(self):
+        pause = runpy.run_path(str(ROOT / "scripts/qualify-workspace-tools.py"))["measured_pause"]
+        with mock.patch("time.sleep") as sleep, mock.patch("time.monotonic_ns", side_effect=[
+                10, 11, 20, 60_000_000_020, 30, 60_000_000_031, 40, 60_000_000_039]):
+            self.assertEqual(pause(0), 1)
+            self.assertEqual(pause(60), 60_000_000_000)
+            self.assertEqual(pause(60), 60_000_000_001)
+            with self.assertRaisesRegex(RuntimeError, "short detached wait"):
+                pause(60)
+            self.assertEqual(sleep.call_args_list, [mock.call(0)] + 3 * [mock.call(60)])
+
+    def test_resize_marker_needs_a_new_signal_same_pid_and_matching_snapshot(self):
+        tools = runpy.run_path(str(ROOT / "scripts/qualify-workspace-tools.py"))
+
+        def check(line, cols=86, rows=24, height=24, tool="tmux", baseline=7):
+            frame = dict(cols=cols, rows=rows, lines=[line] + [""] * (height - 1))
+            with mock.patch.object(tools["soak"], "rpc", return_value={"changed": True}), \
+                    mock.patch.object(tools["soak"], "call", return_value=frame):
+                return tools["expect_marker"](None, 1, None, tool, 3, "42", 86, 24, baseline)
+
+        marker = "tmux-3-中文-42-24x86-8"
+        self.assertEqual(check(marker), marker)
+        self.assertEqual(check("vim-3-中文-42-24x86", tool="vim", baseline=None), "vim-3-中文-42-24x86")
+        for count in (6, 7):
+            with self.assertRaisesRegex(RuntimeError, "fresh resize signal"):
+                check(f"tmux-3-中文-42-24x86-{count}")
+        with self.assertRaisesRegex(RuntimeError, "changed PID"):
+            check("tmux-3-中文-41-24x86-8")
+        for changes in (dict(cols=85), dict(rows=23), dict(height=25)):
+            with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, "snapshot grid"):
+                check(marker, **changes)
+
+
 class SSHReconnectTests(unittest.TestCase):
     def report(self, count=2):
         return dict(schema=1, result="pass", source="a" * 40, modified_source=False, helper_sha256="b" * 64,

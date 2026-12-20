@@ -451,12 +451,23 @@ python3 scripts/qualify-workspace-tools.py --tools vim nvim tmux \
   --rounds 1000 --detached-seconds 0 >build/workspace-tools.json
 ```
 
-Each round closes all connections, checks the detached state, then restores
-the saved layout and changes the terminal size. The test checks the original
-PIDs, each application's new dimensions, notifications and exact UTF-8 file
-contents after every edit. It exits the programs, checks their exit status
-and waits for the original shells to return. The test allows 1–1,000 rounds
-and 0–240 seconds detached per round. It exercises the daemon PTYs directly
+Each round closes all connections, checks the detached state, waits, then
+restores the saved layout and changes the terminal size. Specify 1–1,000
+rounds and 0–240 seconds per wait. Schema 2 reports mark this input as
+`scripted_pty` and record the actual wait in `detached_waits_ns` for each
+round. The monotonic clock starts after the daemon confirms detach and
+stops before reconnecting. Total time also includes startup, editing and
+shutdown. These timings do not measure visible latency.
+
+For each shell, including the one inside tmux, the test reads a signal
+counter after attaching and before resizing. The count must increase
+and the shell must report the target dimensions. Duplicate signals are
+allowed. One verified signal check counts one shell per round. A grid
+check requires matching program dimensions, PID, snapshot dimensions
+and row count. The test reads back the exact UTF-8 bytes after each
+editor write. It then closes the programs, checks exit status and the
+return to the original shells, and waits for the tracked editor and
+tmux processes to exit. The test exercises the daemon PTYs directly
 without a GUI or SSH connection.
 
 To exercise OpenSSH with a Linux helper, use Docker and a committed tree.

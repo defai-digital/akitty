@@ -26,7 +26,7 @@ def send(data, pane, text):
     soak.call(data, pane, "input", text=text + "\r")
 
 
-def expect(data, pane, watcher, pattern):
+def expect(data, pane, watcher, pattern, *, grid=None):
     """Require an update as well as the new visible text, even after reattachment."""
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:
@@ -35,6 +35,8 @@ def expect(data, pane, watcher, pattern):
         screen = soak.call(data, pane, "snapshot", compact=True)
         for line in screen["lines"]:
             if match := re.fullmatch(pattern, line.strip()):
+                if grid is not None and ((screen["cols"], screen["rows"]) != grid or len(screen["lines"]) != grid[1]):
+                    raise RuntimeError(f"pane {pane} showed a marker on the wrong snapshot grid")
                 return match
     raise TimeoutError(f"pane {pane} did not display {pattern!r} after a notification")
 
@@ -46,11 +48,34 @@ def detach(stack, path):
                                   for item in soak.rpc(listing, "list")))
 
 
+def expect_marker(data, pane, watcher, tool, index, pid, cols, rows, baseline=None):
+    pattern = rf"{tool}-{index}-中文-(\d+)-{rows}x{cols}"
+    if baseline is not None:
+        pattern += r"-(\d+)"
+    result = expect(data, pane, watcher, pattern, grid=(cols, rows))
+    if result[1] != pid:
+        raise RuntimeError(f"{tool} changed PID on round {index}")
+    if baseline is not None and int(result[2]) <= baseline:
+        raise RuntimeError(f"{tool} lacked a fresh resize signal on round {index}")
+    return result[0]
+
+
+def measured_pause(seconds):
+    start = time.monotonic_ns()
+    time.sleep(seconds)
+    elapsed = time.monotonic_ns() - start
+    if elapsed < round(seconds * 1_000_000_000):
+        raise RuntimeError("short detached wait")
+    return elapsed
+
+
 def exercise(args, work, path, shell, tools, env):
     original = {}
     running = {}
     expected = {}
     tmux_server = None
+    waits = []
+    grids = files = signals = 0
     with ExitStack() as stack:
         data = stack.enter_context(soak.connect(path))
         panes, layout = soak.open_workspace(data, NAME, shell, len(tools) + 1)
@@ -100,41 +125,51 @@ def exercise(args, work, path, shell, tools, env):
             if tool in ("shell", "tmux"):
                 # Keep the shell in the foreground group while stty runs so
                 # a delayed tmux resize also reaches the shell's trap.
-                send(data, pane, r"""set +m; resized=0; trap 'resized=1' WINCH && printf '\nwatching-%s\n' "$$" """)
+                send(data, pane, r"""set +m; winch=0; trap 'winch=$((winch + 1))' WINCH && printf '\nwatching-%s\n' "$$" """)
                 expect(data, pane, watchers[pane], f"watching-{running[pane]}")
 
         for index in range(1, args.rounds + 1):
             detach(stack, path)
-            time.sleep(args.detached_seconds)
+            waits.append(measured_pause(args.detached_seconds))
             data = stack.enter_context(soak.connect(path))
             if soak.rpc(data, "attach_layout", name=NAME)["layout"] != layout:
                 raise RuntimeError("layout changed during reattachment")
             watchers = subscribe()
             cols, rows = (86, 24) if index % 2 else (112, 36)
-            for pane in panes:
+            baseline = {}
+            for pane, tool in programs.items():
+                if tool in ("shell", "tmux"):
+                    # A delayed signal from a previous round can arrive while detached.
+                    # Read the counter in the original shell just before its resize.
+                    send(data, pane, fr"""before=$winch; printf '\narmed-{index}-%s-%s\n' "$$" "$before" """)
+                    armed = expect(data, pane, watchers[pane], rf"armed-{index}-{running[pane]}-(\d+)")
+                    baseline[pane] = int(armed[1])
                 soak.call(data, pane, "resize", cols=cols, rows=rows)
             for pane, tool in programs.items():
                 marker = f"{tool}-{index}-中文"
                 if tool in ("vim", "nvim"):
                     # Wait for the editor's own resize event before modifying the file.
-                    expect(data, pane, watchers[pane], f"grid-{rows}x{cols}")
+                    expect(data, pane, watchers[pane], f"grid-{rows}x{cols}", grid=(cols, rows))
                     # Enter insert mode through normal keystrokes. Let the editor
                     # report its own PID and grid, then check the actual file too.
                     send(data, pane, f"Go{marker}-\x12=getpid().'-'.&lines.'x'.&columns\r\x1b:w")
                 else:
                     # tmux propagates SIGWINCH to its own PTY asynchronously.
-                    send(data, pane, f"""n=0; while [ "$n" -lt 40 ]; do set -- $(stty size); """
-                         f"""[ "$resized $1 $2" = "1 {rows} {cols}" ] && break; n=$((n + 1)); sleep 0.05; done; """
-                         f"""[ "$resized" = 1 ] && printf '\\n{marker}-%s-%sx%s\\n' "$$" "$1" "$2"; resized=0""")
+                    send(data, pane, """n=0; while [ "$n" -lt 40 ]; do set -- $(stty size); """
+                         f"""[ "$winch" -gt "$before" ] && [ "$1 $2" = "{rows} {cols}" ] && break; """
+                         """n=$((n + 1)); sleep 0.05; done; """
+                         fr"""printf '\n{marker}-%s-%sx%s-%s\n' "$$" "$1" "$2" "$winch" """)
             for pane, tool in programs.items():
-                before = f"{tool}-{index}-中文"
-                result = expect(data, pane, watchers[pane], rf"{before}-(\d+)-{rows}x{cols}")
-                if running[pane] != result[1]:
-                    raise RuntimeError(f"{tool} changed PID on round {index}")
-                if pane in expected:
-                    expected[pane] += (result[0] + "\n").encode()
+                marker = expect_marker(data, pane, watchers[pane], tool, index, running[pane],
+                                       cols, rows, baseline.get(pane))
+                grids += 1
+                if pane in baseline:
+                    signals += 1
+                else:
+                    expected[pane] += (marker + "\n").encode()
                     file = work / f"{tool}.txt"
                     soak.wait_for(lambda: file.read_bytes() == expected[pane])
+                    files += 1
             if index == 1 or index % 100 == 0:
                 print(f"Verified round {index}/{args.rounds}", file=sys.stderr, flush=True)
         for pane, tool in programs.items():
@@ -142,15 +177,16 @@ def exercise(args, work, path, shell, tools, env):
                 continue
             send(data, pane, "exit" if tool == "tmux" else ":q")
             expect(data, pane, watchers[pane], f"returned-{original[pane]}-0")
+        # The tmux server is reparented outside the daemon's direct children.
+        exited = set(running.values()) - set(original.values())
         if tmux_server is not None:
-            # The tmux server is reparented outside the daemon's direct children.
-            soak.wait_for(lambda: str(tmux_server) not in subprocess.check_output(
-                ["ps", "-ax", "-o", "pid="], env=env, timeout=5, text=True).split())
+            exited.add(str(tmux_server))
+        soak.wait_for(lambda: exited.isdisjoint(subprocess.check_output(
+            ["ps", "-ax", "-o", "pid="], env=env, timeout=5, text=True).split()))
         soak.rpc(data, "end")
-    return {"panes": len(panes), "tabs": len(layout["tabs"]), "reattachments": args.rounds,
-            "verified_files_after_writes": len(expected) * args.rounds,
-            "verified_program_grids": len(panes) * args.rounds,
-            "verified_shell_resize_signals": (len(panes) - len(expected)) * args.rounds}
+    return {"panes": len(panes), "tabs": len(layout["tabs"]), "reattachments": len(waits),
+            "detached_waits_ns": waits, "verified_files_after_writes": files,
+            "verified_program_grids": grids, "verified_shell_resize_signals": signals}
 
 
 def run(args, work, tools):
@@ -213,7 +249,7 @@ def main():
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="ak-tools-", dir="/tmp") as work:
         result = run(args, Path(work).resolve(), tools)
-    result.update(schema=1, helper_sha256=binary, platform=platform.system(),
+    result.update(schema=2, input_mode="scripted_pty", helper_sha256=binary, platform=platform.system(),
                   os_release=platform.release(), architecture=platform.machine(),
                   detached_seconds_per_round=args.detached_seconds,
                   elapsed_seconds=round(time.monotonic() - started, 3), result="pass")

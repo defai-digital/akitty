@@ -994,7 +994,18 @@ class WorkspaceReports(unittest.TestCase):
         self.assertEqual(data["panes"], 1 + len(data["versions"]))
         self.assertEqual(data["verified_files_after_writes"], rounds * editors)
         self.assertEqual(data["verified_program_grids"], rounds * data["panes"])
-        self.assertGreaterEqual(data["elapsed_seconds"], rounds * data["detached_seconds_per_round"])
+        delay = data["detached_seconds_per_round"]
+        self.assertGreaterEqual(data["elapsed_seconds"], rounds * delay)
+        self.assertIn(data["schema"], (1, 2))
+        if data["schema"] == 2:
+            self.assertEqual(data["input_mode"], "scripted_pty")
+            waits = data["detached_waits_ns"]
+            self.assertEqual(len(waits), rounds)
+            self.assertTrue(all(type(t) is int and t >= round(delay * 1e9) for t in waits))
+            # The report rounds elapsed time to the nearest millisecond.
+            self.assertLessEqual(sum(waits), round(data["elapsed_seconds"] * 1e9) + 500000)
+        else:
+            self.assertNotIn("detached_waits_ns", data)
         self.check_settled(data["daemon_before"], data["daemon_after"])
         if filename == "workspace-linux-editors-1000.json":
             # This run started before the separate SIGWINCH counter was added.
