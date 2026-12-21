@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" width="960" height="620" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 648" width="960" height="648" role="img" aria-labelledby="title desc">
   <title id="title">AkiTTY workflows</title>
-  <desc id="desc">A native frame reads PTY bytes, parses them in akitty-vt, snapshots changed rows, and draws with Metal or the software renderer. An agent command is reviewed on the approval sheet, where Deny is the default, before a decision is returned or the command is queued. A workspace creates one shell, keeps it after the window closes, reattaches with a snapshot, and stops the shell only when the workspace ends.</desc>
+  <desc id="desc">A native frame reads PTY bytes, parses them in akitty-vt, snapshots changed rows, and draws with Metal or the software renderer. An agent command is reviewed on the approval sheet, where Deny is the default, before a decision is returned or the command is queued. A workspace starts one shell, or three or five shells on this Mac. It can grow to eight panes with tabs and splits, keeps them after the window closes, restores the layout on attach, and stops the selected shells only when you confirm.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>
@@ -15,7 +15,7 @@
       .note { fill: #3d4c5c; font-size: 14px; }
     </style>
   </defs>
-  <rect width="960" height="620" rx="16" fill="#f5f8fc"/>
+  <rect width="960" height="648" rx="16" fill="#f5f8fc"/>
   <text class="heading" x="40" y="46">AkiTTY workflows</text>
 
   <text class="section" x="40" y="84">A NATIVE FRAME</text>
@@ -61,27 +61,28 @@
   <path class="edge" d="M694 290 H712" marker-end="url(#arrow)"/>
   <rect x="40" y="348" width="880" height="52" rx="8" fill="#ffffff" stroke="#d9dee7"/>
   <text class="note" x="56" y="370">Deny stops that request. Allow Once answers Claude Code or Codex.</text>
-  <text class="note" x="56" y="390">Run Command queues the command in the pane and keeps input leased.</text>
+  <text class="note" x="56" y="390">Run Command and Run Once queue the command and keep input leased.</text>
 
   <text class="section" x="40" y="436">A PERSISTENT WORKSPACE</text>
   <rect x="40" y="450" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
   <text class="subhead" x="56" y="480">1  Create</text>
-  <text class="body" x="56" y="506">This Mac, or</text>
-  <text class="body" x="56" y="526">SSH to Linux.</text>
+  <text class="body" x="56" y="506">1, 3, or 5 locally.</text>
+  <text class="body" x="56" y="526">One shell over SSH.</text>
   <rect x="266" y="450" width="202" height="92" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
   <text class="subhead" x="282" y="480">2  Detach</text>
   <text class="body" x="282" y="506">Close the window.</text>
-  <text class="body" x="282" y="526">The shell stays.</text>
+  <text class="body" x="282" y="526">The shells stay.</text>
   <rect x="492" y="450" width="202" height="92" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
   <text class="subhead" x="508" y="480">3  Attach</text>
-  <text class="body" x="508" y="506">One client joins</text>
-  <text class="body" x="508" y="526">and gets a snapshot.</text>
+  <text class="body" x="508" y="506">One client restores</text>
+  <text class="body" x="508" y="526">the saved layout.</text>
   <rect x="718" y="450" width="202" height="92" rx="10" fill="#fbf4e8" stroke="#e2c89a"/>
   <text class="subhead" x="734" y="480">4  End</text>
-  <text class="body" x="734" y="506">End Workspace</text>
-  <text class="body" x="734" y="526">stops the shell.</text>
+  <text class="body" x="734" y="506">Confirm to stop</text>
+  <text class="body" x="734" y="526">those shells.</text>
   <path class="edge" d="M242 496 H260" marker-end="url(#arrow)"/>
   <path class="edge" d="M468 496 H486" marker-end="url(#arrow)"/>
   <path class="edge" d="M694 496 H712" marker-end="url(#arrow)"/>
-  <text class="note" x="40" y="574">A new tab or split is refused. Agent approval and saved layouts stay on ordinary terminals.</text>
+  <text class="note" x="40" y="574">Add tabs and side-by-side or stacked splits, up to eight panes. Local review stays off until you opt in.</text>
+  <text class="note" x="40" y="596">Phone sharing uses one ordinary pane. Saved window layouts do not include workspaces.</text>
 </svg>

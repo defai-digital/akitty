@@ -10,7 +10,8 @@ Read the [latest published release notes](https://github.com/defai-digital/akitt
 
 | Guide | Covers |
 | --- | --- |
-| [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, window layouts, persistent workspaces, the Quick Terminal, sounds, agent tasks, settings, and keyboard shortcuts. |
+| [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, window layouts, persistent workspaces of up to eight panes, phone sharing, the Quick Terminal, sounds, agent tasks, settings, and keyboard shortcuts. |
+| [Remote Control](REMOTE_CONTROL.md) | Using a terminal pane from a phone through a Cloudflare quick tunnel: setup, pairing, the phone controls, security and troubleshooting. |
 | [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
@@ -34,7 +35,7 @@ Read the [latest published release notes](https://github.com/defai-digital/akitt
 | [Architecture](ARCHITECTURE.md) | Component ownership, engine, PTY pipeline, rendering, and known limitations. The [project README](../README.md#components-and-workflow) has the system and workflow diagrams. |
 | [Compatibility](COMPATIBILITY.md) | What each capability is tested against and where qualification stops. |
 | [Roadmap](ROADMAP.md) | Current priorities and feature candidates. |
-| [Performance](PERFORMANCE.md) · [Benchmarks](../benchmarks/README.md) | [2.7.2 app throughput](PERFORMANCE.md#macos-pty-throughput), [engine comparisons](PERFORMANCE.md#reference-engine-throughput), raw timings and reproduction steps. |
+| [Performance](PERFORMANCE.md) · [Benchmarks](../benchmarks/README.md) | [2.7.2 app throughput](PERFORMANCE.md#macos-pty-throughput), [2.7.3 escape-heavy output](PERFORMANCE.md#escape-heavy-output-one-filter-scan-and-csi-eviction-without-allocation), [workspace presentation](PERFORMANCE.md#persistent-workspace-presentation), [engine comparisons](PERFORMANCE.md#reference-engine-throughput), raw timings and reproduction steps. |
 | [Releasing](RELEASING.md) | Versioning, signing, notarization, publication, and the SDK package. |
 | [Engine provenance](../third_party/TERMINAL_ENGINE.md) · [Web provenance](../packages/akitty-web/PROVENANCE.md) | Engine ownership, historical origins, and WASM build verification. |
 

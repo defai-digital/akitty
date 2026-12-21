@@ -28,9 +28,11 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Separate bell and error sounds, both off by default; tab marks for working, waiting, and finished turns | 2.5.0 | [Sounds](USER_GUIDE.md#sounds) · [Turn marks](AGENT_NATIVE.md#see-what-each-agent-is-doing) |
 | Remembered Bash approvals (**Always Allow**) | 2.5.2 | [Bash approvals](AGENT_NATIVE.md#claude-code-permission-prompts) |
 | Agent Overview filters, Quick Start, and Git worktree agent tasks | 2.5.3 | [User guide](USER_GUIDE.md#work-with-an-agent) |
-| Persistent workspaces: one live shell on this Mac or over SSH | 2.6.0 | [User guide](USER_GUIDE.md#keep-a-workspace-running) |
+| Persistent workspaces on this Mac or over SSH | 2.6.0 | [User guide](USER_GUIDE.md#keep-a-workspace-running) |
 | Per-attachment approval and input reclaim in local workspaces | 2.7.0 | [Workspace approvals](AGENT_NATIVE.md#persistent-workspace-approvals) |
 | Agent Request History and local workspace receipt checks | 2.7.1 | [Request History](USER_GUIDE.md#find-a-request-and-check-its-receipt) |
+| Faster scrolling and colour updates, selection repair, and reattach after an app update | 2.7.2 | [2.7.2 notes](releases/2.7.2.md) |
+| Workspace cleanup warning and faster escape-heavy output | 2.7.3 | [2.7.3 notes](releases/2.7.3.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 
@@ -115,6 +117,7 @@ verification. SSH review and Web distribution have separate release decisions.
 | [Review locally](USER_GUIDE.md#review-requests-in-a-local-workspace) | Opt in when attaching. Check the target pane, deny, approve once or reclaim input. | **Run Once** queues input at an idle prompt. **Allow Once** answers an agent's permission request. Neither confirms execution. |
 | [Review over SSH](USER_GUIDE.md#review-a-remote-bash-permission-request) | In Preview, configure the Claude Code or Codex Bash hook on the trusted Linux host. Choose **Review This Pane** on the Mac. | Review covers one selected pane. Detach, reclaim or disconnect stops it. Start again explicitly. |
 | [Check a receipt](USER_GUIDE.md#find-a-request-and-check-its-receipt) | For a request from this launch, re-enable review in the original workspace or SSH pane to check delivery. | Optional local summaries omit commands, paths, hostnames and workspace names. They support neither receipt checks nor retries. Up to 1,024 are kept for 30 days. |
+| [Share a pane with a phone](USER_GUIDE.md#use-a-terminal-from-your-phone) | **Remote Control…** shares one ordinary pane through a Cloudflare quick tunnel after a one-time QR code and a 6-digit confirmation. | Workspaces are excluded. One share runs at a time. Cloudflare can read the session. Typing and paste wait while an agent holds input. |
 | [Embed the Web terminal](../packages/akitty-web/README.md#reproduce-a-desktop-source-import) | Pin a private source export or build a standalone browser module from the shared VT engine. | The host owns the PTY and permission decisions. Public package distribution requires approval. |
 
 Shortcuts can open the attachment picker, list, inspect and focus panes.

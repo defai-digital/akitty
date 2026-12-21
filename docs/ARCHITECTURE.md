@@ -35,8 +35,8 @@ preferences. [Agent contracts](AGENT_NATIVE.md) ·
 
 | Component | Technology |
 | --- | --- |
-| AkiTTY native Mac app | `akitty-vt` engine + Rust PTYs + Swift/AppKit/CoreText/Metal |
-| Persistent workspace helper | `akitty-workspace` in `akitty-core`: a per-account daemon, a local socket, and an SSH stdio relay |
+| AkiTTY native Mac app | `akitty-vt` engine + Rust PTYs + Swift/AppKit/CoreText/Metal. One ordinary pane can be shared with a phone. |
+| Persistent workspace helper | `akitty-workspace` in `akitty-core`: up to eight panes in a named workspace, a per-account daemon, a local socket, and an SSH stdio relay |
 | AkiTTY Web | The same Rust engine compiled to WebAssembly + DOM/Canvas |
 
 `akitty-core` composes `akitty-vt` with the shared protocols, authority

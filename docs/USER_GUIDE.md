@@ -2,7 +2,10 @@
 
 AkiTTY is a terminal for Apple Silicon Macs running macOS 27.2 or later.
 Open the app and start with your usual shell. Use **⌘T** for a tab, **⌘D**
-for a split, and **⌘,** for Settings. [Install AkiTTY](../README.md#quick-start)
+for a split, and **⌘,** for Settings. To keep shells running after you close
+the window, use **Shell → New Workspace…**. To type in the focused ordinary
+pane from a phone, choose **Remote Control…** in the command palette.
+[Install AkiTTY](../README.md#quick-start)
 
 ## Open folders and programs
 
@@ -530,6 +533,9 @@ The window appears on the display under the pointer. Hiding it keeps its
 shells, tabs, and scrollback available next time you show it.
 
 ## Use a terminal from your phone
+
+The [Remote Control manual](REMOTE_CONTROL.md) walks through setup, the phone
+controls and troubleshooting step by step.
 
 Open the command palette (**⌘⇧P**) and choose **Remote Control…** to share the
 focused ordinary terminal pane. Persistent workspaces are not supported. If

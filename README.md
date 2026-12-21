@@ -7,16 +7,19 @@
 Organize projects in windows, tabs, and split panes. Find output across open
 terminals, keep a quick terminal one shortcut away, and use Agent Overview to
 see what your coding agents report. When an agent asks AkiTTY to run a command,
-you review the exact command before anything is sent to the shell.
+you review the exact command before anything is sent to the shell. Away from
+the desk, scan a QR code to keep using a pane from your phone.
 
 **Apple Silicon · macOS 27.2+ · Designed for ProMotion displays · MIT licensed**
 
 [Install](#install) · [Features](#everyday-terminal-features) ·
-[Agents](#work-with-ai-agents) · [User guide](docs/USER_GUIDE.md) ·
+[Agents](#work-with-ai-agents) · [Phone](#use-a-pane-from-your-phone) · [User guide](docs/USER_GUIDE.md) ·
 [Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
 
-AkiTTY 2.7.3 fixes the window left behind when workspace cleanup reports a
-warning. It also processes escape-heavy output faster. [2.7.3 release notes](docs/releases/2.7.3.md)
+AkiTTY 2.7.3 is the latest published release. It closes the workspace window
+after cleanup reports a warning, and it processes escape-heavy output faster.
+[2.7.3 release notes](docs/releases/2.7.3.md). Work on `main` since that
+release is listed in [unreleased changes](docs/releases/unreleased.md).
 
 ## Install
 
@@ -48,10 +51,11 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | Keep several tasks in view | Split a tab into side-by-side panes. Switching tabs returns you to the last focused pane. Drag a tab onto another window's title bar to move its running shells. [Organize a project](docs/USER_GUIDE.md#organize-a-project) |
 | Find output you saw earlier | **⌘F** searches the current pane, including a persistent workspace. **⌥⌘F** searches retained output across open ordinary terminals and skips persistent workspaces. |
 | Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
-| Leave shells running after you close a window | **Shell → New Workspace…** starts a named workspace on this Mac or on a Linux host over SSH. Close the window to detach. **Attach Workspace…** reconnects to the same processes. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
+| Leave shells running after you close a window | **Shell → New Workspace…** starts a named workspace on this Mac or on a Linux host over SSH. On this Mac, start with one, three, or five shells. Over SSH, start with one. With a current helper, add tabs and side-by-side or stacked splits, up to eight panes. Close the window to detach. **Attach Workspace…** restores the same processes, tab order, divider positions, and focus. The published 2.7.3 app and older helpers keep one pane per workspace. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
 | Review requests in a persistent local shell | Enable **Local Agent Requests** and select **Review local agent requests while attached** when creating a workspace on this Mac. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
 | Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
+| Use the focused pane from your phone | In the source build, choose **Remote Control…** in the command palette (**⇧⌘P**) and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
 | Open Unix executables from Finder | Choose **AkiTTY → Make AkiTTY the Default Terminal**. AkiTTY asks before it runs a program. [Open folders and programs](docs/USER_GUIDE.md#open-folders-and-programs) |
 | Find an app command | Press **⇧⌘P** and search by name or keyword. For example, `zoom` finds the font size commands. |
@@ -64,6 +68,30 @@ Metal and falls back to a software renderer. Paste and clipboard-write
 confirmation are on by default. [Compatibility and test coverage](docs/COMPATIBILITY.md) ·
 [Keyboard shortcuts](docs/USER_GUIDE.md#keyboard-shortcuts) ·
 [Accessibility](docs/ACCESSIBILITY.md)
+
+## Use a pane from your phone
+
+**Remote Control** lets you keep working in a terminal pane from your phone's
+browser, even when the phone is on a different network. It is in the source
+build on `main` and is not yet in a published release.
+
+1. Click in the pane, press **⇧⌘P**, and choose **Remote Control…**.
+   If `cloudflared` is missing, click **Download cloudflared** or run
+   `brew install cloudflared`.
+2. Scan the QR code with your phone's camera. It works once, for 5 minutes.
+3. Check that the phone and the Mac show the same 6-digit code, then click
+   **Allow** on the Mac.
+
+The phone shows the live pane and a key bar with **Esc**, **Tab**, **Ctrl**,
+the arrows and **^C**. Pinch to zoom, tap **History** for the last 200 lines,
+or **Paste** to send the clipboard. Sharing ends when you click
+**Stop Sharing**, the Mac sleeps or locks, or AkiTTY quits.
+
+The connection goes through a temporary Cloudflare quick tunnel, so no port is
+opened on your Mac, but Cloudflare can read the session while it is shared.
+Persistent workspaces cannot be shared yet.
+[Remote Control manual](docs/REMOTE_CONTROL.md) ·
+[Troubleshooting](docs/REMOTE_CONTROL.md#troubleshooting)
 
 <a id="agent-protocols"></a>
 <a id="why-akitty"></a>
@@ -114,32 +142,37 @@ windows and offer to resume the conversation last reported in each pane.
 
 ## Components and workflow
 
-[![The macOS app and AkiTTY Web share akitty-vt. The app adds akitty-core, akitty-agent-core, and the workspace daemon.](docs/images/akitty-components.svg)](docs/images/akitty-components.svg)
+[![The macOS app and AkiTTY Web share akitty-vt. The app adds akitty-core, akitty-agent-core, phone sharing, and a workspace daemon for up to eight panes.](docs/images/akitty-components.svg)](docs/images/akitty-components.svg)
 
 The Mac app and AkiTTY Web both run `akitty-vt`. The app adds PTY sessions,
 Metal drawing, and approvals through `akitty-core`. Web leaves the shell to
 the program that embeds it. A program SDK talks to the pane it is already
 running in. `akitty-agent` and the MCP bridge stop at the approval sheet.
+`akitty-workspace` keeps up to eight panes in one named workspace, on this
+Mac or over SSH to a Linux helper.
 [Architecture](docs/ARCHITECTURE.md)
 
-[![A native frame is read, parsed, snapshotted, and drawn. An agent command is reviewed before it runs. A workspace survives after its window closes.](docs/images/akitty-workflows.svg)](docs/images/akitty-workflows.svg)
+[![A native frame is read, parsed, snapshotted, and drawn. An agent command is reviewed before it runs. A workspace keeps up to eight panes after its window closes.](docs/images/akitty-workflows.svg)](docs/images/akitty-workflows.svg)
 
 A native frame is read, parsed, snapshotted, and drawn. An agent command is
-reviewed before anything runs. In the current source build, an updated helper
-keeps up to eight panes in a workspace, including tab order, split widths
-and focus. The source build also lets you [review remote Bash permission
-requests](docs/USER_GUIDE.md#review-a-remote-bash-permission-request) from
-Claude Code and Codex in a selected SSH pane. AkiTTY 2.7.3 supports one pane
-per workspace and local approvals only.
+reviewed before anything runs. A current helper keeps up to eight panes in
+a workspace, including tab order, side-by-side and stacked splits, and
+focus. Local review stays off until you opt in on that attachment. You can
+also [review remote Bash permission requests](docs/USER_GUIDE.md#review-a-remote-bash-permission-request)
+from Claude Code and Codex in one selected SSH pane. The published AkiTTY 2.7.3
+app supports one pane per workspace and local approvals only.
 [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
 [Agent approvals](docs/AGENT_NATIVE.md) ·
 [Workspace test results](docs/WORKSPACE_QUALIFICATION.md)
 
-In separate development tests, 32 shells remained available through
-repeated reattachments for 22 hours on macOS and 22.5 hours on Linux.
-A [19-hour test](docs/WORKSPACE_QUALIFICATION.md#concurrent-agent-sessions)
-ran 32 Muse Code processes with local echo responses. The results include
-memory samples for the agents and the workspace daemon.
+In separate development tests, 32 shells stayed available through repeated
+reattachments for 22 hours 48 minutes on macOS and 22.5 hours on Linux.
+One five-shell project kept its original shells through 100 forced exits of
+the test host over 48 hours. A
+[19-hour test](docs/WORKSPACE_QUALIFICATION.md#concurrent-agent-sessions)
+ran 32 Muse Code processes with local echo responses. The 72-hour target
+is still open. The results include memory samples for the agents and the
+workspace daemon.
 
 ## Siri and Shortcuts
 
@@ -183,6 +216,15 @@ Menlo 12 pt and hidden 98×25 terminals with zero scrollback. Each rate
 uses the median duration of 110 transfers, timed from the first PTY write
 to the cursor position reply. This measures output throughput. Visible
 drawing and input latency need separate tests.
+
+Those four workloads were already near the macOS PTY ceiling. The
+[2.7.3 escape-heavy comparison](docs/PERFORMANCE.md#escape-heavy-output-one-filter-scan-and-csi-eviction-without-allocation)
+used hidden windows and 5,000 lines of scrollback. RGB logs rose 13.1%,
+synchronized status lines 37.0%, cursor redraws 23.4%, and coloured CJK
+and emoji 9.1%. ASCII, ANSI colour, and plain CJK in that run stayed at
+the same ceiling, so the chart above is unchanged. Later workspace
+presentation measurements are in
+[Performance](docs/PERFORMANCE.md#persistent-workspace-presentation).
 
 In a [separate comparison with the previous release](docs/PERFORMANCE.md#paired-release-checks),
 AkiTTY 2.7.2 gained **3.50%** across these four workloads with the default
@@ -228,6 +270,7 @@ ABI compatibility, browser tests, and release tooling.
 | What you need | Guide |
 | --- | --- |
 | Set up a workspace, search, or change preferences | [User guide](docs/USER_GUIDE.md) |
+| Use a terminal pane from your phone through Cloudflare | [Remote Control manual](docs/REMOTE_CONTROL.md) |
 | Set up an agent CLI, review requests, or resume a conversation | [Agent workflows](docs/AGENT_NATIVE.md) · [MCP bridge](docs/MCP.md) |
 | Use the keyboard, VoiceOver, or Siri | [Shortcuts](docs/USER_GUIDE.md#keyboard-shortcuts) · [Accessibility](docs/ACCESSIBILITY.md) · [Siri](docs/SIRI.md) |
 | Integrate a program or host | [Program SDK](packages/akitty-sdk/README.md) · [Shell integration and host control](docs/AGENT_WORKFLOWS.md) · [C ABI](docs/ABI.md) |
