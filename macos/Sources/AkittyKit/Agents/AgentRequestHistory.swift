@@ -366,7 +366,8 @@ struct AgentRequestHistoryRow: Equatable {
         let range = TimeRange(rawValue: timeRange.titleOfSelectedItem ?? "") ?? .all
         let cutoff = range.seconds.map { now().addingTimeInterval(-$0) } ?? .distantPast
         let next = all.filter { row in
-            scope.includes(row) && row.received >= cutoff && (reported == nil || row.reportedAgent == reported)
+            scope.includes(row) && row.received.timeIntervalSince(cutoff) >= 0
+                && (reported == nil || row.reportedAgent == reported)
                 && query.matches(target: row.target, other: row.key.id)
         }
         let counts = "\(next.count) shown · \(all.count(where: \.pending)) pending · \(all.count(where: \.needsCheck)) unknown"

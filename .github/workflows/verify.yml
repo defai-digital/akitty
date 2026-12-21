@@ -14,7 +14,9 @@ jobs:
     # The app targets macOS 27.2 and needs the 27.2 SDK (App Intents metadata, NSView entity identifiers);
     # macos-latest is still the macOS 26 image with Xcode 26.
     runs-on: xcode-27
-    timeout-minutes: 25
+    # App Intents runs in both a debug host and a separate optimized
+    # Swift build. Allow for both on a cold runner, including packaging.
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:

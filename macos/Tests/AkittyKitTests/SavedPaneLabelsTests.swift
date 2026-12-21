@@ -137,7 +137,8 @@ final class SavedPaneLabelsTests: XCTestCase {
         address["pane"] = 0
         altered["address"] = address
         try reject([altered])
-        XCTAssertThrowsError(try SavedPaneLabels.decode(encoded, now: now.addingTimeInterval(-600)))
+        XCTAssertEqual(try SavedPaneLabels.decode(encoded, now: now.addingTimeInterval(-300)), labels)
+        XCTAssertThrowsError(try SavedPaneLabels.decode(encoded, now: now.addingTimeInterval(-301)))
         var tooBig = encoded
         tooBig.append(Data(repeating: 32, count: SavedPaneLabels.byteLimit))
         XCTAssertThrowsError(try SavedPaneLabels.decode(tooBig, now: now))

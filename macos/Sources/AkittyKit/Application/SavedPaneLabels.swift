@@ -35,12 +35,12 @@ struct SavedPaneLabels: Sendable, Equatable {
     var nextExpiry: Date? { entries.values.map(\.expires).min() }
 
     func label(for key: Key, now: Date = Date()) -> String? {
-        guard !entries.isEmpty, let entry = entries[Address(key)], entry.expires > now else { return nil }
+        guard !entries.isEmpty, let entry = entries[Address(key)], now < entry.expires else { return nil }
         return entry.label
     }
 
     mutating func prune(at now: Date) {
-        entries = entries.filter { $0.value.expires > now }
+        entries = entries.filter { now < $0.value.expires }
     }
 
     mutating func set(_ text: String, for key: Key, now: Date) throws {
@@ -73,9 +73,10 @@ struct SavedPaneLabels: Sendable, Equatable {
         guard data.count <= byteLimit, let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
               snapshot.version == 1, snapshot.entries.count <= WorkspacePaneLabels.limit else { throw invalid }
         var result = Self()
+        let latestExpiry = now.addingTimeInterval(retention + 300)
         for entry in snapshot.entries {
             guard entry.address.group.count == 32, entry.address.pane > 0,
-                  entry.expires <= now.addingTimeInterval(retention + 300),
+                  entry.expires.timeIntervalSince(latestExpiry) <= 0,
                   (try? WorkspacePaneLabels.validated(entry.label)) == entry.label,
                   result.entries.updateValue(entry, forKey: entry.address) == nil else { throw invalid }
         }

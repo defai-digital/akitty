@@ -170,7 +170,7 @@ extension AkittyApplication {
 
     func expirePaneLabels() {
         guard allowsTabTransfer, paneLabelStorage?.busy == false, paneLabelStorage?.warning == nil,
-              let expiry = workspacePaneLabels.saved.nextExpiry, expiry <= Date() else { return }
+              let expiry = workspacePaneLabels.saved.nextExpiry, expiry.timeIntervalSinceNow <= 0 else { return }
         updateSavedLabels(.load, quietly: true)
     }
 
