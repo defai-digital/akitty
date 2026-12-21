@@ -78,9 +78,10 @@ done
 
 Build both versions before timing. Check the PTY logs for all three
 payloads and the JSON for state agreement. Keep the entire series.
-The archives for [18 December](results/workspace-core-2026-12-18.json)
-and [19 December](results/workspace-core-ed62246-2026-12-19.json) group
-repeated build and workload metadata once per series.
+The archives for [18 December](results/workspace-core-2026-12-18.json),
+[19 December](results/workspace-core-ed62246-2026-12-19.json) and
+[21 December](results/workspace-core-9686e27-2026-12-21.json) group repeated
+build and workload metadata once per series.
 `python3 scripts/test_workspace_benchmarks.py` recomputes each comparison
 and checks that the bytes per workload and final state digests match.
 

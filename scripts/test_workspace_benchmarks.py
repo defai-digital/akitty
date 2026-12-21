@@ -624,12 +624,10 @@ class WorkspaceBenchmarks(unittest.TestCase):
         self.assertFalse(remaining)
         self.assertLessEqual(start, end)
 
-    def test_workspace_cleanup_archive_keeps_growth_flags_and_supplementary_samples(self):
-        text = performance_section("Daemon memory after workspace shutdown")
-        path = RESULTS / "workspace-cleanup-8acf561-2026-12-19.json"
+    def check_shutdown_archive(self, filename, source, helpers, text):
+        path = RESULTS / filename
         archive = json.loads(path.read_bytes())
         self.assertIn(f"(../benchmarks/results/{path.name})", text)
-        source = "8acf561454e530c2be30d01000942e030ce55bb5"
         self.assertEqual((archive["schema"], archive["source"]), (1, source))
         self.assertIn(source[:7], text)
         self.assertEqual(archive["soak_sha256"], "d26ac55ef3f86ed88df5353f27b3d2a8cb81dfe29f186ebfd3fac478e2b42aba")
@@ -640,13 +638,9 @@ class WorkspaceBenchmarks(unittest.TestCase):
         runs = archive["runs"]
         self.assertEqual(len(runs), 3)
         self.assertEqual(len(archive["intervals_utc"]), len(runs))
-        helpers = {}
-        for platform, host in (("Darwin", "macos"), ("Linux", "linux")):
-            cycles = ROOT / f"docs/qualification/workspace-{host}-cycles-8acf561.json"
-            helpers[platform] = json.loads(cycles.read_bytes())["helper_sha256"]
         trials = [("Mac", "Darwin", 8), ("Linux", "Linux", 4), ("Mac with vmmap", "Darwin", 8)]
         for index, (label, platform, groups) in enumerate(trials):
-            with self.subTest(run=label):
+            with self.subTest(source=source[:7], run=label):
                 data = runs[index]
                 self.assertEqual((data["source"], data["schema"], data["result"]),
                                  (source, "diagnostic-churn-1", "pass"))
@@ -701,7 +695,6 @@ class WorkspaceBenchmarks(unittest.TestCase):
                     self.assertIn(f"| {label} | {title} | {windows[2]:,g} | {windows[-1]:,g} | "
                                   f"{change:+.3f}% | {rises}/7 | {max(values):,} |", text)
                 self.assertEqual(data["flags"], flags)
-        self.assertIn("rss_kib.growth", runs[0]["flags"])
         late_rss = [row["rss_kib"] for row in runs[0]["cycle_samples"][300:]]
         self.assertIn(f"between {min(late_rss):,} and {max(late_rss):,} KiB", text)
         self.assertEqual([s["cycle"] for s in archive["samples"]], [1] + list(range(50, 501, 50)))
@@ -712,20 +705,55 @@ class WorkspaceBenchmarks(unittest.TestCase):
             self.assertEqual(sample["pagesize"], 16384)
             self.assertEqual((len(sample["all_regions"]), len(sample["malloc_zones"])), (8, 9))
             self.assertEqual(sample["malloc_zones"][3:6], ["0", "890", "85K"])
+            empty = sample["categories"]["Malloc Small (empty)"]
+            self.assertEqual(len(empty), 8)
+            self.assertLessEqual(int(empty[1]), int(sample["malloc_zones"][1]))
+            for token in sample["all_regions"] + sample["malloc_zones"] + empty:
+                self.assertRegex(token, r"^[0-9]+(?:\.[0-9]+)?[KMGT%]?$")
+        first, last = (int(archive["samples"][i]["categories"]["Malloc Small (empty)"][1]) for i in (3, -1))
+        prose = " ".join(text.split())
+        self.assertIn(f"rose from {first:,} to {last:,} resident pages", prose)
+        start, end = (archive["samples"][i]["malloc_zones"] for i in (3, -1))
+        self.assertIn(f"{int(start[4]):,} allocations", prose)
+        self.assertIn(f"about {int(start[5][:-1]):,} KiB allocated", prose)
+        for i in (1, 2):
+            self.assertIn(f"from {int(start[i]):,} to {int(end[i]):,}", prose)
+        return archive
+
+    def test_workspace_cleanup_archive_keeps_growth_flags_and_supplementary_samples(self):
+        text = performance_section("Daemon memory after workspace shutdown")
+        original, repeat = text.split("### Repeat after the hangup changes")
+        helpers = {}
+        for platform, host in (("Darwin", "macos"), ("Linux", "linux")):
+            cycles = ROOT / f"docs/qualification/workspace-{host}-cycles-8acf561.json"
+            helpers[platform] = json.loads(cycles.read_bytes())["helper_sha256"]
+        archive = self.check_shutdown_archive(
+            "workspace-cleanup-8acf561-2026-12-19.json", "8acf561454e530c2be30d01000942e030ce55bb5", helpers, original)
+        self.assertIn("rss_kib.growth", archive["runs"][0]["flags"])
         start, end = (archive["samples"][i]["malloc_zones"] for i in (3, -1))
         self.assertEqual((start[1:3], end[1:3]), (["2179", "1280"], ["2268", "1203"]))
+
+        archive = self.check_shutdown_archive(
+            "workspace-cleanup-e5aa971-2026-12-21.json", "e5aa9713ca848fd01e2c29709c4852dcaf7a956d",
+            {"Darwin": "6946255d0e5024df9ffc44aeec9cbc7433080c110caa13854a1429b9e13eb7e1",
+             "Linux": "fc5cf0910aabab69ca573c2926df36906c905a0e9bacaf10eb882ef29bd91457"}, repeat)
+        self.assertEqual([item["flags"] for item in archive["runs"]], [["rss_kib.trend"], [], []])
+        start, end = (archive["samples"][i]["malloc_zones"] for i in (3, -1))
+        self.assertEqual((start[1:3], end[1:3]), (["2129", "1232"], ["2330", "1525"]))
 
     def test_paired_pty_and_headless_workloads(self):
         first, repeat = performance_section("Workspace PTY and headless checks").split(
             "\n### Repeat after workspace transport changes\n")
+        repeat, latest = repeat.split("\n### Repeat after PTY write and shutdown changes\n")
         previous = self.check_workloads("workspace-core-2026-12-18.json", "0ae4889", first)
-        current = self.check_workloads("workspace-core-ed62246-2026-12-19.json", "ed62246", repeat)
-        for key in ("host", "configuration", "pty_bytes", "workloads", "workload_sha256",
-                    "harness_sha256", "rust", "profile"):
-            self.assertEqual(previous[key], current[key], key)
-        for build in ("baseline", "candidate"):
-            for key in ("source_sha256", "wasm_sha256"):
-                self.assertEqual(previous["builds"][build][key], current["builds"][build][key])
+        for candidate, date, text in (("ed62246", "2026-12-19", repeat), ("9686e27", "2026-12-21", latest)):
+            current = self.check_workloads(f"workspace-core-{candidate}-{date}.json", candidate, text)
+            for key in ("host", "configuration", "pty_bytes", "workloads", "workload_sha256",
+                        "harness_sha256", "rust", "profile"):
+                self.assertEqual(previous[key], current[key], key)
+            for build in ("baseline", "candidate"):
+                for key in ("source_sha256", "wasm_sha256"):
+                    self.assertEqual(previous["builds"][build][key], current["builds"][build][key])
 
     def check_workloads(self, filename, candidate, text):
         path = RESULTS / filename

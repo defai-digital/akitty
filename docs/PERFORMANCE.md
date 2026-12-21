@@ -685,12 +685,47 @@ and every 50 cycles. The malloc zones reported 890 allocations and
 about 85 KiB allocated at all 11 observations. From cycles 150 to 500,
 resident pages in those zones rose from 2,179 to 2,268 and dirty pages
 fell from 1,280 to 1,203. Pages were 16 KiB. No sampled malloc zone
-total showed swapped pages.
+total showed swapped pages. The `Malloc Small (empty)` category
+rose from 1,810 to 1,896 resident pages in the same interval.
 
 Inspecting the maps can briefly pause the daemon. This separate run
 did not reproduce the first Mac's RSS increase or establish its cause.
 These observations cannot rule out a leak or establish memory use
 during a continuous 72-hour workload.
+
+### Repeat after the hangup changes
+
+On 21 December 2026 UTC we repeated the
+[three runs](../benchmarks/results/workspace-cleanup-e5aa971-2026-12-21.json)
+at `e5aa971` with fresh daemons. This build changed how AkiTTY waits for
+foreground jobs and drains output when a pane closes. Other endurance
+tests ran concurrently. The two systems used different split layouts,
+so compare each run with its own early samples. Each run checked
+192,000 output samples and 500 complete shutdowns. Each Mac run verified 16,000 reattachments.
+Linux verified 8,000. Each daemon settled at five file descriptors and
+two threads after every cycle.
+
+| Run | Measure | 101–150 | 451–500 | Change | Rises | Peak |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Mac | RSS | 41,360 | 43,520 | +5.222% | 7/7 | 43,520 |
+| Mac | Physical footprint | 5,712 | 5,008 | -12.325% | 4/7 | 20,448 |
+| Linux | RSS | 23,382 | 22,942 | -1.882% | 3/7 | 34,732 |
+| Linux | Anonymous RSS | 20,154 | 19,714 | -2.183% | 3/7 | 31,504 |
+| Mac with vmmap | RSS | 39,952 | 43,744 | +9.491% | 5/7 | 43,744 |
+| Mac with vmmap | Physical footprint | 5,384 | 5,168 | -4.012% | 1/7 | 22,368 |
+
+In the first Mac run, RSS rose in all seven comparisons. The 5.222%
+increase stayed below 10% and triggered the separate trend warning.
+RSS stayed between 42,976 and 43,520 KiB in cycles 301–500. Physical
+footprint fell by 12.325%. Linux recorded no growth or trend flags.
+
+The separate Mac run with `vmmap` showed 890 allocations, about 85 KiB
+allocated and no swapped pages in the malloc zones at all 11 readings.
+Between cycles 150 and 500, resident pages rose from 2,129 to 2,330
+and dirty pages rose from 1,232 to 1,525. The `Malloc Small (empty)`
+category rose from 1,690 to 1,867 resident pages. These separate
+observations do not explain the 52.177% RSS increase in the first study
+or establish memory usage while the shells run continuously.
 
 ## Workspace PTY and headless checks
 
@@ -809,6 +844,57 @@ The PTY test and the headless test measure different paths.
 | WASM resize | long-lines | 620.08 | 606.18 | -1.54% | -3.65 to -0.12 | -5.81 to +1.43 | 1 |
 | WASM resize | alternate-screen | 579.37 | 579.65 | +0.14% | -1.02 to +0.94 | -4.68 to +2.04 | 0 |
 | WASM resize | synchronized-screen | 17,621.14 | 17,738.21 | +0.85% | -0.74 to +3.49 | -8.00 to +9.01 | 3 |
+
+### Repeat after PTY write and shutdown changes
+
+On 21 December 2026 UTC, [24 pairs](../benchmarks/results/workspace-core-9686e27-2026-12-21.json)
+compared clean release builds of `62e5da1` and `9686e27` using the same
+[procedure](../benchmarks/README.md#paired-workspace-throughput) on the
+same Mac. Six PTY endurance runs, two AppKit recovery runs and a window
+memory test were active. Native and WASM terminal states agreed in all
+48 runs. The VT source and WASM hashes for each build still match those
+from 18 December.
+
+Native synchronized-screen feed again had the largest median decline
+across 27 comparisons. Five pairs lost more than 5%. The first eight
+pairs showed a 3.73% median loss and the remaining sixteen a loss
+of 2.78%. By run order the medians were −3.41% baseline first
+and −3.20% candidate first. Keep tracking this workload and native
+ANSI feed. The median paired decline was under 1% for each PTY workload,
+though individual Unicode pairs ranged from −38.83% to +37.03%. For
+ASCII, median throughput rose from 228.37 to 229.20 MiB/s while the
+median of the 24 paired changes was −0.23%. These measurements do
+not isolate the effect of the write changes.
+
+| Operation | Workload | Baseline | Candidate | Change | Middle 12 | Range | Losses >5% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PTY feed | ascii | 228.37 | 229.20 | -0.23% | -3.24 to +1.67 | -8.71 to +8.07 | 4 |
+| PTY feed | ansi | 207.76 | 205.85 | -0.78% | -2.58 to +2.19 | -6.36 to +9.89 | 1 |
+| PTY feed | unicode | 225.93 | 224.21 | -0.24% | -3.25 to +1.30 | -38.83 to +37.03 | 3 |
+| Native feed | ascii | 1,011.54 | 993.05 | -1.49% | -3.03 to +0.61 | -6.96 to +3.16 | 2 |
+| Native feed | ansi | 545.45 | 529.90 | -2.94% | -4.08 to -1.96 | -7.02 to +1.08 | 3 |
+| Native feed | unicode | 171.49 | 170.67 | -0.12% | -1.76 to +0.56 | -19.00 to +2.64 | 1 |
+| Native feed | long-lines | 830.86 | 813.11 | -1.61% | -3.42 to +0.32 | -22.29 to +2.05 | 2 |
+| Native feed | alternate-screen | 201.84 | 198.71 | -1.59% | -2.28 to -0.82 | -12.88 to +0.13 | 2 |
+| Native feed | synchronized-screen | 1,269.25 | 1,230.61 | -3.20% | -4.35 to -1.69 | -7.60 to +0.83 | 5 |
+| Native resize | ascii | 751.34 | 755.43 | +0.74% | -0.07 to +1.88 | -4.14 to +4.90 | 0 |
+| Native resize | ansi | 713.81 | 710.65 | -0.27% | -1.65 to +1.18 | -4.48 to +4.06 | 0 |
+| Native resize | unicode | 686.24 | 698.79 | +0.98% | -0.52 to +2.46 | -15.59 to +4.50 | 1 |
+| Native resize | long-lines | 752.73 | 752.96 | +0.15% | -1.31 to +1.04 | -21.39 to +2.25 | 2 |
+| Native resize | alternate-screen | 663.60 | 662.26 | -0.81% | -1.59 to +1.64 | -10.55 to +4.83 | 2 |
+| Native resize | synchronized-screen | 21,828.22 | 21,847.94 | +0.22% | -1.69 to +2.38 | -7.31 to +7.48 | 2 |
+| WASM feed | ascii | 552.40 | 552.87 | +0.17% | -1.22 to +1.10 | -4.02 to +2.20 | 0 |
+| WASM feed | ansi | 302.11 | 294.85 | -2.39% | -2.88 to -1.55 | -4.78 to +0.37 | 0 |
+| WASM feed | unicode | 88.03 | 86.82 | -1.66% | -2.18 to -0.88 | -3.39 to +1.53 | 0 |
+| WASM feed | long-lines | 442.97 | 444.60 | +0.29% | -0.26 to +1.08 | -3.16 to +2.17 | 0 |
+| WASM feed | alternate-screen | 131.03 | 128.56 | -1.94% | -2.74 to -1.41 | -3.72 to +0.75 | 0 |
+| WASM feed | synchronized-screen | 740.09 | 730.62 | -0.94% | -2.03 to +0.83 | -6.17 to +4.34 | 1 |
+| WASM resize | ascii | 615.33 | 611.70 | -0.70% | -1.57 to +0.29 | -3.28 to +1.51 | 0 |
+| WASM resize | ansi | 591.02 | 588.20 | -0.24% | -1.34 to +0.93 | -3.22 to +2.62 | 0 |
+| WASM resize | unicode | 572.55 | 569.71 | -0.78% | -1.00 to +0.74 | -4.56 to +4.17 | 0 |
+| WASM resize | long-lines | 617.07 | 605.95 | -2.07% | -3.08 to -0.97 | -4.71 to +2.82 | 0 |
+| WASM resize | alternate-screen | 576.64 | 576.81 | +0.37% | -1.52 to +0.79 | -3.19 to +1.91 | 0 |
+| WASM resize | synchronized-screen | 17,266.32 | 17,316.02 | +0.61% | -1.66 to +2.05 | -7.31 to +7.56 | 2 |
 
 ## First throughput pass
 
