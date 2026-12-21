@@ -115,6 +115,10 @@ without colours (at most 16 KB). Long-press to select and copy part of it, or
 tap **Copy All**. Tap **Done** to return to the live screen. History can be
 fetched at most once every 2 seconds.
 
+If nothing arrives within 5 seconds, tap **History** again to retry. A late
+reply cannot open the view while you are no longer waiting. A retry shows
+the first reply that arrives, which may be from the previous request.
+
 ### Paste
 
 Tap **Paste** to send the phone clipboard to the pane. The browser may ask for

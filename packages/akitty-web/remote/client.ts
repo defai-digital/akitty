@@ -55,6 +55,7 @@ export interface RemoteClientHandle {
 const PING_INTERVAL = 20000;
 const NOTICE_DURATION = 4000;
 const HISTORY_TIMEOUT = 5000;
+const HISTORY_TIMEOUT_NOTICE = 'Could not load history. Try again.';
 const HISTORY_COOLDOWN = 2000;
 const CLIPBOARD_TIMEOUT = 10000;
 const MAX_FONT_SIZE = 40;
@@ -347,6 +348,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const showNotice = (text: string): void => {
     if (text.startsWith('History ')) {
+      if (!historyPending) return;
       clearHistoryPending();
       startHistoryCooldown();
     }
@@ -514,12 +516,15 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   cancelPasteButton.addEventListener('click', closePasteSheet);
   historyButton.addEventListener('click', () => {
     if (historyPending || historyCoolingDown || ended || disposed) return;
+    if (notice.textContent === HISTORY_TIMEOUT_NOTICE || notice.textContent?.startsWith('History ')) {
+      hideNotice();
+    }
     historyPending = true;
     historyButton.textContent = 'Loading…';
     historyButton.disabled = true;
     historyTimer = setTimeout(() => {
       clearHistoryPending();
-      showNotice('Could not load history. Try again.');
+      showNotice(HISTORY_TIMEOUT_NOTICE);
     }, HISTORY_TIMEOUT);
     sendMessage({ t: 'history' });
   });
@@ -862,6 +867,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       case 'pong': break;
       case 'end': handleEnd(message.reason); break;
       case 'history':
+        // Replies have no request ID. Only the first reply while the user is waiting may open History.
+        if (!historyPending) break;
         clearHistoryPending();
         startHistoryCooldown();
         openHistory(message.text);

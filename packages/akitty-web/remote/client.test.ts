@@ -642,6 +642,55 @@ describe('startRemoteClient', () => {
     expect(requests()).toHaveLength(2);
   });
 
+  test('a late history reply or notice leaves the retry available without displaying old text', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const history = actionButton(root, 'history');
+    const overlay = root.querySelector<HTMLElement>('.remote-history')!;
+    const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
+    const notice = root.querySelector<HTMLElement>('.remote-notice')!;
+
+    socket.message({ t: 'history', text: 'unsolicited' });
+    expect(overlay.hidden).toBe(true);
+    expect(pre.textContent).toBe('');
+    expect(history.disabled).toBe(false);
+    history.click();
+    await vi.advanceTimersByTimeAsync(5000);
+    socket.message({ t: 'history', text: 'late' });
+    socket.message({ t: 'notice', text: 'History is not available.' });
+    expect(overlay.hidden).toBe(true);
+    expect(pre.textContent).toBe('');
+    expect(history.disabled).toBe(false);
+    expect(notice.textContent).toBe('Could not load history. Try again.');
+
+    history.click();
+    expect(notice.hidden).toBe(true);
+    expect(parsedMessages(socket).filter((m) => m.t === 'history')).toHaveLength(2);
+    socket.message({ t: 'history', text: 'requested' });
+    expect(overlay.hidden).toBe(false);
+    expect(pre.textContent).toBe('requested');
+    socket.message({ t: 'history', text: 'duplicate' });
+    expect(pre.textContent).toBe('requested');
+    actionButton(root, 'done').click();
+    socket.message({ t: 'history', text: 'extra' });
+    expect(overlay.hidden).toBe(true);
+    expect(pre.textContent).toBe('requested');
+  });
+
+  test('retrying history preserves an unrelated input notice', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const history = actionButton(root, 'history');
+    history.click();
+    await vi.advanceTimersByTimeAsync(5000);
+    socket.message({ t: 'notice', text: 'Input was not sent.' });
+    history.click();
+    const notice = root.querySelector<HTMLElement>('.remote-notice')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.textContent).toBe('Input was not sent.');
+    expect(history.textContent).toBe('Loading…');
+  });
+
   test('history enforces a 2 s cooldown after a history notice or reply', async () => {
     vi.useFakeTimers();
     const { root, socket } = await goLive();
@@ -658,8 +707,11 @@ describe('startRemoteClient', () => {
     expect(history.disabled).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
     expect(history.disabled).toBe(false);
+    const notice = root.querySelector<HTMLElement>('.remote-notice')!;
+    expect(notice.hidden).toBe(false);
     history.click();
     expect(requests()).toHaveLength(2);
+    expect(notice.hidden).toBe(true);
 
     socket.message({ t: 'history', text: 'one' });
     expect(history.disabled).toBe(true);
@@ -715,6 +767,7 @@ describe('startRemoteClient', () => {
   });
 
   test('history reply opens the overlay with literal text and Done/end close it', async () => {
+    vi.useFakeTimers();
     const { root, socket } = await goLive();
     actionButton(root, 'history').click();
     const text = '<img src=x onerror=alert(1)>\nsecond line';
@@ -742,6 +795,8 @@ describe('startRemoteClient', () => {
     actionButton(root, 'done').click();
     expect(overlay.hidden).toBe(true);
 
+    await vi.advanceTimersByTimeAsync(2000);
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'again' });
     expect(overlay.hidden).toBe(false);
     socket.message({ t: 'end', reason: 'stopped' });
@@ -752,6 +807,7 @@ describe('startRemoteClient', () => {
     const writeText = vi.fn(async () => {});
     setClipboard({ writeText });
     const { root, socket } = await goLive();
+    actionButton(root, 'history').click();
     const text = 'history text\nsecond line';
     socket.message({ t: 'history', text });
     actionButton(root, 'copy-all').click();
@@ -764,6 +820,7 @@ describe('startRemoteClient', () => {
     const writeText = vi.fn(async () => { throw new Error('denied'); });
     setClipboard({ writeText });
     const { root, socket } = await goLive();
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'abc' });
     actionButton(root, 'copy-all').click();
     await flush();
@@ -781,6 +838,7 @@ describe('startRemoteClient', () => {
     const writeText = vi.fn(() => new Promise<void>((resolve) => { resolveWrite = resolve; }));
     setClipboard({ writeText });
     const { root, socket } = await goLive();
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'abc' });
     actionButton(root, 'copy-all').click();
     socket.message({ t: 'end', reason: 'stopped' });
@@ -796,6 +854,7 @@ describe('startRemoteClient', () => {
     const writeText = vi.fn(() => new Promise<void>((resolve) => { resolveWrite = resolve; }));
     setClipboard({ writeText });
     const { root, handle, socket } = await goLive();
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'abc' });
     actionButton(root, 'copy-all').click();
     handle.dispose();
@@ -811,6 +870,7 @@ describe('startRemoteClient', () => {
     const writeText = vi.fn(() => new Promise<void>((_resolve, reject) => { rejectWrite = reject; }));
     setClipboard({ writeText });
     const { root, socket } = await goLive();
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'abc' });
     actionButton(root, 'copy-all').click();
     socket.message({ t: 'end', reason: 'stopped' });
@@ -1173,6 +1233,7 @@ describe('startRemoteClient', () => {
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const sheet = root.querySelector<HTMLElement>('.remote-paste')!;
     const area = root.querySelector<HTMLTextAreaElement>('.remote-paste-text')!;
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'history text' });
     expect(overlay.hidden).toBe(false);
     actionButton(root, 'paste').click();
@@ -1192,6 +1253,7 @@ describe('startRemoteClient', () => {
     const overlay = root.querySelector<HTMLElement>('.remote-history')!;
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const sheet = root.querySelector<HTMLElement>('.remote-paste')!;
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'history text' });
     actionButton(root, 'paste').click();
     await flush();
@@ -1209,6 +1271,7 @@ describe('startRemoteClient', () => {
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const sheet = root.querySelector<HTMLElement>('.remote-paste')!;
     const area = root.querySelector<HTMLTextAreaElement>('.remote-paste-text')!;
+    actionButton(root, 'history').click();
     socket.message({ t: 'history', text: 'history text' });
     actionButton(root, 'paste').click();
     await flush();
