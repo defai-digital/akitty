@@ -104,8 +104,8 @@ above the keyboard adds keys that phone keyboards lack:
 - **Pinch** with two fingers to zoom up to 4×. The point between your fingers
   stays in place.
 - **Drag** to pan while zoomed in.
-- While zoomed in, the view follows the cursor, unless you panned within the
-  last 3 seconds.
+- The view follows the cursor while zoomed in or typing with the on-screen
+  keyboard, unless you panned within the last 3 seconds.
 - **Fit** returns to the full-width view.
 
 ### Read and copy earlier output

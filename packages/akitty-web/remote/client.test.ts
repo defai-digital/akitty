@@ -400,7 +400,7 @@ describe('startRemoteClient', () => {
     expect(socket.sent).toHaveLength(sentBeforeOversize);
   });
 
-  test('IME composition commits once without sticky Ctrl', async () => {
+  test('a single mapped character committed by an IME consumes sticky Ctrl once', async () => {
     const { root } = setup();
     await flush();
     const socket = FakeSocket.instances[0];
@@ -423,8 +423,37 @@ describe('startRemoteClient', () => {
     Object.defineProperty(commit, 'data', { value: 'c' });
     textarea.dispatchEvent(commit);
 
-    expect(inputs()).toEqual([{ t: 'input', data: 'c' }]);
+    expect(inputs()).toEqual([{ t: 'input', data: '\x03' }]);
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
     expect(textarea.value).toBe('');
+  });
+
+  test('a multi-character IME commit sends the original text', async () => {
+    const { root, socket } = await goLive();
+    const textarea = root.querySelector('textarea')!;
+    const ctrl = root.querySelector<HTMLButtonElement>('[data-key="ctrl"]')!;
+    ctrl.click();
+    textarea.dispatchEvent(new Event('compositionstart'));
+    const commit = new Event('compositionend');
+    Object.defineProperty(commit, 'data', { value: '中文' });
+    textarea.dispatchEvent(commit);
+
+    expect(parsedMessages(socket).filter((message) => message.t === 'input')).toEqual([
+      { t: 'input', data: '中文' },
+    ]);
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  test('a key-bar action consumes sticky Ctrl without changing the shortcut bytes', async () => {
+    const { root, socket } = await goLive();
+    const ctrl = root.querySelector<HTMLButtonElement>('[data-key="ctrl"]')!;
+    ctrl.click();
+    root.querySelector<HTMLButtonElement>('[data-key="up"]')!.click();
+
+    expect(parsedMessages(socket).filter((message) => message.t === 'input')).toEqual([
+      { t: 'input', data: '\x1b[A' },
+    ]);
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
   });
 
   test('cancelled IME composition sends nothing', async () => {
@@ -595,6 +624,8 @@ describe('startRemoteClient', () => {
     const history = actionButton(root, 'history');
     const requests = () => parsedMessages(socket).filter((message) => message.t === 'history');
     history.click();
+    expect(history.textContent).toBe('Loading…');
+    expect(history.disabled).toBe(true);
     history.click();
     expect(requests()).toEqual([{ t: 'history' }]);
     socket.message({ t: 'notice', text: 'An agent controls this terminal; input was not sent.' });
@@ -604,6 +635,9 @@ describe('startRemoteClient', () => {
     history.click();
     expect(requests()).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
+    expect(history.textContent).toBe('History');
+    expect(history.disabled).toBe(false);
+    expect(root.querySelector('.remote-notice')?.textContent).toBe('Could not load history. Try again.');
     history.click();
     expect(requests()).toHaveLength(2);
   });
@@ -1086,6 +1120,50 @@ describe('startRemoteClient', () => {
     vv.offsetTop = 0;
     vv.dispatchEvent(new Event('resize'));
     expect(root.style.getPropertyValue('--keyboard-inset')).toBe('350px');
+  });
+
+  test('opening the phone keyboard and receiving output keep the focused cursor visible at Fit', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    const { root, socket } = await goLive();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    const canvas = root.querySelector('canvas')!;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -stage.scrollTop));
+    setStageSize(stage, 1000, 55);
+    window.dispatchEvent(new Event('resize'));
+    const input = root.querySelector('textarea')!;
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    socket.message(screenMessage({ seq: 8, rows: 5, lines: [], cursor: { row: 2, col: 2, visible: true } }));
+    expect(parsedMessages(socket)).toContainEqual({ t: 'ack', seq: 8 });
+    expect(stage.scrollTop).toBe(0);
+
+    viewport.height = 400;
+    viewport.dispatchEvent(new Event('resize'));
+    const firstScroll = stage.scrollTop;
+    expect(firstScroll).toBeGreaterThan(0);
+    expect(actionButton(root, 'fit').disabled).toBe(true);
+
+    socket.message(screenMessage({ seq: 9, rows: 5, lines: [], cursor: { row: 4, col: 2, visible: true } }));
+    expect(stage.scrollTop).toBeGreaterThan(firstScroll);
+  });
+
+  test('Fit reveals the cursor when terminal focus arrives after the keyboard resize', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+    const { root, socket } = await goLive();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    setStageSize(stage, 1000, 55);
+    window.dispatchEvent(new Event('resize'));
+    socket.message(screenMessage({ seq: 8, rows: 5, lines: [], cursor: { row: 4, col: 2, visible: true } }));
+
+    viewport.height = 400;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(stage.scrollTop).toBe(0);
+    root.querySelector('textarea')!.focus();
+    expect(stage.scrollTop).toBeGreaterThan(0);
   });
 
   test('end closes and clears the history overlay and paste sheet', async () => {

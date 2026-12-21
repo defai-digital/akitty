@@ -284,6 +284,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let ctrlLatched = false;
   let composing = false;
+  let keyboardInsetPx = 0;
   let themeKey = '';
   let zoom = 1;
   let fitSize = 0;
@@ -316,6 +317,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       clearTimeout(historyTimer);
       historyTimer = undefined;
     }
+    historyButton.textContent = 'History';
+    historyButton.disabled = historyCoolingDown;
   };
   const clearHistoryCooldown = (): void => {
     historyCoolingDown = false;
@@ -512,9 +515,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   historyButton.addEventListener('click', () => {
     if (historyPending || historyCoolingDown || ended || disposed) return;
     historyPending = true;
+    historyButton.textContent = 'Loading…';
+    historyButton.disabled = true;
     historyTimer = setTimeout(() => {
-      historyTimer = undefined;
-      historyPending = false;
+      clearHistoryPending();
+      showNotice('Could not load history. Try again.');
     }, HISTORY_TIMEOUT);
     sendMessage({ t: 'history' });
   });
@@ -531,6 +536,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ctrlButton.setAttribute('aria-pressed', latched ? 'true' : 'false');
     ctrlButton.classList.toggle('active', latched);
   };
+  const sendTypedInput = (text: string): void => {
+    if (!text) return;
+    const output = ctrlLatched ? applyCtrl(text) : text;
+    if (ctrlLatched) setCtrl(false);
+    sendInput(output);
+  };
   const appendKey = (key: KeyBarKey, label: string): void => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -538,6 +549,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     button.dataset.key = key;
     button.textContent = label;
     button.addEventListener('click', () => {
+      if (ctrlLatched) setCtrl(false);
       sendInput(keyBarBytes(key));
       input.focus();
     });
@@ -576,7 +588,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const event = rawEvent as CompositionEvent;
     const data = typeof event.data === 'string' ? event.data : '';
     input.value = '';
-    sendInput(data);
+    sendTypedInput(data);
   });
   input.addEventListener('paste', (rawEvent) => {
     const event = rawEvent as ClipboardEvent;
@@ -613,19 +625,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const bytes = softKeyboardBytes(inputType, data);
     if (bytes === null) return;
     event.preventDefault();
-    if (bytes.length === 0) {
-      input.value = '';
-      return;
-    }
-    let output = bytes;
-    if (ctrlLatched) {
-      const mapped = applyCtrl(bytes);
-      if (mapped !== bytes) {
-        output = mapped;
-        setCtrl(false);
-      }
-    }
-    sendInput(output);
+    sendTypedInput(bytes);
     input.value = '';
   });
 
@@ -659,7 +659,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     renderer.render(buffer, true);
   };
   const followCursor = (allowAtZoomOne = false, skipFollowPause = false): void => {
-    if (zoom <= 1 && !allowAtZoomOne) return;
+    const typingWithKeyboard = keyboardInsetPx > 0 && document.activeElement === input;
+    if (zoom <= 1 && !allowAtZoomOne && !typingWithKeyboard) return;
     if (!skipFollowPause && Date.now() - lastInteractionAt < FOLLOW_PAUSE) return;
     const dims = buffer.getDimensions();
     if (dims.cols <= 0 || dims.rows <= 0) return;
@@ -788,10 +789,16 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const updateKeyboardInset = (): void => {
     if (!visualViewport) return;
     const inset = keyboardInset(window.innerHeight, visualViewport.height, visualViewport.offsetTop);
+    const keyboardGrowing = inset > keyboardInsetPx;
+    keyboardInsetPx = inset;
     const value = `${inset}px`;
     root.style.setProperty('--keyboard-inset', value);
     document.documentElement.style.setProperty('--keyboard-inset', value);
+    if (keyboardGrowing && document.activeElement === input) followCursor(true, true);
   };
+  input.addEventListener('focus', () => {
+    if (!ended && !disposed && keyboardInsetPx > 0) followCursor(true, true);
+  });
 
   const handleScreen = (screen: ScreenMessage): void => {
     if (!buffer.apply(screen)) {
