@@ -125,6 +125,8 @@
   type definitions. Local packages exclude test files and browser reports.
   Run [`npm run build:standalone`](../../packages/akitty-web/README.md#build-a-standalone-browser-module)
   to get a browser module, matching WASM, manifest and local preview.
+  Calling the builder directly from another folder now produces the
+  same files without embedding local checkout paths in module comments.
   Hosts can check a separate build against a reviewed version and
   manifest digest with `npm run verify:standalone` before loading it.
   Web 0.6.32 also includes a [repeatable Desktop source check](../../packages/akitty-web/README.md#reproduce-a-desktop-source-import)

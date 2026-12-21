@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
-  cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync,
+  cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -11,13 +11,14 @@ import { fileURLToPath } from "node:url"
 import { MAX_FILE_BYTES, MAX_TOTAL_BYTES, verifyStandalone } from "./verify-standalone.mjs"
 
 const script = name => fileURLToPath(new URL(name, import.meta.url))
-const version = JSON.parse(readFileSync(script("../package.json"), "utf8")).version
+const packageRoot = script("../")
+const version = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).version
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex")
 const scratch = mkdtempSync(join(tmpdir(), "akitty-standalone-"))
 after(() => rmSync(scratch, { recursive: true, force: true }))
-const build = name => execFileSync(process.execPath, [script("build-standalone.mjs"), join(scratch, name)],
-  { cwd: scratch, timeout: 30_000, encoding: "utf8" }).trim()
-const reviewed = build("reviewed")
+const build = (cwd, destination) => execFileSync(process.execPath, [script("build-standalone.mjs"), destination],
+  { cwd, timeout: 30_000, encoding: "utf8" }).trim()
+const reviewed = build(packageRoot, join(scratch, "reviewed"))
 const manifest = readFileSync(join(reviewed, "manifest.json"))
 const digest = sha256(manifest)
 const cli = (...args) => spawnSync(process.execPath, [script("verify-standalone.mjs"), ...args],
@@ -39,8 +40,15 @@ function fixture() {
   return { path, spec, save, repin }
 }
 
-test("a second offline build matches the first manifest pin and reports sizes", () => {
-  const second = build("standalone with spaces")
+test("building from another directory preserves the manifest pin and caller-relative destination", () => {
+  const destination = "standalone with spaces"
+  const second = build(scratch, destination)
+  assert.equal(realpathSync(second), join(realpathSync(scratch), destination))
+  assert.equal(sha256(readFileSync(join(second, "manifest.json"))), digest)
+  const code = readFileSync(join(second, "esm/akitty.mjs"), "utf8").replaceAll("\\", "/")
+  for (const directory of [packageRoot, scratch]) {
+    assert.ok(!code.includes(realpathSync(directory).replaceAll("\\", "/")), "module contains a local build path")
+  }
   const result = cli(second, version, digest)
   assert.equal(result.status, 0, result.stderr)
   const report = JSON.parse(result.stdout)

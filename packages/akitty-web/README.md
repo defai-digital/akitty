@@ -147,10 +147,15 @@ npm run build:standalone
 ```
 
 The last line names a new folder under `dist/`. To choose a destination,
-use `npm run build:standalone -- preview` with a folder that does not yet
-exist. The builder checks the engine against its recorded digest, keeps
+use `npm run build:standalone -- preview` with a new folder name under an
+existing directory. The builder checks the engine against its recorded digest, keeps
 the runtime exports from `lib/index.ts` and writes a manifest of file hashes.
 It never replaces an existing folder.
+
+You can also invoke `node /path/to/akitty-web/scripts/build-standalone.mjs preview`
+from another directory. A relative destination starts in the directory
+where you run Node. Generated source comments use paths relative to the
+Web package so that changing the launch directory preserves the manifest.
 
 Change into the generated folder and run
 `python3 -m http.server 8000 --bind 127.0.0.1`. Open

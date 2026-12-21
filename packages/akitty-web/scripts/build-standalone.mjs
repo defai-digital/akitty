@@ -24,7 +24,9 @@ const { output } = await build({
   build: {
     target: "es2020", write: false, modulePreload: false, minify: false, assetsInlineLimit: 0,
     rolldownOptions: {
-      input: join(root, "lib/index.ts"), preserveEntrySignatures: "strict",
+      // Rolldown writes source paths relative to its cwd in module comments.
+      // Keep them package-relative without changing the caller's destination.
+      cwd: root, input: join(root, "lib/index.ts"), preserveEntrySignatures: "strict",
       output: { format: "es", entryFileNames: entry, assetFileNames: "[name][extname]" },
     },
   },
