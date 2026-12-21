@@ -169,6 +169,72 @@ class WorkspaceSoakTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(RuntimeError):
                 summarize(rows, 2, 2)
 
+    def test_escalation_follows_the_foreground_job_started_by_a_hangup_handler(self):
+        soak = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))
+        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
+            root = Path(folder)
+            script = root / "shell"
+            script.write_text("""#!/usr/bin/env python3
+import os, signal, time
+from pathlib import Path
+
+def change_job(*_):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    pid = os.fork()
+    if pid:
+        os.waitpid(pid, 0)
+        os._exit(0)
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    os.setpgid(0, 0)
+    os.tcsetpgrp(0, os.getpid())
+    with open("job", "w") as lock:
+        os.lockf(lock.fileno(), os.F_LOCK, 0)
+        assert os.tcgetpgrp(0) == os.getpid()
+        Path("foreground").touch()
+        time.sleep(4)
+    os._exit(0)
+
+signal.signal(signal.SIGHUP, change_job)
+Path("ready").touch()
+time.sleep(10)
+""")
+            script.chmod(0o700)
+            runtime = root / "runtime"
+            address = runtime / "session.sock"
+            env = dict(os.environ, HOME=folder, AKITTY_WORKSPACE_DIR=str(runtime))
+            with subprocess.Popen([COMMAND[-1], "serve"], env=env, stdin=subprocess.DEVNULL) as daemon:
+                try:
+                    # Linux can expose the socket between bind and listen.
+                    def listening():
+                        try:
+                            with soak["connect"](address):
+                                return True
+                        except (FileNotFoundError, ConnectionRefusedError):
+                            return False
+                    soak["wait_for"](listening)
+                    with soak["connect"](address) as data:
+                        soak["rpc"](data, "create_layout", name="group", shell=str(script), cwd=folder)
+                        soak["wait_for"]((root / "ready").exists)
+                        self.assertEqual(soak["rpc"](data, "end"), {})
+                    self.assertTrue((root / "foreground").exists())
+                    # A killed job may still be a zombie. Its file lock must
+                    # be released even if the OS has not yet reaped its PID.
+                    with (root / "job").open("r+") as lock:
+                        def released():
+                            try:
+                                os.lockf(lock.fileno(), os.F_TLOCK, 0)
+                                return True
+                            except (BlockingIOError, PermissionError):
+                                return False
+                        soak["wait_for"](released, timeout=1)
+                finally:
+                    daemon.terminate()
+                    try:
+                        daemon.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        daemon.kill()
+                        raise
+
     def test_every_shell_answers_before_and_after_a_full_shared_window(self):
         report = json.loads(subprocess.check_output(
             [*COMMAND, "--workspaces", "3", "--panes", "2", "--seconds", "2",

@@ -308,6 +308,11 @@ and host before attaching.
 | Output from a shell that exited | Reattach and resize the pane to review it. The shell stays stopped. |
 | Nothing in that workspace | Choose **End…** or **Shell → End Workspace…**. Check the host, name and number of shells in the confirmation. Ending removes the workspace and its output. AkiTTY shows a warning if cleanup needs more time. |
 
+Ending a pane asks the shell and its foreground job to stop. If the shell
+doesn't exit promptly, AkiTTY forces the shell and the current foreground
+job to stop. Separate services and jobs running outside those process
+groups can keep running. Stop them in the shell first if needed.
+
 The host and daemon must stay running. Restarting either ends live sessions.
 Scrollback comes from **Settings → Sessions** at creation, with a default of
 5,000 lines and a range of 0–20,000 per pane. Exited panes count toward the

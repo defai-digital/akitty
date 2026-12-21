@@ -61,6 +61,30 @@ fn reaper() -> Result<Reaper, String> {
     })
 }
 
+// A PTY's foreground group is often the shell's own group. Sending HUP
+// again by PID can run its exit trap twice if the first signal was handled.
+fn signal_pty(pid: i32, foreground: i32, own_group: i32, child_group: i32, mut send: impl FnMut(i32) -> bool) {
+    let foreground_sent = foreground > 1 && foreground != own_group && send(-foreground);
+    let shell_sent = pid != foreground && pid != own_group && send(-pid);
+    if !(foreground_sent && child_group == foreground || shell_sent && child_group == pid) {
+        send(pid);
+    }
+}
+
+// A macOS PTY can return only 1 KiB per read. Sleeping after every
+// read can consume the HUP grace period in scheduler delays alone.
+// Between short reads wait for readiness instead. Back off even for
+// an endless writer, and return to idle polling once the PTY is dry.
+fn drain_backoff(burst: &mut u8, flowing: bool) -> Option<Duration> {
+    if flowing {
+        *burst += 1;
+        if *burst < 8 { return None; }
+    }
+    let pause = if *burst > 0 { 1 } else { 10 };
+    *burst = 0;
+    Some(Duration::from_millis(pause))
+}
+
 /// Owns kill/reap responsibility even when parsing unwinds or worker handoff fails.
 pub struct ChildGuard {
     child: Option<Process>,
@@ -84,18 +108,26 @@ impl ChildGuard {
         Ok(result)
     }
     fn wait_until(&mut self, deadline: Instant, progress: &mut impl FnMut() -> bool) -> Result<bool, String> {
+        let mut burst = 0;
         loop {
             if self.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(true); }
             if Instant::now() >= deadline { return Ok(false); }
-            let pause = if progress() { 1 } else { 10 };
-            thread::sleep(Duration::from_millis(pause));
+            if let Some(delay) = drain_backoff(&mut burst, progress()) {
+                thread::sleep(delay);
+            } else {
+                // A full PTY wakes its writer as we drain it. Wait briefly
+                // for that refill instead of sleeping through ready data.
+                let mut probe = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+                // SAFETY: one valid pollfd. Readiness is only a hint.
+                unsafe { libc::poll(&mut probe, 1, 1); }
+            }
         }
     }
     pub fn finish(&mut self) -> Result<(), String> {
         self.finish_with(|| false)
     }
     /// Run one bounded, nonblocking host operation between reap attempts.
-    /// Return true while bytes are flowing to shorten the next poll.
+    /// Return true while bytes are flowing to allow a burst of up to eight reads.
     /// The host must keep the PTY open throughout shutdown.
     pub fn finish_with(&mut self, mut progress: impl FnMut() -> bool) -> Result<(), String> {
         if self.reaped { return Ok(()); }
@@ -105,18 +137,19 @@ impl ChildGuard {
         let pid = self.child.as_ref().unwrap().process_id()
             .and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1)
             .ok_or("terminal child has no valid process id")?;
-        // SAFETY: the host keeps the PTY master open through cleanup, including
-        // when the worker handoff fails and this guard is dropped by the launcher.
-        let foreground = unsafe { libc::tcgetpgrp(self.fd) };
+        // SAFETY: getpgrp reads the calling process's group.
         let own_group = unsafe { libc::getpgrp() };
         for signal in [libc::SIGHUP, libc::SIGKILL] {
-            // SAFETY: the unreaped child still owns its PID. Exclude our own
-            // process group, and signal the PID too in case the shell changed groups.
-            unsafe {
-                if foreground > 1 && foreground != own_group { libc::kill(-foreground, signal); }
-                if pid != own_group { libc::kill(-pid, signal); }
-                libc::kill(pid, signal);
-            }
+            // SAFETY: the host keeps the master open. A HUP handler can
+            // switch foreground jobs before escalation, so sample it anew.
+            let foreground = unsafe { libc::tcgetpgrp(self.fd) };
+            // SAFETY: the unreaped child still owns its PID. If its group
+            // is unknown or a group signal fails, target the child directly.
+            let child_group = unsafe { libc::getpgid(pid) };
+            signal_pty(pid, foreground, own_group, child_group, |target| {
+                // SAFETY: only this child or a distinct PTY group is targeted.
+                unsafe { libc::kill(target, signal) == 0 }
+            });
             let grace = if signal == libc::SIGHUP { 300 } else { 700 };
             if self.wait_until(Instant::now() + Duration::from_millis(grace), &mut progress)? { return Ok(()); }
         }
@@ -142,6 +175,46 @@ impl Drop for ChildGuard {
 mod tests {
     use super::*;
     use std::sync::{Arc, atomic::AtomicBool};
+
+    #[test]
+    fn shutdown_signals_each_group_once_and_falls_back_to_the_child() {
+        let targets = |foreground, own, group, fails| {
+            let mut sent = Vec::new();
+            signal_pty(20, foreground, own, group, |target| {
+                sent.push(target);
+                target != fails
+            });
+            sent
+        };
+        assert_eq!(targets(20, 10, 20, 0), [-20]);
+        assert_eq!(targets(30, 10, 20, 0), [-30, -20]);
+        assert_eq!(targets(30, 10, 30, 0), [-30, -20]);
+        assert_eq!(targets(10, 10, 20, 0), [-20]);
+        assert_eq!(targets(20, 20, 20, 0), [20]);
+        for foreground in [-1, 0, 1] {
+            assert_eq!(targets(foreground, 10, 20, 0), [-20]);
+        }
+        assert_eq!(targets(20, 10, 20, -20), [-20, 20]);
+        assert_eq!(targets(30, 10, 20, -20), [-30, -20, 20]);
+        assert_eq!(targets(30, 10, 20, -30), [-30, -20]);
+        assert_eq!(targets(20, 10, -1, 0), [-20, 20]);
+        assert_eq!(targets(30, 10, 40, 0), [-30, -20, 20]);
+    }
+
+    #[test]
+    fn short_hangup_reads_share_a_bounded_backoff() {
+        let mut burst = 0;
+        let active = Some(Duration::from_millis(1));
+        let idle = Some(Duration::from_millis(10));
+        assert_eq!(drain_backoff(&mut burst, false), idle);
+        // Simulate 32 KiB returned in 1 KiB chunks without a timing threshold.
+        for read in 1..=32 {
+            assert_eq!(drain_backoff(&mut burst, true), if read % 8 == 0 { active } else { None });
+        }
+        assert_eq!(drain_backoff(&mut burst, true), None);
+        assert_eq!(drain_backoff(&mut burst, false), active);
+        assert_eq!(drain_backoff(&mut burst, false), idle);
+    }
 
     #[test]
     fn failed_reaper_start_does_not_poison_the_next_launch() {

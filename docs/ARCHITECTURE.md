@@ -172,11 +172,16 @@ On Linux the slave can close between a readability notification and the
 last read of a batch. If that read returns `EIO` without earlier evidence
 of exit or hangup, the reader checks the same master for `POLLHUP` once
 with a zero timeout. Without confirmation it reports the original error.
-Shutdown sends HUP, then KILL if needed, and polls child status with a
-bounded deadline. A shell can print from a hangup handler after the reader
-has finished. During explicit close the worker discards at most one 8 KiB
-nonblocking read per reap poll to let that shell exit. Natural exits keep
-the normal final output drain. If macOS delays reaping, one shared reaper retains
+Shutdown sends HUP, then KILL if needed, with 300 ms and 700 ms
+reaping deadlines. Each phase looks up the current foreground group again
+in case a hangup handler switched jobs. It signals the foreground and
+shell groups once each if distinct, excluding the host group. The worker targets the
+child directly if neither group delivery covers it or its group is unknown.
+A shell can print from a hangup handler after the reader has finished.
+During explicit close the worker discards at most one 8 KiB nonblocking
+read per reap poll. It checks the deadline between reads and waits up to
+1 ms for a refill, backing off after eight consecutive reads. Natural
+exits keep the normal final output drain. If macOS delays reaping, one shared reaper retains
 ownership, with a 64-child limit including pending cleanup. Swift marks a
 session closed before calling Rust cleanup and releases its lock, so late UI
 events cannot block the main thread behind child termination. Repeated view

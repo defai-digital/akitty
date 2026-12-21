@@ -355,7 +355,7 @@ fn end_drains_hangup_messages_only_for_selected_panes_and_keeps_natural_exit_out
     // Write more than a short terminal message before marking the trap
     // complete. Killing a blocked writer must not count as a graceful exit.
     fs::write(&script, r#"#!/bin/sh
-trap 'printf "%32768s\n" goodbye && : >"closed-$$"; exit 0' HUP
+trap 'echo start >>"closed-$$"; printf "%32768s\n" goodbye && echo done >>"closed-$$"; exit 0' HUP
 echo "ready=$$"
 read -r value
 echo "result=$value"
@@ -372,7 +372,13 @@ exit 7
     let response = ok(data.rpc(json!({"op":"end_panes","panes":[1,3]})));
     assert!(response.get("cleanup_warning").is_none(), "{response}");
     assert_eq!(response["layout"]["tabs"][0]["panes"], json!([2,4]));
-    assert!(closed[0].exists() && closed[2].exists());
+    let check_trap = |index: usize| {
+        let result = fs::read_to_string(&closed[index])
+            .unwrap_or_else(|error| panic!("missing hangup record for pane {}: {error}", index + 1));
+        assert_eq!(result, "start\ndone\n", "hangup handler for pane {}", index + 1);
+    };
+    check_trap(0);
+    check_trap(2);
     assert!(!closed[1].exists() && !closed[3].exists());
     data.pane_call(2, json!({"op":"input","text":"still-here\r"}));
     wait(|| (data.pane_screen(2)["exit_code"] == 7).then_some(()));
@@ -381,7 +387,8 @@ exit 7
     assert_eq!(line_with(&data.pane_screen(2), "result="), Some("still-here"));
     assert_eq!(data.pane_screen(4)["exited"], false);
     assert_eq!(ok(data.rpc(json!({"op":"end"}))), json!({}));
-    assert!(!closed[1].exists() && closed[3].exists());
+    assert!(!closed[1].exists());
+    check_trap(3);
 }
 
 #[test]
