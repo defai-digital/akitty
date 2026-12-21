@@ -438,7 +438,8 @@ class WorkspaceReports(unittest.TestCase):
 
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
-        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2", "8f40f57", "f8ffd84", "52ec221"):
+        for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2",
+                       "8f40f57", "f8ffd84", "52ec221", "2b453d0"):
             with self.subTest(source=source):
                 self.check_recovery(source, f"appkit-recovery-100-{source}.json")
 
@@ -455,7 +456,7 @@ class WorkspaceReports(unittest.TestCase):
         self.assertRegex(data["fixture_sha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(data["helper_sha256"], r"^[0-9a-f]{64}$")
         self.assertTrue(any(source in row and data["helper_sha256"] in row for row in text.splitlines()))
-        if source in ("e74733e", "8acf561"):
+        if source in ("e74733e", "8acf561", "2b453d0"):
             cycles = json.loads((report.parent / f"workspace-macos-cycles-{source}.json").read_text())
             self.assertEqual(data["helper_sha256"], cycles["helper_sha256"])
         shells = data["workspaces"] * data["panes_per_workspace"]

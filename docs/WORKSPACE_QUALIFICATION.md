@@ -1,6 +1,6 @@
 # Persistent workspace qualification
 
-These development runs started on 17–20 December 2026 UTC. The Mac was an Apple
+These development runs started on 17–21 December 2026 UTC. The Mac was an Apple
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
@@ -341,7 +341,7 @@ workspace without a verified signing identity. The original ordinary
 shell remained usable. The optimized upgrade test also recovered a
 running v2.7.3 shell and its detached output.
 
-Six more optimized builds each recovered all 32 original shells
+Seven more optimized builds each recovered all 32 original shells
 across 100 abrupt exits. Each report contains 101 host lifetimes,
 3,232 verified mounts and eight final workspace shutdown times.
 
@@ -353,9 +353,10 @@ across 100 abrupt exits. Each report contains 101 host lifetimes,
 | [8f40f57](qualification/appkit-recovery-100-8f40f57.json) | 159.332 s | 1.196 s | 1.378 s | 1.919 s | 27–35 ms |
 | [f8ffd84](qualification/appkit-recovery-100-f8ffd84.json) | 155.287 s | 1.184 s | 1.346 s | 1.837 s | 25–30 ms |
 | [52ec221](qualification/appkit-recovery-100-52ec221.json) | 167.911 s | 1.349 s | 1.476 s | 2.065 s | 24–25 ms |
+| [2b453d0](qualification/appkit-recovery-100-2b453d0.json) | 159.041 s | 1.175 s | 1.403 s | 1.989 s | 26–37 ms |
 
-At both `f8ffd84` and `52ec221` the debug and optimized fixtures passed
-all 14 actions. Each revision also passed two separate upgrade checks.
+The debug and optimized fixtures passed all 14 actions at `f8ffd84`,
+`52ec221` and `2b453d0`. Each build passed two upgrade checks.
 One upgrade check reused the v2.7.3 shell and its detached output.
 A separate [development upgrade](SIRI.md#test-app-intents-in-a-private-app)
 kept the same daemon, socket, three original shells and read-only summaries.
@@ -841,6 +842,8 @@ slower growth on other machines.
 | [Linux after PTY cleanup changes](qualification/workspace-linux-cycles-10e7a69.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 631.336 s |
 | [Linux after startup changes](qualification/workspace-linux-cycles-8acf561.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 633.358 s |
 | [Mac after startup changes](qualification/workspace-macos-cycles-8acf561.json) | 8 workspaces × 4 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 3,200 reattachments in 643.549 s |
+| [Linux after paced shutdown](qualification/workspace-linux-cycles-2b453d0.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 630.314 s |
+| [Mac after paced shutdown](qualification/workspace-macos-cycles-2b453d0.json) | 8 workspaces × 4 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 3,200 reattachments in 647.16 s |
 | [macOS, 20 hours](qualification/workspace-macos-cycles-20h.json) | 8 workspaces × 4 panes, 20 cycles on one daemon | 640 PTYs created and ended, 1,146,496 output checks and 14,240 reattachments in 72,038.278 s |
 | [Linux, 20 hours](qualification/workspace-linux-cycles-20h.json) | 32 workspaces × 1 pane, 20 cycles on one daemon | 640 PTYs created and ended, 767,328 output checks and 18,560 reattachments in 72,047.64 s |
 | [macOS, 22 hours](qualification/workspace-macos-22h.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 842,699 output checks and 21,056 reattachments in 79,202.789 s |
@@ -861,6 +864,13 @@ two threads. At `8acf561`, resident memory after cleanup rose from
 31,504 KiB at cycle 10 to 41,952 KiB at cycle 100 on the Mac. Linux
 went from 20,244 KiB to 25,116 KiB. These short runs verify cleanup
 and shell identity. They leave the long-term memory trend open.
+
+After the changes to PTY shutdown at `2b453d0`, all 100 six-second cycles
+on each system again ended with five descriptors and two threads.
+At cycles 10 and 100, resident memory measured 31,936 and 39,776 KiB
+on the Mac and 19,836 and 21,200 KiB on Linux. These runs used
+scripted shells with a marker in each pane. The separate hangup
+tests exercise jobs that keep writing as their pane closes.
 
 In a separate [Linux process limit check](qualification/linux-startup-8acf561.json)
 the same helper at `8acf561` had eight process and thread slots for
@@ -1418,6 +1428,8 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac host interruptions after the PTY cleanup change | `10e7a69` | `10e7a69` | `fb9aa65bcc2aac97f8d1cd107e92899cd431a0ae57aefe8ac7fc557deaf0aeab` |
 | Linux shell cycles after the PTY cleanup change | `10e7a69` | `10e7a69` | `5c118cf03c0ed5bfbfed8352f7d1c05c3fdfcf4530f1ca7ed759cae23ca3c8e2` |
 | Mac packaged helper cycles and host interruptions | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Linux shell cycles after paced shutdown | `2b453d0` | `2b453d0` | `e6f4bc81a30472cd53ae52e68e72f92e66fee1afdc43f5c04248bb700b30c2e9` |
+| Mac packaged helper cycles and host interruptions after paced shutdown | `2b453d0` | `2b453d0` | `0af536554fda87760b57178662aff3a79fb7cef7b263ca96f324309be6d8bf62` |
 | Mac host interruptions and display changes | `25ee3b2` | `25ee3b2` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after the window close change | `8f40f57` | `8f40f57` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac editor reattachments, immediate and one minute | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |

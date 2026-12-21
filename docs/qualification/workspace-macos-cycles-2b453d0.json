@@ -1,0 +1,872 @@
+{
+  "elapsed_seconds": 647.16,
+  "workspaces": 8,
+  "panes_per_workspace": 4,
+  "verified_output_samples": 38400,
+  "verified_reattachments": 3200,
+  "input_to_snapshot_histogram_upper_ms": {
+    "2": 5633,
+    "5": 1627,
+    "1": 29986,
+    "25": 795,
+    "10": 265,
+    "100": 31,
+    "50": 63
+  },
+  "daemon_baseline": {
+    "rss_kib": 5952,
+    "descriptors": 5,
+    "threads": 1
+  },
+  "daemon_peak": {
+    "rss_kib": 41952,
+    "descriptors": 365,
+    "threads": 106
+  },
+  "daemon_after": {
+    "rss_kib": 39776,
+    "descriptors": 5,
+    "threads": 2
+  },
+  "cycle_samples": [
+    {
+      "cycle": 1,
+      "seconds": 6.5,
+      "rss_kib": 19360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 2,
+      "seconds": 12.96,
+      "rss_kib": 22032,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 3,
+      "seconds": 19.49,
+      "rss_kib": 24624,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 4,
+      "seconds": 25.96,
+      "rss_kib": 25888,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 5,
+      "seconds": 32.42,
+      "rss_kib": 29088,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 6,
+      "seconds": 38.89,
+      "rss_kib": 29152,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 7,
+      "seconds": 45.33,
+      "rss_kib": 29152,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 8,
+      "seconds": 51.77,
+      "rss_kib": 29792,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 9,
+      "seconds": 58.23,
+      "rss_kib": 31296,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 10,
+      "seconds": 64.68,
+      "rss_kib": 31936,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 11,
+      "seconds": 71.14,
+      "rss_kib": 31936,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 12,
+      "seconds": 77.59,
+      "rss_kib": 32208,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 13,
+      "seconds": 84.1,
+      "rss_kib": 32208,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 14,
+      "seconds": 90.59,
+      "rss_kib": 32224,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 15,
+      "seconds": 97.1,
+      "rss_kib": 32704,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 16,
+      "seconds": 103.56,
+      "rss_kib": 33424,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 17,
+      "seconds": 110.04,
+      "rss_kib": 33680,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 18,
+      "seconds": 116.48,
+      "rss_kib": 33696,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 19,
+      "seconds": 122.91,
+      "rss_kib": 33712,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 20,
+      "seconds": 129.39,
+      "rss_kib": 34256,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 21,
+      "seconds": 135.87,
+      "rss_kib": 34272,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 22,
+      "seconds": 142.36,
+      "rss_kib": 34368,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 23,
+      "seconds": 148.82,
+      "rss_kib": 34848,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 24,
+      "seconds": 155.27,
+      "rss_kib": 36096,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 25,
+      "seconds": 161.78,
+      "rss_kib": 36096,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 26,
+      "seconds": 168.25,
+      "rss_kib": 36096,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 27,
+      "seconds": 174.7,
+      "rss_kib": 36192,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 28,
+      "seconds": 181.13,
+      "rss_kib": 36192,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 29,
+      "seconds": 187.6,
+      "rss_kib": 36192,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 30,
+      "seconds": 194.09,
+      "rss_kib": 36448,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 31,
+      "seconds": 200.56,
+      "rss_kib": 37728,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 32,
+      "seconds": 207.03,
+      "rss_kib": 37728,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 33,
+      "seconds": 213.49,
+      "rss_kib": 37728,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 34,
+      "seconds": 219.93,
+      "rss_kib": 37776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 35,
+      "seconds": 226.36,
+      "rss_kib": 37776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 36,
+      "seconds": 232.82,
+      "rss_kib": 37776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 37,
+      "seconds": 239.3,
+      "rss_kib": 37776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 38,
+      "seconds": 245.77,
+      "rss_kib": 37776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 39,
+      "seconds": 252.21,
+      "rss_kib": 37776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 40,
+      "seconds": 258.67,
+      "rss_kib": 38064,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 41,
+      "seconds": 265.18,
+      "rss_kib": 38832,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 42,
+      "seconds": 271.65,
+      "rss_kib": 38832,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 43,
+      "seconds": 278.11,
+      "rss_kib": 38832,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 44,
+      "seconds": 284.57,
+      "rss_kib": 38832,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 45,
+      "seconds": 291.04,
+      "rss_kib": 38832,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 46,
+      "seconds": 297.48,
+      "rss_kib": 39024,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 47,
+      "seconds": 303.97,
+      "rss_kib": 39024,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 48,
+      "seconds": 310.41,
+      "rss_kib": 39120,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 49,
+      "seconds": 316.89,
+      "rss_kib": 39120,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 50,
+      "seconds": 323.33,
+      "rss_kib": 39120,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 51,
+      "seconds": 329.8,
+      "rss_kib": 39120,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 52,
+      "seconds": 336.27,
+      "rss_kib": 39120,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 53,
+      "seconds": 342.76,
+      "rss_kib": 39120,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 54,
+      "seconds": 349.24,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 55,
+      "seconds": 355.67,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 56,
+      "seconds": 362.11,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 57,
+      "seconds": 368.64,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 58,
+      "seconds": 375.08,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 59,
+      "seconds": 381.53,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 60,
+      "seconds": 388.03,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 61,
+      "seconds": 394.53,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 62,
+      "seconds": 400.98,
+      "rss_kib": 39168,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 63,
+      "seconds": 407.43,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 64,
+      "seconds": 413.88,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 65,
+      "seconds": 420.39,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 66,
+      "seconds": 426.87,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 67,
+      "seconds": 433.35,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 68,
+      "seconds": 439.82,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 69,
+      "seconds": 446.3,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 70,
+      "seconds": 452.81,
+      "rss_kib": 39264,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 71,
+      "seconds": 459.26,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 72,
+      "seconds": 465.73,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 73,
+      "seconds": 472.22,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 74,
+      "seconds": 478.69,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 75,
+      "seconds": 485.18,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 76,
+      "seconds": 491.66,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 77,
+      "seconds": 498.16,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 78,
+      "seconds": 504.64,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 79,
+      "seconds": 511.13,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 80,
+      "seconds": 517.61,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 81,
+      "seconds": 524.11,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 82,
+      "seconds": 530.57,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 83,
+      "seconds": 537.04,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 84,
+      "seconds": 543.53,
+      "rss_kib": 39360,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 85,
+      "seconds": 549.99,
+      "rss_kib": 39744,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 86,
+      "seconds": 556.46,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 87,
+      "seconds": 562.95,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 88,
+      "seconds": 569.43,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 89,
+      "seconds": 575.93,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 90,
+      "seconds": 582.36,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 91,
+      "seconds": 588.85,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 92,
+      "seconds": 595.34,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 93,
+      "seconds": 601.85,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 94,
+      "seconds": 608.34,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 95,
+      "seconds": 614.79,
+      "rss_kib": 39760,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 96,
+      "seconds": 621.28,
+      "rss_kib": 39776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 97,
+      "seconds": 627.78,
+      "rss_kib": 39776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 98,
+      "seconds": 634.26,
+      "rss_kib": 39776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 99,
+      "seconds": 640.71,
+      "rss_kib": 39776,
+      "descriptors": 5,
+      "threads": 2
+    },
+    {
+      "cycle": 100,
+      "seconds": 647.16,
+      "rss_kib": 39776,
+      "descriptors": 5,
+      "threads": 2
+    }
+  ],
+  "daemon_samples": [
+    {
+      "seconds": 0,
+      "rss_kib": 5952,
+      "descriptors": 5,
+      "threads": 1
+    },
+    {
+      "seconds": 31.07,
+      "rss_kib": 31264,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 62.07,
+      "rss_kib": 34112,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 93.18,
+      "rss_kib": 34880,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 124.19,
+      "rss_kib": 36400,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 155.27,
+      "rss_kib": 36512,
+      "descriptors": 79,
+      "threads": 16
+    },
+    {
+      "seconds": 186.27,
+      "rss_kib": 38368,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 217.32,
+      "rss_kib": 39952,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 248.32,
+      "rss_kib": 39952,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 279.38,
+      "rss_kib": 41008,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 310.41,
+      "rss_kib": 39536,
+      "descriptors": 75,
+      "threads": 14
+    },
+    {
+      "seconds": 341.43,
+      "rss_kib": 41296,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 372.48,
+      "rss_kib": 41344,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 403.53,
+      "rss_kib": 41440,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 434.65,
+      "rss_kib": 41440,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 465.73,
+      "rss_kib": 39776,
+      "descriptors": 88,
+      "threads": 16
+    },
+    {
+      "seconds": 496.8,
+      "rss_kib": 41536,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 527.96,
+      "rss_kib": 41536,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 559.02,
+      "rss_kib": 41936,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 590.13,
+      "rss_kib": 41936,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 621.28,
+      "rss_kib": 40192,
+      "descriptors": 70,
+      "threads": 16
+    }
+  ],
+  "result": "pass",
+  "schema": 1,
+  "helper_sha256": "0af536554fda87760b57178662aff3a79fb7cef7b263ca96f324309be6d8bf62",
+  "platform": "Darwin",
+  "os_release": "27.2.0",
+  "architecture": "arm64",
+  "requested_seconds": 600,
+  "interval_seconds": 0.5,
+  "reattach_every": 3,
+  "cycles": 100,
+  "seconds_per_cycle": 6
+}
