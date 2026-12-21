@@ -1927,18 +1927,33 @@ import XCTest
             try await fixture.send(["op": "request", "pane": pane, "command": "touch wrong", "request_id": id])
         }
         fixture.service.revealApprovalPane = { [weak app = fixture.app] view in app?.revealTerminal(view) }
+        func phase(_ id: String) -> AgentRequestHistoryRow.Phase? {
+            fixture.service.historyRows().first { $0.key.id == id }?.phase
+        }
         fixture.service.minimumReviewTime = 0.1
         fixture.service.requestTimeout = 1
         let expiring = Task { try await ask("offscreen-expiry") }
         try await fixture.wait { fixture.service.pendingCount == 1 }
         XCTAssertNil(first.window)
-        XCTAssertEqual(fixture.service.historyRows().first?.phase, .queued)
+        XCTAssertEqual(phase("offscreen-expiry"), .queued)
         XCTAssertTrue(controller.active === selected)
         XCTAssertNil(selected.window?.attachedSheet)
         first.poll()
         XCTAssertEqual(first.snapshot?.control?.agent, false)
         let expired = try await expiring.value
         XCTAssertEqual(expired["error_code"] as? String, "expired")
+        XCTAssertTrue(controller.active === selected)
+        XCTAssertNil(selected.window?.attachedSheet)
+        XCTAssertEqual(first.snapshot?.control?.agent, false)
+        XCTAssertEqual(phase("offscreen-expiry"), .expired)
+
+        // Model a late poll that missed the entire minimum-review interval.
+        // The original attachment is still present when both deadlines pass.
+        fixture.service.requestTimeout = 0
+        let late = try await ask("offscreen-late-poll")
+        XCTAssertEqual(late["error_code"] as? String, "expired")
+        XCTAssertEqual(phase("offscreen-late-poll"), .expired)
+        XCTAssertEqual(fixture.service.pendingCount, 0)
         XCTAssertTrue(controller.active === selected)
         XCTAssertNil(selected.window?.attachedSheet)
         XCTAssertEqual(first.snapshot?.control?.agent, false)
@@ -1955,6 +1970,7 @@ import XCTest
         if window.attachedSheet === sheet { window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
         let lost = try await reviewing.value
         XCTAssertEqual(lost["error_code"] as? String, "cancelled")
+        XCTAssertEqual(phase("offscreen-review"), .cancelled)
         try await fixture.wait { first.poll(); return first.snapshot?.control?.agent == false }
         XCTAssertTrue(controller.active === selected)
         let pending = Task { try await ask("offscreen-detach") }
@@ -1963,9 +1979,16 @@ import XCTest
         XCTAssertEqual(duplicate["error_code"] as? String, "duplicate_request")
         XCTAssertEqual(fixture.service.pendingCount, 1)
         XCTAssertTrue(controller.active === selected)
+        let approval = try XCTUnwrap(first.session.workspaceApproval)
+        let past = approval.scope(timeout: 0)
+        XCTAssertEqual(approval.status(of: past), .expired)
+        XCTAssertThrowsError(try approval.check(past)) { XCTAssertTrue($0 is WorkspaceApproval.Expired) }
         controller.window?.close()
         let cancelled = try await pending.value
         XCTAssertEqual(cancelled["error_code"] as? String, "cancelled")
+        XCTAssertEqual(phase("offscreen-detach"), .cancelled)
+        XCTAssertEqual(approval.status(of: past), .invalidated)
+        XCTAssertThrowsError(try approval.check(past)) { XCTAssertTrue($0 is CancellationError) }
         XCTAssertEqual(fixture.service.pendingCount, 0)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.root.appendingPathComponent("wrong").path))
     }
@@ -2402,7 +2425,8 @@ import XCTest
         try await fixture.wait { terminal.window?.attachedSheet != nil }
         let reply = try await expired.value
         XCTAssertEqual(reply["ok"] as? Bool, false)
-        XCTAssertTrue(["expired", "cancelled"].contains(reply["error_code"] as? String ?? ""))
+        XCTAssertEqual(reply["error_code"] as? String, "expired")
+        XCTAssertEqual(fixture.service.historyRows().first?.phase, .expired)
         try await fixture.wait { terminal.poll(); return terminal.window?.attachedSheet == nil && terminal.snapshot?.control?.agent == false }
         XCTAssertTrue(terminal.session.workspaceApproval?.connected == true)
         fixture.service.requestTimeout = 120

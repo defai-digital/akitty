@@ -148,9 +148,23 @@ final class WorkspaceApproval: @unchecked Sendable {
         return Scope(generation: state.withLock { generation }, deadline: clock_gettime_nsec_np(CLOCK_MONOTONIC) + duration)
     }
 
-    func current(_ scope: Scope) -> Bool {
-        state.withLock { generation == scope.generation && !reclaiming }
-            && connected && clock_gettime_nsec_np(CLOCK_MONOTONIC) < scope.deadline
+    enum ScopeState { case current, expired, invalidated }
+
+    func status(of scope: Scope) -> ScopeState {
+        guard state.withLock({ generation == scope.generation && !reclaiming }), connected else { return .invalidated }
+        return clock_gettime_nsec_np(CLOCK_MONOTONIC) < scope.deadline ? .current : .expired
+    }
+
+    struct Expired: Error {}
+
+    // The control queue may resume after a valid review has timed out.
+    // Report this only before sending a request. A missing reply stays unknown.
+    func check(_ scope: Scope) throws {
+        switch status(of: scope) {
+        case .current: return
+        case .expired: throw Expired()
+        case .invalidated: throw CancellationError()
+        }
     }
 
     /// A valid daemon refusal means no dispatch. A broken or unrecognizable
@@ -182,7 +196,8 @@ final class WorkspaceApproval: @unchecked Sendable {
 
     func begin(id: String, command: String, peer: LocalPeer, scope: Scope) async throws -> Review {
         try await perform { [self] in
-            guard current(scope), peer.connected else { throw CancellationError() }
+            guard peer.connected else { throw CancellationError() }
+            try check(scope)
             let data: Data
             do {
                 data = try exchange(["op": "review", "command": command, "request_id": id,
@@ -208,7 +223,8 @@ final class WorkspaceApproval: @unchecked Sendable {
 
     func dispatch(_ review: Review, peer: LocalPeer, scope: Scope) async throws -> AgentDispatch {
         try await perform { [self] in
-            guard current(scope), peer.connected else { throw CancellationError() }
+            guard peer.connected else { throw CancellationError() }
+            try check(scope)
             do {
                 let data = try exchange(["op": "decide", "request_id": review.request_id,
                                          "ticket": review.ticket, "decision": "allow"])

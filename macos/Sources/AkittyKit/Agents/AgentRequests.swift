@@ -369,14 +369,26 @@ import AgentIPC
                           exited: snapshot.exited, program_status: snapshot.program_status,
                           tty_device: snapshot.exited ? nil : approval.device)
     }
-    private func currentAttachment(_ id: String, _ terminal: TerminalView) -> Bool {
+    private func attachmentState(_ id: String, _ terminal: TerminalView) -> WorkspaceApproval.ScopeState {
         if let reference = records[id]?.sshReference {
-            guard let permission = terminal.sshReview?.current else { return false }
-            return permission.reference == reference && permission.valid
+            guard let permission = terminal.sshReview?.current,
+                  permission.reference == reference, permission.valid else { return .invalidated }
+            return .current
         }
-        guard terminal.session.workspace != nil else { return true }
-        guard let approval = terminal.session.workspaceApproval, let scope = records[id]?.workspaceScope else { return false }
-        return approval.current(scope) && terminal.snapshot?.exited != true
+        guard terminal.session.workspace != nil else { return .current }
+        guard let approval = terminal.session.workspaceApproval, let scope = records[id]?.workspaceScope,
+              terminal.snapshot?.exited != true else { return .invalidated }
+        return approval.status(of: scope)
+    }
+    private func currentAttachment(_ id: String, _ terminal: TerminalView) -> Bool {
+        attachmentState(id, terminal) == .current
+    }
+    private func checkAttachment(_ id: String, _ terminal: TerminalView) throws {
+        switch attachmentState(id, terminal) {
+        case .current: return
+        case .expired: throw Self.expiredApproval
+        case .invalidated: throw Self.cancelledApproval
+        }
     }
     private func paneID(_ terminal: TerminalView) -> String { "\(instance)/\(terminal.session.id)" }
     enum Origin {
@@ -450,7 +462,8 @@ import AgentIPC
             }
             if let client { try checkTrust(client) }
             try Task.checkCancellation()
-            guard !stopped, origin.isValid(enabled: enabled), currentAttachment(id, terminal) else {
+            let attachment = attachmentState(id, terminal)
+            guard !stopped, origin.isValid(enabled: enabled), attachment != .invalidated else {
                 throw QueueEnd(message: "The caller disconnected or Local Agent Requests stopped before approval. Nothing was dispatched.", state: "cancelled")
             }
             var head = queues[terminal.session.id]?.first == id
@@ -466,7 +479,9 @@ import AgentIPC
                 throw QueueEnd(message: "Request source or target terminal is no longer available. Nothing was dispatched.", state: "cancelled")
             }
             let now = ProcessInfo.processInfo.systemUptime
-            guard now < deadline, client != nil || deadline - now >= minimumReviewTime else {
+            // A delayed poll can miss the entire review margin. Only an intact
+            // attachment can expire here. Loss of the caller or pane cancels first.
+            guard attachment == .current, now < deadline, client != nil || deadline - now >= minimumReviewTime else {
                 throw QueueEnd(message: "Approval request expired while queued. Nothing was dispatched; do not automatically retry.", state: "expired")
             }
             if head, let window = terminal.window {
@@ -570,9 +585,10 @@ import AgentIPC
                            deadline: TimeInterval, onShown: () -> Void) async throws -> Answer {
         if Task.isCancelled { throw CancellationError() }
         guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown,
-              currentAttachment(id, terminal), terminal.window === window, window.attachedSheet == nil else {
+              terminal.window === window, window.attachedSheet == nil else {
             throw Self.cancelledApproval
         }
+        try checkAttachment(id, terminal)
         guard deadline - ProcessInfo.processInfo.systemUptime >= minimumReviewTime else {
             throw Self.expiredApproval
         }
@@ -592,16 +608,23 @@ import AgentIPC
         if case .localProcess = origin { local = true } else { local = false }
         presented[id] = Presented(window: window, sheet: alert.window, terminal: terminal, local: local)
         onShown()
+        var scopeExpired = false
         let answer = await Self.answer(alert, in: window, deadline: deadline, raisesSheet: !quiet, showsCountdown: true, valid: { [weak self, weak terminal] in
-            guard let self, let terminal else { return false }
-            return !self.stopped && origin.isValid(enabled: self.enabled) && !terminal.isShutdown && self.currentAttachment(id, terminal) && terminal.window === window && window.isVisible
+            guard let self, let terminal, !self.stopped, origin.isValid(enabled: self.enabled),
+                  !terminal.isShutdown, terminal.window === window, window.isVisible else { return false }
+            let attachment = self.attachmentState(id, terminal)
+            scopeExpired = attachment == .expired
+            return attachment == .current
         })
         // The sheet ended from a hidden window or cancelled intent; never let that read as approval.
         if Task.isCancelled { throw CancellationError() }
         if answer == .expired { throw Self.expiredApproval }
-        if answer == .unanswered { throw Self.cancelledApproval }
-        guard !answer.allows || (!stopped && origin.isValid(enabled: enabled) && !terminal.isShutdown && currentAttachment(id, terminal) && terminal.window === window) else {
-            throw Self.cancelledApproval
+        if answer == .unanswered { throw scopeExpired ? Self.expiredApproval : Self.cancelledApproval }
+        if answer.allows {
+            guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown, terminal.window === window else {
+                throw Self.cancelledApproval
+            }
+            try checkAttachment(id, terminal)
         }
         if quiet, answer.allows { revealApprovalPane?(terminal) }
         return answer
@@ -619,7 +642,8 @@ import AgentIPC
     /// Records how a request ended and converts the error for its caller.
     private func conclude(_ error: Error, id: String, eventSession: String, outcome: inout String) async -> Error {
         collectAll(drain: true)
-        let error: Error = records[id]?.errorCode == "trust_revoked" ? Self.trustRevoked : error
+        let reason: Error = error is WorkspaceApproval.Expired ? Self.expiredApproval : error
+        let error: Error = records[id]?.errorCode == "trust_revoked" ? Self.trustRevoked : reason
         let fields = (records[id]?.approvalFields ?? [:]).merging(["request_id": id]) { _, new in new }
         let event: String?
         if let end = error as? QueueEnd {
@@ -775,10 +799,10 @@ import AgentIPC
               let scope = records[id]?.workspaceScope else { throw Self.cancelledApproval }
         func check() throws {
             try Task.checkCancellation()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
             guard !stopped, enabled, peer.connected, failure == nil, !terminal.isShutdown,
-                  currentAttachment(id, terminal), terminal.window === window,
-                  source().contains(where: { $0 === terminal }) else { throw Self.cancelledApproval }
+                  terminal.window === window, source().contains(where: { $0 === terminal }) else { throw Self.cancelledApproval }
+            try checkAttachment(id, terminal)
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw Self.expiredApproval }
         }
         try check()
         let ticket = try await approval.begin(id: id, command: command, peer: peer, scope: scope)
@@ -1020,7 +1044,8 @@ import AgentIPC
         try await approval.check()
         try Task.checkCancellation()
         guard case .localProcess(let peer) = origin, enabled, !stopped, failure == nil,
-              currentAttachment(id, terminal), pane(for: peer) === terminal else { throw Self.cancelledApproval }
+              pane(for: peer) === terminal else { throw Self.cancelledApproval }
+        try checkAttachment(id, terminal)
     }
 
     /// A detached or exited PTY may have had its device number recycled.
