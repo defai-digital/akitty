@@ -243,19 +243,28 @@ def on_hangup(*_):
                 wait_for(released, timeout=1)
 
     def test_hangup_handler_can_finish_writing_in_paced_chunks(self):
-        # Leave gaps between short writes to exercise PTY refills. A fixed
-        # sleep on each dry read can spend the grace period blocking the writer.
+        # A fixed sleep on each dry read can block the writer. Keep the gaps
+        # between writes, but stop requesting sleeps once timer delays alone
+        # use a third of the grace period. Never count blocked writes as sleep.
         handler = """
 def on_hangup(*_):
-    for i in range(24):
-        if i:
-            time.sleep(0.003)
-        if os.write(1, b"x" * 4096) != 4096:
-            os._exit(1)
+    slept = 0.0
+    with open("writes", "w") as log:
+        for i in range(24):
+            if i and slept < 0.100:
+                start = time.monotonic()
+                time.sleep(0.003)
+                slept += time.monotonic() - start
+            size = os.write(1, b"x" * 4096)
+            print(size, file=log, flush=True)
+            if size != 4096:
+                os._exit(1)
     Path("finished").touch()
     os._exit(0)
 """
         with self.end_test_shell(handler) as (root, _):
+            sizes = (root / "writes").read_text().splitlines()
+            self.assertEqual(sizes, ["4096"] * 24)
             self.assertTrue((root / "finished").exists())
 
     def test_every_shell_answers_before_and_after_a_full_shared_window(self):

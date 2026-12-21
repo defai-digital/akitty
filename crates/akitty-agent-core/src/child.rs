@@ -72,6 +72,7 @@ fn signal_pty(pid: i32, foreground: i32, own_group: i32, child_group: i32, mut s
 }
 
 const IDLE_REAP_POLL: Duration = Duration::from_millis(10);
+const BURST_PAUSE: Duration = Duration::from_millis(1);
 
 fn refill_timeout_ms(remaining: Duration) -> i32 {
     remaining.min(IDLE_REAP_POLL).as_millis() as i32
@@ -79,16 +80,34 @@ fn refill_timeout_ms(remaining: Duration) -> i32 {
 
 // A macOS PTY can return only 1 KiB per read. Sleeping after every
 // read can consume the HUP grace period in scheduler delays alone.
-// Between short reads wait for readiness instead. Back off even for
-// an endless writer, and return to idle polling once the PTY is dry.
-fn drain_backoff(burst: &mut u8, flowing: bool) -> Option<Duration> {
-    if flowing {
-        *burst += 1;
-        if *burst < 8 { return None; }
+// Count consecutive reads only while the writer keeps the PTY ready.
+#[derive(Default)]
+struct DrainPacing {
+    burst: u8,
+    poll_timed_out: bool,
+}
+
+impl DrainPacing {
+    fn backoff(&mut self, flowing: bool) -> Option<Duration> {
+        if flowing {
+            self.burst += 1;
+            if self.burst < 8 { return None; }
+        } else if self.poll_timed_out {
+            // A dry read just after a timeout needs another interruptible
+            // wait. Sleeping here could leave a new writer blocked.
+            return None;
+        }
+        let pause = if self.burst > 0 { BURST_PAUSE } else { IDLE_REAP_POLL };
+        self.burst = 0;
+        Some(pause)
     }
-    let pause = if *burst > 0 { Duration::from_millis(1) } else { IDLE_REAP_POLL };
-    *burst = 0;
-    Some(pause)
+
+    fn polled(&mut self, result: i32, timeout: i32, elapsed: Duration) {
+        // Readiness followed by EOF or an error must fall back to sleep
+        // instead of repeatedly polling a hung-up descriptor.
+        self.poll_timed_out = result == 0 && timeout > 0;
+        if self.poll_timed_out || elapsed >= BURST_PAUSE { self.burst = 0; }
+    }
 }
 
 /// Owns kill/reap responsibility even when parsing unwinds or worker handoff fails.
@@ -114,22 +133,21 @@ impl ChildGuard {
         Ok(result)
     }
     fn wait_until(&mut self, deadline: Instant, progress: &mut impl FnMut() -> bool) -> Result<bool, String> {
-        let mut burst = 0;
+        let mut pacing = DrainPacing::default();
         loop {
             if self.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(true); }
             if Instant::now() >= deadline { return Ok(false); }
             let flowing = progress();
-            if let Some(delay) = drain_backoff(&mut burst, flowing) {
+            if let Some(delay) = pacing.backoff(flowing) {
                 thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
             }
-            if flowing {
-                // A paced writer may refill after a short pause, even at a
-                // burst boundary. Let it wake us before the next idle sleep.
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                let timeout = refill_timeout_ms(remaining);
+            if flowing || pacing.poll_timed_out {
+                let started = Instant::now();
+                let timeout = refill_timeout_ms(deadline.saturating_duration_since(started));
                 let mut probe = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
                 // SAFETY: one valid pollfd. Readiness is only a hint.
-                unsafe { libc::poll(&mut probe, 1, timeout); }
+                let result = unsafe { libc::poll(&mut probe, 1, timeout) };
+                pacing.polled(result, timeout, started.elapsed());
             }
         }
     }
@@ -213,17 +231,34 @@ mod tests {
 
     #[test]
     fn short_hangup_reads_share_a_bounded_backoff() {
-        let mut burst = 0;
+        let mut pacing = DrainPacing::default();
         let active = Some(Duration::from_millis(1));
         let idle = Some(Duration::from_millis(10));
-        assert_eq!(drain_backoff(&mut burst, false), idle);
+        assert_eq!(pacing.backoff(false), idle);
         // Simulate 32 KiB returned in 1 KiB chunks without a timing threshold.
         for read in 1..=32 {
-            assert_eq!(drain_backoff(&mut burst, true), if read % 8 == 0 { active } else { None });
+            assert_eq!(pacing.backoff(true), if read % 8 == 0 { active } else { None });
+            pacing.polled(1, 10, Duration::ZERO);
         }
-        assert_eq!(drain_backoff(&mut burst, true), None);
-        assert_eq!(drain_backoff(&mut burst, false), active);
-        assert_eq!(drain_backoff(&mut burst, false), idle);
+        assert_eq!(pacing.backoff(true), None);
+        assert_eq!(pacing.backoff(false), active);
+        assert_eq!(pacing.backoff(false), idle);
+    }
+
+    #[test]
+    fn refill_pauses_end_a_burst_and_only_a_real_timeout_rearms_the_poll() {
+        let mut pacing = DrainPacing::default();
+        for _ in 0..7 { assert_eq!(pacing.backoff(true), None); }
+        pacing.polled(1, 10, BURST_PAUSE);
+        assert_eq!(pacing.backoff(true), None);
+        for (result, timeout) in [(1, 10), (-1, 10), (0, 0)] {
+            pacing.polled(0, 10, IDLE_REAP_POLL);
+            assert!(pacing.poll_timed_out);
+            assert_eq!(pacing.backoff(false), None);
+            pacing.polled(result, timeout, Duration::ZERO);
+            assert!(!pacing.poll_timed_out);
+            assert_eq!(pacing.backoff(false), Some(IDLE_REAP_POLL));
+        }
     }
 
     #[test]
