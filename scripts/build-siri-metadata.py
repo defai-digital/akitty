@@ -284,22 +284,75 @@ def validate_training(data, path):
     validate_vocabulary(variables)
 
 
+def compare_actions(packaged, fixture):
+    """Compare two independently validated extractions before testing the packaged bytes."""
+    shipped, extracted = metadata_bytes(packaged), metadata_bytes(fixture)
+    if shipped == extracted:
+        return
+
+    def compact(value):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+
+    # Xcode 27.2 emits all six orders of these three command input types.
+    # Require the exact records, including their cardinality and JSON types.
+    text = {"primitive": {"wrapper": {"typeIdentifier": 0}}}
+    other = {"primitive": {"wrapper": {"typeIdentifier": 2}}}
+    array = {"array": {"wrapper": {"capabilities": 3, "memberValueType": other}}}
+    expected = [{"kindValue": 0, "valueType": value} for value in (text, other, array)]
+
+    def ordered(raw):
+        data = json.loads(raw)
+        # A lossless round trip rules out duplicate keys and changes in the
+        # encoding. Preserve every other byte, including all other array orders.
+        if compact(data) != raw:
+            raise ValueError("unrecognized action encoding")
+        if data["generator"] != {"name": "xcode-tools", "version": "27B52"}:
+            raise ValueError("input order may differ only for Xcode build 27B52")
+        if type(data["version"]) is not int or data["version"] != 1:
+            raise ValueError("unexpected action format version")
+        command = data["actions"]["RequestCommandIntent"]["parameters"][1]
+        if command["name"] != "command":
+            raise ValueError("unexpected command parameter position")
+        types = command["resolvableInputTypes"]
+        if (not isinstance(types, list) or len(types) != len(expected)
+                or sorted(map(compact, types)) != sorted(map(compact, expected))):
+            raise ValueError("unexpected command input types")
+        command["resolvableInputTypes"] = expected
+        return compact(data)
+
+    try:
+        if ordered(shipped) != ordered(extracted):
+            raise ValueError("other action metadata differs")
+    except (ValueError, KeyError, TypeError, IndexError, RecursionError) as error:
+        raise ValueError(f"Optimized App Intents differ from the package: {error}") from error
+    print("Only the Xcode 27.2 command input type order differs. Testing the packaged order.", file=sys.stderr)
+
+
+def validate_version(path, generator, binary):
+    version = json.loads(metadata_bytes(path))
+    # Only the observed Xcode 27.2 header may omit platformFamily.
+    legacy = {"toolsVersion": "27B52", "version": "3.0"}
+    if (not isinstance(version, dict)
+            or (version != legacy and version.get("platformFamily") != "macOS")
+            or not isinstance(version.get("version"), str) or not version["version"].strip()):
+        raise ValueError("Expected versioned macOS App Intents metadata")
+
+    # An explicit platform does not establish that the files were built together.
+    tools = version.get("toolsVersion")
+    if (not isinstance(tools, str) or not tools.strip() or not isinstance(generator, dict)
+            or generator.get("name") != "xcode-tools" or generator.get("version") != tools):
+        raise ValueError("App Intents generator does not match toolsVersion in version.json")
+    build = tool_output("xcrun", "vtool", "-show-build", str(binary))
+    platforms = [fields for line in build.splitlines() if (fields := line.split()) and fields[0] == "platform"]
+    if platforms != [["platform", "MACOS"]]:
+        raise ValueError("Expected a single macOS platform in the App Intents executable")
+    if tools == "27B52":
+        print("Verified macOS target for Xcode 27.2 App Intents using the linked executable.", file=sys.stderr)
+
+
 def validate_action_files(folder, binary):
     data = validate_metadata(folder / "extract.actionsdata")
-    version = json.loads(metadata_bytes(folder / "version.json"))
-    # Xcode 27.2 omits platformFamily. Only accept its observed format when
-    # the action generator agrees and the linked executable targets macOS.
-    if version == {"toolsVersion": "27B52", "version": "3.0"}:
-        if data.get("generator") != {"name": "xcode-tools", "version": "27B52"}:
-            raise ValueError("App Intents generator does not match Xcode 27.2 version.json")
-        build = tool_output("xcrun", "vtool", "-show-build", str(binary))
-        platforms = [fields for line in build.splitlines() if (fields := line.split()) and fields[0] == "platform"]
-        if platforms != [["platform", "MACOS"]]:
-            raise ValueError("Expected a single macOS platform in the App Intents executable")
-        print("Verified macOS target for Xcode 27.2 App Intents using the linked executable.", file=sys.stderr)
-    elif (not isinstance(version, dict) or version.get("platformFamily") != "macOS"
-          or not isinstance(version.get("version"), str) or not version["version"].strip()):
-        raise ValueError("Expected versioned macOS App Intents metadata")
+    validate_version(folder / "version.json", data.get("generator"), binary)
     return data
 
 

@@ -1,5 +1,6 @@
 import copy
 import importlib.util
+import itertools
 from pathlib import Path
 import tempfile
 import json
@@ -421,10 +422,128 @@ class SiriMetadataTests(unittest.TestCase):
                 metadata.validate_bundle(app)
             linked.assert_called_once()
 
+    def test_optimized_fixture_matches_only_observed_command_type_orders(self):
+        data = self.fixture()
+        data["generator"] = {"name": "xcode-tools", "version": "27B52"}
+        data["version"] = 1
+        data["title"] = "Café / 測試"
+        text = {"primitive": {"wrapper": {"typeIdentifier": 0}}}
+        other = {"primitive": {"wrapper": {"typeIdentifier": 2}}}
+        array = {"array": {"wrapper": {"capabilities": 3, "memberValueType": other}}}
+        alternatives = [{"kindValue": 0, "valueType": value} for value in (text, other, array)]
+        params = data["actions"]["RequestCommandIntent"]["parameters"]
+        params[1]["resolvableInputTypes"] = alternatives
+
+        def encode(value):
+            return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+        with tempfile.TemporaryDirectory() as root:
+            package = Path(root) / "package"
+            fixture = Path(root) / "fixture"
+            original = encode(data)
+            package.write_bytes(original)
+            for order in itertools.permutations(alternatives):
+                params[1]["resolvableInputTypes"] = list(order)
+                expected = encode(data)
+                fixture.write_bytes(expected)
+                metadata.compare_actions(package, fixture)
+                self.assertEqual(package.read_bytes(), original)
+                self.assertEqual(fixture.read_bytes(), expected)
+
+            # The last permutation differs. Nothing else may change, even
+            # spelling or values that compare equal in Python.
+            for changed in (expected + b"\n", expected.replace(b'"command"', b'"changed"'),
+                            expected.replace(b'"kindValue":0', b'"kindValue":false'),
+                            expected.replace(b'27B52', b'27C47'),
+                            expected.replace(b'"actions":', b'"actions":{},"actions":'),
+                            expected.replace(b'"actions":', b'"actions": ')):
+                self.assertNotEqual(changed, expected)
+                fixture.write_bytes(changed)
+                with self.subTest(change=changed[:42]), self.assertRaises(ValueError):
+                    metadata.compare_actions(package, fixture)
+
+            fixture.write_bytes(encode({**data, "autoShortcuts": data["autoShortcuts"][::-1]}))
+            with self.assertRaisesRegex(ValueError, "other action metadata differs"):
+                metadata.compare_actions(package, fixture)
+
+            for raw in (original.replace(b"/", b"\\/"), original.replace("é".encode(), b"\\u00e9")):
+                package.write_bytes(raw)
+                fixture.write_bytes(raw.replace(encode(alternatives), encode(alternatives[::-1])))
+                with self.assertRaisesRegex(ValueError, "encoding"):
+                    metadata.compare_actions(package, fixture)
+
+            for version in (2, True, "1", 1.0):
+                for file, order in ((package, alternatives), (fixture, alternatives[::-1])):
+                    params[1]["resolvableInputTypes"] = order
+                    file.write_bytes(encode({**data, "version": version}))
+                with self.subTest(version=version), self.assertRaisesRegex(ValueError, "format version"):
+                    metadata.compare_actions(package, fixture)
+
+            for invalid in (alternatives[:2], alternatives + [alternatives[0]],
+                            [alternatives[0], alternatives[0], alternatives[2]],
+                            [alternatives[0], alternatives[1], {"kindValue": 9}]):
+                params[1]["resolvableInputTypes"] = invalid
+                package.write_bytes(encode(data))
+                params[1]["resolvableInputTypes"] = invalid[::-1]
+                fixture.write_bytes(encode(data))
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    metadata.compare_actions(package, fixture)
+
+            for key, value in (("version", "27C47"), ("name", "other")):
+                package.write_bytes(original.replace(data["generator"][key].encode(), value.encode()))
+                fixture.write_bytes(package.read_bytes())
+                metadata.compare_actions(package, fixture)
+                fixture.write_bytes(expected.replace(data["generator"][key].encode(), value.encode()))
+                with self.assertRaisesRegex(ValueError, "27B52"):
+                    metadata.compare_actions(package, fixture)
+
+            for file, order in ((package, alternatives), (fixture, alternatives[::-1])):
+                params[1]["resolvableInputTypes"] = order
+                params.reverse()
+                file.write_bytes(encode(data))
+                params.reverse()
+            with self.assertRaisesRegex(ValueError, "command parameter position"):
+                metadata.compare_actions(package, fixture)
+
+    def test_platform_name_cannot_hide_mixed_app_intents_files(self):
+        data = self.fixture()
+        data["generator"] = {"name": "xcode-tools", "version": "27C47", "other": 1}
+        version = {"platformFamily": "macOS", "version": "3.0", "toolsVersion": "27C47", "other": 2}
+        with tempfile.TemporaryDirectory() as root:
+            folder, _ = self.write_bundle(Path(root) / "Akitty.app", data)
+            binary = Path(root) / "Akitty"
+            header = folder / "version.json"
+            header.write_text(json.dumps(version))
+            with mock.patch.object(metadata, "tool_output", return_value="platform MACOS") as tool:
+                self.assertEqual(metadata.validate_action_files(folder, binary), data)
+                tool.assert_called_once_with("xcrun", "vtool", "-show-build", str(binary))
+            with mock.patch.object(metadata, "tool_output", return_value="platform IOS"), \
+                    self.assertRaisesRegex(ValueError, "macOS"):
+                metadata.validate_action_files(folder, binary)
+            header.write_text(json.dumps({"version": "3.0", "platformFamily": "macOS"}))
+            with self.assertRaisesRegex(ValueError, "generator"):
+                metadata.validate_action_files(folder, binary)
+            for tools in ("27B52", "", None, True):
+                header.write_text(json.dumps({**version, "toolsVersion": tools}))
+                with self.subTest(tools=tools), self.assertRaisesRegex(ValueError, "generator"):
+                    metadata.validate_action_files(folder, binary)
+            header.write_text(json.dumps(version))
+            for generator in (None, {"name": "other", "version": "27C47"}, {"name": "xcode-tools", "version": "27B52"}):
+                (folder / "extract.actionsdata").write_text(json.dumps({**data, "generator": generator}))
+                with self.subTest(generator=generator), self.assertRaisesRegex(ValueError, "generator"):
+                    metadata.validate_action_files(folder, binary)
+            data["generator"] = {"name": "xcode-tools", "version": "27B52"}
+            (folder / "extract.actionsdata").write_text(json.dumps(data))
+            header.write_text(json.dumps({**version, "toolsVersion": "27B52"}))
+            with mock.patch.object(metadata, "tool_output", return_value="platform IOS"), \
+                    self.assertRaisesRegex(ValueError, "macOS"):
+                metadata.validate_action_files(folder, binary)
+
     def test_finished_app_checks_the_packaged_files_and_linked_executable(self):
         data = self.fixture()
         data["generator"] = {"name": "xcode-tools", "version": "27C47"}
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(metadata, "validate_executable") as check:
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(metadata, "validate_executable") as check, \
+                mock.patch.object(metadata, "tool_output", return_value="platform MACOS"):
             app = Path(root) / "Akitty.app"
             contents = app / "Contents"
             folder, info = self.write_bundle(app, data)

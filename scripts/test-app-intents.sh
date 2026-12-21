@@ -205,13 +205,25 @@ PLIST
     cp macos/Info.plist "$metadata/Info.plist"
     python3 scripts/build-siri-metadata.py --build-dir "$build_dir" --configuration "$build_config" \
         --resources "$metadata/Resources" --binary "$bundle/Contents/MacOS/IntentFixture"
+    local definitions="$metadata/Resources/$actions"
     if [[ $build_config == release ]]; then
-        cmp "$metadata/Resources/$actions" "$resources/$actions"
+        # Compare the independent extraction first. Run the fixture with
+        # exactly the bytes users receive, including the input type order.
+        cp "$definitions" "$metadata/extracted.actionsdata"
+        python3 -IB - "$resources/$actions" "$definitions" <<'PY'
+import runpy, sys
+try:
+    runpy.run_path("scripts/build-siri-metadata.py")["compare_actions"](*sys.argv[1:])
+except (OSError, ValueError) as error:
+    sys.exit(str(error))
+PY
+        definitions="$resources/$actions"
         echo "Optimized fixture matches packaged Swift App Intents at $revision."
     fi
-    cp "$metadata/Resources/$actions" "$bundle/Contents/Resources/Metadata.appintents/"
+    cp "$definitions" "$bundle/Contents/Resources/Metadata.appintents/"
     codesign --force --sign - "$bundle"
     codesign --verify --deep --strict "$bundle"
+    cmp "$bundle/Contents/Resources/$actions" "$definitions"
 }
 build_intent_fixture "$app" "$root/metadata" "$config" "$scratch"
 cp "$helper" "$root/akitty-workspace"
@@ -334,7 +346,8 @@ if [[ $config == release ]]; then
     cmp "$root/akitty-workspace" "$helper"
     cmp "$AKITTY_RUST_LIB_DIR/libakitty_core.a" "$native/release/libakitty_core.a"
     if [[ -z $soak && -z $interruptions && -z $remount ]]; then cmp "$root/akitty.zsh" "$resources/shell-integration/akitty.zsh"; fi
-    cmp "$root/metadata/Resources/$actions" "$resources/$actions"
+    cmp "$root/metadata/Resources/$actions" "$root/metadata/extracted.actionsdata"
+    cmp "$app/Contents/Resources/$actions" "$resources/$actions"
 fi
 if [[ -n $soak ]]; then cat "$root/intent-soak.json" >&3; fi
 if [[ -n $interruptions || -n $remount ]]; then cat "$root/recovery.json" >&3; fi

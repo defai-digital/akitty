@@ -239,13 +239,13 @@ the Swift type decoded from the linked executable. Swapping two action
 bindings fails even when both implementations are present.
 Xcode merges the statically linked library's metadata once through the
 static metadata file list.
-The build and the finished bundle check both read `version.json`.
-Xcode 27.3 records `platformFamily` as `macOS`. Xcode 27.2 (27B52)
-omits that field. For that exact two-field format, the checks require
-version `3.0`, tools build `27B52`, a matching `xcode-tools` generator in
-`extract.actionsdata` and a single macOS target reported by
-`xcrun vtool -show-build` for the linked executable. An explicit platform
-other than macOS always fails.
+Both packaging and the finished bundle check require `toolsVersion` in
+`version.json` to match the `xcode-tools` generator in `extract.actionsdata`.
+Xcode 27.3 records `platformFamily` as `macOS`. Only the two-field
+Xcode 27.2 header with version `3.0` and tools build `27B52` may omit
+that field. For both versions, `xcrun vtool -show-build` must also report
+a single macOS target for the executable. An explicit platform other
+than macOS always fails.
 
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
@@ -403,10 +403,20 @@ Swift conformances, action definitions and English phrases of
 `build/Akitty.app`. The private test app links a copy of the release Rust
 library with a separately compiled, optimized AkittyKit that allows test
 access. The library must have the SHA-256 digest recorded in the app's
-build stamp. The shell integration files must match their sources. The
-fixture's action metadata must match the packaged definitions byte for byte.
+build stamp. The shell integration files must match their sources.
 The test uses copies of the packaged workspace helper and zsh integration.
 It never launches the production app or registers its voice phrases.
+
+The test compares the separately extracted action definitions before using
+the packaged file in the fixture. The installed copy must match the package
+byte for byte before and after the test. The original extraction must also
+remain unchanged. Xcode 27.2 build `27B52` produced all six orders of the
+three `resolvableInputTypes` for the `command` parameter of
+`RequestCommandIntent` across 40 archived builds. Only this order may
+differ between two independent extractions from that tool. The check
+requires the observed compact UTF-8 encoding and the same parameter
+position. Each input type must occur exactly once. Every other byte
+must match. Other Xcode builds require identical extractions.
 
 For the optional upgrade check, pass the extracted, unmodified official
 v2.7.3 bundle. The script copies only `Contents/MacOS/akitty-workspace`
