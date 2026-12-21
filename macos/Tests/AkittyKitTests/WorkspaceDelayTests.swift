@@ -130,7 +130,7 @@ extension WorkspaceTests {
         // A slow snapshot does not revoke the input queue. Exercise typing,
         // paste and a final Return across the delay in the original shell.
         let typed = ContinuousClock.now
-        input.send("printf 'a%s-' \"$$\" >> sequence\r")
+        input.send("printf 'a%s-字' \"$$\" >> sequence\r")
         input.send("printf '界%s' \"$$\" >> sequence", paste: true)
         input.send("\r")
         XCTAssertLessThan(typed.duration(to: .now), .milliseconds(500))
@@ -146,7 +146,10 @@ extension WorkspaceTests {
         XCTAssertNotEqual(bar.status.toolTip, WorkspaceDisplayState.delayedInput)
         input.send("printf '\\nAFTER-%s\\n' \"$$\"\r")
         _ = try await waitForScreen(input) { $0.text.contains("AFTER-\(pid)") }
-        XCTAssertEqual(try String(contentsOfFile: root + "/sequence", encoding: .utf8), "a\(pid)-界\(pid)")
+        let sequence = try Data(contentsOf: URL(fileURLWithPath: root + "/sequence"))
+        let typedBytes = Data("a\(pid)-字".utf8)
+        XCTAssertEqual(sequence.prefix(typedBytes.count), typedBytes, "Typed input changed while the workspace was stalled")
+        XCTAssertEqual(sequence.dropFirst(typedBytes.count), Data("界\(pid)".utf8), "Pasted input was lost, reordered or duplicated")
         let session = input.session
         let warning = try await Task.detached { try session.endWorkspace() }.value
         XCTAssertNil(warning)

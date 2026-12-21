@@ -444,8 +444,12 @@ final class WorkspaceTests: XCTestCase {
         environment["SHELL"] = "/bin/sh"
         environment["HOME"] = directory
         environment["ZDOTDIR"] = directory
+        // These private interactive shells receive literal Unicode keystrokes
+        // and pastes. In the C locale /bin/sh treats UTF-8 bytes as editing keys.
+        environment["LC_ALL"] = "en_US.UTF-8"
         environment.removeValue(forKey: "ENV")
         environment.removeValue(forKey: "BASH_ENV")
+        environment.removeValue(forKey: "INPUTRC")
         let testEnv = environment
         daemon.executableURL = helper
         daemon.arguments = ["serve"]
@@ -1125,7 +1129,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(pane.accessibilitySelectedText(), "")
     }
 
-    @MainActor func waitForLayout(_ window: TerminalWindow, count: Int) async throws {
+    @MainActor func waitForLayout(_ window: TerminalWindow, count: Int,
+                                  file: StaticString = #filePath, line: UInt = #line) async throws {
         for _ in 0..<300 {
             if !window.workspaceEditing && window.panes.count == count {
                 window.window?.layoutIfNeeded()
@@ -1134,7 +1139,10 @@ final class WorkspaceTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(20))
         }
-        throw AkittyError.core("Expected \(count) live panes, found \(window.panes.count).")
+        let ready = window.panes.filter { $0.terminal.snapshot != nil }.count
+        let failure = "Expected \(count) live panes, found \(window.panes.count) with \(ready) snapshots (editing \(window.workspaceEditing))."
+        XCTFail(failure, file: file, line: line)
+        throw AkittyError.core(failure)
     }
 
     private func reopen(helper: URL, env: [String: String], target: WorkspaceTarget) async throws -> WorkspaceOpening {
@@ -1398,12 +1406,24 @@ final class WorkspaceTests: XCTestCase {
         defer { app.windows.forEach { $0.window?.close() } }
         let window = try XCTUnwrap(app.windows.last)
         let target = try XCTUnwrap(window.workspace)
+        window.window?.setContentSize(NSSize(width: 768, height: 542))
+        window.window?.layoutIfNeeded()
         try await waitForLayout(window, count: 1)
         window.perform(.split)
         try await waitForLayout(window, count: 2)
         let hidden = try XCTUnwrap(window.tabs.selectedTabViewItem?.view as? NSSplitView)
         hidden.setPosition(hidden.bounds.width * 0.28, ofDividerAt: 0)
         window.window?.layoutIfNeeded()
+        // Wait for the PTY to accept the new width before typing. A shell
+        // still redrawing its prompt on SIGWINCH can repaint the next line.
+        func waitForVisibleWidths() async throws {
+            for pane in window.panes where pane.terminal.window != nil {
+                let view = pane.terminal
+                let cols = min(512, max(2, Int((view.bounds.width - 16) / view.cellSize.width)))
+                _ = try await waitForScreen(view) { $0.cols == cols }
+            }
+        }
+        try await waitForVisibleWidths()
         // The last responder used to construct this tab was its right
         // pane. The saved target for subsequent keystrokes is the left.
         window.focusAdjacentPane(-1)
@@ -1418,17 +1438,30 @@ final class WorkspaceTests: XCTestCase {
         active.setPosition(active.bounds.width * 0.19, ofDividerAt: 0)
         active.setPosition(active.bounds.width * 0.61, ofDividerAt: 1)
         window.window?.layoutIfNeeded()
+        try await waitForVisibleWidths()
+        // Leave room for a full PID in the narrowest split. Reject a clipped
+        // value even when the first line of the number looks like a valid PID.
+        func initialPID(_ screen: Snapshot) -> Int? {
+            for row in screen.lines {
+                let value = row.trimmingCharacters(in: .whitespaces)
+                if value.hasPrefix("p="), value.hasSuffix("!"),
+                   let pid = Int(value.dropFirst(2).dropLast()), pid > 0 { return pid }
+            }
+            return nil
+        }
         var pids: [UInt32: Int] = [:]
         for pane in window.panes {
             let view = pane.terminal
             let id = try XCTUnwrap(view.session.workspacePane?.id)
-            view.send("printf '\\nworkspace-pid=%d\\n%s%s\\n' \"$$\" 分頁 \(id)\r")
+            // Keep the next prompt on one line, even after a narrow split
+            // reattaches to a window of a different width.
+            view.send("PS1='$ '; printf '\\np=%d!\\n%s%s\\n' \"$$\" 分頁 \(id)\r")
         }
         for pane in window.panes {
             let view = pane.terminal
             let id = try XCTUnwrap(view.session.workspacePane?.id)
             let screen = try await waitForScreen(view) { $0.lines.contains(where: { $0.hasPrefix("分頁\(id)") }) }
-            pids[id] = try XCTUnwrap(Self.pid(screen))
+            pids[id] = try XCTUnwrap(initialPID(screen))
         }
         XCTAssertEqual(Set(pids.values).count, 5)
         // An offscreen split may temporarily have no measurable content
@@ -1440,6 +1473,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(saved.tabs[0].focused, 1)
         XCTAssertEqual(Double(saved.tabs[0].weights[0]), 280_000, accuracy: 12_000)
         XCTAssertEqual(Double(saved.tabs[1].weights[0]), 190_000, accuracy: 12_000)
+        XCTAssertEqual(Double(saved.tabs[1].weights[1]), 420_000, accuracy: 12_000)
         window.window?.close()
         let restored = try await reattach(app, helper: helper, env: env, target: target)
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
@@ -1451,14 +1485,19 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(layout.ids, [1, 2, 3, 4, 5])
         XCTAssertEqual(Double(layout.tabs[0].weights[0]), 280_000, accuracy: 12_000)
         XCTAssertEqual(Double(layout.tabs[1].weights[0]), 190_000, accuracy: 12_000)
+        XCTAssertEqual(Double(layout.tabs[1].weights[1]), 420_000, accuracy: 12_000)
         restored.selectTab(at: 1)
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
         for pane in restored.panes {
             let view = pane.terminal
             let id = try XCTUnwrap(view.session.workspacePane?.id)
-            let screen = try await waitForScreen(view) { Self.pid($0) != nil }
-            XCTAssertEqual(Self.pid(screen), pids[id])
-            XCTAssertTrue(screen.lines.contains { $0.hasPrefix("分頁\(id)") }, "Pane \(id) at \(screen.cols) columns: \(screen.text)")
+            let screen = try await waitForScreen(view) { initialPID($0) != nil }
+            let pid = try XCTUnwrap(pids[id])
+            XCTAssertEqual(initialPID(screen), pid)
+            XCTAssertTrue(screen.lines.contains { $0.hasPrefix("分頁\(id)") }, "Pane \(id) at \(screen.cols) columns after reattach")
+            // A restored snapshot alone cannot prove that the original shell still responds.
+            view.send("printf '\\nr%s=%d!\\n' \(id) \"$$\"\r")
+            _ = try await waitForScreen(view) { $0.lines.contains { $0.trimmingCharacters(in: .whitespaces) == "r\(id)=\(pid)!" } }
         }
         let session = try XCTUnwrap(restored.active).session
         _ = try await Task.detached { try session.endWorkspace() }.value
@@ -1913,12 +1952,18 @@ final class WorkspaceTests: XCTestCase {
         }.first
     }
 
-    @MainActor func waitForScreen(_ pane: TerminalView, until ready: (Snapshot) -> Bool) async throws -> Snapshot {
+    @MainActor func waitForScreen(_ pane: TerminalView, file: StaticString = #filePath, line: UInt = #line,
+                                  until ready: (Snapshot) -> Bool) async throws -> Snapshot {
         for _ in 0..<200 {
             pane.poll()
             if let snapshot = pane.snapshot, ready(snapshot) { return snapshot }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        throw AkittyError.core("Workspace did not deliver the expected native screen: \(pane.snapshot?.text ?? "no screen")")
+        let id = pane.session.workspacePane.map { String($0.id) } ?? "single"
+        let size = pane.snapshot.map { "\($0.cols)×\($0.rows)" } ?? "no snapshot"
+        let state = pane.workspaceDisplayState?.rawValue ?? "unknown"
+        let failure = "Timed out waiting for workspace pane \(id) (\(size), \(state), disconnected \(pane.workspaceDisconnectReported))."
+        XCTFail(failure, file: file, line: line)
+        throw AkittyError.core(failure)
     }
 }
