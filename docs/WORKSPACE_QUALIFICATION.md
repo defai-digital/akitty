@@ -32,7 +32,7 @@ tests verify execution separately with files written by private shells.
 | --- | --- | --- |
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [display scale changes](#restoring-splits-across-display-scales), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
 | Q2. 72 continuous hours with 32 PTYs | [Duration checks](#review-a-72-hour-run) require one common window for the original live shells. | Record the full interval per host and keep unrelated runs separate. |
-| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fully covered windows](#fully-covered-windows), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | The [long memory comparison](#long-memory-comparisons-with-moving-and-fixed-panes) flagged growth with moves after an earlier 10.541% RSS increase. Repeat on the distribution candidate. |
+| Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fully covered windows](#fully-covered-windows), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. | The [long memory comparison](#long-memory-comparisons-with-moving-and-fixed-panes) flagged growth with moves at `ed78b71`. The repeat at `f8ffd84` stayed within budget. Check the distribution candidate. |
 | Q4. 100 SSH interruptions | [Short, four-minute and five-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions), [repeated window closes](#repeated-window-closes-with-three-coding-clients) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. | Exercise an actual signed updater installation on the release candidate. |
 | Q6. 100 creation and shutdown cycles | [Shell cycles](#reattachment-and-resource-recovery) count live processes, threads and descriptors after each cleanup. | Repeat on the release candidate. |
@@ -756,15 +756,25 @@ to 05:19 UTC on 20 December. Other workloads were active. The reports
 record the build and counters. Start order and machine identity come
 from the run log.
 
+The Long cleanup pair repeated the procedure at `f8ffd84` after the
+window and process lifetime changes. The moving layout ran from 05:19
+to 17:48 UTC on 20 December. The fixed layout started immediately
+afterwards and finished at 06:11 UTC on 21 December. Both used the
+same packaged helper. The two runs cover separate sets of shells.
+
 | Workload | Moves | Duration | Notifications | Snapshot replies |
 | --- | ---: | ---: | ---: | ---: |
 | [Long moving](qualification/appkit-remount-memory-long-moves.json) | 12,000 | 44,920.332 s | 6,676,101 | 6,787,583 |
 | [Long fixed](qualification/appkit-remount-memory-long-fixed.json) | 0 | 44,552.402 s | 5,798,629 | 5,873,333 |
+| [Long cleanup moving](qualification/appkit-remount-memory-after-moves.json) | 12,000 | 44,890.780 s | 6,682,612 | 6,792,200 |
+| [Long cleanup fixed](qualification/appkit-remount-memory-after-fixed.json) | 0 | 44,529.651 s | 5,806,768 | 5,881,727 |
 
 | Workload | Mounted footprint MiB | Detached footprint MiB | Detached malloc in use MiB | Detached malloc allocated MiB | Detached blocks in use |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Long moving | 830.78 → 834.26 | 120.45 → 143.70 (+19.303%) | 35.62 → 45.58 (+27.960%) | 156.00 → 184.00 (+17.949%) | 102904.50 → 199769.50 (+94.131%) |
 | Long fixed | 673.22 → 691.16 | 106.80 → 113.27 (+6.057%) | 30.33 → 32.89 (+8.433%) | 136.00 → 140.00 (+2.941%) | 102581.00 → 130580.50 (+27.295%) |
+| Long cleanup moving | 812.47 → 819.51 | 91.33 → 94.04 (+2.968%) | 23.82 → 24.48 (+2.778%) | 140.00 → 140.00 (+0.000%) | 101976.50 → 98430.00 (-3.478%) |
+| Long cleanup fixed | 683.45 → 681.58 | 101.71 → 104.04 (+2.289%) | 23.84 → 24.37 (+2.217%) | 124.00 → 124.00 (+0.000%) | 105329.50 → 105354.50 (+0.024%) |
 
 | Workload and process | Resident KiB | Change | Peak KiB | Descriptors | Threads | Active CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -772,6 +782,10 @@ from the run log.
 | Long moving helper | 26072 → 26496 | +1.626% | 26496 | 294 → 294 | 66 → 66 | 3.147% |
 | Long fixed host | 152808 → 159584 | +4.434% | 159968 | 8 → 8 | 43 → 43 | 13.373% |
 | Long fixed helper | 25840 → 26192 | +1.362% | 26192 | 294 → 294 | 66 → 66 | 2.394% |
+| Long cleanup moving host | 167456 → 168920 | +0.874% | 169312 | 8 → 8 | 45 → 45 | 11.587% |
+| Long cleanup moving helper | 26016 → 26432 | +1.599% | 26432 | 294 → 294 | 66 → 66 | 2.092% |
+| Long cleanup fixed host | 147904 → 150408 | +1.693% | 150944 | 8 → 8 | 42 → 43 | 7.823% |
+| Long cleanup fixed helper | 25992 → 26352 | +1.385% | 26368 | 294 → 294 | 66 → 66 | 1.534% |
 
 The table above samples resources after detaching while all 32 PTYs
 remain live. The table below compares `daemon_before` before creating
@@ -782,6 +796,8 @@ column lists the checker warnings from the detached measurements.
 | --- | ---: | ---: | ---: | --- |
 | Long moving | 6 → 6 | 1 → 2 | 6080 → 24976 | `host_memory.footprint_bytes`, `host_memory.malloc_in_use_bytes`, `host.rss_kib` |
 | Long fixed | 6 → 6 | 1 → 2 | 6080 → 24688 | None |
+| Long cleanup moving | 6 → 6 | 1 → 2 | 6112 → 24928 | None |
+| Long cleanup fixed | 6 → 6 | 1 → 2 | 6096 → 24864 | None |
 
 The gap is moving growth minus fixed growth in percentage points, using
 unrounded medians. Each list gives the last five 100-round medians in
@@ -794,16 +810,28 @@ list. The checker keeps the individual resource warnings for each run.
 | --- | --- | ---: | --- | --- | --- |
 | `ed78b71` | Footprint | +13.246 | 130.49, 133.52, 138.75, 139.77, 143.70 (4/4) | 112.09, 112.25, 112.77, 136.10, 113.27 (3/4) | Yes |
 | `ed78b71` | Malloc in use | +19.528 | 38.33, 39.56, 40.75, 43.22, 45.58 (4/4) | 32.08, 32.19, 32.66, 32.18, 32.89 (3/4) | Yes |
+| `f8ffd84` | Footprint | +0.679 | 91.92, 91.96, 129.63, 92.47, 94.04 (3/4) | 102.84, 125.96, 103.23, 112.83, 104.04 (2/4) | No |
+| `f8ffd84` | Malloc in use | +0.561 | 24.18, 24.27, 24.36, 24.19, 24.48 (3/4) | 23.91, 23.93, 24.12, 23.98, 24.37 (3/4) | No |
 
 **With pane moves, three host counters exceeded the budget at `ed78b71`.**
 Physical footprint, malloc bytes in use and RSS all grew by more than
-10%. Both memory measures above point to investigating moves first.
+10%. Both memory measures at that revision point to investigating moves first.
 The fixed run stayed inside the comparison budgets despite a spike in
 its fourth late footprint median. This build predates the
 [window and process cleanup](#fully-covered-windows). The moving host
 also received more notifications and snapshots. These observations
 cannot identify a retained object or separate the effects of run order,
 workload and changes in background activity.
+
+**The repeat at `f8ffd84` stayed within the detached memory budgets.**
+After 12,000 pane moves, the host's RSS rose 0.874%, physical footprint
+rose 2.968% and malloc bytes in use rose 2.778%. With the fixed layout
+those changes were 1.693%, 2.289% and 2.217% respectively. Both runs
+had temporary increases in footprint. In the moving run, the middle
+of the five late medians reached 129.63 MiB before falling to 92.47 MiB.
+The moving layout still used more CPU during attachment. These two
+runs cannot establish which change affected memory use or rule out
+slower growth on other machines.
 
 ## Reattachment and resource recovery
 

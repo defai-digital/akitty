@@ -606,6 +606,14 @@ class WorkspaceReports(unittest.TestCase):
             ("bbccb8c24b4046b61b56220e1ca98359b6842ed96718744e7adf4786f83dabff",
              []),
         )
+        self.check_memory_pair(
+            "after", "Long cleanup", "f8ffd84",
+            "5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2",
+            ("04188a04413afcd3800b6d5ecae1da128cceb2314e7a014ca4fc161b3baab23d",
+             []),
+            ("55d2cb951418d6b8e35acf0daafc614006d55272d5a2ae14bca4bb1cf8eaac12",
+             []),
+        )
 
     def test_memory_counter_trials_distinguish_footprint_from_rss_growth(self):
         debug = "93f9448625780008b709c3c918bf0f5dde1b4f118c0c3dfa74606b47d9a5da5c"
