@@ -239,6 +239,14 @@ the Swift type decoded from the linked executable. Swapping two action
 bindings fails even when both implementations are present.
 Xcode merges the statically linked library's metadata once through the
 static metadata file list.
+The build and the finished bundle check both read `version.json`.
+Xcode 27.3 records `platformFamily` as `macOS`. Xcode 27.2 (27B52)
+omits that field. For that exact two-field format, the checks require
+version `3.0`, tools build `27B52`, a matching `xcode-tools` generator in
+`extract.actionsdata` and a single macOS target reported by
+`xcrun vtool -show-build` for the linked executable. An explicit platform
+other than macOS always fails.
+
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
 also verifies the training bundle identifier, vocabulary, English title and

@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import re
 import subprocess
+import sys
 import tempfile
 
 BUNDLE_ID = "com.defai.akitty"
@@ -283,6 +284,25 @@ def validate_training(data, path):
     validate_vocabulary(variables)
 
 
+def validate_action_files(folder, binary):
+    data = validate_metadata(folder / "extract.actionsdata")
+    version = json.loads(metadata_bytes(folder / "version.json"))
+    # Xcode 27.2 omits platformFamily. Only accept its observed format when
+    # the action generator agrees and the linked executable targets macOS.
+    if version == {"toolsVersion": "27B52", "version": "3.0"}:
+        if data.get("generator") != {"name": "xcode-tools", "version": "27B52"}:
+            raise ValueError("App Intents generator does not match Xcode 27.2 version.json")
+        build = tool_output("xcrun", "vtool", "-show-build", str(binary))
+        platforms = [fields for line in build.splitlines() if (fields := line.split()) and fields[0] == "platform"]
+        if platforms != [["platform", "MACOS"]]:
+            raise ValueError("Expected a single macOS platform in the App Intents executable")
+        print("Verified macOS target for Xcode 27.2 App Intents using the linked executable.", file=sys.stderr)
+    elif (not isinstance(version, dict) or version.get("platformFamily") != "macOS"
+          or not isinstance(version.get("version"), str) or not version["version"].strip()):
+        raise ValueError("Expected versioned macOS App Intents metadata")
+    return data
+
+
 def validate_bundle(app):
     """Recheck a finished bundle without rebuilding, launching or registering it."""
     contents = app / "Contents"
@@ -292,12 +312,10 @@ def validate_bundle(app):
         if info.get(key) != value:
             raise ValueError("Unexpected App Intents bundle field: " + key)
     folder = contents / "Resources/Metadata.appintents"
-    version = json.loads(metadata_bytes(folder / "version.json"))
-    if version.get("platformFamily") != "macOS" or not version.get("version"):
-        raise ValueError("Expected versioned macOS App Intents metadata")
-    data = validate_metadata(folder / "extract.actionsdata")
+    binary = contents / "MacOS/Akitty"
+    data = validate_action_files(folder, binary)
     validate_training(data, folder / "root.ssu.yaml")
-    validate_executable(data, contents / "MacOS/Akitty")
+    validate_executable(data, binary)
     return data
 
 
@@ -369,7 +387,7 @@ def extract(build_dir, configuration, resources, binary):
                 command += ["--static-metadata-file-list", str(dependencies)]
             subprocess.run(command, check=True)
             outputs.append(output / "Metadata.appintents/extract.actionsdata")
-        data = validate_metadata(outputs[-1])
+        data = validate_action_files(outputs[-1].parent, binary)
         validate_executable(data, binary)
         # Train/validate Siri phrases against the real bundle identity, just as
         # Xcode does for an app target. Failure must stop packaging before signing.

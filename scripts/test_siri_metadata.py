@@ -365,19 +365,69 @@ class SiriMetadataTests(unittest.TestCase):
                     path.write_text(contents)
                     metadata.validate_training(data, path)
 
+    def write_bundle(self, app, data):
+        contents = app / "Contents"
+        folder = contents / "Resources/Metadata.appintents"
+        folder.mkdir(parents=True)
+        info = {"CFBundleIdentifier": "com.defai.akitty", "CFBundleDisplayName": "AkiTTY",
+                "CFBundleExecutable": "Akitty", "CFBundleDevelopmentRegion": "en"}
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        version = {"platformFamily": "macOS", "toolsVersion": "27C47", "version": "3.0"}
+        (folder / "version.json").write_text(json.dumps(version))
+        (folder / "extract.actionsdata").write_text(json.dumps(data))
+        (folder / "root.ssu.yaml").write_text(self.training(data))
+        return folder, info
+
+    def test_xcode_27_2_metadata_requires_matching_generator_and_macos_executable(self):
+        data = self.fixture()
+        data["generator"] = {"name": "xcode-tools", "version": "27B52"}
+        legacy = {"toolsVersion": "27B52", "version": "3.0"}
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(metadata, "tool_output") as tool, \
+                mock.patch.object(metadata, "validate_executable") as linked:
+            app = Path(root) / "Akitty.app"
+            folder, _ = self.write_bundle(app, data)
+            version = folder / "version.json"
+            version.write_text(json.dumps(legacy))
+            mac = "Load command 11\n      cmd LC_BUILD_VERSION\n platform MACOS\n    minos 27.2"
+            tool.return_value = mac
+            self.assertEqual(metadata.validate_bundle(app), data)
+            binary = app / "Contents/MacOS/Akitty"
+            tool.assert_called_once_with("xcrun", "vtool", "-show-build", str(binary))
+            linked.assert_called_once_with(data, binary)
+
+            for target in ("", "platform IOS", "platform MACCATALYST", mac + "\n platform IOS", mac + "\n" + mac):
+                tool.return_value = target
+                with self.subTest(target=target), self.assertRaisesRegex(ValueError, "macOS"):
+                    metadata.validate_bundle(app)
+            tool.return_value = mac
+            with mock.patch.object(metadata, "tool_output", side_effect=FileNotFoundError("vtool")):
+                with self.assertRaises(FileNotFoundError):
+                    metadata.validate_bundle(app)
+            for fields in ({}, {"version": "3.0"}, {**legacy, "platformFamily": None},
+                           {**legacy, "platformFamily": "iOS"}, {**legacy, "toolsVersion": "27C47"},
+                           {**legacy, "version": "4.0"}, {**legacy, "extra": True},
+                           {"platformFamily": "macOS", "version": " "}, {"platformFamily": "macOS", "version": True}):
+                version.write_text(json.dumps(fields))
+                with self.subTest(fields=fields), self.assertRaises(ValueError):
+                    metadata.validate_bundle(app)
+            version.write_text(json.dumps(legacy))
+            for generator in (None, {"name": "xcode-tools", "version": "27C47"}):
+                (folder / "extract.actionsdata").write_text(json.dumps({**data, "generator": generator}))
+                with self.subTest(generator=generator), self.assertRaisesRegex(ValueError, "generator"):
+                    metadata.validate_bundle(app)
+            (folder / "extract.actionsdata").write_text(json.dumps(data))
+            (folder / "root.ssu.yaml").write_text("")
+            with self.assertRaisesRegex(ValueError, "training"):
+                metadata.validate_bundle(app)
+            linked.assert_called_once()
+
     def test_finished_app_checks_the_packaged_files_and_linked_executable(self):
         data = self.fixture()
+        data["generator"] = {"name": "xcode-tools", "version": "27C47"}
         with tempfile.TemporaryDirectory() as root, mock.patch.object(metadata, "validate_executable") as check:
             app = Path(root) / "Akitty.app"
             contents = app / "Contents"
-            folder = contents / "Resources/Metadata.appintents"
-            folder.mkdir(parents=True)
-            info = {"CFBundleIdentifier": "com.defai.akitty", "CFBundleDisplayName": "AkiTTY",
-                    "CFBundleExecutable": "Akitty", "CFBundleDevelopmentRegion": "en"}
-            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-            (folder / "version.json").write_text(json.dumps({"platformFamily": "macOS", "version": "3.0"}))
-            (folder / "extract.actionsdata").write_text(json.dumps(data))
-            (folder / "root.ssu.yaml").write_text(self.training(data))
+            folder, info = self.write_bundle(app, data)
             self.assertEqual(metadata.validate_bundle(app), data)
             check.assert_called_once_with(data, contents / "MacOS/Akitty")
             for file in list(folder.iterdir()):

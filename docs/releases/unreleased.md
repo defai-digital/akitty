@@ -180,6 +180,8 @@
   connecting. Both agents can start a separate Linux session for the hook.
   The remote agent runs the command. Check a lost reply in
   Request History without sending the answer again.
+- Builds made with Xcode 27.2 can verify Shortcuts metadata using the
+  linked app's macOS target when that Xcode omits the platform field.
 - In Shortcuts, choose a workspace to attach, list its panes, check their
   last observed state or bring one forward. These four actions work with
   local and SSH windows. Attaching requires a choice in AkiTTY. The ten
