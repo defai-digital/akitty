@@ -385,13 +385,13 @@ enum RemoteInputResult: Equatable, Sendable {
 
     func checkExpiry() {
         guard !finished else { return }
-        if let pairedAt, !helloReceived, now() >= pairedAt.addingTimeInterval(RemotePairing.ticketTTL) {
+        if let pairedAt, !helloReceived, !(now() < pairedAt.addingTimeInterval(RemotePairing.ticketTTL)) {
             end(.expired)
             return
         }
         switch state {
         case .waitingForScan:
-            if let scanDeadline, now() >= scanDeadline {
+            if let scanDeadline, !(now() < scanDeadline) {
                 end(.expired)
                 return
             }
@@ -574,9 +574,11 @@ enum RemoteInputResult: Equatable, Sendable {
         return true
     }
 
+    // Dates are compared with `<` only: Foundation's `Date` `>`, `>=` and `<=` are strong symbols that the macOS 27.0
+    // CI runners lack, so a test bundle referencing them fails to load there.
     private func inputWindowHasRoom(_ current: Date) -> Bool {
         let cutoff = current.addingTimeInterval(-1)
-        if let keep = inputTimes.firstIndex(where: { $0 > cutoff }) {
+        if let keep = inputTimes.firstIndex(where: { cutoff < $0 }) {
             if keep > 0 { inputTimes.removeFirst(keep) }
         } else {
             inputTimes.removeAll()
@@ -586,7 +588,7 @@ enum RemoteInputResult: Equatable, Sendable {
 
     private func pasteWindowHasRoom(_ current: Date) -> Bool {
         let cutoff = current.addingTimeInterval(-1)
-        if let keep = pasteTimes.firstIndex(where: { $0 > cutoff }) {
+        if let keep = pasteTimes.firstIndex(where: { cutoff < $0 }) {
             if keep > 0 { pasteTimes.removeFirst(keep) }
         } else {
             pasteTimes.removeAll()
