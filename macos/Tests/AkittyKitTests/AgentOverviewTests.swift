@@ -39,7 +39,28 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertTrue(row(at: 120.9).canShow)
         XCTAssertFalse(row(at: 121).canShow)
         XCTAssertEqual(row(at: 121).phase, .expired)
+
+        // The daemon's local deadline can pass while host uptime still has time left.
+        record.workspaceScope = .init(generation: UUID(), deadline: 25_000_000_000)
+        let limit = record.reviewDeadline
+        XCTAssertEqual(limit.remaining(at: 20, monotonicNow: 15_000_000_000), 10)
+        XCTAssertLessThan(limit.remaining(at: 20, monotonicNow: 15_000_000_001), 10)
+        XCTAssertEqual(limit.remaining(at: 120, monotonicNow: 15_000_000_000), 1)
+        XCTAssertEqual(limit.remaining(at: 20, monotonicNow: 25_000_000_000), 0)
+        XCTAssertEqual(limit.remaining(at: 20, monotonicNow: .max), 0)
+        record.workspaceScope = .init(generation: UUID(), deadline: 0)
+        XCTAssertEqual(row(at: 20).phase, .expired)
+        XCTAssertNil(row(at: 20).remaining)
+        XCTAssertFalse(row(at: 20).canShow)
+        record.state = "queued"
+        XCTAssertEqual(row(at: 20).phase, .expired)
+        record.localQueue = .cancelling
+        XCTAssertEqual(row(at: 20).phase, .cancelling)
+        record.localQueue = nil
+        record.state = "awaiting_approval"
         record.approval = "human"; record.approvalDecision = "allowed"
+        XCTAssertEqual(row(at: 20).phase, .finishing)
+        record.workspaceScope = nil
         XCTAssertEqual(row(at: 121).phase, .finishing)
         XCTAssertFalse(row(at: 120).canShow)
         record.state = "outcome_unknown"

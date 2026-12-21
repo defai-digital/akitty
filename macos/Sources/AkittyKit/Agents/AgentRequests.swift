@@ -77,6 +77,21 @@ import AgentIPC
     static let perPaneLimit = 8
     static let appLimit = 64
     static let finishedHistoryLimit = 256
+    /// Host uptime and the local daemon's clock can advance differently over
+    /// sleep. Compare their remaining durations, never their absolute timestamps.
+    struct ReviewDeadline {
+        let uptime: TimeInterval
+        let workspace: WorkspaceApproval.Scope?
+
+        func remaining(at now: TimeInterval, monotonicNow: UInt64? = nil) -> TimeInterval {
+            let host = max(0, uptime - now)
+            guard let workspace else { return host }
+            let ticks = monotonicNow ?? clock_gettime_nsec_np(CLOCK_MONOTONIC)
+            guard ticks < workspace.deadline else { return 0 }
+            return min(host, TimeInterval(workspace.deadline - ticks) / 1_000_000_000)
+        }
+    }
+
     struct RequestRecord {
         enum LocalQueue { case waiting, cancelling }
         let id: String
@@ -101,6 +116,7 @@ import AgentIPC
         // Only the waiting loop can acknowledge a cancellation before those begin.
         var localQueue: LocalQueue?
         var workspaceScope: WorkspaceApproval.Scope?
+        var reviewDeadline: ReviewDeadline { .init(uptime: deadline, workspace: workspaceScope) }
         var workspaceInstance: String?
         var observedWorkspaceReceipt = false
         var sshReference: SSHReviewReference?
@@ -451,7 +467,8 @@ import AgentIPC
     /// Waits until this request is its pane's oldest and its window can show a sheet. No lease is held while queued,
     /// so a waiting request never blocks human input. Returns the window that will carry the sheet.
     private func waitForTurn(id: String, terminal: TerminalView, origin: Origin, deadline: TimeInterval, requireUnleased: Bool, client: TrustedAgents.Client? = nil) async throws -> NSWindow {
-        if records[id]?.workspaceScope != nil, case .localProcess = origin {
+        let limit = ReviewDeadline(uptime: deadline, workspace: records[id]?.workspaceScope)
+        if limit.workspace != nil, case .localProcess = origin {
             records[id]?.localQueue = .waiting
         }
         defer { records[id]?.localQueue = nil }
@@ -481,7 +498,8 @@ import AgentIPC
             let now = ProcessInfo.processInfo.systemUptime
             // A delayed poll can miss the entire review margin. Only an intact
             // attachment can expire here. Loss of the caller or pane cancels first.
-            guard attachment == .current, now < deadline, client != nil || deadline - now >= minimumReviewTime else {
+            let remaining = limit.remaining(at: now)
+            guard attachment == .current, remaining > 0, client != nil || remaining >= minimumReviewTime else {
                 throw QueueEnd(message: "Approval request expired while queued. Nothing was dispatched; do not automatically retry.", state: "expired")
             }
             if head, let window = terminal.window {
@@ -589,7 +607,8 @@ import AgentIPC
             throw Self.cancelledApproval
         }
         try checkAttachment(id, terminal)
-        guard deadline - ProcessInfo.processInfo.systemUptime >= minimumReviewTime else {
+        let limit = ReviewDeadline(uptime: deadline, workspace: records[id]?.workspaceScope)
+        guard limit.remaining(at: ProcessInfo.processInfo.systemUptime) >= minimumReviewTime else {
             throw Self.expiredApproval
         }
         // Only the first visible approval takes focus; later ones attach quietly and wait for the human.
@@ -608,18 +627,15 @@ import AgentIPC
         if case .localProcess = origin { local = true } else { local = false }
         presented[id] = Presented(window: window, sheet: alert.window, terminal: terminal, local: local)
         onShown()
-        var scopeExpired = false
-        let answer = await Self.answer(alert, in: window, deadline: deadline, raisesSheet: !quiet, showsCountdown: true, valid: { [weak self, weak terminal] in
+        let answer = await Self.answer(alert, in: window, deadline: limit, raisesSheet: !quiet, showsCountdown: true, valid: { [weak self, weak terminal] in
             guard let self, let terminal, !self.stopped, origin.isValid(enabled: self.enabled),
                   !terminal.isShutdown, terminal.window === window, window.isVisible else { return false }
-            let attachment = self.attachmentState(id, terminal)
-            scopeExpired = attachment == .expired
-            return attachment == .current
+            return self.currentAttachment(id, terminal)
         })
         // The sheet ended from a hidden window or cancelled intent; never let that read as approval.
         if Task.isCancelled { throw CancellationError() }
         if answer == .expired { throw Self.expiredApproval }
-        if answer == .unanswered { throw scopeExpired ? Self.expiredApproval : Self.cancelledApproval }
+        if answer == .unanswered { throw Self.cancelledApproval }
         if answer.allows {
             guard !stopped, origin.isValid(enabled: enabled), !terminal.isShutdown, terminal.window === window else {
                 throw Self.cancelledApproval
@@ -1380,7 +1396,8 @@ import AgentIPC
             window.windowController?.showWindow(nil)
             Self.raise(window)
             let answer = await withTaskCancellationHandler {
-                await Self.answer(alert, in: window, deadline: deadline, raisesSheet: true, showsCountdown: true) { [weak self] in
+                await Self.answer(alert, in: window, deadline: .init(uptime: deadline, workspace: nil),
+                                  raisesSheet: true, showsCountdown: true) { [weak self] in
                     guard let self else { return false }
                     return !self.stopped && origin.isValid(enabled: self.enabled) && window.isVisible
                 }
@@ -1580,15 +1597,17 @@ import AgentIPC
         await answer(alert, in: window, timeout: timeout, now: now, valid: valid) == .allow
     }
     static func answer(_ alert: NSAlert, in window: NSWindow, timeout: TimeInterval = 120, now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-                       deadline absoluteDeadline: TimeInterval? = nil, raisesSheet: Bool = false, showsCountdown: Bool = false,
+                       deadline absoluteDeadline: ReviewDeadline? = nil, raisesSheet: Bool = false, showsCountdown: Bool = false,
                        valid: @escaping () -> Bool = { true }) async -> Answer {
-        let deadline = absoluteDeadline ?? now() + timeout
+        let deadline = absoluteDeadline ?? ReviewDeadline(uptime: now() + timeout, workspace: nil)
+        let remaining = { deadline.remaining(at: now()) }
+        guard remaining() > 0 else { return .expired }
         let hasAlwaysAllow = alert.buttons.count == 3 && alert.buttons[1].identifier == alwaysAllowButton
         let denyButton = alert.buttons[hasAlwaysAllow ? 2 : 1]
         let countdown = showsCountdown ? NSTextField(labelWithString: "") : nil
         let updateCountdown = {
             guard let countdown else { return }
-            let text = "Time to respond: \(Int(max(0, (deadline - now()).rounded(.up)))) s"
+            let text = "Time to respond: \(Int(remaining().rounded(.up))) s"
             if countdown.stringValue != text { countdown.stringValue = text }
         }
         if let countdown {
@@ -1610,7 +1629,7 @@ import AgentIPC
             let finish: (Answer) -> Void = { answer in
                 if let observer = closeObserver { notifications.removeObserver(observer); closeObserver = nil }
                 timers.forEach { $0.invalidate() }; timers.removeAll()
-                once.resume(now() < deadline ? answer : .expired)
+                once.resume(remaining() > 0 ? answer : .expired)
             }
             let dismiss: (Answer) -> Void = { [weak window, weak alert] reason in
                 finish(reason)
@@ -1621,19 +1640,20 @@ import AgentIPC
             closeObserver = notifications.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
                 MainActor.assumeIsolated { dismiss(.unanswered) }
             }
-            timers.append(Timer(timeInterval: max(0, deadline - now()), repeats: false) { _ in
+            timers.append(Timer(timeInterval: remaining(), repeats: false) { _ in
                 MainActor.assumeIsolated { dismiss(.expired) }
             })
             timers.append(Timer(timeInterval: 0.25, repeats: true) { [weak window, weak alert] _ in
                 MainActor.assumeIsolated {
                     guard let alert, let window, window.attachedSheet === alert.window else { finish(.unanswered); return }
-                    if !valid() { dismiss(.unanswered) }
+                    if remaining() <= 0 { dismiss(.expired) }
+                    else if !valid() { dismiss(.unanswered) }
                     else { updateCountdown() }
                 }
             })
             alert.beginSheetModal(for: window) { code in
                 // A click after the deadline, or once its caller or pane is gone, reaches no one: it is not an answer.
-                guard now() < deadline else { finish(.expired); return }
+                guard remaining() > 0 else { finish(.expired); return }
                 guard valid() else { finish(.unanswered); return }
                 switch code {
                 case .alertFirstButtonReturn: finish(.allow)
@@ -1717,7 +1737,7 @@ extension AgentRequests {
     private func canCancelQueued(_ record: RequestRecord, panes: [TerminalView], now: TimeInterval) -> Bool {
         guard !stopped, enabled, record.localQueue == .waiting, record.state == "queued",
               record.workspaceScope != nil, record.sshReference == nil, record.approval == nil,
-              now < record.deadline, record.deadline - now >= minimumReviewTime,
+              now < record.deadline, record.reviewDeadline.remaining(at: now) >= minimumReviewTime,
               queues[record.paneSession]?.contains(record.id) == true else { return false }
         return panes.contains { terminal in
             terminal.session.id == record.paneSession && !terminal.isShutdown &&

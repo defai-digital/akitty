@@ -116,7 +116,9 @@
   removes a single waiting local workspace request before review begins.
   If a waiting request times out while its pane stays attached, the
   caller and Request History both report that it expired. Detaching
-  the workspace still cancels pending requests.
+  the workspace still cancels pending requests. After sleep, the approval
+  countdown and history use the shorter time left on the Mac and in the
+  local workspace. A late wake cannot extend a request.
 - Search Agent Overview by workspace, pane or reported agent. The
   **Next Needing Attention** button stays within the results. The global
   shortcut still reaches every pane. Request History filters by status,

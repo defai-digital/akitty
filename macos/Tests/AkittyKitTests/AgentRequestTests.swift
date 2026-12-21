@@ -308,6 +308,35 @@ final class AgentRequestTests: XCTestCase {
         XCTAssertFalse(accepted, "the absolute deadline must hold even before the timeout callback runs")
     }
 
+    @MainActor func testWorkspaceSheetUsesTheEarlierDeadlineBeforeAndDuringReview() async throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; defer { window.close() }
+        let request = AgentCommandRequest(sessionID: 1, actor: "test", command: "echo review", cwd: nil)
+        let expired = AgentCommandHost.approvalAlert(request)
+        let original = expired.accessoryView
+        let result = await AgentRequests.answer(expired, in: window, now: { 0 },
+            deadline: .init(uptime: 120, workspace: .init(generation: UUID(), deadline: 0)), showsCountdown: true)
+        XCTAssertEqual(result, .expired)
+        XCTAssertNil(window.attachedSheet)
+        XCTAssertTrue(expired.accessoryView === original, "An expired request must not prepare a countdown")
+
+        let live = AgentCommandHost.approvalAlert(request)
+        let ticks = clock_gettime_nsec_np(CLOCK_MONOTONIC) + 30_000_000_000
+        let answer = Task {
+            await AgentRequests.answer(live, in: window, now: { 0 },
+                deadline: .init(uptime: 120, workspace: .init(generation: UUID(), deadline: ticks)), showsCountdown: true)
+        }
+        try await waitUntil { window.attachedSheet === live.window }
+        let stack = try XCTUnwrap(live.accessoryView as? NSStackView)
+        let countdown = try XCTUnwrap(stack.arrangedSubviews.last as? NSTextField)
+        let seconds = try XCTUnwrap(Int(countdown.stringValue.filter(\.isNumber)))
+        XCTAssertTrue((1...30).contains(seconds), "The sheet must show the time left in the workspace")
+        window.endSheet(live.window, returnCode: .alertSecondButtonReturn)
+        let decision = await answer.value
+        XCTAssertEqual(decision, .deny)
+    }
+
     @MainActor func testClosingTheWindowUnderAnApprovalSheetResolvesWithoutWaitingForExpiry() async throws {
         _ = NSApplication.shared
         for expired in [false, true] {

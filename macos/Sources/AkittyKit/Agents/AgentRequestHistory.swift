@@ -79,11 +79,12 @@ struct AgentRequestHistoryRow: Equatable {
         target = (record.workspaceName.map { "Workspace · \($0) · " } ?? "") + "Terminal \(record.paneSession)"
         kind = record.sshReference != nil ? "SSH permission" : record.decision ? "Permission" : "Command"
         decision = Self.describe(method: record.approval, answer: record.approvalDecision)
+        let timeLeft = record.reviewDeadline.remaining(at: now)
         switch record.state {
         case "queued", "awaiting_approval":
             if record.approval != nil { phase = .finishing }
             else if record.localQueue == .cancelling { phase = .cancelling }
-            else if now >= record.deadline { phase = .expired }
+            else if timeLeft <= 0 { phase = .expired }
             else { phase = record.state == "queued" ? .queued : .review }
         case "dispatched": phase = .dispatched
         case "allowed": phase = .allowed
@@ -95,7 +96,7 @@ struct AgentRequestHistoryRow: Equatable {
             phase = record.sshReceipt == "cancelled" ? .withdrawn : .answerSent
         default: phase = record.observedWorkspaceReceipt ? .receipt : .unknown
         }
-        remaining = phase == .review || phase == .queued ? Int(ceil(record.deadline - now)) : nil
+        remaining = phase == .review || phase == .queued ? Int(ceil(timeLeft)) : nil
         self.canShow = phase == .review && canShow
         self.canCheck = phase == .unknown && canCheck
         self.canCancel = phase == .queued && canCancel
