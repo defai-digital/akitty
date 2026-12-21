@@ -165,8 +165,10 @@ the agent's ordinary subprocesses or file operations.
 
 ## Lifecycle and compatibility
 
-The server uses stdio only and the existing same-user Unix socket; no network
-listener or remote access is added. `--socket <path>` before `mcp` selects a test
+The server uses stdio only and the existing same-user Unix socket; it adds no
+network listener or remote access. Remote Control's loopback listener is
+separate, opens only while a person shares a pane, and never forwards the agent
+socket. `--socket <path>` before `mcp` selects a test
 or alternate instance. The existing native approval, lease, event retention, and
 [trust boundary](AGENT_NATIVE.md#local-request-protocol-and-trust-boundary) apply.
 The socket identifies the adapter's OS process, not an authenticated AI product.

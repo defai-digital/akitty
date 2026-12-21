@@ -617,7 +617,9 @@ retry. Pending approval is abandoned when the MCP call is canceled or stdin clos
 `AgentIPC` is a separate native transport library, not the core ABI. The socket is
 `~/Library/Application Support/Akitty/agent/requests.sock`. Its directory is 0700,
 the socket and ownership lock are 0600, and the server checks kernel peer UID and
-PID. One server instance holds the ownership lock. No TCP/HTTP listener is created.
+PID. One server instance holds the ownership lock. The agent IPC service creates
+no TCP/HTTP listener; Remote Control's loopback listener is separate and runs
+only while a pane is shared (see [ARCHITECTURE.md](ARCHITECTURE.md#remote-control)).
 
 Same-user local processes can ask for commands. Auto-approval requires a token
 issued by a person in Settings. A display name, executable path, PID, or

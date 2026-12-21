@@ -1,0 +1,224 @@
+import Foundation
+
+/// One non-default cell encoded for the phone wire format.
+struct RemoteScreenCell: Equatable, Sendable {
+    let row: Int
+    let col: Int
+    let text: String
+    let fg: Int
+    let bg: Int
+    let attrs: Int
+    let ucolor: Int?
+
+    func jsonArray() -> [Any] {
+        var fields: [Any] = [row, col, text, fg, bg, attrs]
+        if let ucolor { fields.append(ucolor) }
+        return fields
+    }
+}
+
+/// The sanitized screen split into per-row content so the session can send only changed rows.
+struct RemoteScreenRows: Equatable, Sendable {
+    let cols: Int
+    let rows: Int
+    let title: String
+    let cursorRow: Int
+    let cursorCol: Int
+    let cursorVisible: Bool
+    let fg: Int
+    let bg: Int
+    let cursorColor: Int
+    let agent: Bool
+    let exited: Bool
+    let cells: [[RemoteScreenCell]]
+    let lines: [String]
+}
+
+/// Projects a terminal snapshot into the phone protocol's screen frame. Only the visual
+/// state the phone draws is exported; clipboard, links, images, selection and search stay
+/// on the Mac.
+enum RemoteScreen {
+    // These limits must match the phone validator in packages/akitty-web/lib/remote/protocol.ts.
+    // Text limits are measured in UTF-16 code units like JavaScript's String.length.
+    static let maxCols = 1024
+    static let maxRows = 512
+    static let maxCells = 262_144
+    static let maxCellText = 64
+    static let maxTitle = 1024
+
+    static func frame(_ snapshot: Snapshot, seq: Int, appearance: RenderAppearance) -> Data {
+        let rows = encodedRows(snapshot, appearance: appearance)
+        return frame(rows, seq: seq, base: nil, baseSeq: 0)
+    }
+
+    /// Encode the sanitized screen as per-row data. The session compares rows to send deltas.
+    static func encodedRows(_ snapshot: Snapshot, appearance: RenderAppearance) -> RemoteScreenRows {
+        let originalCols = snapshot.cols
+        let originalRows = snapshot.rows
+        let cols = min(max(originalCols, 2), maxCols)
+        var rows = min(max(originalRows, 1), maxRows)
+        if cols * rows > maxCells {
+            rows = maxCells / cols
+        }
+        // Reducing rows keeps the bottom of the screen, where the prompt lives.
+        let rowOffset = max(0, originalRows - rows)
+        var perRow = [[RemoteScreenCell]](repeating: [], count: rows)
+        for cell in snapshot.cells {
+            guard cell.col >= 0, cell.col < cols, cell.row >= rowOffset, cell.row < originalRows else {
+                continue
+            }
+            let row = cell.row - rowOffset
+            var attrs = 0
+            if cell.bold { attrs |= 1 }
+            if cell.italic { attrs |= 2 }
+            if cell.underline { attrs |= 4 }
+            if cell.wide { attrs |= 16 }
+            if cell.strike == true { attrs |= 32 }
+            attrs |= Int(cell.ustyle ?? 0) << 8
+            let text = cell.text.utf16.count > maxCellText ? "\u{FFFD}" : cell.text
+            perRow[row].append(RemoteScreenCell(
+                row: row,
+                col: cell.col,
+                text: text,
+                fg: packed(cell.fg),
+                bg: packed(cell.bg),
+                attrs: attrs,
+                ucolor: cell.ucolor.map { packed($0) }
+            ))
+        }
+        for index in perRow.indices {
+            perRow[index].sort { $0.col < $1.col }
+        }
+        var lines: [String] = []
+        if snapshot.lines.count == originalRows {
+            let shifted = Array(snapshot.lines.dropFirst(rowOffset))
+            if shifted.count == rows { lines = shifted }
+        }
+        return RemoteScreenRows(
+            cols: cols,
+            rows: rows,
+            title: truncate(snapshot.title, toUTF16: maxTitle),
+            cursorRow: min(max(snapshot.cursor.row - rowOffset, 0), rows - 1),
+            cursorCol: min(max(snapshot.cursor.col, 0), cols - 1),
+            cursorVisible: snapshot.cursor.visible,
+            fg: packed(appearance.foreground),
+            bg: packed(appearance.background),
+            cursorColor: packed(appearance.cursor),
+            agent: snapshot.control?.agent == true,
+            exited: snapshot.exited,
+            cells: perRow,
+            lines: lines
+        )
+    }
+
+    /// Encode a full frame (`base == 0`) or a delta against `base`/`baseSeq`.
+    /// Geometry or color changes and deltas covering more than 60% of rows fall back to a full frame.
+    static func frame(_ rows: RemoteScreenRows, seq: Int, base: RemoteScreenRows?, baseSeq: Int) -> Data {
+        if let base, sameGeometryAndColors(rows, base) {
+            let changed = changedRows(rows, base: base)
+            if Double(changed.count) <= Double(rows.rows) * 0.6 {
+                return delta(rows, seq: seq, baseSeq: baseSeq, changed: changed)
+            }
+        }
+        return full(rows, seq: seq)
+    }
+
+    /// True when a delta would carry nothing the phone does not already show.
+    static func isUnchanged(_ rows: RemoteScreenRows, from base: RemoteScreenRows) -> Bool {
+        guard sameGeometryAndColors(rows, base),
+              rows.title == base.title,
+              rows.cursorRow == base.cursorRow, rows.cursorCol == base.cursorCol,
+              rows.cursorVisible == base.cursorVisible,
+              rows.agent == base.agent, rows.exited == base.exited,
+              changedRows(rows, base: base).isEmpty else {
+            return false
+        }
+        return true
+    }
+
+    static func message(_ type: String, _ fields: [String: Any] = [:]) -> Data {
+        var object = fields
+        object["t"] = type
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+
+    private static func sameGeometryAndColors(_ rows: RemoteScreenRows, _ base: RemoteScreenRows) -> Bool {
+        rows.cols == base.cols && rows.rows == base.rows
+            && rows.fg == base.fg && rows.bg == base.bg && rows.cursorColor == base.cursorColor
+    }
+
+    private static func changedRows(_ rows: RemoteScreenRows, base: RemoteScreenRows) -> [Int] {
+        var changed: [Int] = []
+        for row in 0..<rows.rows {
+            let cellsDiffer = rows.cells[row] != base.cells[row]
+            let lineDiffers: Bool
+            if rows.lines.isEmpty && base.lines.isEmpty {
+                lineDiffers = false
+            } else if rows.lines.isEmpty || base.lines.isEmpty {
+                lineDiffers = true
+            } else {
+                lineDiffers = rows.lines[row] != base.lines[row]
+            }
+            if cellsDiffer || lineDiffers { changed.append(row) }
+        }
+        return changed
+    }
+
+    private static func commonFields(_ rows: RemoteScreenRows, seq: Int) -> [String: Any] {
+        [
+            "t": "screen",
+            "seq": seq,
+            "cols": rows.cols,
+            "rows": rows.rows,
+            "title": rows.title,
+            "cursor": [
+                "row": rows.cursorRow,
+                "col": rows.cursorCol,
+                "visible": rows.cursorVisible
+            ],
+            "fg": rows.fg,
+            "bg": rows.bg,
+            "cursorColor": rows.cursorColor,
+            "agent": rows.agent,
+            "exited": rows.exited
+        ]
+    }
+
+    private static func full(_ rows: RemoteScreenRows, seq: Int) -> Data {
+        var object = commonFields(rows, seq: seq)
+        object["base"] = 0
+        object["lines"] = rows.lines
+        object["cells"] = rows.cells.flatMap { row in row.map { $0.jsonArray() } }
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+
+    private static func delta(_ rows: RemoteScreenRows, seq: Int, baseSeq: Int, changed: [Int]) -> Data {
+        var object = commonFields(rows, seq: seq)
+        object["base"] = baseSeq
+        object["changed"] = changed
+        object["lines"] = rows.lines.isEmpty ? [] : changed.map { rows.lines[$0] }
+        var cells: [[Any]] = []
+        for row in changed {
+            cells.append(contentsOf: rows.cells[row].map { $0.jsonArray() })
+        }
+        object["cells"] = cells
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
+    }
+
+    private static func truncate(_ value: String, toUTF16 limit: Int) -> String {
+        guard value.utf16.count > limit else { return value }
+        var result = ""
+        var units = 0
+        for character in value {
+            let count = String(character).utf16.count
+            if units + count > limit { break }
+            result.append(character)
+            units += count
+        }
+        return result
+    }
+
+    private static func packed(_ rgb: [UInt8]) -> Int {
+        rgb.prefix(3).reduce(0) { $0 << 8 | Int($1) }
+    }
+}

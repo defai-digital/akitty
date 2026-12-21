@@ -231,3 +231,16 @@
   three, six, nine and twelve hexadecimal digits using X11 conventions.
   Use `#ff0000` or `rgb:f/0/0` for full red. The short form `#f00` sets
   red to 240.
+- **Remote Control** shares one ordinary terminal pane with a phone through a
+  Cloudflare quick tunnel. Scan a one-use QR code, confirm the 6-digit code and
+  click Allow to view and type into the pane. The QR code appears only once the
+  tunnel address resolves over DNS-over-HTTPS and answers a readiness probe, so
+  scanning it works immediately. Sharing stops when the panel
+  closes, the pane shuts down, the Mac sleeps or locks, or AkiTTY quits;
+  Cloudflare can read the session while it is shared. When `cloudflared` is
+  missing, the panel can download Cloudflare's signed 2026.12.2 build from
+  GitHub after a click, verify its pinned SHA-256 and signature, and store it
+  under Application Support; Homebrew installs still take precedence.
+- AkiTTY Web sizes rows from the tallest ASCII glyphs instead of the capital M,
+  so bars, brackets and ascenders no longer clip at the top of a row. Rows with
+  the generic `monospace` font are a few pixels taller as a result.

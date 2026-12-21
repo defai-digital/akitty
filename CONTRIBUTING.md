@@ -112,7 +112,7 @@ gateway tests use Node's test runner. Preserve historical test notices.
 ### Optional qualification runs
 
 These runs are not part of the gate. Use them when changing PTY lifecycle,
-hot paths, sleep/wake handling, or agent integrations.
+hot paths, sleep/wake handling, agent integrations, or Remote Control.
 
 | Check | Command |
 | --- | --- |
@@ -124,6 +124,8 @@ hot paths, sleep/wake handling, or agent integrations.
 | Interrupt the first AppKit host during the same project run | `scripts/test-workspace-project.sh --interrupt` |
 | Upgrade an earlier multi-pane development host with opt-in review history | `scripts/test-app-intents.sh --check-archive-upgrade` |
 | Live MCP clients (contacts model providers) | `AKITTY_MCP_LIVE_CLI=grok,muse swift test --package-path macos --filter MCPIntegrationTests` |
+| Remote Control through a real Cloudflare quick tunnel (needs `cloudflared` on `PATH`) | `bash scripts/build-remote-client.sh build/remote/remote.js && cp macos/Sources/AkittyKit/Resources/remote/index.html build/remote/ && AKITTY_REMOTE_LIVE=1 AKITTY_REMOTE_ASSETS=$PWD/build/remote swift test --package-path macos --filter RemoteLiveTunnelTests` |
+| The same with the phone page in mobile WebKit | Add `AKITTY_REMOTE_LIVE_DIR=<empty dir>` and run `node scripts/remote-live-browser.mjs <same dir>` alongside it |
 | Other bash or zsh builds | `AKITTY_TEST_BASH=/path/to/bash AKITTY_TEST_ZSH=/path/to/zsh python3 scripts/test_shell_integration.py` |
 | Installed Kitty graphics clients | `cargo test --locked --test real_tools -- --ignored --test-threads=1 --nocapture` |
 | Native/WASM engine benchmark | See [benchmarks](benchmarks/README.md). |

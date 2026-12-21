@@ -138,7 +138,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     func requestSiriCommand(_ command: String, in terminal: TerminalView) async throws {
         _ = try await agentRequests.request(command, in: terminal, origin: .siri)
     }
-    public func applicationWillTerminate(_ notification: Notification) { agentRequests.stop(); quickTerminal.stop() }
+    public func applicationWillTerminate(_ notification: Notification) { agentRequests.stop(); quickTerminal.stop(); remoteControl.stop(terminating: true) }
 
     // MARK: Workspace restore
 
@@ -222,6 +222,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         do { try agentRequests.resume(in: terminal) } catch { NSAlert(error: error).runModal() }
     }
     let updates = UpdateController()
+    let remoteControl = RemoteControlController()
     private var settingsWindow: PreferencesWindow?
     private(set) var shortcutsGuide: ShortcutsGuideWindow?
     /// Reads the current handler for a type. Tests replace this; the menu action still changes the real handler.
@@ -759,7 +760,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         case .newTab, .split, .closePane, .copy, .paste, .find, .findNext, .findPrevious, .fontIncrease, .fontDecrease,
              .fontReset, .nextTab, .previousTab, .moveTabLeft, .moveTabRight, .nextPane, .previousPane,
              .restartTerminal, .reclaimControl, .resumeAgent,
-             .toggleFullScreen:
+             .toggleFullScreen, .remoteControl:
             return false
         }
         return true

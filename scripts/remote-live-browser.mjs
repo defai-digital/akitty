@@ -1,0 +1,61 @@
+// Plays the phone for RemoteLiveTunnelTests: opens the QR URL in mobile WebKit, checks the
+// pairing code against the Mac's, waits for the live screen, types a command and waits for the end.
+// Usage: node scripts/remote-live-browser.mjs <dir shared with AKITTY_REMOTE_LIVE_DIR> [screenshot dir]
+import { createRequire } from 'node:module';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const require = createRequire(resolve('packages/akitty-web/package.json'));
+const { webkit, devices } = require('playwright');
+
+const dir = process.argv[2];
+const shots = process.argv[3] ?? dir;
+if (!dir) throw new Error('usage: remote-live-browser.mjs <dir> [screenshots]');
+
+const waitForFile = async (name, timeout) => {
+  const path = join(dir, name);
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) return readFileSync(path, 'utf8').trim();
+    await new Promise((done) => setTimeout(done, 200));
+  }
+  throw new Error(`timed out waiting for ${name}`);
+};
+
+const url = await waitForFile('url', 90_000);
+console.log('tunnel host:', new URL(url).host);
+const browser = await webkit.launch();
+try {
+  const context = await browser.newContext({ ...devices['iPhone 15'] });
+  const page = await context.newPage();
+  const requests = [];
+  page.on('request', (request) => requests.push(request.url()));
+  await page.goto(url);
+  // The token must leave the address bar before anything else happens.
+  await page.waitForFunction(() => location.hash === '');
+  await page.waitForSelector('#app[data-state="pending"]', { timeout: 30_000 });
+  const shown = (await page.textContent('.remote-code'))?.trim();
+  const code = await waitForFile('code', 30_000);
+  if (shown !== code) throw new Error(`phone shows ${shown}, Mac shows ${code}`);
+  console.log('codes match:', code);
+  await page.screenshot({ path: join(shots, 'phone-pending.png') });
+
+  await page.waitForSelector('#app[data-state="live"]', { timeout: 30_000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(shots, 'phone-live.png') });
+  console.log('live screen rendered');
+
+  await page.click('canvas');
+  await page.keyboard.type('echo phone');
+  await page.keyboard.press('Enter');
+  console.log('typed input');
+
+  await page.waitForSelector('#app[data-state="ended"]', { timeout: 60_000 });
+  console.log('ended:', (await page.textContent('.remote-detail'))?.trim());
+  await page.screenshot({ path: join(shots, 'phone-ended.png') });
+  const leaked = requests.filter((request) => request.includes('#') || /token=/.test(request));
+  if (leaked.length) throw new Error(`token appeared in a request: ${leaked.join(', ')}`);
+  console.log('requests:', requests.map((request) => new URL(request).pathname).join(' '));
+} finally {
+  await browser.close();
+}

@@ -994,6 +994,7 @@ import AppKit
             case .reclaimControl: terminal?.reclaimAgentControl(nil)
             case .resumeAgent: if let terminal { app?.resumeAgent(in: terminal) }
             case .toggleFullScreen: window?.toggleFullScreen(nil)
+            case .remoteControl: if let terminal { app?.remoteControl.start(for: terminal, anchor: window) }
             case .settings, .soundSettings, .quickTerminal, .saveLayout, .agentIntegrations, .agentTimeline, .checkUpdates:
                 app?.performAppCommand(command, anchor: self)
             }

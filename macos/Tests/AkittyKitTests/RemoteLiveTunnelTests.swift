@@ -1,0 +1,149 @@
+import XCTest
+@testable import AkittyKit
+
+/// Drives a real Cloudflare quick tunnel. Opt-in only: it needs network access and a cloudflared
+/// binary on PATH. Run with
+/// `AKITTY_REMOTE_LIVE=1 AKITTY_REMOTE_ASSETS=<dir with index.html and remote.js> swift test --filter RemoteLiveTunnelTests`.
+/// With `AKITTY_REMOTE_LIVE_DIR=<dir>` the test writes `url` and `code` files there and waits for a
+/// browser (for example scripts/remote-live-browser.mjs) to pair, instead of pairing over URLSession.
+private struct LiveTimeout: Error, CustomStringConvertible {
+    let what: String
+    var description: String { "Timed out waiting for \(what)." }
+}
+
+@MainActor
+final class RemoteLiveTunnelTests: XCTestCase {
+    private var environment: [String: String] { ProcessInfo.processInfo.environment }
+
+    func testRealTunnelPairsStreamsAndAcceptsInput() async throws {
+        guard environment["AKITTY_REMOTE_LIVE"] == "1" else { throw XCTSkip("Set AKITTY_REMOTE_LIVE=1 to use a real Cloudflare tunnel.") }
+        let assetDirectory = try XCTUnwrap(environment["AKITTY_REMOTE_ASSETS"], "AKITTY_REMOTE_ASSETS is required")
+        let assets = [
+            "index.html": try Data(contentsOf: URL(fileURLWithPath: assetDirectory).appendingPathComponent("index.html")),
+            "remote.js": try Data(contentsOf: URL(fileURLWithPath: assetDirectory).appendingPathComponent("remote.js"))
+        ]
+        let browserDirectory = environment["AKITTY_REMOTE_LIVE_DIR"].map { URL(fileURLWithPath: $0) }
+        var inputs: [String] = []
+        let session = RemoteShareSession(tunnel: CloudflaredTunnel(), assets: { assets[$0] }, input: { text in
+            inputs.append(text)
+            return .sent
+        })
+        defer { session.stop() }
+        session.start()
+
+        let qrURL = try await waitFor(timeout: 120, "tunnel URL") { () -> URL? in
+            if case .failed(let message) = session.state { XCTFail(message); return URL(string: "about:blank") }
+            if case .waitingForScan(let url) = session.state { return url }
+            return nil
+        }
+        guard qrURL.scheme == "https" else { return }
+        let host = try XCTUnwrap(qrURL.host)
+        let origin = "https://\(host)"
+        // No extra wait: the session shows the QR only once the address answers, so a scan right
+        // away must work. Waiting here would hide a negative-DNS-cache regression.
+
+        let code: String
+        var socket: URLSessionWebSocketTask?
+        if let browserDirectory {
+            try qrURL.absoluteString.write(to: browserDirectory.appendingPathComponent("url"), atomically: true, encoding: .utf8)
+            code = try await waitFor(timeout: 120, "browser pairing") { () -> String? in
+                if case .awaitingApproval(let code) = session.state { return code }
+                return nil
+            }
+            try code.write(to: browserDirectory.appendingPathComponent("code"), atomically: true, encoding: .utf8)
+        } else {
+            let token = try XCTUnwrap(qrURL.fragment)
+            var pair = URLRequest(url: URL(string: origin + "/pair")!)
+            pair.httpMethod = "POST"
+            pair.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            pair.setValue(origin, forHTTPHeaderField: "Origin")
+            pair.httpBody = try JSONSerialization.data(withJSONObject: ["token": token])
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpCookieStorage = HTTPCookieStorage()
+            let urlSession = URLSession(configuration: configuration)
+            let (body, response) = try await urlSession.data(for: pair)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
+            let paired = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let ticket = try XCTUnwrap(paired["ticket"] as? String)
+            code = try XCTUnwrap(paired["code"] as? String)
+            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields:
+                (response as? HTTPURLResponse)?.allHeaderFields as? [String: String] ?? [:], for: URL(string: origin)!).first)
+            XCTAssertEqual(cookie.name, RemotePairing.cookieName)
+            XCTAssertTrue(cookie.isSecure)
+            XCTAssertTrue(cookie.isHTTPOnly)
+
+            var upgrade = URLRequest(url: URL(string: "wss://\(host)/ws")!)
+            upgrade.setValue(origin, forHTTPHeaderField: "Origin")
+            upgrade.setValue("\(cookie.name)=\(cookie.value)", forHTTPHeaderField: "Cookie")
+            let task = urlSession.webSocketTask(with: upgrade)
+            task.resume()
+            socket = task
+            try await task.send(.string(#"{"t":"hello","ticket":"\#(ticket)"}"#))
+            let pending = try await receiveJSON(task)
+            XCTAssertEqual(pending["t"] as? String, "pending")
+            XCTAssertEqual(pending["code"] as? String, code)
+        }
+        guard case .awaitingApproval(let shown) = session.state else { return XCTFail("expected approval, got \(session.state)") }
+        XCTAssertEqual(shown, code)
+
+        session.updateScreen(try liveSnapshot("LIVE-OK from the Mac"), appearance: .standard)
+        session.allow()
+
+        if let socket {
+            let frame = try await receiveJSON(socket)
+            XCTAssertEqual(frame["t"] as? String, "screen")
+            let text = ((frame["cells"] as? [[Any]]) ?? []).compactMap { $0[2] as? String }.joined()
+            XCTAssertTrue(text.contains("LIVE-OK"), text)
+            try await socket.send(.string(#"{"t":"ack","seq":\#((frame["seq"] as? NSNumber)?.intValue ?? 0)}"#))
+            try await socket.send(.string(#"{"t":"input","data":"echo phone\r"}"#))
+        }
+        _ = try await waitFor(timeout: browserDirectory == nil ? 20 : 120, "phone input") { () -> Bool? in
+            inputs.joined().contains("echo phone") ? true : nil
+        }
+        session.stop()
+        if let socket {
+            let end = try await receiveJSON(socket)
+            XCTAssertEqual(end["t"] as? String, "end")
+            XCTAssertEqual(end["reason"] as? String, "stopped")
+        }
+        if let browserDirectory {
+            try "stopped".write(to: browserDirectory.appendingPathComponent("stopped"), atomically: true, encoding: .utf8)
+        }
+    }
+
+    private func waitFor<T>(timeout: TimeInterval, _ what: String, _ check: () -> T?) async throws -> T {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let value = check() { return value }
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        throw LiveTimeout(what: what)
+    }
+
+    private func receiveJSON(_ task: URLSessionWebSocketTask) async throws -> [String: Any] {
+        while true {
+            let message = try await task.receive()
+            guard case .string(let text) = message,
+                  let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { continue }
+            if object["t"] as? String == "pong" { continue }
+            return object
+        }
+    }
+
+    private func liveSnapshot(_ text: String) throws -> Snapshot {
+        let cells = text.enumerated().map { index, character in
+            [0, index, String(character), 0xdae2ef, 0x080a0d, 0] as [Any]
+        }
+        let object: [String: Any] = [
+            "changed": true, "revision": 1, "cols": 40, "rows": 4, "title": "live",
+            "cells": cells, "lines": [text.padding(toLength: 40, withPad: " ", startingAt: 0), "", "", ""].map {
+                $0.padding(toLength: 40, withPad: " ", startingAt: 0)
+            },
+            "cursor": ["row": 1, "col": 0, "visible": true],
+            "bracketed_paste": false, "app_cursor": false, "mouse_mode": false, "mouse_sgr": false,
+            "mouse_drag": false, "mouse_motion": false, "focus_reporting": false, "alternate": false,
+            "offset": 0, "history": 0, "clipboard": [], "exited": false
+        ]
+        return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+}

@@ -529,6 +529,36 @@ window. To toggle it from any app, open **Settings → Keyboard**, turn on
 The window appears on the display under the pointer. Hiding it keeps its
 shells, tabs, and scrollback available next time you show it.
 
+## Use a terminal from your phone
+
+Open the command palette (**⌘⇧P**) and choose **Remote Control…** to share the
+focused ordinary terminal pane. Persistent workspaces are not supported. If
+`cloudflared` is not installed, the panel offers two choices. Click
+**Download cloudflared** to fetch Cloudflare's signed cloudflared 2026.12.2
+(about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and Cloudflare
+signature before installing it at
+`~/Library/Application Support/Akitty/cloudflared/2026.12.2/cloudflared`, then
+tries again automatically. Or install it with Homebrew:
+
+```sh
+brew install cloudflared
+```
+
+A Homebrew or `PATH` installation still works and takes precedence over the
+app-managed copy, which is checked against its Cloudflare signature before
+every launch.
+
+The Remote Control panel shows a QR code. Scan it with your phone's camera; the
+code works once and expires after 5 minutes. Compare the 6-digit code on your
+phone with the one in the panel, then click **Allow** to let the phone see the
+pane and type into it. Only one pane can be shared at a time.
+
+**Cloudflare can read this session while it is shared.** The phone cannot use
+approvals, resize the pane, read scrollback or use the clipboard, and typed
+input is not sent while an agent controls the terminal. Click **Stop Sharing**
+or close the panel to end the session; sleeping the Mac, locking the screen or
+quitting AkiTTY also ends it.
+
 ## Make the terminal work the way you want
 
 | Setting | Where to find it |

@@ -1,0 +1,193 @@
+/** Wire types and strict parsing for the AkiTTY remote-control phone protocol (version 1). */
+
+export const MAX_COLS = 1024;
+export const MAX_ROWS = 512;
+export const MAX_CELLS = 262144;
+export const MAX_CELL_TEXT = 64;
+export const MAX_INPUT_BYTES = 4096;
+
+export type EndReason = 'stopped' | 'denied' | 'expired' | 'closed' | 'replaced' | 'error';
+
+export type RemoteCell = [row: number, col: number, text: string, fg: number, bg: number, attrs: number, ucolor?: number];
+
+export interface RemoteCursor {
+  row: number;
+  col: number;
+  visible: boolean;
+}
+
+export interface PendingMessage {
+  t: 'pending';
+  code: string;
+}
+
+export interface ScreenMessage {
+  t: 'screen';
+  seq: number;
+  /** 0 for a full frame; the acknowledged frame's seq for a row-level delta. */
+  base: number;
+  /** Changed row indices, strictly increasing; present when base > 0. */
+  changed?: number[];
+  cols: number;
+  rows: number;
+  title: string;
+  cursor: RemoteCursor;
+  fg: number;
+  bg: number;
+  cursorColor: number;
+  agent: boolean;
+  exited: boolean;
+  lines: string[];
+  cells: RemoteCell[];
+}
+
+export interface NoticeMessage {
+  t: 'notice';
+  text: string;
+}
+
+export interface PongMessage {
+  t: 'pong';
+}
+
+export interface EndMessage {
+  t: 'end';
+  reason: EndReason;
+}
+
+export type ServerMessage = PendingMessage | ScreenMessage | NoticeMessage | PongMessage | EndMessage;
+
+export type ClientMessage =
+  | { t: 'hello'; ticket: string }
+  | { t: 'input'; data: string }
+  | { t: 'ack'; seq: number }
+  | { t: 'resync' }
+  | { t: 'ping' };
+
+const END_REASONS: readonly EndReason[] = ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'];
+const MAX_TITLE = 1024;
+const MAX_NOTICE = 4096;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isString = (value: unknown): value is string => typeof value === 'string';
+const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
+const isInteger = (value: unknown, min: number, max: number): value is number =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+const isColor = (value: unknown): value is number => isInteger(value, 0, 0xffffff);
+const isAttrs = (value: unknown): value is number => isInteger(value, 0, 0x1ffff);
+const isEndReason = (value: string): value is EndReason => (END_REASONS as readonly string[]).includes(value);
+
+function parseCell(value: unknown, cols: number, rows: number): RemoteCell | null {
+  if (!Array.isArray(value) || (value.length !== 6 && value.length !== 7)) return null;
+  const [row, col, text, fg, bg, attrs, ucolor] = value;
+  if (!isInteger(row, 0, rows - 1) || !isInteger(col, 0, cols - 1)) return null;
+  if (!isString(text) || text.length > MAX_CELL_TEXT) return null;
+  if (!isColor(fg) || !isColor(bg) || !isAttrs(attrs)) return null;
+  if (value.length === 7) {
+    if (!isColor(ucolor)) return null;
+    return [row, col, text, fg, bg, attrs, ucolor];
+  }
+  return [row, col, text, fg, bg, attrs];
+}
+
+function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
+  const cols = raw.cols;
+  const rows = raw.rows;
+  if (!isInteger(cols, 2, MAX_COLS) || !isInteger(rows, 1, MAX_ROWS)) return null;
+  if (cols * rows > MAX_CELLS) return null;
+  if (!isInteger(raw.seq, 0, Number.MAX_SAFE_INTEGER)) return null;
+  const base = raw.base === undefined ? 0 : raw.base;
+  if (!isInteger(base, 0, Number.MAX_SAFE_INTEGER)) return null;
+  if (!isString(raw.title) || raw.title.length > MAX_TITLE) return null;
+  const cursor = raw.cursor;
+  if (!isRecord(cursor)) return null;
+  if (!isInteger(cursor.row, 0, rows - 1) || !isInteger(cursor.col, 0, cols - 1) || !isBoolean(cursor.visible)) return null;
+  if (!isColor(raw.fg) || !isColor(raw.bg) || !isColor(raw.cursorColor)) return null;
+  if (!isBoolean(raw.agent) || !isBoolean(raw.exited)) return null;
+  let changed: number[] | undefined;
+  let expectedLineCount = rows;
+  let maxCellCount = cols * rows;
+  if (base > 0) {
+    if (!Array.isArray(raw.changed) || raw.changed.length > rows) return null;
+    changed = [];
+    let previous = -1;
+    for (const value of raw.changed) {
+      if (!isInteger(value, 0, rows - 1) || value <= previous) return null;
+      previous = value;
+      changed.push(value);
+    }
+    expectedLineCount = changed.length;
+    maxCellCount = changed.length * cols;
+  }
+  if (!Array.isArray(raw.lines) || (raw.lines.length !== 0 && raw.lines.length !== expectedLineCount)) return null;
+  const lines: string[] = [];
+  for (const line of raw.lines) {
+    if (!isString(line)) return null;
+    lines.push(line);
+  }
+  if (!Array.isArray(raw.cells) || raw.cells.length > maxCellCount) return null;
+  const allowedRows = changed === undefined ? null : new Set(changed);
+  const cells: RemoteCell[] = [];
+  for (const entry of raw.cells) {
+    const cell = parseCell(entry, cols, rows);
+    if (!cell) return null;
+    if (allowedRows && !allowedRows.has(cell[0])) return null;
+    cells.push(cell);
+  }
+  const message: ScreenMessage = {
+    t: 'screen',
+    seq: raw.seq,
+    base,
+    cols,
+    rows,
+    title: raw.title,
+    cursor: { row: cursor.row, col: cursor.col, visible: cursor.visible },
+    fg: raw.fg,
+    bg: raw.bg,
+    cursorColor: raw.cursorColor,
+    agent: raw.agent,
+    exited: raw.exited,
+    lines,
+    cells,
+  };
+  if (changed !== undefined) message.changed = changed;
+  return message;
+}
+
+/** Parse and strictly validate one Mac-to-phone JSON text frame. */
+export function parseServerMessage(text: string): ServerMessage | null {
+  if (typeof text !== 'string') return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isRecord(raw)) return null;
+  switch (raw.t) {
+    case 'pending':
+      if (!isString(raw.code) || raw.code.length === 0 || raw.code.length > 64) return null;
+      return { t: 'pending', code: raw.code };
+    case 'screen':
+      return parseScreen(raw);
+    case 'notice':
+      if (!isString(raw.text) || raw.text.length > MAX_NOTICE) return null;
+      return { t: 'notice', text: raw.text };
+    case 'pong':
+      return { t: 'pong' };
+    case 'end':
+      if (!isString(raw.reason) || !isEndReason(raw.reason)) return null;
+      return { t: 'end', reason: raw.reason };
+    default:
+      return null;
+  }
+}
+
+const utf8 = new TextEncoder();
+
+/** Encode a typed input message, or null when it exceeds the 4096-byte wire limit. */
+export function encodeInput(data: string): string | null {
+  if (utf8.encode(data).length > MAX_INPUT_BYTES) return null;
+  return JSON.stringify({ t: 'input', data });
+}

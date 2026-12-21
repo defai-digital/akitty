@@ -24,7 +24,7 @@ preferences. [Agent contracts](AGENT_NATIVE.md) ·
 
 - [Components](#components)
 - [Design decisions](#design-decisions)
-- [Terminal engine](#terminal-engine) · [PTY pipeline](#pty-pipeline) · [Persistent workspaces](#persistent-workspaces) · [Native rendering](#native-rendering) · [Kitty graphics](#kitty-graphics)
+- [Terminal engine](#terminal-engine) · [PTY pipeline](#pty-pipeline) · [Persistent workspaces](#persistent-workspaces) · [Remote Control](#remote-control) · [Native rendering](#native-rendering) · [Kitty graphics](#kitty-graphics)
 - [Compatibility scope](#compatibility-scope)
 - [macOS app surface](#macos-app-surface) · [AkiTTY Web](#akitty-web) · [macOS folder opening](#macos-folder-opening)
 - [Named window layouts](#named-window-layouts) · [zsh command history](#zsh-command-history) · [Selection and input state](#selection-and-input-state)
@@ -643,6 +643,73 @@ existing window and tab forward. The foreground attach action accepts no
 parameters. It opens the same host and workspace dialogs as the menu and
 returns fresh pane references only for that window. It cannot enable agent
 requests. See [Siri and Shortcuts](SIRI.md).
+
+## Remote Control
+
+Choose **Remote Control…** in the command palette to share one focused ordinary
+terminal pane with a phone through a Cloudflare quick tunnel. Persistent
+workspaces are refused, and only one share runs at a time app-wide.
+
+The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while sharing. It
+closes when sharing stops, the panel closes, the pane shuts down, the Mac
+sleeps or its screens lock, the session resigns active, or the app quits. The
+listener accepts at most 16 connections, times out plain HTTP connections after
+10 seconds, and serves one request per connection. Every request must name the
+assigned `*.trycloudflare.com` host in `Host`; `POST` and WebSocket upgrades
+must also carry the exact `https://` origin. `GET /ready` is the readiness
+probe: it requires only the Host match, no origin or cookie, and answers
+`204 No Content` with an empty body and the same headers. Responses carry
+no-store and restrictive CSP headers; requests that fail the allowlist receive
+a generic 403.
+
+The QR code contains a one-use pairing token valid for 5 minutes. `POST /pair`
+redeems it for an HttpOnly, Secure, SameSite=Strict cookie, a single-use
+ticket and a six-digit code; pairing alone does not open approval. The
+WebSocket at `/ws` requires that cookie, one connection at a time, and a
+`hello` with the ticket within 10 seconds. **Allow** appears only after the
+phone's authenticated hello; until the Mac user clicks it, the phone only
+receives the six-digit code. Once live, the Mac streams a full screen frame
+and then, with one frame in flight until the phone acknowledges its sequence
+number, only the rows that changed since the acknowledged frame; a frame not
+acknowledged after 15 seconds is resent as a fresh full frame, the share ends
+with an error after 60 seconds without any acknowledgement, and a phone that
+cannot apply a delta sends `resync` and receives a fresh full frame.
+While the Mac viewport shows scrollback, the phone view pauses and receives one
+notice until the Mac returns to the live screen. Input is bounded, rate limited
+and refused while an agent holds the input lease. Session authentication expires
+after 5 minutes idle or 60 minutes absolute.
+
+`cloudflared tunnel --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
+throwaway HOME/TMPDIR and `PATH=/usr/bin:/bin`. Its output is parsed only for
+the tunnel hostname and never logged. The QR code appears only after the Mac
+resolves the tunnel hostname with DNS-over-HTTPS (`https://1.1.1.1/dns-query`,
+never the system resolver) and completes a TLS probe to the resolved IPv4
+address with the tunnel hostname as SNI, requesting `/ready`, until a `204`
+comes back; the 5-minute QR token and scan deadline start when the QR is shown.
+This avoids negative DNS caching on the Mac and phone while a new quick-tunnel
+hostname is still unpublished. Cloudflare terminates the tunnel and can read
+session traffic in this version. If the tunnel exits after reporting its URL,
+the share fails and the panel offers Retry. Remote Control exports only the
+visible screen and typed input: clipboard, scrollback, approvals, image
+transfer and pane resize are unavailable remotely.
+
+The installer never runs on its own: only a click on **Download cloudflared**
+starts it. It fetches the pinned 2026.12.2 asset for the app's architecture
+(`cloudflared-darwin-arm64.tgz`, 20,120,113 bytes, SHA-256
+`9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3`;
+`cloudflared-darwin-amd64.tgz`, 22,082,726 bytes, SHA-256
+`f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97`) from
+GitHub, cancelling a response whose expected length exceeds 64 MiB. It checks
+the exact size and a streamed SHA-256, requires `tar -tzf` to list exactly one
+`cloudflared` entry, requires the extracted item to be a regular file with no
+symlink, verifies Cloudflare's Developer ID signature (`identifier
+"cloudflared"` and team `68WVV388M8` via `SecStaticCodeCheckValidity`), and
+atomically replaces
+`~/Library/Application Support/Akitty/cloudflared/<version>/cloudflared`
+(directories 0700, binary 0755). Temporary files are removed on every path.
+Homebrew and `PATH` locations still take precedence; the managed copy is
+checked against the same signature requirement before each launch, while
+Homebrew and `PATH` binaries are not.
 
 ## Native rendering
 

@@ -24,6 +24,8 @@ export const DEFAULT_THEME: Required<ITheme> = {
   black: '#000000', red: '#cd3131', green: '#0dbc79', yellow: '#e5e510', blue: '#2472c8', magenta: '#bc3fbc', cyan: '#11a8cd', white: '#e5e5e5',
   brightBlack: '#666666', brightRed: '#f14c4c', brightGreen: '#23d18b', brightYellow: '#f5f543', brightBlue: '#3b8eea', brightMagenta: '#d670d6', brightCyan: '#29b8db', brightWhite: '#ffffff',
 };
+/** ASCII glyphs that reach highest and lowest in common monospace fonts. */
+const GLYPH_EXTENT_PROBE = 'M|{}[]()$@/\\bdfhklgjpqy_';
 const css = (r: number, g: number, b: number): string => `rgb(${r},${g},${b})`;
 const inRange = (x: number, y: number, firstX: number, firstY: number, lastX: number, lastY: number): boolean =>
   y >= firstY && y <= lastY && (y !== firstY || x >= firstX) && (y !== lastY || x <= lastX);
@@ -71,8 +73,10 @@ export class CanvasRenderer {
     if (!context) throw new Error('AkiTTY font measurement is unavailable');
     context.font = `${this.fontSize}px ${this.fontFamily}`;
     const sample = context.measureText('M');
-    const ascent = sample.actualBoundingBoxAscent || this.fontSize * 0.8;
-    const descent = sample.actualBoundingBoxDescent || this.fontSize * 0.2;
+    // Some fonts draw brackets, bars and ascenders above the capital M, so size rows from the tallest ASCII glyph.
+    const tall = context.measureText(GLYPH_EXTENT_PROBE);
+    const ascent = Math.max(sample.actualBoundingBoxAscent || 0, tall.actualBoundingBoxAscent || 0) || this.fontSize * 0.8;
+    const descent = Math.max(sample.actualBoundingBoxDescent || 0, tall.actualBoundingBoxDescent || 0) || this.fontSize * 0.2;
     const body = Math.ceil(ascent + descent), leading = Math.max(0, Math.round(body * (this.lineHeight - 1)));
     return { width: Math.max(1, Math.ceil(sample.width)), height: body + leading + 2, baseline: Math.ceil(ascent) + 1 + Math.floor(leading / 2) };
   }

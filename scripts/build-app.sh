@@ -82,16 +82,25 @@ PYRPATH
 # Remove linker debug-map object paths from the distributable executable.
 xcrun strip -S "$app/Contents/MacOS/Akitty"
 xcrun strip -S "$app/Contents/MacOS/akitty-agent"
-python3 - "$config" "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" "$app/Contents/MacOS/akitty-workspace" <<'PYSCAN'
+# Unoptimized Swift stores the absolute source path wherever a closure is passed as an Objective-C block (an escape
+# check), and the compiler ignores the prefix map for it. Debug packages may therefore name this checkout's Swift
+# sources, with a warning; release builds drop those checks, and any other private path still fails both.
+python3 - "$config" "$PWD/macos/Sources/" "$app/Contents/MacOS/Akitty" "$app/Contents/MacOS/akitty-agent" "$app/Contents/MacOS/akitty-workspace" <<'PYSCAN'
 import pathlib, re, sys
-for executable in sys.argv[2:]:
+config, sources = sys.argv[1], sys.argv[2].encode()
+for executable in sys.argv[3:]:
     data = pathlib.Path(executable).read_bytes()
-    if sys.argv[1] == "release" and b'AKITTY_WORKSPACE_TEST_PARENT' in data:
+    if config == "release" and b'AKITTY_WORKSPACE_TEST_PARENT' in data:
         raise SystemExit('Release executable contains debug workspace authentication')
     if any(name in data.lower() for name in (b'alacritty_terminal', b'ghostty_', b'ghostty-vt.wasm', b'vte::')):
         raise SystemExit('Packaged executable contains an obsolete engine')
-    if re.search(rb'/(?:Users|home)/[A-Za-z0-9_.-]+/', data):
+    paths = set(re.findall(rb'/(?:Users|home)/[A-Za-z0-9_.-]+/[^\x00]*', data))
+    escape_checks = {path for path in paths if config == "debug" and path.startswith(sources)
+                     and path.endswith(b'.swift') and b'/../' not in path}
+    if paths - escape_checks:
         raise SystemExit('Packaged executable contains private build paths')
+    for path in sorted(escape_checks):
+        print(f'warning: debug {pathlib.Path(executable).name} names {path[len(sources):].decode()} (Swift escape check)', file=sys.stderr)
 PYSCAN
 mkdir -p "$app/Contents/Frameworks"
 ditto macos/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework "$app/Contents/Frameworks/Sparkle.framework"
@@ -102,6 +111,9 @@ for resource in .zshenv akitty.bash akitty.zsh bashrc; do
 done
 # AppKit loads these credits in the standard About panel from Bundle.main.
 cp macos/Sources/AkittyKit/Resources/Credits.html "$app/Contents/Resources/Credits.html"
+mkdir -p "$app/Contents/Resources/remote"
+cp macos/Sources/AkittyKit/Resources/remote/index.html "$app/Contents/Resources/remote/index.html"
+bash scripts/build-remote-client.sh "$app/Contents/Resources/remote/remote.js"
 swift scripts/build-icons.swift
 iconutil -c icns build/Akitty.iconset -o "$app/Contents/Resources/Akitty.icns"
 cp macos/Info.plist "$app/Contents/Info.plist"

@@ -61,6 +61,10 @@ struct RenderReuse: Equatable {
     public var session: TerminalSession { sessionStorage! }
     public var onExit: (() -> Void)?
     var onWillShutdown: (() -> Void)?
+    /// Remote Control receives the merged snapshot after each applied update while sharing.
+    var onRemoteSnapshot: ((Snapshot) -> Void)?
+    /// Remote Control stops an active share when this pane shuts down.
+    var onRemoteShutdown: (() -> Void)?
     private var exitHandled = false
     public private(set) var snapshot: Snapshot?
     public private(set) var health = RendererHealth()
@@ -379,6 +383,7 @@ struct RenderReuse: Equatable {
         if !stopped {
             sshReview?.stop()
             onWillShutdown?(); onWillShutdown = nil
+            onRemoteShutdown?(); onRemoteShutdown = nil
             stopped = true
             if session.workspace != nil { Self.wakingPanes.remove(self) }
             automaticRefresh.invalidate()
@@ -824,6 +829,7 @@ struct RenderReuse: Equatable {
                 if next.bell == true { ringBell(); onBell?() }
                 redraw(imageOnly: Self.isImageOnlyUpdate(previous: previous, next: next))
                 updateAccessibility(previous: previous, next: next)
+                if let snapshot { onRemoteSnapshot?(snapshot) }
             } else if before == .stale, let snapshot {
                 // An unchanged revision also confirms the last screen is current.
                 publishSnapshotStatus(snapshot)

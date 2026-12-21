@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark">
+  <title>AkiTTY Remote</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: #111; color: #eee; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { overscroll-behavior: none; }
+    #app { min-height: 100%; display: flex; flex-direction: column; padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+    .remote-stage { flex: 1; overflow: auto; -webkit-overflow-scrolling: touch; display: flex; align-items: flex-start; justify-content: center; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+    .remote-canvas { display: block; width: 100% !important; height: auto !important; max-width: 100%; margin: 0 auto; }
+    .remote-status { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 24px; text-align: center; background: rgba(0, 0, 0, .72); z-index: 2; }
+    .remote-status[hidden] { display: none; }
+    .remote-status-text { font-size: 20px; color: #ddd; }
+    .remote-code { font-size: clamp(48px, 18vw, 108px); font-weight: 700; letter-spacing: .12em; font-variant-numeric: tabular-nums; color: #fff; }
+    .remote-detail { font-size: 16px; color: #aaa; }
+    .remote-notice { position: fixed; left: 50%; bottom: calc(72px + env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100% - 32px); padding: 8px 14px; border-radius: 999px; background: rgba(40, 40, 40, .94); color: #fff; font-size: 14px; z-index: 3; pointer-events: none; }
+    .remote-notice[hidden] { display: none; }
+    .remote-keybar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); background: rgba(20, 20, 20, .96); border-top: 1px solid #333; z-index: 4; }
+    .remote-key { flex: 1; min-width: 0; height: 44px; border: 1px solid #3a3a3a; border-radius: 8px; background: #252525; color: #eee; font-size: 16px; font-family: inherit; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+    .remote-key:active { background: #3a3a3a; }
+    .remote-key.active, .remote-key[aria-pressed="true"] { background: #0a84ff; border-color: #0a84ff; color: #fff; }
+    .remote-input { position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; font-size: 16px; resize: none; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script src="/remote.js" defer></script>
+</body>
+</html>

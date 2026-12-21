@@ -27,3 +27,28 @@ describe('lineHeight', () => {
     expect(renderer.getMetrics().height).toBe(20);
   });
 });
+
+describe('glyph extents', () => {
+  test('sizes rows from the tallest probe glyph, not only the capital M', () => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, ...args: unknown[]) {
+      const context = (original as (...a: unknown[]) => unknown).apply(this, args) as Record<string, unknown> | null;
+      if (context) {
+        // Like WebKit's generic monospace: M reaches 9px, a bar reaches 12px and descends 3px.
+        context.measureText = (text: string) => ({
+          width: text.length * 8,
+          actualBoundingBoxAscent: text === 'M' ? 9 : 12,
+          actualBoundingBoxDescent: text === 'M' ? 0 : 3,
+        });
+      }
+      return context;
+    } as typeof original;
+    try {
+      const metrics = new CanvasRenderer(document.createElement('canvas'), { fontSize: 15 }).getMetrics();
+      // 12 ascent + 3 descent + 2 padding; the baseline sits below the tallest glyph.
+      expect(metrics).toMatchObject({ width: 8, height: 17, baseline: 13 });
+    } finally {
+      HTMLCanvasElement.prototype.getContext = original;
+    }
+  });
+});

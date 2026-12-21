@@ -1,0 +1,214 @@
+import { describe, expect, test } from 'vitest';
+import { MAX_CELLS, encodeInput, parseServerMessage } from './protocol';
+import type { EndReason } from './protocol';
+
+const screen = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  t: 'screen',
+  seq: 1,
+  cols: 4,
+  rows: 2,
+  title: 'shell',
+  cursor: { row: 0, col: 0, visible: true },
+  fg: 0xcccccc,
+  bg: 0x111111,
+  cursorColor: 0xffffff,
+  agent: false,
+  exited: false,
+  lines: ['row0', 'row1'],
+  cells: [[0, 0, 'A', 0xffffff, 0x000000, 0]],
+  ...overrides,
+});
+
+const parse = (value: unknown) => parseServerMessage(JSON.stringify(value));
+
+describe('parseServerMessage', () => {
+  test('accepts each valid server message shape', () => {
+    expect(parse(screen())).toMatchObject({ t: 'screen', seq: 1, cols: 4, rows: 2 });
+    expect(parse({ t: 'pending', code: '123456' })).toEqual({ t: 'pending', code: '123456' });
+    expect(parse({ t: 'notice', text: 'input was not sent' })).toEqual({ t: 'notice', text: 'input was not sent' });
+    expect(parse({ t: 'pong' })).toEqual({ t: 'pong' });
+    for (const reason of ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'] as EndReason[]) {
+      expect(parse({ t: 'end', reason })).toEqual({ t: 'end', reason });
+    }
+  });
+
+  test('accepts optional underline colors, wide cells and empty lines', () => {
+    const parsed = parse(screen({
+      lines: [],
+      cells: [[0, 1, '界', 0xff0000, 0x00ff00, 16 | 4 | (2 << 8), 0x123456]],
+    }));
+    expect(parsed).toMatchObject({
+      t: 'screen',
+      lines: [],
+      cells: [[0, 1, '界', 0xff0000, 0x00ff00, 16 | 4 | (2 << 8), 0x123456]],
+    });
+  });
+
+  test('rejects malformed JSON and unknown message kinds', () => {
+    expect(parseServerMessage('{')).toBeNull();
+    expect(parseServerMessage('null')).toBeNull();
+    expect(parseServerMessage('[]')).toBeNull();
+    expect(parseServerMessage('{}')).toBeNull();
+    expect(parseServerMessage('{"t":1}')).toBeNull();
+    expect(parse({ t: 'other' })).toBeNull();
+  });
+
+  test('rejects out-of-range and non-finite screen numbers', () => {
+    expect(parse(screen({ cols: 1 }))).toBeNull();
+    expect(parse(screen({ cols: 1025, lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ rows: 0 }))).toBeNull();
+    expect(parse(screen({ rows: 513, lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ cols: 2.5 }))).toBeNull();
+    expect(parse(screen({ cols: 1024, rows: 257, lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ cols: 1024, rows: 256, lines: [], cells: [], cursor: { row: 0, col: 0, visible: true } }))).not.toBeNull();
+    expect(parse(screen({ cols: 512, rows: 512, lines: [], cells: [], cursor: { row: 0, col: 0, visible: true } }))).not.toBeNull();
+    expect(parse(screen({ seq: -1 }))).toBeNull();
+    expect(parse(screen({ seq: 1.5 }))).toBeNull();
+    expect(parseServerMessage(JSON.stringify(screen()).replace('"seq":1', '"seq":1e999'))).toBeNull();
+  });
+
+  test('accepts a 1024x256 frame at the cell limit', () => {
+    const frame = screen({
+      cols: 1024,
+      rows: 256,
+      lines: [],
+      cells: [],
+      cursor: { row: 0, col: 0, visible: true },
+    });
+    const parsed = parse(frame);
+    expect(parsed).toMatchObject({ t: 'screen', cols: 1024, rows: 256 });
+  });
+
+  test('rejects invalid cursor and flags', () => {
+    expect(parse(screen({ cursor: null }))).toBeNull();
+    expect(parse(screen({ cursor: { row: 2, col: 0, visible: true } }))).toBeNull();
+    expect(parse(screen({ cursor: { row: 0, col: 4, visible: true } }))).toBeNull();
+    expect(parse(screen({ cursor: { row: 0, col: 0, visible: 'yes' } }))).toBeNull();
+    expect(parse(screen({ agent: 1 }))).toBeNull();
+    expect(parse(screen({ exited: 'no' }))).toBeNull();
+    expect(parse(screen({ title: 7 }))).toBeNull();
+    expect(parse(screen({ title: 'x'.repeat(1025) }))).toBeNull();
+  });
+
+  test('rejects invalid lines and oversized cell arrays', () => {
+    expect(parse(screen({ lines: 'row0' }))).toBeNull();
+    expect(parse(screen({ lines: ['row0', 2] }))).toBeNull();
+    expect(parse(screen({ lines: ['only one'] }))).toBeNull();
+    const cell = [0, 0, 'A', 0, 0, 0];
+    expect(parse(screen({ cols: 2, rows: 1, lines: [], cells: [cell, cell, cell] }))).toBeNull();
+    expect(parse(screen({ cols: 2, rows: 1, lines: [], cells: [cell, cell] }))).not.toBeNull();
+    expect(MAX_CELLS).toBe(262144);
+  });
+
+  test('rejects invalid packed colors and attrs', () => {
+    expect(parse(screen({ fg: -1 }))).toBeNull();
+    expect(parse(screen({ bg: 0x1000000 }))).toBeNull();
+    expect(parse(screen({ cursorColor: 1.5 }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0x1000000, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, -1, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, 0, 0, 0x1000000]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, 0, -1]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, 0, 0x20000]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, 0, 0.5]] }))).toBeNull();
+  });
+
+  test('rejects invalid cells: shape, coordinates and text length', () => {
+    expect(parse(screen({ cells: 'nope' }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'A', 0, 0, 0, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 7, 0, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 4, 'A', 0, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[2, 0, 'A', 0, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, -1, 'A', 0, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'x'.repeat(65), 0, 0, 0]] }))).toBeNull();
+    expect(parse(screen({ cells: [[0, 0, 'x'.repeat(64), 0, 0, 0]] }))).not.toBeNull();
+  });
+
+  test('defaults base to zero and rejects invalid base values', () => {
+    expect(parse(screen())).toMatchObject({ t: 'screen', base: 0 });
+    expect(parse(screen({ base: 0 }))).toMatchObject({ base: 0 });
+    expect(parse(screen({ base: -1 }))).toBeNull();
+    expect(parse(screen({ base: 1.5 }))).toBeNull();
+    expect(parse(screen({ base: '1' }))).toBeNull();
+    expect(parse(screen({ base: null }))).toBeNull();
+  });
+
+  test('accepts valid row deltas', () => {
+    expect(parse(screen({ base: 1, changed: [0], lines: ['row0'], cells: [] }))).toMatchObject({
+      t: 'screen',
+      base: 1,
+      changed: [0],
+      lines: ['row0'],
+    });
+    expect(parse(screen({ base: 1, changed: [0, 1], lines: [], cells: [] }))).toMatchObject({ changed: [0, 1] });
+    expect(parse(screen({ base: 1, changed: [], lines: [], cells: [] }))).toMatchObject({ changed: [] });
+    expect(parse(screen({
+      base: 1,
+      changed: [1],
+      lines: ['row1'],
+      cells: [[1, 0, 'B', 0xffffff, 0x000000, 0]],
+    }))).not.toBeNull();
+  });
+
+  test('rejects malformed row deltas', () => {
+    // changed is required and must be strictly increasing row indices
+    expect(parse(screen({ base: 1, lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: '0', lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: [1, 0], lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: [0, 0], lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: [2], lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: [-1], lines: [], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: [0.5], lines: [], cells: [] }))).toBeNull();
+
+    // cells may only appear on listed rows
+    expect(parse(screen({
+      base: 1,
+      changed: [0],
+      lines: [],
+      cells: [[1, 0, 'B', 0xffffff, 0x000000, 0]],
+    }))).toBeNull();
+
+    // lines are either empty or one per changed row
+    expect(parse(screen({ base: 1, changed: [0], lines: ['a', 'b'], cells: [] }))).toBeNull();
+    expect(parse(screen({ base: 1, changed: [0, 1], lines: ['only one'], cells: [] }))).toBeNull();
+
+    // cell count is bounded by the listed rows
+    const cell = [0, 0, 'A', 0, 0, 0];
+    expect(parse(screen({
+      cols: 2,
+      rows: 2,
+      base: 1,
+      changed: [0],
+      lines: [],
+      cells: [cell, [0, 1, 'B', 0, 0, 0], [0, 0, 'C', 0, 0, 0]],
+    }))).toBeNull();
+  });
+
+  test('rejects invalid pending, notice and end fields', () => {
+    expect(parse({ t: 'pending' })).toBeNull();
+    expect(parse({ t: 'pending', code: 123456 })).toBeNull();
+    expect(parse({ t: 'pending', code: '' })).toBeNull();
+    expect(parse({ t: 'pending', code: 'x'.repeat(65) })).toBeNull();
+    expect(parse({ t: 'notice', text: 1 })).toBeNull();
+    expect(parse({ t: 'notice', text: 'x'.repeat(4097) })).toBeNull();
+    expect(parse({ t: 'end' })).toBeNull();
+    expect(parse({ t: 'end', reason: 'bogus' })).toBeNull();
+    expect(parse({ t: 'end', reason: 1 })).toBeNull();
+  });
+});
+
+describe('encodeInput', () => {
+  test('encodes input messages within the byte limit', () => {
+    expect(encodeInput('hi')).toBe('{"t":"input","data":"hi"}');
+    expect(JSON.parse(encodeInput('')!)).toEqual({ t: 'input', data: '' });
+    expect(encodeInput('a'.repeat(4096))).not.toBeNull();
+    expect(encodeInput('é'.repeat(2048))).not.toBeNull();
+    expect(encodeInput('😀'.repeat(1024))).not.toBeNull();
+  });
+
+  test('returns null over 4096 UTF-8 bytes', () => {
+    expect(encodeInput('a'.repeat(4097))).toBeNull();
+    expect(encodeInput('é'.repeat(2048) + 'a')).toBeNull();
+    expect(encodeInput('😀'.repeat(1025))).toBeNull();
+  });
+});
