@@ -16,30 +16,53 @@ extension WorkspaceTests {
         activity.frame = NSRect(x: 29, y: 5, width: 14, height: 14)
         content.addSubview(status)
         content.addSubview(activity)
-        for theme in [NSAppearance.Name.aqua, .darkAqua] {
-            let appearance = try XCTUnwrap(NSAppearance(named: theme))
-            panel.appearance = appearance
-            for (mark, report) in [(WorkspaceTabSummary.Mark.stale, TabActivity.blocked), (.failed, .reportedError),
-                                   (.exited, .reportedDone), (.disconnected, .blocked), (.pending(64), .reportedError)] {
-                status.mark = mark
-                activity.activity = report
+        // The window's cache alone only exercises the current display. Draw
+        // both scales in sRGB so thin strokes are also checked on Retina hosts.
+        func bitmap(scale: Int) throws -> NSBitmapImageRep {
+            let size = content.bounds.size
+            let storage = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil,
+                pixelsWide: Int(size.width) * scale, pixelsHigh: Int(size.height) * scale,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            let image = try XCTUnwrap(storage.retagging(with: .sRGB))
+            image.size = size
+            return image
+        }
+        let cases: [(WorkspaceTabSummary.Mark, TabActivity, CGFloat)] = [
+            (.stale, .blocked, 20), (.failed, .reportedError, 20), (.exited, .reportedDone, 20),
+            (.disconnected, .blocked, 20), (.pending(64), .reportedError, 20), (.pending(64), .blocked, 12)
+        ]
+        for (mark, report, width) in cases {
+            status.setFrameSize(NSSize(width: width, height: 14))
+            // Keep the same mark through a change of appearance.
+            status.mark = mark
+            activity.activity = report
+            for theme in [NSAppearance.Name.aqua, .darkAqua] {
+                let appearance = try XCTUnwrap(NSAppearance(named: theme))
+                panel.appearance = appearance
                 panel.layoutIfNeeded()
-                let image = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
-                appearance.performAsCurrentDrawingAppearance {
-                    content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-                    content.cacheDisplay(in: content.bounds, to: image)
-                }
-                var ink = [0, 0]
-                for y in 0..<image.pixelsHigh {
-                    for x in 0..<image.pixelsWide {
-                        guard let pixel = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.8 else { continue }
-                        if theme == .darkAqua ? pixel.greenComponent > 0.6 : pixel.greenComponent < 0.4 {
-                            ink[x < image.pixelsWide / 2 ? 0 : 1] += 1
+                let native = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+                for image in [native, try bitmap(scale: 1), try bitmap(scale: 2)] {
+                    appearance.performAsCurrentDrawingAppearance {
+                        content.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+                        content.cacheDisplay(in: content.bounds, to: image)
+                    }
+                    let background = try XCTUnwrap(image.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
+                    XCTAssertGreaterThan(background.alphaComponent, 0.8)
+                    XCTAssertTrue(theme == .darkAqua ? background.greenComponent < 0.4 : background.greenComponent > 0.6)
+                    var ink = [0, 0]
+                    for y in 0..<image.pixelsHigh {
+                        for x in 0..<image.pixelsWide {
+                            guard let pixel = image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), pixel.alphaComponent > 0.8 else { continue }
+                            if theme == .darkAqua ? pixel.greenComponent > 0.6 : pixel.greenComponent < 0.4 {
+                                ink[x < image.pixelsWide / 2 ? 0 : 1] += 1
+                            }
                         }
                     }
+                    let scale = image.pixelsWide / Int(content.bounds.width)
+                    XCTAssertGreaterThan(ink[0], 5 * scale * scale, "\(theme) \(mark) width \(width) at \(scale)×")
+                    XCTAssertGreaterThan(ink[1], 5 * scale * scale, "\(theme) \(report) at \(scale)×")
                 }
-                XCTAssertGreaterThan(ink[0], 5, "\(theme) \(mark)")
-                XCTAssertGreaterThan(ink[1], 5, "\(theme) \(report)")
             }
         }
     }

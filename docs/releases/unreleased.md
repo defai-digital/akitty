@@ -1,5 +1,7 @@
 # Unreleased
 
+- Workspace and agent status symbols in tabs use thicker strokes so they
+  are easier to see on standard-resolution displays.
 - Reattaching a local workspace restores its window size when it fits on
   the current display. This helps keep a wrapped shell prompt from
   redrawing over earlier output. Older helpers and SSH workspaces use

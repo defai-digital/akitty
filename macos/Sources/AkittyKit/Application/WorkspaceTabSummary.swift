@@ -60,10 +60,7 @@ struct WorkspaceTabSummary: Equatable {
         didSet {
             guard oldValue != mark else { return }
             isHidden = mark == nil
-            symbol = mark?.symbol.flatMap {
-                NSImage(systemSymbolName: $0, accessibilityDescription: nil)?
-                    .withSymbolConfiguration(.init(paletteColors: [.labelColor]))
-            }
+            symbol = mark?.symbol.flatMap { TabStatusSymbol.image($0) }
             needsDisplay = true
         }
     }
@@ -88,8 +85,11 @@ struct WorkspaceTabSummary: Equatable {
             ])
             let size = text.size()
             text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
-        } else {
-            symbol?.draw(in: NSRect(x: bounds.midX - 7, y: bounds.midY - 7, width: 14, height: 14))
+        } else if let symbol {
+            // A half-point offset blurs odd-sized symbols at 1×.
+            let size = symbol.size
+            let origin = NSPoint(x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded())
+            symbol.draw(in: NSRect(origin: origin, size: size))
         }
     }
 }

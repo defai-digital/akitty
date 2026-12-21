@@ -109,6 +109,16 @@ enum TabTitle {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// Semibold keeps the outlines legible in a 14-point slot on 1× displays.
+@MainActor enum TabStatusSymbol {
+    private static let configuration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        .applying(.init(paletteColors: [.labelColor]))
+
+    static func image(_ name: String, description: String? = nil) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: description)?.withSymbolConfiguration(configuration)
+    }
+}
+
 /// The chip's activity mark: the program's own sprite while it works, a dot once work it did out of view ends, and a
 /// bell when it rang out of view. The bell lives here as well as in the title because the title truncates its head.
 @MainActor final class TabActivityMark: NSView {
@@ -162,8 +172,7 @@ enum TabTitle {
             bell.draw(in: NSRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         case .blocked, .reportedError, .reportedDone:
             let name = activity == .blocked ? "pause.circle" : activity == .reportedError ? "exclamationmark.circle" : "checkmark.circle"
-            NSImage(systemSymbolName: name, accessibilityDescription: activity.accessibilityName)?
-                .withSymbolConfiguration(.init(paletteColors: [.labelColor]))?.draw(in: bounds)
+            TabStatusSymbol.image(name, description: activity.accessibilityName)?.draw(in: bounds)
         case .working:
             guard let image else {
                 // A program that reports work without a sprite gets a plain accent dot.
