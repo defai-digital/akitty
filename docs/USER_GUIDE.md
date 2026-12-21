@@ -553,11 +553,30 @@ code works once and expires after 5 minutes. Compare the 6-digit code on your
 phone with the one in the panel, then click **Allow** to let the phone see the
 pane and type into it. Only one pane can be shared at a time.
 
-**Cloudflare can read this session while it is shared.** The phone cannot use
-approvals, resize the pane, read scrollback or use the clipboard, and typed
-input is not sent while an agent controls the terminal. Click **Stop Sharing**
-or close the panel to end the session; sleeping the Mac, locking the screen or
-quitting AkiTTY also ends it.
+On the phone, the page fits the shared pane to the phone's width with sharp
+text. Pinch with two fingers to zoom in (up to 4x) and drag to pan; while
+zoomed, the view follows the cursor unless you panned in the last 3 seconds.
+Tap **Fit** in the top bar to return to the fitted width. The top bar also shows
+the terminal title and the **Paste** and **History** buttons.
+
+- **History** fetches up to 200 recent lines from the Mac on request, at most
+  once every 2 seconds, and shows them as plain text without colours (at most
+  16 KB). Those lines are sent to the phone, so they also pass through
+  Cloudflare. Long-press to select and copy text, or tap **Copy All**.
+- **Paste** reads the phone clipboard; the browser may ask for permission or
+  show a Paste button. If the browser does not allow it, a paste sheet opens:
+  long-press in it, choose Paste, then **Send**. With a hardware keyboard,
+  ⌘V or Ctrl-V also pastes. Pastes are limited to 16 KB and 2 per second, use
+  the pane's bracketed paste, and text with line breaks or control characters
+  asks for confirmation on the phone first. Like typing, pasting is refused
+  while an agent controls the pane.
+
+**Cloudflare can read this session while it is shared.** The phone still
+cannot use approvals, resize the pane, or scroll the live screen into older
+scrollback beyond the 200-line History view, and typing and pasting are not
+sent while an agent controls the terminal. Click **Stop Sharing** or close the
+panel to end the session; sleeping the Mac, locking the screen or quitting
+AkiTTY also ends it.
 
 ## Make the terminal work the way you want
 

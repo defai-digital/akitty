@@ -2,9 +2,10 @@
 import { CanvasRenderer } from '../renderer';
 import { applyCtrl, keyBarBytes, softKeyboardBytes } from './key-bar';
 import type { KeyBarKey } from './key-bar';
-import { encodeInput, parseServerMessage } from './protocol';
+import { MAX_PASTE_BYTES, encodeInput, encodePaste, parseServerMessage } from './protocol';
 import type { ClientMessage, ScreenMessage, ServerMessage } from './protocol';
 import { RemoteScreenBuffer } from './screen-buffer';
+import { effectiveFontSize, fitFontSize, keyboardInset, maxZoomForFit, pinchZoom } from './viewport';
 
 export interface RemoteLocation {
   hash: string;
@@ -53,6 +54,13 @@ export interface RemoteClientHandle {
 
 const PING_INTERVAL = 20000;
 const NOTICE_DURATION = 4000;
+const HISTORY_TIMEOUT = 5000;
+const HISTORY_COOLDOWN = 2000;
+const CLIPBOARD_TIMEOUT = 10000;
+const MAX_FONT_SIZE = 40;
+const FOLLOW_PAUSE = 3000;
+const PINCH_TAP_GUARD = 600;
+const PASTE_CONFIRM = 'Paste text with line breaks or control characters? It can run commands.';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -63,6 +71,17 @@ const fallbackError = (status: number | undefined): string => {
   if (status === 401) return 'invalid or expired';
   if (status === 429) return 'too many attempts';
   return 'pairing failed';
+};
+
+const utf8Encoder = new TextEncoder();
+
+/** True when the text has a line break or other control character besides tab. */
+const hasPasteControl = (text: string): boolean => {
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if ((code < 0x20 && code !== 0x09) || code === 0x7f || (code >= 0x80 && code <= 0x9f)) return true;
+  }
+  return false;
 };
 
 function listen(
@@ -127,7 +146,65 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   input.setAttribute('spellcheck', 'false');
   input.setAttribute('aria-label', 'Terminal input');
 
-  root.append(stage, status, notice, keybar, input);
+  const makeActionButton = (label: string, action: string): HTMLButtonElement => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'remote-key';
+    button.dataset.action = action;
+    button.textContent = label;
+    return button;
+  };
+
+  const topbar = document.createElement('div');
+  topbar.className = 'remote-topbar';
+  topbar.hidden = true;
+  const title = document.createElement('div');
+  title.className = 'remote-title';
+  const fitButton = makeActionButton('Fit', 'fit');
+  fitButton.disabled = true;
+  const pasteButton = makeActionButton('Paste', 'paste');
+  const historyButton = makeActionButton('History', 'history');
+  topbar.append(title, fitButton, pasteButton, historyButton);
+
+  const historyOverlay = document.createElement('div');
+  historyOverlay.className = 'remote-history';
+  historyOverlay.setAttribute('role', 'dialog');
+  historyOverlay.setAttribute('aria-label', 'History');
+  historyOverlay.hidden = true;
+  const historyHeader = document.createElement('div');
+  historyHeader.className = 'remote-history-header';
+  const copyAllButton = makeActionButton('Copy All', 'copy-all');
+  const doneButton = makeActionButton('Done', 'done');
+  historyHeader.append(copyAllButton, doneButton);
+  const historyText = document.createElement('pre');
+  historyText.className = 'remote-history-text';
+  historyOverlay.append(historyHeader, historyText);
+
+  const pasteSheet = document.createElement('div');
+  pasteSheet.className = 'remote-paste';
+  pasteSheet.setAttribute('role', 'dialog');
+  pasteSheet.setAttribute('aria-label', 'Paste');
+  pasteSheet.hidden = true;
+  const pasteHint = document.createElement('div');
+  pasteHint.className = 'remote-paste-hint';
+  pasteHint.textContent = 'Long-press and choose Paste, then Send.';
+  const pasteInput = document.createElement('textarea');
+  pasteInput.className = 'remote-paste-text';
+  pasteInput.setAttribute('aria-label', 'Paste text');
+  pasteInput.setAttribute('autocapitalize', 'off');
+  pasteInput.setAttribute('autocomplete', 'off');
+  pasteInput.setAttribute('autocorrect', 'off');
+  pasteInput.setAttribute('spellcheck', 'false');
+  const pasteActions = document.createElement('div');
+  pasteActions.className = 'remote-paste-actions';
+  const sendPasteButton = makeActionButton('Send', 'send-paste');
+  const cancelPasteButton = makeActionButton('Cancel', 'cancel-paste');
+  pasteActions.append(sendPasteButton, cancelPasteButton);
+  pasteSheet.append(pasteHint, pasteInput, pasteActions);
+
+  // The hidden terminal input comes before the paste sheet so `querySelector('textarea')`
+  // still finds the terminal input.
+  root.append(stage, topbar, historyOverlay, status, notice, keybar, input, pasteSheet);
 
   // The renderer sizes rows from the height of "M". The generic `monospace` face on Apple
   // platforms draws `|`, `{` and capitals taller than its "M", which clipped the top row, so name
@@ -141,6 +218,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const showPairing = (): void => {
     root.dataset.state = 'pairing';
+    topbar.hidden = true;
+    historyOverlay.hidden = true;
+    pasteSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = 'Pairing…';
     statusCode.hidden = true;
@@ -150,6 +230,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const showPending = (code: string): void => {
     root.dataset.state = 'pending';
+    topbar.hidden = true;
     status.hidden = false;
     statusText.textContent = 'Confirm on your Mac:';
     statusCode.hidden = false;
@@ -159,6 +240,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const showLive = (): void => {
     root.dataset.state = 'live';
+    topbar.hidden = false;
     status.hidden = true;
     statusText.textContent = '';
     statusCode.hidden = true;
@@ -168,6 +250,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const showEnded = (reason: string): void => {
     root.dataset.state = 'ended';
+    topbar.hidden = true;
+    historyOverlay.hidden = true;
+    pasteSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = 'Session ended';
     statusCode.hidden = true;
@@ -177,6 +262,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const showError = (message: string): void => {
     root.dataset.state = 'error';
+    topbar.hidden = true;
+    historyOverlay.hidden = true;
+    pasteSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = `Error: ${message}`;
     statusCode.hidden = true;
@@ -197,8 +285,68 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let ctrlLatched = false;
   let composing = false;
   let themeKey = '';
+  let zoom = 1;
+  let fitSize = 0;
+  let lastCols = 0;
+  let historyPending = false;
+  let historyTimer: ReturnType<typeof setTimeout> | undefined;
+  let historyCoolingDown = false;
+  let historyCooldownTimer: ReturnType<typeof setTimeout> | undefined;
+  let historyBody = '';
+  let pasteAttempt = 0;
+  let clipboardTimer: ReturnType<typeof setTimeout> | undefined;
+  let pasteHandled = false;
+  let pasteHandledTimer: ReturnType<typeof setTimeout> | undefined;
+  let zoomFrame: number | undefined;
+  let pendingScrollLeft: number | null = null;
+  let pendingScrollTop: number | null = null;
+  let ignoreScrollLeft = 0;
+  let ignoreScrollTop = 0;
+  let lastInteractionAt = 0;
+  let lastPinchAt = 0;
+  let pinchActive = false;
+  let pinchStartZoom = 1;
+  let pinchStartDistance = 0;
+  let pinchPadLeft = 0;
+  let pinchPadTop = 0;
 
+  const clearHistoryPending = (): void => {
+    historyPending = false;
+    if (historyTimer !== undefined) {
+      clearTimeout(historyTimer);
+      historyTimer = undefined;
+    }
+  };
+  const clearHistoryCooldown = (): void => {
+    historyCoolingDown = false;
+    if (historyCooldownTimer !== undefined) {
+      clearTimeout(historyCooldownTimer);
+      historyCooldownTimer = undefined;
+    }
+    historyButton.disabled = false;
+  };
+  const startHistoryCooldown = (): void => {
+    historyCoolingDown = true;
+    historyButton.disabled = true;
+    if (historyCooldownTimer !== undefined) clearTimeout(historyCooldownTimer);
+    historyCooldownTimer = setTimeout(() => {
+      historyCooldownTimer = undefined;
+      historyCoolingDown = false;
+      historyButton.disabled = false;
+    }, HISTORY_COOLDOWN);
+  };
+  const cancelClipboardRead = (): void => {
+    pasteAttempt++;
+    if (clipboardTimer !== undefined) {
+      clearTimeout(clipboardTimer);
+      clipboardTimer = undefined;
+    }
+  };
   const showNotice = (text: string): void => {
+    if (text.startsWith('History ')) {
+      clearHistoryPending();
+      startHistoryCooldown();
+    }
     notice.textContent = text;
     notice.hidden = false;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
@@ -217,6 +365,14 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const stopTimers = (): void => {
     if (pingTimer !== undefined) clearInterval(pingTimer);
     pingTimer = undefined;
+    clearHistoryPending();
+    clearHistoryCooldown();
+    cancelClipboardRead();
+    if (pasteHandledTimer !== undefined) {
+      clearTimeout(pasteHandledTimer);
+      pasteHandledTimer = undefined;
+    }
+    pasteHandled = false;
   };
 
   const sendMessage = (message: ClientMessage | string): void => {
@@ -237,6 +393,131 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
     sendMessage(encoded);
   };
+
+  const pasteText = (text: string): boolean => {
+    if (ended || disposed) return false;
+    const cleaned = text.replace(/\u0000/g, '');
+    if (cleaned.length === 0) return false;
+    if (utf8Encoder.encode(cleaned).length > MAX_PASTE_BYTES) {
+      showNotice('Paste is limited to 16 KB');
+      return false;
+    }
+    if (hasPasteControl(cleaned) && !window.confirm(PASTE_CONFIRM)) return false;
+    const encoded = encodePaste(cleaned);
+    if (encoded === null) {
+      showNotice('Paste is too large');
+      return false;
+    }
+    sendMessage(encoded);
+    return true;
+  };
+  const clipboardApi = (): Partial<Clipboard> | undefined => {
+    if (typeof navigator === 'undefined') return undefined;
+    return (navigator as Navigator & { clipboard?: Partial<Clipboard> }).clipboard;
+  };
+  const openHistory = (text: string): void => {
+    historyBody = text;
+    historyText.textContent = text;
+    historyOverlay.hidden = false;
+    historyText.scrollTop = historyText.scrollHeight;
+  };
+  const closeHistory = (): void => {
+    historyOverlay.hidden = true;
+  };
+  const clearHistory = (): void => {
+    closeHistory();
+    historyBody = '';
+    historyText.textContent = '';
+  };
+  const copyHistory = async (): Promise<void> => {
+    const clipboard = clipboardApi();
+    if (!clipboard || typeof clipboard.writeText !== 'function') {
+      showNotice('Select text and choose Copy');
+      return;
+    }
+    try {
+      await clipboard.writeText(historyBody);
+      if (ended || disposed) return;
+      showNotice('Copied');
+    } catch {
+      if (ended || disposed) return;
+      showNotice('Select text and choose Copy');
+    }
+  };
+  const openPasteSheet = (): void => {
+    if (ended || disposed) return;
+    cancelClipboardRead();
+    pasteInput.value = '';
+    pasteButton.disabled = true;
+    pasteSheet.hidden = false;
+  };
+  const closePasteSheet = (): void => {
+    pasteInput.value = '';
+    pasteSheet.hidden = true;
+    pasteButton.disabled = false;
+  };
+  const pasteFromClipboard = async (): Promise<void> => {
+    if (!pasteSheet.hidden) return;
+    cancelClipboardRead();
+    const attempt = pasteAttempt;
+    const clipboard = clipboardApi();
+    if (!clipboard || typeof clipboard.readText !== 'function') {
+      openPasteSheet();
+      return;
+    }
+    const readText = clipboard.readText;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<{ kind: 'timeout' }>((resolve) => {
+      timer = setTimeout(() => {
+        if (clipboardTimer === timer) clipboardTimer = undefined;
+        resolve({ kind: 'timeout' });
+      }, CLIPBOARD_TIMEOUT);
+    });
+    clipboardTimer = timer;
+    let read: Promise<{ kind: 'text'; value: unknown } | { kind: 'error' }>;
+    try {
+      read = Promise.resolve(readText.call(clipboard)).then(
+        (value): { kind: 'text'; value: unknown } => ({ kind: 'text', value }),
+        (): { kind: 'error' } => ({ kind: 'error' })
+      );
+    } catch {
+      clearTimeout(timer);
+      if (clipboardTimer === timer) clipboardTimer = undefined;
+      openPasteSheet();
+      return;
+    }
+    const outcome = await Promise.race([read, timeout]);
+    if (timer !== undefined) clearTimeout(timer);
+    if (clipboardTimer === timer) clipboardTimer = undefined;
+    if (outcome.kind === 'timeout') {
+      if (pasteAttempt === attempt && !ended && !disposed) openPasteSheet();
+      return;
+    }
+    if (pasteAttempt !== attempt || ended || disposed || !pasteSheet.hidden) return;
+    if (outcome.kind === 'error') {
+      openPasteSheet();
+      return;
+    }
+    pasteText(typeof outcome.value === 'string' ? outcome.value : '');
+  };
+
+  copyAllButton.addEventListener('click', () => { void copyHistory(); });
+  doneButton.addEventListener('click', closeHistory);
+  pasteButton.addEventListener('click', () => { void pasteFromClipboard(); });
+  sendPasteButton.addEventListener('click', () => {
+    const text = pasteInput.value;
+    if (pasteText(text)) closePasteSheet();
+  });
+  cancelPasteButton.addEventListener('click', closePasteSheet);
+  historyButton.addEventListener('click', () => {
+    if (historyPending || historyCoolingDown || ended || disposed) return;
+    historyPending = true;
+    historyTimer = setTimeout(() => {
+      historyTimer = undefined;
+      historyPending = false;
+    }, HISTORY_TIMEOUT);
+    sendMessage({ t: 'history' });
+  });
 
   const ctrlButton = document.createElement('button');
   ctrlButton.type = 'button';
@@ -275,9 +556,16 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   appendKey('left', '←');
   appendKey('ctrl-c', '^C');
 
-  const focusInput = (): void => { input.focus(); };
+  const focusInput = (): void => {
+    if (Date.now() - lastPinchAt < PINCH_TAP_GUARD) return;
+    input.focus();
+  };
   canvas.addEventListener('click', focusInput);
-  canvas.addEventListener('pointerdown', focusInput);
+  canvas.addEventListener('pointerdown', (rawEvent) => {
+    const event = rawEvent as PointerEvent;
+    if (event.pointerType === 'touch') return;
+    focusInput();
+  });
   stage.addEventListener('click', focusInput);
 
   input.addEventListener('compositionstart', () => {
@@ -290,11 +578,38 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     input.value = '';
     sendInput(data);
   });
+  input.addEventListener('paste', (rawEvent) => {
+    const event = rawEvent as ClipboardEvent;
+    const text = event.clipboardData?.getData('text/plain') ?? '';
+    if (text.length === 0) return;
+    event.preventDefault();
+    pasteHandled = true;
+    if (pasteHandledTimer !== undefined) clearTimeout(pasteHandledTimer);
+    pasteHandledTimer = setTimeout(() => {
+      pasteHandledTimer = undefined;
+      pasteHandled = false;
+    }, 0);
+    pasteText(text);
+  });
   input.addEventListener('beforeinput', (rawEvent) => {
     if (composing) return;
     const event = rawEvent as InputEvent;
     const inputType = typeof event.inputType === 'string' ? event.inputType : '';
     const data = typeof event.data === 'string' ? event.data : null;
+    if (inputType === 'insertFromPaste') {
+      if (pasteHandled) {
+        event.preventDefault();
+        input.value = '';
+        return;
+      }
+      const pasted = data ?? '';
+      if (pasted.length > 0) {
+        event.preventDefault();
+        input.value = '';
+        pasteText(pasted);
+      }
+      return;
+    }
     const bytes = softKeyboardBytes(inputType, data);
     if (bytes === null) return;
     event.preventDefault();
@@ -314,13 +629,169 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     input.value = '';
   });
 
-  const fitCanvas = (): void => {
-    canvas.style.display = 'block';
-    canvas.style.width = '100%';
-    canvas.style.height = 'auto';
-    canvas.style.maxWidth = '100%';
+  const measureCharWidth = (size: number): number => {
+    renderer.setFontSize(size);
+    return renderer.getMetrics().width;
   };
-  fitCanvas();
+  const stageContentWidth = (): number => {
+    const style = window.getComputedStyle(stage);
+    const left = Number.parseFloat(style.paddingLeft) || 0;
+    const right = Number.parseFloat(style.paddingRight) || 0;
+    return Math.max(0, stage.clientWidth - left - right);
+  };
+  const updateFitButton = (): void => {
+    fitButton.disabled = zoom === 1;
+  };
+  const applyLayout = (): void => {
+    const dims = buffer.getDimensions();
+    if (dims.cols <= 0 || dims.rows <= 0) {
+      updateFitButton();
+      return;
+    }
+    lastCols = dims.cols;
+    const base = fitFontSize(dims.cols, stageContentWidth(), measureCharWidth);
+    fitSize = base;
+    const maxZoom = maxZoomForFit(base, MAX_FONT_SIZE);
+    if (zoom > maxZoom) zoom = maxZoom;
+    updateFitButton();
+    const size = effectiveFontSize(base, zoom, MAX_FONT_SIZE);
+    renderer.setFontSize(size);
+    renderer.render(buffer, true);
+  };
+  const followCursor = (allowAtZoomOne = false, skipFollowPause = false): void => {
+    if (zoom <= 1 && !allowAtZoomOne) return;
+    if (!skipFollowPause && Date.now() - lastInteractionAt < FOLLOW_PAUSE) return;
+    const dims = buffer.getDimensions();
+    if (dims.cols <= 0 || dims.rows <= 0) return;
+    const cursor = buffer.getCursor();
+    const metrics = renderer.getMetrics();
+    const stageRect = stage.getBoundingClientRect();
+    const canvasRect = canvas.getBoundingClientRect();
+    const topInset = topbar.hidden ? 0 : Math.max(0, topbar.getBoundingClientRect().bottom - stageRect.top);
+    const cellLeft = canvasRect.left - stageRect.left + cursor.x * metrics.width;
+    const cellTop = canvasRect.top - stageRect.top + cursor.y * metrics.height;
+    let left = stage.scrollLeft;
+    let top = stage.scrollTop;
+    if (cellLeft < 0) left += cellLeft;
+    else if (cellLeft + metrics.width > stage.clientWidth) left += cellLeft + metrics.width - stage.clientWidth;
+    if (cellTop < topInset) top += cellTop - topInset;
+    else if (cellTop + metrics.height > stage.clientHeight) top += cellTop + metrics.height - stage.clientHeight;
+    const nextLeft = Math.max(0, left);
+    const nextTop = Math.max(0, top);
+    if (nextLeft === stage.scrollLeft && nextTop === stage.scrollTop) return;
+    stage.scrollLeft = nextLeft;
+    stage.scrollTop = nextTop;
+    ignoreScrollLeft = stage.scrollLeft;
+    ignoreScrollTop = stage.scrollTop;
+  };
+  const scheduleZoomLayout = (): void => {
+    if (disposed || zoomFrame !== undefined) return;
+    zoomFrame = requestAnimationFrame(() => {
+      zoomFrame = undefined;
+      applyLayout();
+      if (pendingScrollLeft !== null || pendingScrollTop !== null) {
+        const left = pendingScrollLeft ?? stage.scrollLeft;
+        const top = pendingScrollTop ?? stage.scrollTop;
+        pendingScrollLeft = null;
+        pendingScrollTop = null;
+        stage.scrollLeft = Math.max(0, left);
+        stage.scrollTop = Math.max(0, top);
+        ignoreScrollLeft = stage.scrollLeft;
+        ignoreScrollTop = stage.scrollTop;
+      }
+      followCursor();
+    });
+  };
+  const touchDistance = (touches: TouchList): number => {
+    const first = touches[0];
+    const second = touches[1];
+    if (!first || !second) return 0;
+    return Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
+  };
+  const onTouchStart = (event: TouchEvent): void => {
+    if (event.touches.length < 2) return;
+    if (event.touches.length === 2) event.preventDefault();
+    pinchActive = true;
+    pinchStartZoom = zoom;
+    pinchStartDistance = touchDistance(event.touches);
+    const style = window.getComputedStyle(stage);
+    pinchPadLeft = Number.parseFloat(style.paddingLeft) || 0;
+    pinchPadTop = Number.parseFloat(style.paddingTop) || 0;
+    lastPinchAt = Date.now();
+    lastInteractionAt = lastPinchAt;
+  };
+  const onTouchMove = (event: TouchEvent): void => {
+    if (!pinchActive || event.touches.length < 2) return;
+    event.preventDefault();
+    const touches = event.touches;
+    const rawZoom = pinchZoom(pinchStartZoom, pinchStartDistance, touchDistance(touches));
+    const nextZoom = fitSize > 0 ? Math.min(rawZoom, maxZoomForFit(fitSize, MAX_FONT_SIZE)) : rawZoom;
+    const now = Date.now();
+    lastPinchAt = now;
+    lastInteractionAt = now;
+    if (nextZoom === zoom) return;
+    const beforeSize = fitSize > 0 ? effectiveFontSize(fitSize, zoom, MAX_FONT_SIZE) : 0;
+    const afterSize = fitSize > 0 ? effectiveFontSize(fitSize, nextZoom, MAX_FONT_SIZE) : 0;
+    const ratio = beforeSize > 0 && afterSize > 0 ? afterSize / beforeSize : nextZoom / zoom;
+    const first = touches[0];
+    const second = touches[1];
+    const rect = stage.getBoundingClientRect();
+    const midX = (first.clientX + second.clientX) / 2 - rect.left - pinchPadLeft;
+    const midY = (first.clientY + second.clientY) / 2 - rect.top - pinchPadTop;
+    const baseLeft = pendingScrollLeft ?? stage.scrollLeft;
+    const baseTop = pendingScrollTop ?? stage.scrollTop;
+    pendingScrollLeft = (baseLeft + midX) * ratio - midX;
+    pendingScrollTop = (baseTop + midY) * ratio - midY;
+    zoom = nextZoom;
+    updateFitButton();
+    scheduleZoomLayout();
+  };
+  const onTouchEnd = (event: TouchEvent): void => {
+    if (!pinchActive || event.touches.length >= 2) return;
+    pinchActive = false;
+    lastPinchAt = Date.now();
+    lastInteractionAt = lastPinchAt;
+  };
+  const onStageScroll = (): void => {
+    if (stage.scrollLeft === ignoreScrollLeft && stage.scrollTop === ignoreScrollTop) return;
+    ignoreScrollLeft = stage.scrollLeft;
+    ignoreScrollTop = stage.scrollTop;
+    lastInteractionAt = Date.now();
+  };
+  fitButton.addEventListener('click', () => {
+    if (zoom === 1) return;
+    zoom = 1;
+    pendingScrollLeft = null;
+    pendingScrollTop = null;
+    applyLayout();
+    stage.scrollLeft = 0;
+    ignoreScrollLeft = stage.scrollLeft;
+    ignoreScrollTop = stage.scrollTop;
+    followCursor(true, true);
+    if (stage.scrollLeft !== 0) {
+      stage.scrollLeft = 0;
+      ignoreScrollLeft = stage.scrollLeft;
+    }
+  });
+
+  stage.addEventListener('scroll', onStageScroll);
+  stage.addEventListener('touchstart', onTouchStart, { passive: false });
+  stage.addEventListener('touchmove', onTouchMove, { passive: false });
+  stage.addEventListener('touchend', onTouchEnd);
+  stage.addEventListener('touchcancel', onTouchEnd);
+
+  const handleResize = (): void => {
+    applyLayout();
+    followCursor();
+  };
+  const visualViewport = window.visualViewport ?? null;
+  const updateKeyboardInset = (): void => {
+    if (!visualViewport) return;
+    const inset = keyboardInset(window.innerHeight, visualViewport.height, visualViewport.offsetTop);
+    const value = `${inset}px`;
+    root.style.setProperty('--keyboard-inset', value);
+    document.documentElement.style.setProperty('--keyboard-inset', value);
+  };
 
   const handleScreen = (screen: ScreenMessage): void => {
     if (!buffer.apply(screen)) {
@@ -335,10 +806,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       root.style.backgroundColor = background;
       stage.style.backgroundColor = background;
     }
-    renderer.render(buffer);
-    fitCanvas();
+    if (title.textContent !== screen.title) title.textContent = screen.title;
+    if (buffer.getDimensions().cols !== lastCols) applyLayout();
+    else renderer.render(buffer);
     showLive();
     sendMessage({ t: 'ack', seq: screen.seq });
+    followCursor();
   };
 
   const handleEnd = (reason: string): void => {
@@ -346,6 +819,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ended = true;
     stopTimers();
     hideNotice();
+    clearHistory();
+    closePasteSheet();
     showEnded(reason);
     if (socket) {
       try { socket.close(); } catch { /* already closed */ }
@@ -356,6 +831,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ended = true;
     stopTimers();
     hideNotice();
+    clearHistory();
+    closePasteSheet();
     showEnded('closed');
   };
   const handleError = (): void => {
@@ -363,6 +840,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ended = true;
     stopTimers();
     hideNotice();
+    clearHistory();
+    closePasteSheet();
     showError('connection failed');
     if (socket) {
       try { socket.close(); } catch { /* already closed */ }
@@ -375,6 +854,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       case 'notice': showNotice(message.text); break;
       case 'pong': break;
       case 'end': handleEnd(message.reason); break;
+      case 'history':
+        clearHistoryPending();
+        startHistoryCooldown();
+        openHistory(message.text);
+        break;
     }
   };
 
@@ -423,6 +907,18 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ended = true;
     stopTimers();
     hideNotice();
+    clearHistory();
+    closePasteSheet();
+    window.removeEventListener('resize', handleResize);
+    window.removeEventListener('orientationchange', handleResize);
+    if (visualViewport) {
+      visualViewport.removeEventListener('resize', updateKeyboardInset);
+      visualViewport.removeEventListener('scroll', updateKeyboardInset);
+    }
+    if (zoomFrame !== undefined) {
+      cancelAnimationFrame(zoomFrame);
+      zoomFrame = undefined;
+    }
     if (socket) {
       try { socket.close(); } catch { /* already closed */ }
     }
@@ -433,6 +929,14 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ended = true;
     showError('missing pairing token');
     return { dispose };
+  }
+
+  window.addEventListener('resize', handleResize);
+  window.addEventListener('orientationchange', handleResize);
+  if (visualViewport) {
+    visualViewport.addEventListener('resize', updateKeyboardInset);
+    visualViewport.addEventListener('scroll', updateKeyboardInset);
+    updateKeyboardInset();
   }
 
   void (async (): Promise<void> => {

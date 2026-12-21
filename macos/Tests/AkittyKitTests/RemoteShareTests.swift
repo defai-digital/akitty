@@ -250,6 +250,7 @@ private final class HoldingReadiness: RemoteTunnelReadiness {
 private final class InputLog: @unchecked Sendable {
     var result: RemoteInputResult = .sent
     var values: [String] = []
+    var pastes: [Bool] = []
     var onInput: (() -> Void)?
 }
 
@@ -426,11 +427,12 @@ final class RemoteShareTests: XCTestCase {
 
     private func startWaitingSession(tunnel: FakeTunnel,
                                      now: @escaping () -> Date = Date.init,
-                                     input: @escaping (String) -> RemoteInputResult = { _ in .sent }) async throws
+                                     input: @escaping (String, Bool) -> RemoteInputResult = { _, _ in .sent },
+                                     history: @escaping () -> String? = { nil }) async throws
         -> (session: RemoteShareSession, qrURL: URL, port: UInt16) {
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: input, now: now,
-                                         readiness: ImmediateReadiness())
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: input,
+                                         history: history, now: now, readiness: ImmediateReadiness())
         session.start()
         await waitForState(session, isWaitingForScan)
         guard case .waitingForScan(let qrURL) = session.state else {
@@ -463,10 +465,11 @@ final class RemoteShareTests: XCTestCase {
     }
 
     private func connectLive(now: @escaping () -> Date = Date.init,
-                             input: @escaping (String) -> RemoteInputResult = { _ in .sent }) async throws
+                             input: @escaping (String, Bool) -> RemoteInputResult = { _, _ in .sent },
+                             history: @escaping () -> String? = { nil }) async throws
         -> (session: RemoteShareSession, tunnel: FakeTunnel, socket: RawSocket, port: UInt16, code: String) {
         let tunnel = FakeTunnel()
-        let (session, qrURL, port) = try await startWaitingSession(tunnel: tunnel, now: now, input: input)
+        let (session, qrURL, port) = try await startWaitingSession(tunnel: tunnel, now: now, input: input, history: history)
         let token = try XCTUnwrap(qrURL.fragment)
         let paired = try await pairPhone(port: port, token: token)
         let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
@@ -481,11 +484,12 @@ final class RemoteShareTests: XCTestCase {
         let tunnel = FakeTunnel()
         let log = InputLog()
         let assets = ["index.html": indexHTML, "remote.js": remoteJS]
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { text in
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { text, paste in
             log.values.append(text)
+            log.pastes.append(paste)
             log.onInput?()
             return log.result
-        }, readiness: ImmediateReadiness())
+        }, history: { nil }, readiness: ImmediateReadiness())
         defer { session.stop() }
         session.start()
         await waitForState(session, isWaitingForScan)
@@ -591,6 +595,7 @@ final class RemoteShareTests: XCTestCase {
         await fulfillment(of: [inputExpectation], timeout: 5)
         log.onInput = nil
         XCTAssertEqual(log.values, ["echo hi\r"])
+        XCTAssertEqual(log.pastes, [false])
 
         log.result = .agentControls
         try await socket.sendText("{\"t\":\"input\",\"data\":\"blocked\"}")
@@ -598,6 +603,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(notice["t"] as? String, "notice")
         XCTAssertEqual(notice["text"] as? String, "An agent controls this terminal. Input was not sent.")
         XCTAssertEqual(log.values, ["echo hi\r", "blocked"])
+        XCTAssertEqual(log.pastes, [false, false])
         log.result = .sent
 
         let second = try makeSnapshot(title: "second")
@@ -717,7 +723,8 @@ final class RemoteShareTests: XCTestCase {
         let index = indexHTML
         let session = RemoteShareSession(tunnel: tunnel,
                                          assets: { $0 == "index.html" ? index : nil },
-                                         input: { _ in .sent },
+                                         input: { _, _ in .sent },
+                                         history: { nil },
                                          readiness: ImmediateReadiness())
         defer { session.stop() }
         session.start()
@@ -764,7 +771,7 @@ final class RemoteShareTests: XCTestCase {
         try requireLoopbackBind()
         let inputClock = TestClock()
         let log = InputLog()
-        let (inputSession, _, inputSocket, _, _) = try await connectLive(now: { inputClock.now }, input: { text in
+        let (inputSession, _, inputSocket, _, _) = try await connectLive(now: { inputClock.now }, input: { text, _ in
             log.values.append(text)
             return .sent
         })
@@ -841,8 +848,8 @@ final class RemoteShareTests: XCTestCase {
         try requireLoopbackBind()
         let tunnel = FakeTunnel()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent },
-                                         readiness: ImmediateReadiness())
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, readiness: ImmediateReadiness())
         defer { session.stop() }
         session.start()
         await waitForState(session, isWaitingForScan)
@@ -855,8 +862,8 @@ final class RemoteShareTests: XCTestCase {
         try requireLoopbackBind()
         let tunnel = FakeTunnel()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent },
-                                         readiness: ImmediateReadiness())
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, readiness: ImmediateReadiness())
         defer { session.stop() }
         session.start()
         await waitForState(session, isWaitingForScan)
@@ -871,8 +878,8 @@ final class RemoteShareTests: XCTestCase {
         let clock = TestClock()
         let tunnel = FakeTunnel()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent }, now: { clock.now },
-                                         readiness: ImmediateReadiness())
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, now: { clock.now }, readiness: ImmediateReadiness())
         defer { session.stop() }
         session.start()
         await waitForState(session, isWaitingForScan)
@@ -918,8 +925,8 @@ final class RemoteShareTests: XCTestCase {
         let tunnel = FakeTunnel()
         let readiness = HoldingReadiness()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent },
-                                         readiness: readiness)
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, readiness: readiness)
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
@@ -951,8 +958,8 @@ final class RemoteShareTests: XCTestCase {
         let tunnel = FakeTunnel()
         let readiness = HoldingReadiness()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent },
-                                         readiness: readiness)
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, readiness: readiness)
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
@@ -970,8 +977,8 @@ final class RemoteShareTests: XCTestCase {
         let tunnel = FakeTunnel()
         let readiness = HoldingReadiness()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent },
-                                         now: { clock.now }, readiness: readiness)
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, now: { clock.now }, readiness: readiness)
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
@@ -996,8 +1003,8 @@ final class RemoteShareTests: XCTestCase {
         let tunnel = FakeTunnel()
         let readiness = HoldingReadiness()
         let assets = bundledAssets
-        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _ in .sent },
-                                         now: { clock.now }, readiness: readiness)
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, now: { clock.now }, readiness: readiness)
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
@@ -1013,5 +1020,318 @@ final class RemoteShareTests: XCTestCase {
         let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
         XCTAssertEqual(paired.code.count, 6)
         XCTAssertTrue(isWaitingForScan(session.state))
+    }
+
+    func testHistoryBeforeAllowIsIgnored() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        var historyCalls = 0
+        let (session, qrURL, port) = try await startWaitingSession(tunnel: tunnel, history: {
+            historyCalls += 1
+            return "secret"
+        })
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+
+        try await connected.socket.sendText("{\"t\":\"history\"}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(connected.socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "history is ignored until the Mac allows the phone")
+        XCTAssertEqual(historyCalls, 0)
+    }
+
+    func testHistoryWhenLiveReturnsText() async throws {
+        try requireLoopbackBind()
+        let (session, _, socket, _, _) = try await connectLive(history: { "first line\nsecond line" })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"history\",\"extra\":true}")
+        let reply = try await readJSON(socket)
+        XCTAssertEqual(reply["t"] as? String, "history")
+        XCTAssertEqual(reply["text"] as? String, "first line\nsecond line")
+    }
+
+    func testHistoryRateLimitAllowsOnePerTwoSeconds() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let (session, _, socket, _, _) = try await connectLive(now: { clock.now }, history: { "history text" })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        let first = try await readJSON(socket)
+        XCTAssertEqual(first["t"] as? String, "history")
+        XCTAssertEqual(first["text"] as? String, "history text")
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        let limited = try await readJSON(socket)
+        XCTAssertEqual(limited["t"] as? String, "notice")
+        XCTAssertEqual(limited["text"] as? String, "History is limited to one request every 2 seconds.")
+
+        clock.advance(2)
+        try await socket.sendText("{\"t\":\"history\"}")
+        let second = try await readJSON(socket)
+        XCTAssertEqual(second["t"] as? String, "history")
+        XCTAssertEqual(second["text"] as? String, "history text")
+        XCTAssertEqual(session.state, .live)
+    }
+
+    func testRapidHistoryRequestsAreRateLimitedNotMalformed() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let (session, _, socket, _, _) = try await connectLive(now: { clock.now }, history: { "text" })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        for _ in 0..<10 {
+            try await socket.sendText("{\"t\":\"history\"}")
+        }
+        let first = try await readJSON(socket)
+        XCTAssertEqual(first["t"] as? String, "history")
+        XCTAssertEqual(first["text"] as? String, "text")
+        let notice = try await readJSON(socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "History is limited to one request every 2 seconds.")
+        try await socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "early history requests stay silent and are not malformed")
+        XCTAssertEqual(session.state, .live)
+
+        clock.advance(2)
+        try await socket.sendText("{\"t\":\"history\"}")
+        let second = try await readJSON(socket)
+        XCTAssertEqual(second["t"] as? String, "history")
+        XCTAssertEqual(second["text"] as? String, "text")
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        let secondNotice = try await readJSON(socket)
+        XCTAssertEqual(secondNotice["t"] as? String, "notice")
+        XCTAssertEqual(secondNotice["text"] as? String, "History is limited to one request every 2 seconds.")
+    }
+
+    func testHistoryUnavailableNotice() async throws {
+        try requireLoopbackBind()
+        let (session, _, socket, _, _) = try await connectLive(history: { nil })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        let notice = try await readJSON(socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "History is not available.")
+    }
+
+    func testHistoryTextIsTrimmedToNewestBytesAtCharacterBoundary() async throws {
+        try requireLoopbackBind()
+        let ending = "E\u{0301}ND"
+        let long = String(repeating: "😀", count: 5000) + ending
+        XCTAssertGreaterThan(long.utf8.count, 16_384)
+        let (session, _, socket, _, _) = try await connectLive(history: { long })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        let reply = try await readJSON(socket)
+        XCTAssertEqual(reply["t"] as? String, "history")
+        let text = try XCTUnwrap(reply["text"] as? String)
+        XCTAssertLessThanOrEqual(text.utf8.count, 16_384)
+        XCTAssertNotNil(String(data: Data(text.utf8), encoding: .utf8))
+        XCTAssertTrue(text.hasSuffix(ending), "the newest text is kept")
+        XCTAssertEqual(text, String(repeating: "😀", count: 4094) + ending)
+        XCTAssertFalse(text.unicodeScalars.contains("\u{FFFD}"))
+    }
+
+    func testHistoryTrimDoesNotSplitCombiningSequence() async throws {
+        try requireLoopbackBind()
+        let long = String(repeating: "a", count: 100) + "E\u{0301}" + String(repeating: "b", count: 16_382)
+        let (session, _, socket, _, _) = try await connectLive(history: { long })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"history\"}")
+        let reply = try await readJSON(socket)
+        let text = try XCTUnwrap(reply["text"] as? String)
+        XCTAssertEqual(text, String(repeating: "b", count: 16_382))
+        XCTAssertFalse(text.contains("\u{0301}"))
+    }
+
+    func testPasteAndTypedInputForwardPasteFlag() async throws {
+        try requireLoopbackBind()
+        let log = InputLog()
+        let (session, _, socket, _, _) = try await connectLive(input: { text, paste in
+            log.values.append(text)
+            log.pastes.append(paste)
+            log.onInput?()
+            return log.result
+        })
+        defer { session.stop() }
+
+        let pasted = expectation(description: "paste forwarded")
+        log.onInput = { pasted.fulfill() }
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"echo pasted\\nsecond line\"}")
+        await fulfillment(of: [pasted], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values, ["echo pasted\nsecond line"])
+        XCTAssertEqual(log.pastes, [true])
+
+        let typed = expectation(description: "typed input forwarded")
+        log.onInput = { typed.fulfill() }
+        try await socket.sendText("{\"t\":\"input\",\"data\":\"a\\u001b[A\"}")
+        await fulfillment(of: [typed], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values, ["echo pasted\nsecond line", "a\u{1b}[A"])
+        XCTAssertEqual(log.pastes, [true, false])
+
+        let maxPaste = String(repeating: "x", count: 16_384)
+        let boundary = expectation(description: "max paste forwarded")
+        log.onInput = { boundary.fulfill() }
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"\(maxPaste)\"}")
+        await fulfillment(of: [boundary], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values.last, maxPaste)
+        XCTAssertEqual(log.pastes.last, true)
+    }
+
+    func testEmptyOversizeAndNulPasteCountAsMalformed() async throws {
+        try requireLoopbackBind()
+        let log = InputLog()
+        let (session, _, socket, _, _) = try await connectLive(input: { text, paste in
+            log.values.append(text)
+            log.pastes.append(paste)
+            return .sent
+        })
+        defer { session.stop() }
+
+        let empty = "{\"t\":\"paste\",\"data\":\"\"}"
+        let oversize = "{\"t\":\"paste\",\"data\":\"\(String(repeating: "a", count: 16_385))\"}"
+        let nulData = try JSONSerialization.data(withJSONObject: ["t": "paste", "data": "a\u{0}b"])
+        let nul = String(decoding: nulData, as: UTF8.self)
+
+        for _ in 0..<7 { try await socket.sendText(empty) }
+        for _ in 0..<6 { try await socket.sendText(oversize) }
+        for _ in 0..<6 { try await socket.sendText(nul) }
+        try await socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "malformed pastes below the limit keep the socket open")
+        XCTAssertTrue(log.values.isEmpty)
+        XCTAssertTrue(log.pastes.isEmpty)
+
+        try await socket.sendText(empty)
+        let close = try await socket.readFrame()
+        XCTAssertEqual(close.opcode, 8)
+        let payload = [UInt8](close.payload)
+        XCTAssertGreaterThanOrEqual(payload.count, 2)
+        XCTAssertEqual(UInt16(payload[0]) << 8 | UInt16(payload[1]), 1008)
+        XCTAssertEqual(String(decoding: payload.dropFirst(2), as: UTF8.self), "malformed")
+    }
+
+    func testPasteBudgetAllowsTwoPerSecondAndNoticesOnce() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let log = InputLog()
+        let (session, _, socket, _, _) = try await connectLive(now: { clock.now }, input: { text, paste in
+            log.values.append(text)
+            log.pastes.append(paste)
+            log.onInput?()
+            return .sent
+        })
+        defer { session.stop() }
+
+        let pasted = expectation(description: "pastes forwarded")
+        pasted.expectedFulfillmentCount = 2
+        log.onInput = { pasted.fulfill() }
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"one\"}")
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"two\"}")
+        await fulfillment(of: [pasted], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values, ["one", "two"])
+        XCTAssertEqual(log.pastes, [true, true])
+
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"three\"}")
+        let notice = try await readJSON(socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "Paste is limited to 2 per second.")
+        XCTAssertEqual(log.pastes, [true, true], "an over-budget paste is dropped")
+
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"four\"}")
+        let typed = expectation(description: "typed input forwarded")
+        log.onInput = { typed.fulfill() }
+        try await socket.sendText("{\"t\":\"input\",\"data\":\"x\"}")
+        await fulfillment(of: [typed], timeout: 5)
+        log.onInput = nil
+        try await socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "only one paste notice until a paste is accepted again")
+        XCTAssertEqual(log.values, ["one", "two", "x"])
+        XCTAssertEqual(log.pastes, [true, true, false])
+
+        clock.advance(1)
+        let accepted = expectation(description: "paste accepted after one second")
+        log.onInput = { accepted.fulfill() }
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"five\"}")
+        await fulfillment(of: [accepted], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values, ["one", "two", "x", "five"])
+        XCTAssertEqual(log.pastes, [true, true, false, true])
+    }
+
+    func testDroppedPasteDoesNotConsumePasteBudget() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let log = InputLog()
+        let (session, _, socket, _, _) = try await connectLive(now: { clock.now }, input: { text, paste in
+            log.values.append(text)
+            log.pastes.append(paste)
+            log.onInput?()
+            return .sent
+        })
+        defer { session.stop() }
+
+        let typed = expectation(description: "typed inputs forwarded")
+        typed.expectedFulfillmentCount = 64
+        log.onInput = { typed.fulfill() }
+        for _ in 0..<64 {
+            try await socket.sendText("{\"t\":\"input\",\"data\":\"x\"}")
+        }
+        await fulfillment(of: [typed], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values.count, 64)
+        XCTAssertEqual(log.pastes.count, 64)
+        XCTAssertTrue(log.pastes.allSatisfy { !$0 })
+
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"dropped\"}")
+        let notice = try await readJSON(socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "Input is arriving too fast; some input was dropped.")
+        XCTAssertEqual(log.values.count, 64, "paste is dropped while the shared input window is full")
+
+        clock.advance(1.01)
+        let pasted = expectation(description: "pastes forwarded")
+        pasted.expectedFulfillmentCount = 2
+        log.onInput = { pasted.fulfill() }
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"one\"}")
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"two\"}")
+        await fulfillment(of: [pasted], timeout: 5)
+        log.onInput = nil
+        XCTAssertEqual(log.values.suffix(2), ["one", "two"])
+        XCTAssertEqual(log.pastes.suffix(2), [true, true],
+                       "the dropped paste did not consume paste budget")
+    }
+
+    func testPasteWhenAgentControlsSendsNotice() async throws {
+        try requireLoopbackBind()
+        let log = InputLog()
+        log.result = .agentControls
+        let (session, _, socket, _, _) = try await connectLive(input: { text, paste in
+            log.values.append(text)
+            log.pastes.append(paste)
+            return log.result
+        })
+        defer { session.stop() }
+
+        try await socket.sendText("{\"t\":\"paste\",\"data\":\"blocked paste\"}")
+        let notice = try await readJSON(socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "An agent controls this terminal. Input was not sent.")
+        XCTAssertEqual(log.values, ["blocked paste"])
+        XCTAssertEqual(log.pastes, [true])
     }
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { MAX_CELLS, encodeInput, parseServerMessage } from './protocol';
-import type { EndReason } from './protocol';
+import { MAX_CELLS, MAX_PASTE_BYTES, MAX_PASTE_FRAME_BYTES, encodeInput, encodePaste, parseServerMessage } from './protocol';
+import type { EndReason, HistoryMessage } from './protocol';
 
 const screen = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   t: 'screen',
@@ -30,6 +30,8 @@ describe('parseServerMessage', () => {
     for (const reason of ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'] as EndReason[]) {
       expect(parse({ t: 'end', reason })).toEqual({ t: 'end', reason });
     }
+    const history: HistoryMessage = { t: 'history', text: '$ pwd\n/tmp' };
+    expect(parse(history)).toEqual(history);
   });
 
   test('accepts optional underline colors, wide cells and empty lines', () => {
@@ -195,6 +197,19 @@ describe('parseServerMessage', () => {
     expect(parse({ t: 'end', reason: 'bogus' })).toBeNull();
     expect(parse({ t: 'end', reason: 1 })).toBeNull();
   });
+
+  test('accepts history text up to 65536 UTF-16 units', () => {
+    expect(parse({ t: 'history', text: '' })).toEqual({ t: 'history', text: '' });
+    expect(parse({ t: 'history', text: 'x'.repeat(65536) })).toEqual({ t: 'history', text: 'x'.repeat(65536) });
+  });
+
+  test('rejects malformed or oversized history messages', () => {
+    expect(parse({ t: 'history' })).toBeNull();
+    expect(parse({ t: 'history', text: 7 })).toBeNull();
+    expect(parse({ t: 'history', text: null })).toBeNull();
+    expect(parse({ t: 'history', text: ['x'] })).toBeNull();
+    expect(parse({ t: 'history', text: 'x'.repeat(65537) })).toBeNull();
+  });
 });
 
 describe('encodeInput', () => {
@@ -210,5 +225,35 @@ describe('encodeInput', () => {
     expect(encodeInput('a'.repeat(4097))).toBeNull();
     expect(encodeInput('é'.repeat(2048) + 'a')).toBeNull();
     expect(encodeInput('😀'.repeat(1025))).toBeNull();
+  });
+});
+
+describe('encodePaste', () => {
+  test('encodes paste messages within the byte limit', () => {
+    expect(MAX_PASTE_BYTES).toBe(16384);
+    expect(encodePaste('hi')).toBe('{"t":"paste","data":"hi"}');
+    expect(JSON.parse(encodePaste('a\nb')!)).toEqual({ t: 'paste', data: 'a\nb' });
+    expect(JSON.parse(encodePaste('"quoted"')!)).toEqual({ t: 'paste', data: '"quoted"' });
+    expect(encodePaste('a'.repeat(16384))).not.toBeNull();
+    expect(encodePaste('é'.repeat(8192))).not.toBeNull();
+    expect(encodePaste('😀'.repeat(4096))).not.toBeNull();
+  });
+
+  test('returns null for empty or NUL-bearing text', () => {
+    expect(encodePaste('')).toBeNull();
+    expect(encodePaste('\u0000')).toBeNull();
+    expect(encodePaste('a\u0000b')).toBeNull();
+  });
+
+  test('returns null over 16384 UTF-8 bytes', () => {
+    expect(encodePaste('a'.repeat(16385))).toBeNull();
+    expect(encodePaste('é'.repeat(8192) + 'a')).toBeNull();
+    expect(encodePaste('😀'.repeat(4096) + 'a')).toBeNull();
+  });
+
+  test('returns null when JSON escaping exceeds the frame byte limit', () => {
+    expect(MAX_PASTE_FRAME_BYTES).toBe(60000);
+    expect(encodePaste('\u0001'.repeat(16384))).toBeNull();
+    expect(encodePaste('a'.repeat(16384))).not.toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 // Plays the phone for RemoteLiveTunnelTests: opens the QR URL in mobile WebKit, checks the
-// pairing code against the Mac's, waits for the live screen, types a command and waits for the end.
+// pairing code against the Mac's, waits for the live screen, opens History, pastes through the
+// paste sheet, types a command and waits for the end.
 // Usage: node scripts/remote-live-browser.mjs <dir shared with AKITTY_REMOTE_LIVE_DIR> [screenshot dir]
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
@@ -27,6 +28,10 @@ console.log('tunnel host:', new URL(url).host);
 const browser = await webkit.launch();
 try {
   const context = await browser.newContext({ ...devices['iPhone 15'] });
+  // Without the async clipboard API the Paste button falls back to the paste sheet, which needs no permission.
+  await context.addInitScript(() => {
+    if (navigator.clipboard) Object.defineProperty(navigator.clipboard, 'readText', { value: undefined });
+  });
   const page = await context.newPage();
   const requests = [];
   page.on('request', (request) => requests.push(request.url()));
@@ -44,6 +49,20 @@ try {
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(shots, 'phone-live.png') });
   console.log('live screen rendered');
+
+  await page.click('[data-action="history"]');
+  await page.waitForSelector('.remote-history:not([hidden])', { timeout: 15_000 });
+  const history = await page.textContent('.remote-history-text');
+  if (!history?.includes('HISTORY-LINE-1')) throw new Error(`history view shows ${JSON.stringify(history)}`);
+  await page.screenshot({ path: join(shots, 'phone-history.png') });
+  await page.click('[data-action="done"]');
+  console.log('history shown');
+
+  await page.click('[data-action="paste"]');
+  await page.waitForSelector('.remote-paste:not([hidden])', { timeout: 5_000 });
+  await page.fill('.remote-paste-text', 'pasted-from-phone');
+  await page.click('[data-action="send-paste"]');
+  console.log('pasted');
 
   await page.click('canvas');
   await page.keyboard.type('echo phone');

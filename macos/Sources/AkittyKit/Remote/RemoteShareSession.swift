@@ -127,9 +127,14 @@ enum RemoteInputResult: Equatable, Sendable {
     private static let ackTimeout: TimeInterval = 15
     private static let ackGiveUpTimeout: TimeInterval = 60
     private static let tunnelReadyTimeout: TimeInterval = 90
+    private static let maxPasteBytes = 16_384
+    private static let maxHistoryBytes = 16_384
+    private static let maxPastesPerSecond = 2
+    private static let historyInterval: TimeInterval = 2
     private let tunnel: RemoteTunnel
     private let readiness: RemoteTunnelReadiness
-    private let input: (String) -> RemoteInputResult
+    private let input: (String, Bool) -> RemoteInputResult
+    private let history: () -> String?
     private let now: () -> Date
     private let shared = SharedState()
     private let server: RemoteLoopbackServer
@@ -156,6 +161,10 @@ enum RemoteInputResult: Equatable, Sendable {
     private var unackedSince: Date?
     private var inputTimes: [Date] = []
     private var rateNoticeSent = false
+    private var pasteTimes: [Date] = []
+    private var pasteNoticeSent = false
+    private var lastHistoryAt: Date?
+    private var historyRateNoticeSent = false
     private var scrollbackPaused = false
     private var scrollbackPauseNoticeSent = false
     private var malformedCount = 0
@@ -163,12 +172,14 @@ enum RemoteInputResult: Equatable, Sendable {
 
     init(tunnel: RemoteTunnel,
          assets: @escaping (String) -> Data?,
-         input: @escaping (String) -> RemoteInputResult,
+         input: @escaping (String, Bool) -> RemoteInputResult,
+         history: @escaping () -> String?,
          now: @escaping () -> Date = Date.init,
          readiness: RemoteTunnelReadiness = RemoteTunnelProbe()) {
         self.tunnel = tunnel
         self.readiness = readiness
         self.input = input
+        self.history = history
         self.now = now
         self.server = RemoteLoopbackServer()
         shared.setAssets(assets)
@@ -334,6 +345,10 @@ enum RemoteInputResult: Equatable, Sendable {
         helloTask = nil
         inputTimes.removeAll()
         rateNoticeSent = false
+        pasteTimes.removeAll()
+        pasteNoticeSent = false
+        lastHistoryAt = nil
+        historyRateNoticeSent = false
         scrollbackPaused = false
         scrollbackPauseNoticeSent = false
         pairedAt = nil
@@ -435,6 +450,10 @@ enum RemoteInputResult: Equatable, Sendable {
             malformed(id)
         case "input":
             handleInput(object, id: id)
+        case "history":
+            handleHistory(id)
+        case "paste":
+            handlePaste(object, id: id)
         case "ping":
             shared.touch()
             send(RemoteScreen.message("pong"), on: id)
@@ -478,23 +497,105 @@ enum RemoteInputResult: Equatable, Sendable {
             malformed(id)
             return
         }
-        let current = now()
-        let cutoff = current.addingTimeInterval(-1)
-        if let keep = inputTimes.firstIndex(where: { $0 > cutoff }) {
-            if keep > 0 { inputTimes.removeFirst(keep) }
-        } else {
-            inputTimes.removeAll()
+        guard takeInputRateSlot(id) else { return }
+        sendInputResult(input(data, false), id: id)
+    }
+
+    private func handlePaste(_ object: [String: Any], id: ConnectionID) {
+        guard state == .live, helloReceived else { return }
+        guard shared.authenticateStoredCookie() else {
+            end(.expired)
+            return
         }
-        if inputTimes.count >= 64 {
+        guard let data = object["data"] as? String else {
+            malformed(id)
+            return
+        }
+        guard !data.isEmpty, data.utf8.count <= Self.maxPasteBytes, !data.utf8.contains(0) else {
+            malformed(id)
+            return
+        }
+        let current = now()
+        guard pasteWindowHasRoom(current) else {
+            if !pasteNoticeSent {
+                pasteNoticeSent = true
+                send(RemoteScreen.message("notice", ["text": "Paste is limited to 2 per second."]), on: id)
+            }
+            return
+        }
+        guard inputWindowHasRoom(current) else {
             if !rateNoticeSent {
                 rateNoticeSent = true
                 send(RemoteScreen.message("notice", ["text": "Input is arriving too fast; some input was dropped."]), on: id)
             }
             return
         }
+        pasteTimes.append(current)
+        pasteNoticeSent = false
         inputTimes.append(current)
         rateNoticeSent = false
-        switch input(data) {
+        sendInputResult(input(data, true), id: id)
+    }
+
+    private func handleHistory(_ id: ConnectionID) {
+        guard state == .live, helloReceived else { return }
+        guard shared.authenticateStoredCookie() else {
+            end(.expired)
+            return
+        }
+        let current = now()
+        if let last = lastHistoryAt, current.timeIntervalSince(last) < Self.historyInterval {
+            if !historyRateNoticeSent {
+                historyRateNoticeSent = true
+                send(RemoteScreen.message("notice", ["text": "History is limited to one request every 2 seconds."]), on: id)
+            }
+            return
+        }
+        lastHistoryAt = current
+        historyRateNoticeSent = false
+        guard let text = history() else {
+            send(RemoteScreen.message("notice", ["text": "History is not available."]), on: id)
+            return
+        }
+        send(RemoteScreen.message("history", ["text": Self.boundedHistory(text)]), on: id)
+    }
+
+    private func takeInputRateSlot(_ id: ConnectionID) -> Bool {
+        let current = now()
+        guard inputWindowHasRoom(current) else {
+            if !rateNoticeSent {
+                rateNoticeSent = true
+                send(RemoteScreen.message("notice", ["text": "Input is arriving too fast; some input was dropped."]), on: id)
+            }
+            return false
+        }
+        inputTimes.append(current)
+        rateNoticeSent = false
+        return true
+    }
+
+    private func inputWindowHasRoom(_ current: Date) -> Bool {
+        let cutoff = current.addingTimeInterval(-1)
+        if let keep = inputTimes.firstIndex(where: { $0 > cutoff }) {
+            if keep > 0 { inputTimes.removeFirst(keep) }
+        } else {
+            inputTimes.removeAll()
+        }
+        return inputTimes.count < 64
+    }
+
+    private func pasteWindowHasRoom(_ current: Date) -> Bool {
+        let cutoff = current.addingTimeInterval(-1)
+        if let keep = pasteTimes.firstIndex(where: { $0 > cutoff }) {
+            if keep > 0 { pasteTimes.removeFirst(keep) }
+        } else {
+            pasteTimes.removeAll()
+        }
+        return pasteTimes.count < Self.maxPastesPerSecond
+    }
+
+    private func sendInputResult(_ result: RemoteInputResult, id: ConnectionID) {
+        switch result {
         case .sent:
             break
         case .agentControls:
@@ -502,6 +603,20 @@ enum RemoteInputResult: Equatable, Sendable {
         case .unavailable:
             send(RemoteScreen.message("notice", ["text": "The terminal is not available."]), on: id)
         }
+    }
+
+    /// Keep the newest characters that fit in 16 KiB, never splitting a scalar or grapheme cluster.
+    private static func boundedHistory(_ text: String) -> String {
+        guard text.utf8.count > maxHistoryBytes else { return text }
+        var kept: [Character] = []
+        var bytes = 0
+        for character in text.reversed() {
+            let count = String(character).utf8.count
+            if bytes + count > maxHistoryBytes { break }
+            bytes += count
+            kept.append(character)
+        }
+        return String(kept.reversed())
     }
 
     private func handleAck(_ seq: Int) {
@@ -581,6 +696,10 @@ enum RemoteInputResult: Equatable, Sendable {
         helloReceived = false
         malformedCount = 0
         resyncCount = 0
+        pasteTimes.removeAll()
+        pasteNoticeSent = false
+        lastHistoryAt = nil
+        historyRateNoticeSent = false
         acked = nil
         inFlight = nil
         unackedSince = nil

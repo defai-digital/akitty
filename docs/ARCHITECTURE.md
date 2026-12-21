@@ -677,7 +677,14 @@ cannot apply a delta sends `resync` and receives a fresh full frame.
 While the Mac viewport shows scrollback, the phone view pauses and receives one
 notice until the Mac returns to the live screen. Input is bounded, rate limited
 and refused while an agent holds the input lease. Session authentication expires
-after 5 minutes idle or 60 minutes absolute.
+after 5 minutes idle or 60 minutes absolute. The phone can request the pane's
+recent text with `history` and receives a `history` reply at most once every
+2 seconds: the last 200 lines and 16 KiB of the core's recent text, trimmed
+from the start at a character boundary so the newest text survives. It can also
+send `paste` with up to 16 KiB of text and no NUL; paste uses bracketed paste
+through the pane, shares the input rate limit, is further limited to 2 pastes
+per second and is refused while an agent controls the pane. The phone checks
+that an encoded paste stays under the 64 KiB WebSocket frame limit.
 
 `cloudflared tunnel --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
 throwaway HOME/TMPDIR and `PATH=/usr/bin:/bin`. Its output is parsed only for
@@ -690,8 +697,9 @@ This avoids negative DNS caching on the Mac and phone while a new quick-tunnel
 hostname is still unpublished. Cloudflare terminates the tunnel and can read
 session traffic in this version. If the tunnel exits after reporting its URL,
 the share fails and the panel offers Retry. Remote Control exports only the
-visible screen and typed input: clipboard, scrollback, approvals, image
-transfer and pane resize are unavailable remotely.
+visible screen, the last 200 lines of recent text and typed or pasted input:
+clipboard, older scrollback, approvals, image transfer and pane resize are
+unavailable remotely.
 
 The installer never runs on its own: only a click on **Download cloudflared**
 starts it. It fetches the pinned 2026.12.2 asset for the app's architecture

@@ -235,7 +235,12 @@
   Cloudflare quick tunnel. Scan a one-use QR code, confirm the 6-digit code and
   click Allow to view and type into the pane. The QR code appears only once the
   tunnel address resolves over DNS-over-HTTPS and answers a readiness probe, so
-  scanning it works immediately. Sharing stops when the panel
+  scanning it works immediately. The phone fits the pane to its width with
+  sharp text and supports pinch zoom up to 4x and drag-to-pan, with top-bar Fit,
+  History and Paste buttons. History sends up to 200 recent lines so you can
+  long-press to copy or tap Copy All; Paste sends up to 16 KB using the pane's
+  bracketed paste, asking for confirmation first when the text has line breaks
+  or control characters. Sharing stops when the panel
   closes, the pane shuts down, the Mac sleeps or locks, or AkiTTY quits;
   Cloudflare can read the session while it is shared. When `cloudflared` is
   missing, the panel can download Cloudflare's signed 2026.12.2 build from

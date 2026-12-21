@@ -15,7 +15,7 @@ private struct LiveTimeout: Error, CustomStringConvertible {
 final class RemoteLiveTunnelTests: XCTestCase {
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    func testRealTunnelPairsStreamsAndAcceptsInput() async throws {
+    func testRealTunnelPairsStreamsHistoryPasteAndInput() async throws {
         guard environment["AKITTY_REMOTE_LIVE"] == "1" else { throw XCTSkip("Set AKITTY_REMOTE_LIVE=1 to use a real Cloudflare tunnel.") }
         let assetDirectory = try XCTUnwrap(environment["AKITTY_REMOTE_ASSETS"], "AKITTY_REMOTE_ASSETS is required")
         let assets = [
@@ -24,9 +24,14 @@ final class RemoteLiveTunnelTests: XCTestCase {
         ]
         let browserDirectory = environment["AKITTY_REMOTE_LIVE_DIR"].map { URL(fileURLWithPath: $0) }
         var inputs: [String] = []
-        let session = RemoteShareSession(tunnel: CloudflaredTunnel(), assets: { assets[$0] }, input: { text in
-            inputs.append(text)
+        var pastes: [String] = []
+        var historyCalls = 0
+        let session = RemoteShareSession(tunnel: CloudflaredTunnel(), assets: { assets[$0] }, input: { text, paste in
+            if paste { pastes.append(text) } else { inputs.append(text) }
             return .sent
+        }, history: {
+            historyCalls += 1
+            return "HISTORY-LINE-1\nLIVE-OK from the Mac"
         })
         defer { session.stop() }
         session.start()
@@ -95,10 +100,25 @@ final class RemoteLiveTunnelTests: XCTestCase {
             let text = ((frame["cells"] as? [[Any]]) ?? []).compactMap { $0[2] as? String }.joined()
             XCTAssertTrue(text.contains("LIVE-OK"), text)
             try await socket.send(.string(#"{"t":"ack","seq":\#((frame["seq"] as? NSNumber)?.intValue ?? 0)}"#))
+            try await socket.send(.string(#"{"t":"history"}"#))
+            var historyText: String?
+            while historyText == nil {
+                let message = try await receiveJSON(socket)
+                switch message["t"] as? String {
+                case "history":
+                    historyText = message["text"] as? String
+                case "screen":
+                    try await socket.send(.string(#"{"t":"ack","seq":\#((message["seq"] as? NSNumber)?.intValue ?? 0)}"#))
+                default:
+                    break
+                }
+            }
+            XCTAssertTrue(historyText?.contains("HISTORY-LINE-1") ?? false, historyText ?? "nil")
+            try await socket.send(.string(#"{"t":"paste","data":"pasted-from-phone"}"#))
             try await socket.send(.string(#"{"t":"input","data":"echo phone\r"}"#))
         }
-        _ = try await waitFor(timeout: browserDirectory == nil ? 20 : 120, "phone input") { () -> Bool? in
-            inputs.joined().contains("echo phone") ? true : nil
+        _ = try await waitFor(timeout: browserDirectory == nil ? 20 : 120, "phone history, paste and input") { () -> Bool? in
+            historyCalls >= 1 && pastes.contains("pasted-from-phone") && inputs.joined().contains("echo phone") ? true : nil
         }
         session.stop()
         if let socket {

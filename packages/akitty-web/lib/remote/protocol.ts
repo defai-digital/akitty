@@ -5,6 +5,8 @@ export const MAX_ROWS = 512;
 export const MAX_CELLS = 262144;
 export const MAX_CELL_TEXT = 64;
 export const MAX_INPUT_BYTES = 4096;
+export const MAX_PASTE_BYTES = 16384;
+export const MAX_PASTE_FRAME_BYTES = 60000;
 
 export type EndReason = 'stopped' | 'denied' | 'expired' | 'closed' | 'replaced' | 'error';
 
@@ -55,18 +57,26 @@ export interface EndMessage {
   reason: EndReason;
 }
 
-export type ServerMessage = PendingMessage | ScreenMessage | NoticeMessage | PongMessage | EndMessage;
+export interface HistoryMessage {
+  t: 'history';
+  text: string;
+}
+
+export type ServerMessage = PendingMessage | ScreenMessage | NoticeMessage | PongMessage | EndMessage | HistoryMessage;
 
 export type ClientMessage =
   | { t: 'hello'; ticket: string }
   | { t: 'input'; data: string }
   | { t: 'ack'; seq: number }
   | { t: 'resync' }
-  | { t: 'ping' };
+  | { t: 'ping' }
+  | { t: 'history' }
+  | { t: 'paste'; data: string };
 
 const END_REASONS: readonly EndReason[] = ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'];
 const MAX_TITLE = 1024;
 const MAX_NOTICE = 4096;
+const MAX_HISTORY = 65536;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -179,6 +189,9 @@ export function parseServerMessage(text: string): ServerMessage | null {
     case 'end':
       if (!isString(raw.reason) || !isEndReason(raw.reason)) return null;
       return { t: 'end', reason: raw.reason };
+    case 'history':
+      if (!isString(raw.text) || raw.text.length > MAX_HISTORY) return null;
+      return { t: 'history', text: raw.text };
     default:
       return null;
   }
@@ -190,4 +203,13 @@ const utf8 = new TextEncoder();
 export function encodeInput(data: string): string | null {
   if (utf8.encode(data).length > MAX_INPUT_BYTES) return null;
   return JSON.stringify({ t: 'input', data });
+}
+
+/** Encode a pasted-text message, or null when empty, NUL-bearing or over the raw or frame byte limit. */
+export function encodePaste(data: string): string | null {
+  if (data.length === 0 || data.includes('\u0000')) return null;
+  if (utf8.encode(data).length > MAX_PASTE_BYTES) return null;
+  const encoded = JSON.stringify({ t: 'paste', data });
+  if (utf8.encode(encoded).length > MAX_PASTE_FRAME_BYTES) return null;
+  return encoded;
 }

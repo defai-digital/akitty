@@ -83,12 +83,20 @@ private func loadRemoteAsset(_ name: String) -> Data? {
         let session = RemoteShareSession(
             tunnel: CloudflaredTunnel(),
             assets: loadRemoteAsset,
-            input: { [weak terminal] text in
+            input: { [weak terminal] text, paste in
                 guard let terminal, !terminal.isShutdown, terminal.snapshot?.exited != true else { return .unavailable }
                 if terminal.snapshot?.control?.agent == true { return .agentControls }
-                let translated = RemoteInputMapping.translate(text, appCursor: terminal.snapshot?.app_cursor == true)
-                terminal.send(translated)
+                if paste {
+                    terminal.send(text, paste: true)
+                } else {
+                    let translated = RemoteInputMapping.translate(text, appCursor: terminal.snapshot?.app_cursor == true)
+                    terminal.send(translated)
+                }
                 return .sent
+            },
+            history: { [weak terminal] in
+                guard let terminal, !terminal.isShutdown else { return nil }
+                return try? terminal.session.recentText()
             },
             now: Date.init,
             readiness: RemoteTunnelProbe()
