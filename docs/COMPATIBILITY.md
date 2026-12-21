@@ -100,7 +100,16 @@ check both tabs' proportions at the eight-pane limit, activity callbacks,
 stale menu choices, Find focus and the last saved grouping after a lost
 writer. The menu tests supply a key window to the delegate. Physical
 keyboard navigation and VoiceOver still need manual checks.
-These tests cannot determine what custom shell startup files do.
+
+The divider, move and reorder tests set a short prompt on the private
+shells. They check for both the original PID and the pane label before
+asking each shell for a fresh reply with that PID. A real width change
+can reflow the line containing the cursor. When a wrapped prompt fits
+on one row again, the Mac's interactive `/bin/sh` can move up a row
+while repainting it and overwrite earlier output. This also occurs in
+2.7.3. The unchanged-size test above keeps its wrapped prompt to detect
+unnecessary resizes during attachment. Custom startup files and other
+line editors may behave differently.
 
 ## Reading a disconnected workspace
 

@@ -509,7 +509,7 @@ final class WorkspaceTests: XCTestCase {
         try await waitForLayout(window, count: 1)
         for _ in 0..<150 where !view.hasWorkspaceUpdateSource { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(view.hasWorkspaceUpdateSource)
-        view.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        view.send("printf '\\np=%d!\\n' \"$$\"\r")
         let snapshot = try await waitForScreen(view) { Self.pid($0) != nil }
         let pid = try XCTUnwrap(Self.pid(snapshot))
         window.perform(.newTab)
@@ -620,7 +620,7 @@ final class WorkspaceTests: XCTestCase {
         let target = try XCTUnwrap(owner.workspace)
         try await waitForLayout(owner, count: 1)
         let first = try XCTUnwrap(owner.active)
-        first.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        first.send("printf '\\np=%d!\\n' \"$$\"\r")
         let before = try await waitForScreen(first) { Self.pid($0) != nil }
         let pid = try XCTUnwrap(Self.pid(before))
         let bar = try XCTUnwrap(owner.workspaceBar)
@@ -970,7 +970,7 @@ final class WorkspaceTests: XCTestCase {
         let window = try XCTUnwrap(original.window)
         let pane = try XCTUnwrap(original.active)
         let identity = try XCTUnwrap(pane.session.workspacePane?.attachment.workspaceID)
-        pane.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        pane.send("printf '\\np=%d!\\n' \"$$\"\r")
         let before = try await waitForScreen(pane) { Self.pid($0) != nil }
         let pid = try XCTUnwrap(Self.pid(before))
         XCTAssertFalse(window.occlusionState.contains(.visible))
@@ -997,7 +997,7 @@ final class WorkspaceTests: XCTestCase {
         defer { window.window?.close() }
         let pane = try XCTUnwrap(window.active)
         _ = try await waitForScreen(pane) { _ in true }
-        pane.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
+        pane.send("printf 'p=%d!\\n' \"$$\"\r")
         let initial = try await waitForScreen(pane) { Self.pid($0) != nil }
         let pid = try XCTUnwrap(Self.pid(initial))
         let first = pane.session
@@ -1359,7 +1359,7 @@ final class WorkspaceTests: XCTestCase {
         let target = try XCTUnwrap(window.workspace)
         let first = try XCTUnwrap(window.active)
         _ = try await waitForScreen(first) { !$0.exited }
-        first.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        first.send("printf '\\np=%d!\\n' \"$$\"\r")
         let snapshot = try await waitForScreen(first) { Self.pid($0) != nil }
         let pid = try XCTUnwrap(Self.pid(snapshot))
         window.perform(.newTab)
@@ -1412,6 +1412,50 @@ final class WorkspaceTests: XCTestCase {
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
 
+    // Keep the interactive prompt short during intentional divider and tab
+    // moves. When a wrapped prompt fits on one line again, /bin/sh can move
+    // up a row to repaint it and overwrite the output we want to check.
+    @MainActor private func recordSplitShells(_ views: [TerminalView]) async throws -> [UInt32: Int] {
+        for view in views {
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            view.send("PS1='$ '; printf '\\np=%d!\\n%s%s\\n' \"$$\" 分頁 \(id)\r")
+        }
+        var pids: [UInt32: Int] = [:]
+        for view in views {
+            let id = try XCTUnwrap(view.session.workspacePane?.id)
+            let screen = try await waitForScreen(view) {
+                $0.lines.contains { $0.trimmingCharacters(in: .whitespaces) == "分頁\(id)" }
+            }
+            pids[id] = try XCTUnwrap(Self.pid(screen))
+        }
+        XCTAssertEqual(Set(pids.values).count, views.count)
+        return pids
+    }
+
+    @MainActor private func checkSplitShells(_ window: TerminalWindow, _ pids: [UInt32: Int],
+                                             file: StaticString = #filePath, line: UInt = #line) async throws {
+        let selected = try XCTUnwrap(window.active)
+        let views = window.panes.map(\.terminal)
+        let ids = try views.map { try XCTUnwrap($0.session.workspacePane?.id) }
+        XCTAssertEqual(ids.sorted(), pids.keys.sorted(), file: file, line: line)
+        for (view, id) in zip(views, ids) {
+            let pid = try XCTUnwrap(pids[id])
+            func retained(_ screen: Snapshot) -> Bool {
+                Self.pid(screen) == pid && screen.lines.contains { $0.trimmingCharacters(in: .whitespaces) == "分頁\(id)" }
+            }
+            func answered(_ screen: Snapshot) -> Bool {
+                screen.lines.contains { $0.trimmingCharacters(in: .whitespaces) == "r\(id)=\(pid)!" }
+            }
+            let before = try await waitForScreen(view, file: file, line: line, until: retained)
+            XCTAssertFalse(answered(before), file: file, line: line)
+            // A cached snapshot cannot answer a fresh request with the original PID.
+            view.send("printf '\\nr%s=%d!\\n' \(id) \"$$\"\r")
+            let after = try await waitForScreen(view, file: file, line: line, until: answered)
+            XCTAssertTrue(retained(after), "Lost earlier output in pane \(id)", file: file, line: line)
+        }
+        XCTAssertTrue(window.active === selected, file: file, line: line)
+    }
+
     @MainActor func testHiddenTabKeepsDividerSharesAndFiveShellsStayDistinctAcrossReattach() async throws {
         let (app, helper, env) = try await newWorkspace(layouts: true)
         defer { app.windows.forEach { $0.window?.close() } }
@@ -1450,31 +1494,8 @@ final class WorkspaceTests: XCTestCase {
         active.setPosition(active.bounds.width * 0.61, ofDividerAt: 1)
         window.window?.layoutIfNeeded()
         try await waitForVisibleWidths()
-        // Leave room for a full PID in the narrowest split. Reject a clipped
-        // value even when the first line of the number looks like a valid PID.
-        func initialPID(_ screen: Snapshot) -> Int? {
-            for row in screen.lines {
-                let value = row.trimmingCharacters(in: .whitespaces)
-                if value.hasPrefix("p="), value.hasSuffix("!"),
-                   let pid = Int(value.dropFirst(2).dropLast()), pid > 0 { return pid }
-            }
-            return nil
-        }
-        var pids: [UInt32: Int] = [:]
-        for pane in window.panes {
-            let view = pane.terminal
-            let id = try XCTUnwrap(view.session.workspacePane?.id)
-            // Keep the next prompt on one line, even after a narrow split
-            // reattaches to a window of a different width.
-            view.send("PS1='$ '; printf '\\np=%d!\\n%s%s\\n' \"$$\" 分頁 \(id)\r")
-        }
-        for pane in window.panes {
-            let view = pane.terminal
-            let id = try XCTUnwrap(view.session.workspacePane?.id)
-            let screen = try await waitForScreen(view) { $0.lines.contains(where: { $0.hasPrefix("分頁\(id)") }) }
-            pids[id] = try XCTUnwrap(initialPID(screen))
-        }
-        XCTAssertEqual(Set(pids.values).count, 5)
+        let pids = try await recordSplitShells(window.panes.map(\.terminal))
+        XCTAssertEqual(pids.count, 5)
         // An offscreen split may temporarily have no measurable content
         // while AppKit is changing the window geometry.
         hidden.frame.size.width = 0
@@ -1500,17 +1521,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(Double(layout.tabs[1].weights[1]), 420_000, accuracy: 12_000)
         restored.selectTab(at: 1)
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 5)
-        for pane in restored.panes {
-            let view = pane.terminal
-            let id = try XCTUnwrap(view.session.workspacePane?.id)
-            let screen = try await waitForScreen(view) { initialPID($0) != nil }
-            let pid = try XCTUnwrap(pids[id])
-            XCTAssertEqual(initialPID(screen), pid)
-            XCTAssertTrue(screen.lines.contains { $0.hasPrefix("分頁\(id)") }, "Pane \(id) at \(screen.cols) columns after reattach")
-            // A restored snapshot alone cannot prove that the original shell still responds.
-            view.send("printf '\\nr%s=%d!\\n' \(id) \"$$\"\r")
-            _ = try await waitForScreen(view) { $0.lines.contains { $0.trimmingCharacters(in: .whitespaces) == "r\(id)=\(pid)!" } }
-        }
+        try await checkSplitShells(restored, pids)
         let session = try XCTUnwrap(restored.active).session
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
@@ -1619,13 +1630,8 @@ final class WorkspaceTests: XCTestCase {
             try await waitForLayout(owner, count: count)
         }
         let views = owner.panes.map(\.terminal)
-        var pids: [UInt32: Int] = [:]
-        for view in views {
-            view.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
-            let screen = try await waitForScreen(view) { Self.pid($0) != nil }
-            pids[try XCTUnwrap(view.session.workspacePane?.id)] = try XCTUnwrap(Self.pid(screen))
-        }
-        XCTAssertEqual(Set(pids.values).count, 4)
+        let pids = try await recordSplitShells(views)
+        XCTAssertEqual(pids.count, 4)
         let moved = views[1]
         owner.focus(moved)
         let split = try XCTUnwrap(owner.tabs.selectedTabViewItem?.view as? NSSplitView)
@@ -1635,12 +1641,12 @@ final class WorkspaceTests: XCTestCase {
         let expected = try XCTUnwrap(initial.movingSelectedPane(.newTab))
         owner.showFind(moved)
         let editor = try XCTUnwrap(owner.findBar.field.currentEditor())
-        owner.findQuery = "workspace-pid"
+        owner.findQuery = "分頁2"
         XCTAssertTrue(owner.moveWorkspacePane(.newTab))
         XCTAssertEqual(owner.workspaceLayout(), expected)
         XCTAssertTrue(owner.active === moved)
         XCTAssertTrue(host.firstResponder === editor)
-        XCTAssertEqual(owner.findQuery, "workspace-pid")
+        XCTAssertEqual(owner.findQuery, "分頁2")
         owner.closeFind()
         XCTAssertTrue(host.firstResponder === moved)
         owner.selectAdjacentTab(-1)
@@ -1650,22 +1656,22 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertTrue(owner.moveWorkspacePane(.right))
         XCTAssertEqual(owner.workspaceLayout()?.tabs.map(\.panes), [[1, 3], [4, 2]])
         XCTAssertTrue(owner.active === moved)
+        XCTAssertTrue(host.firstResponder === moved)
         XCTAssertFalse(owner.canMoveWorkspacePane(.right))
         XCTAssertTrue(owner.moveWorkspacePane(.left))
         let saved = try XCTUnwrap(owner.workspaceLayout())
         XCTAssertEqual(saved.tabs.map(\.panes), [[1, 3, 2], [4]])
         XCTAssertEqual(saved.selected, 2)
         XCTAssertTrue(owner.active === moved)
+        XCTAssertTrue(host.firstResponder === moved)
         XCTAssertTrue(owner.panes.allSatisfy { pane in views.contains(where: { $0 === pane.terminal }) })
         // The final move has not yet reached the coalesced save timer.
         host.close()
         let restored = try await reattach(app, helper: helper, env: env, target: target)
         XCTAssertEqual(restored.workspaceLayout(), saved)
-        for view in restored.panes.map(\.terminal) {
-            let id = try XCTUnwrap(view.session.workspacePane?.id)
-            let screen = try await waitForScreen(view) { Self.pid($0) == pids[id] }
-            XCTAssertEqual(Self.pid(screen), pids[id])
-        }
+        XCTAssertEqual(restored.active?.session.workspacePane?.id, 2)
+        XCTAssertTrue(restored.window?.firstResponder === restored.active)
+        try await checkSplitShells(restored, pids)
         let session = try XCTUnwrap(restored.active?.session)
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
@@ -1688,13 +1694,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(single.session.workspacePane?.id, 3)
         XCTAssertEqual(window.tabs.numberOfTabViewItems, 2)
         XCTAssertFalse(window.allowsTabTransfer)
-        var pids: [UInt32: Int] = [:]
-        for terminal in [left, right, single] {
-            terminal.send("printf 'workspace-pid=%d\\n' \"$$\"\r")
-            let sample = try await waitForScreen(terminal) { Self.pid($0) != nil }
-            pids[try XCTUnwrap(terminal.session.workspacePane?.id)] = try XCTUnwrap(Self.pid(sample))
-        }
-        XCTAssertEqual(Set(pids.values).count, 3)
+        let pids = try await recordSplitShells([left, right, single])
+        XCTAssertEqual(pids.count, 3)
         for _ in 0..<200 where window.panes.contains(where: { !$0.terminal.hasWorkspaceUpdateSource }) {
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -1732,10 +1733,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(layout.selected, measured.selected)
         XCTAssertEqual(restored.active?.session.workspacePane?.id, 2)
         XCTAssertEqual(Double(layout.tabs[1].weights[0]), Double(measured.tabs[1].weights[0]), accuracy: 12_000)
+        try await checkSplitShells(restored, pids)
         for view in restored.panes.map(\.terminal) {
-            let id = try XCTUnwrap(view.session.workspacePane?.id)
-            let sample = try await waitForScreen(view) { Self.pid($0) == pids[id] }
-            XCTAssertEqual(Self.pid(sample), pids[id])
             XCTAssertFalse(view.session.acceptsLocalAgentRequests)
         }
         let host = try XCTUnwrap(restored.window)
@@ -1959,8 +1958,10 @@ final class WorkspaceTests: XCTestCase {
     static func pid(_ snapshot: Snapshot) -> Int? {
         snapshot.lines.lazy.compactMap { line -> Int? in
             let text = line.trimmingCharacters(in: .whitespaces)
-            let prefix = "workspace-pid="
-            return text.hasPrefix(prefix) ? Int(text.dropFirst(prefix.count)) : nil
+            // A PID prefix cut short by a narrow wrap must never pass as a complete PID.
+            guard text.hasPrefix("p="), text.hasSuffix("!"),
+                  let pid = Int(text.dropFirst(2).dropLast()), pid > 0, text == "p=\(pid)!" else { return nil }
+            return pid
         }.first
     }
 

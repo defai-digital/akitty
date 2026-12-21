@@ -133,7 +133,7 @@ extension WorkspaceTests {
         _ = try await waitForScreen(view) { $0.cols == cols && $0.rows == rows }
         // A SIGWINCH at a wrapped /bin/sh prompt can erase the preceding output.
         let prompt = String(repeating: "v", count: cols + 4)
-        view.send("PS1='\(prompt)$ '; changed=no; trap 'changed=yes' WINCH; printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+        view.send("PS1='\(prompt)$ '; changed=no; trap 'changed=yes' WINCH; printf '\\np=%d!\\n' \"$$\"\r")
         let before = try await waitForScreen(view) { Self.pid($0) != nil && $0.lines.contains { $0.hasPrefix("vvvv$") } }
         let pid = try XCTUnwrap(Self.pid(before))
         owner.window?.close()

@@ -378,7 +378,7 @@ extension WorkspaceTests {
         var pids: [UInt32: Int] = [:]
         for pane in owner.panes {
             let id = try XCTUnwrap(pane.terminal.session.workspacePane?.id)
-            pane.terminal.send("printf '\\nworkspace-pid=%d\\n' \"$$\"\r")
+            pane.terminal.send("printf '\\np=%d!\\n' \"$$\"\r")
             let screen = try await waitForScreen(pane.terminal) { Self.pid($0) != nil }
             pids[id] = try XCTUnwrap(Self.pid(screen))
         }
