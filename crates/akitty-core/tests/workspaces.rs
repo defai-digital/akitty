@@ -143,6 +143,17 @@ fn line_with<'a>(snapshot: &'a Value, prefix: &str) -> Option<&'a str> {
         .find_map(|line| line.trim().strip_prefix(prefix))
 }
 
+// A snapshot can arrive between two digits. Only accept a complete marker.
+fn shell_pid(snapshot: &Value, prefix: &str) -> Option<u32> {
+    line_with(snapshot, prefix)?.strip_suffix('.')?.parse().ok()
+}
+
+#[test]
+fn a_partial_pid_is_not_an_identity() {
+    assert_eq!(shell_pid(&json!({"lines":["PID=1951   "]}), "PID="), None);
+    assert_eq!(shell_pid(&json!({"lines":["PID=19512.   "]}), "PID="), Some(19512));
+}
+
 #[test]
 fn detach_keeps_live_process_and_modes_then_end_removes_name() {
     let daemon = Daemon::start();
@@ -174,10 +185,10 @@ fn detach_keeps_live_process_and_modes_then_end_removes_name() {
     let gate = daemon.path.join("continue");
     let done = daemon.path.join("done");
     client.input(&format!(
-        "printf '\\033[?1049h\\033[?2004h\\033[2J\\033[H'; printf 'PID=%s\\n' \"$$\"; while [ ! -e '{}' ]; do sleep 0.02; done; stty raw -echo; printf '\\a\\033]52;c;aGk=\\007\\033[H\\033[6n'; dd bs=1 count=6 of=/dev/null 2>/dev/null; stty sane; printf 'PID-AFTER=%s\\n' \"$$\"; : > '{}'\n",
+        "printf '\\033[?1049h\\033[?2004h\\033[2J\\033[H'; printf 'PID=%s.\\n' \"$$\"; while [ ! -e '{}' ]; do sleep 0.02; done; stty raw -echo; printf '\\a\\033]52;c;aGk=\\007\\033[H\\033[6n'; dd bs=1 count=6 of=/dev/null 2>/dev/null; stty sane; printf 'PID-AFTER=%s.\\n' \"$$\"; : > '{}'\n",
         gate.display(), done.display()
     ));
-    let pid = wait(|| line_with(&client.snapshot(), "PID=")?.parse::<u32>().ok());
+    let pid = wait(|| shell_pid(&client.snapshot(), "PID="));
     drop(client);
     wait(|| (ok(second.rpc(json!({"op":"list"})))[0]["attached"] == false).then_some(()));
     fs::write(&gate, "").unwrap();
@@ -191,7 +202,7 @@ fn detach_keeps_live_process_and_modes_then_end_removes_name() {
         let snapshot = attached.snapshot();
         (snapshot["cols"] == 84
             && snapshot["rows"] == 24
-            && line_with(&snapshot, "PID-AFTER=").and_then(|p| p.parse::<u32>().ok()) == Some(pid))
+            && shell_pid(&snapshot, "PID-AFTER=") == Some(pid))
         .then_some(snapshot)
     });
     assert_eq!(snapshot["alternate"], true);
