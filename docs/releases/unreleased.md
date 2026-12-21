@@ -152,8 +152,9 @@
   New attachments start with review off unless you explicitly enable it.
 - Ending a group of panes now stops the selected shells concurrently.
   When the shell is already in a signalled group, AkiTTY avoids sending
-  it a second hangup. It drains final messages in short bursts so a
-  busy Mac can finish the shell's exit handler before forced cleanup.
+  it a second hangup. When a shell prints its final messages in short
+  bursts, AkiTTY wakes as more output arrives. This helps the exit
+  handler finish within the existing 300 ms grace period.
   If that handler starts a new foreground job, forced cleanup follows it.
 - On Linux, a shell that prints its final output and exits between reads
   could leave a misleading cleanup warning. The helper now checks for a

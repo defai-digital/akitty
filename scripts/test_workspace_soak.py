@@ -1,4 +1,5 @@
 """Exercise measurement and cleanup on a private daemon with real PTYs."""
+from contextlib import contextmanager
 import importlib.util
 import io
 import json
@@ -169,7 +170,8 @@ class WorkspaceSoakTests(unittest.TestCase):
             with self.subTest(rows=rows), self.assertRaises(RuntimeError):
                 summarize(rows, 2, 2)
 
-    def test_escalation_follows_the_foreground_job_started_by_a_hangup_handler(self):
+    @contextmanager
+    def end_test_shell(self, handler):
         soak = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))
         with tempfile.TemporaryDirectory(dir="/tmp") as folder:
             root = Path(folder)
@@ -177,24 +179,8 @@ class WorkspaceSoakTests(unittest.TestCase):
             script.write_text("""#!/usr/bin/env python3
 import os, signal, time
 from pathlib import Path
-
-def change_job(*_):
-    signal.signal(signal.SIGHUP, signal.SIG_IGN)
-    pid = os.fork()
-    if pid:
-        os.waitpid(pid, 0)
-        os._exit(0)
-    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
-    os.setpgid(0, 0)
-    os.tcsetpgrp(0, os.getpid())
-    with open("job", "w") as lock:
-        os.lockf(lock.fileno(), os.F_LOCK, 0)
-        assert os.tcgetpgrp(0) == os.getpid()
-        Path("foreground").touch()
-        time.sleep(4)
-    os._exit(0)
-
-signal.signal(signal.SIGHUP, change_job)
+""" + handler + """
+signal.signal(signal.SIGHUP, on_hangup)
 Path("ready").touch()
 time.sleep(10)
 """)
@@ -216,17 +202,7 @@ time.sleep(10)
                         soak["rpc"](data, "create_layout", name="group", shell=str(script), cwd=folder)
                         soak["wait_for"]((root / "ready").exists)
                         self.assertEqual(soak["rpc"](data, "end"), {})
-                    self.assertTrue((root / "foreground").exists())
-                    # A killed job may still be a zombie. Its file lock must
-                    # be released even if the OS has not yet reaped its PID.
-                    with (root / "job").open("r+") as lock:
-                        def released():
-                            try:
-                                os.lockf(lock.fileno(), os.F_TLOCK, 0)
-                                return True
-                            except (BlockingIOError, PermissionError):
-                                return False
-                        soak["wait_for"](released, timeout=1)
+                    yield root, soak["wait_for"]
                 finally:
                     daemon.terminate()
                     try:
@@ -234,6 +210,53 @@ time.sleep(10)
                     except subprocess.TimeoutExpired:
                         daemon.kill()
                         raise
+
+    def test_escalation_follows_the_foreground_job_started_by_a_hangup_handler(self):
+        handler = """
+def on_hangup(*_):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    pid = os.fork()
+    if pid:
+        os.waitpid(pid, 0)
+        os._exit(0)
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    os.setpgid(0, 0)
+    os.tcsetpgrp(0, os.getpid())
+    with open("job", "w") as lock:
+        os.lockf(lock.fileno(), os.F_LOCK, 0)
+        assert os.tcgetpgrp(0) == os.getpid()
+        Path("foreground").touch()
+        time.sleep(4)
+    os._exit(0)
+"""
+        with self.end_test_shell(handler) as (root, wait_for):
+            self.assertTrue((root / "foreground").exists())
+            # A killed job may still be a zombie. Its file lock must
+            # be released even if the OS has not yet reaped its PID.
+            with (root / "job").open("r+") as lock:
+                def released():
+                    try:
+                        os.lockf(lock.fileno(), os.F_TLOCK, 0)
+                        return True
+                    except (BlockingIOError, PermissionError):
+                        return False
+                wait_for(released, timeout=1)
+
+    def test_hangup_handler_can_finish_writing_in_paced_chunks(self):
+        # Leave gaps between short writes to exercise PTY refills. A fixed
+        # sleep on each dry read can spend the grace period blocking the writer.
+        handler = """
+def on_hangup(*_):
+    for i in range(24):
+        if i:
+            time.sleep(0.003)
+        if os.write(1, b"x" * 4096) != 4096:
+            os._exit(1)
+    Path("finished").touch()
+    os._exit(0)
+"""
+        with self.end_test_shell(handler) as (root, _):
+            self.assertTrue((root / "finished").exists())
 
     def test_every_shell_answers_before_and_after_a_full_shared_window(self):
         report = json.loads(subprocess.check_output(

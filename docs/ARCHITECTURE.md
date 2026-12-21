@@ -180,7 +180,9 @@ child directly if neither group delivery covers it or its group is unknown.
 A shell can print from a hangup handler after the reader has finished.
 During explicit close the worker discards at most one 8 KiB nonblocking
 read per reap poll. It checks the deadline between reads and waits up to
-1 ms for a refill, backing off after eight consecutive reads. Natural
+10 ms for a refill after each successful read. It also pauses for 1 ms
+before polling after eight consecutive reads to bound CPU use if the
+writer never pauses. Both waits use the remaining grace period. Natural
 exits keep the normal final output drain. If macOS delays reaping, one shared reaper retains
 ownership, with a 64-child limit including pending cleanup. Swift marks a
 session closed before calling Rust cleanup and releases its lock, so late UI

@@ -71,6 +71,12 @@ fn signal_pty(pid: i32, foreground: i32, own_group: i32, child_group: i32, mut s
     }
 }
 
+const IDLE_REAP_POLL: Duration = Duration::from_millis(10);
+
+fn refill_timeout_ms(remaining: Duration) -> i32 {
+    remaining.min(IDLE_REAP_POLL).as_millis() as i32
+}
+
 // A macOS PTY can return only 1 KiB per read. Sleeping after every
 // read can consume the HUP grace period in scheduler delays alone.
 // Between short reads wait for readiness instead. Back off even for
@@ -80,9 +86,9 @@ fn drain_backoff(burst: &mut u8, flowing: bool) -> Option<Duration> {
         *burst += 1;
         if *burst < 8 { return None; }
     }
-    let pause = if *burst > 0 { 1 } else { 10 };
+    let pause = if *burst > 0 { Duration::from_millis(1) } else { IDLE_REAP_POLL };
     *burst = 0;
-    Some(Duration::from_millis(pause))
+    Some(pause)
 }
 
 /// Owns kill/reap responsibility even when parsing unwinds or worker handoff fails.
@@ -112,14 +118,18 @@ impl ChildGuard {
         loop {
             if self.try_wait().map_err(|e| e.to_string())?.is_some() { return Ok(true); }
             if Instant::now() >= deadline { return Ok(false); }
-            if let Some(delay) = drain_backoff(&mut burst, progress()) {
-                thread::sleep(delay);
-            } else {
-                // A full PTY wakes its writer as we drain it. Wait briefly
-                // for that refill instead of sleeping through ready data.
+            let flowing = progress();
+            if let Some(delay) = drain_backoff(&mut burst, flowing) {
+                thread::sleep(delay.min(deadline.saturating_duration_since(Instant::now())));
+            }
+            if flowing {
+                // A paced writer may refill after a short pause, even at a
+                // burst boundary. Let it wake us before the next idle sleep.
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let timeout = refill_timeout_ms(remaining);
                 let mut probe = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
                 // SAFETY: one valid pollfd. Readiness is only a hint.
-                unsafe { libc::poll(&mut probe, 1, 1); }
+                unsafe { libc::poll(&mut probe, 1, timeout); }
             }
         }
     }
@@ -239,6 +249,40 @@ mod tests {
         fn wait(&mut self) -> std::io::Result<ExitStatus> { panic!("blocking wait would hang PTY shutdown"); }
         fn process_id(&self) -> Option<u32> { None }
     }
+    #[test]
+    fn refill_wait_respects_the_remaining_grace_period() {
+        assert_eq!(refill_timeout_ms(Duration::ZERO), 0);
+        assert_eq!(refill_timeout_ms(Duration::from_micros(999)), 0);
+        assert_eq!(refill_timeout_ms(Duration::from_micros(3_500)), 3);
+        assert_eq!(refill_timeout_ms(Duration::MAX), 10);
+    }
+
+    #[test]
+    fn reap_checks_resume_after_a_burst_then_a_silent_writer() {
+        use std::io::{ErrorKind, Read, Write};
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+
+        let (mut reader, mut writer) = UnixStream::pair().unwrap();
+        reader.set_nonblocking(true).unwrap();
+        writer.write_all(&[1; 16]).unwrap();
+        let ready = Arc::new(AtomicBool::new(false));
+        let mut child = ChildGuard::new(Box::new(DelayedChild(ready.clone())), reader.as_raw_fd(), ChildSlot::reserve().unwrap());
+        let mut reads = 0;
+        let mut dry = 0;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        assert!(child.wait_until(deadline, &mut || match reader.read(&mut [0]) {
+            Ok(1) => { reads += 1; true }
+            Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                dry += 1;
+                if dry == 2 { ready.store(true, Ordering::SeqCst); }
+                false
+            }
+            other => panic!("unexpected drain result {other:?}"),
+        }).unwrap());
+        assert_eq!((reads, dry), (16, 2));
+    }
+
     #[test]
     fn delayed_reaping_has_a_deadline_and_retains_child_ownership() {
         let ready = Arc::new(AtomicBool::new(false));
