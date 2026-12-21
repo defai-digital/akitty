@@ -165,6 +165,7 @@ enum RemoteInputResult: Equatable, Sendable {
     private var pasteNoticeSent = false
     private var lastHistoryAt: Date?
     private var historyRateNoticeSent = false
+    private var waitingHistoryNotice: (number: Int, task: Task<Void, Never>)?
     private var scrollbackPaused = false
     private var scrollbackPauseNoticeSent = false
     private var malformedCount = 0
@@ -348,7 +349,7 @@ enum RemoteInputResult: Equatable, Sendable {
         pasteTimes.removeAll()
         pasteNoticeSent = false
         lastHistoryAt = nil
-        historyRateNoticeSent = false
+        resetHistoryNotices()
         scrollbackPaused = false
         scrollbackPauseNoticeSent = false
         pairedAt = nil
@@ -451,7 +452,7 @@ enum RemoteInputResult: Equatable, Sendable {
         case "input":
             handleInput(object, id: id)
         case "history":
-            handleHistory(id)
+            handleHistory(object, id: id)
         case "paste":
             handlePaste(object, id: id)
         case "ping":
@@ -537,27 +538,64 @@ enum RemoteInputResult: Equatable, Sendable {
         sendInputResult(input(data, true), id: id)
     }
 
-    private func handleHistory(_ id: ConnectionID) {
+    private func handleHistory(_ object: [String: Any], id: ConnectionID) {
         guard state == .live, helloReceived else { return }
         guard shared.authenticateStoredCookie() else {
             end(.expired)
             return
         }
+        // Older pages omit the number. Reject an invalid supplied number before reading the pane.
+        let number = Self.jsonInt(object["historyId"])
+        guard object["historyId"] == nil || (number ?? 0) > 0 else { malformed(id); return }
         let current = now()
         if let last = lastHistoryAt, current.timeIntervalSince(last) < Self.historyInterval {
-            if !historyRateNoticeSent {
-                historyRateNoticeSent = true
-                send(RemoteScreen.message("notice", ["text": "History is limited to one request every 2 seconds."]), on: id)
-            }
+            limitHistory(number, on: id)
             return
         }
         lastHistoryAt = current
-        historyRateNoticeSent = false
+        resetHistoryNotices()
         guard let text = history() else {
-            send(RemoteScreen.message("notice", ["text": "History is not available."]), on: id)
+            sendHistory("notice", "History is not available.", number, on: id)
             return
         }
-        send(RemoteScreen.message("history", ["text": Self.boundedHistory(text)]), on: id)
+        sendHistory("history", Self.boundedHistory(text), number, on: id)
+    }
+
+    private func sendHistory(_ type: String, _ text: String, _ number: Int?, on id: ConnectionID) {
+        var fields: [String: Any] = ["text": text]
+        if let number { fields["historyId"] = number }
+        send(RemoteScreen.message(type, fields), on: id)
+    }
+
+    private func resetHistoryNotices() {
+        historyRateNoticeSent = false
+        waitingHistoryNotice?.task.cancel()
+        waitingHistoryNotice = nil
+    }
+
+    private func limitHistory(_ number: Int?, on id: ConnectionID) {
+        let text = "History is limited to one request every 2 seconds."
+        guard historyRateNoticeSent else {
+            historyRateNoticeSent = true
+            sendHistory("notice", text, number, on: id)
+            return
+        }
+        // A stalled link can deliver several retries at once. Keep only the newest
+        // refusal and never schedule another read of the terminal.
+        guard let number else { return }
+        if waitingHistoryNotice != nil {
+            waitingHistoryNotice?.number = number
+            return
+        }
+        let task = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(Self.historyInterval)) } catch { return }
+            guard !Task.isCancelled, let self, let latest = self.waitingHistoryNotice?.number else { return }
+            self.waitingHistoryNotice = nil
+            guard !self.finished, self.state == .live, self.helloReceived, self.websocketID == id else { return }
+            guard self.shared.authenticateStoredCookie() else { self.end(.expired); return }
+            self.sendHistory("notice", text, latest, on: id)
+        }
+        waitingHistoryNotice = (number, task)
     }
 
     private func takeInputRateSlot(_ id: ConnectionID) -> Bool {
@@ -701,7 +739,7 @@ enum RemoteInputResult: Equatable, Sendable {
         pasteTimes.removeAll()
         pasteNoticeSent = false
         lastHistoryAt = nil
-        historyRateNoticeSent = false
+        resetHistoryNotices()
         acked = nil
         inFlight = nil
         unackedSince = nil

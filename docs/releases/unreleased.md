@@ -1,5 +1,5 @@
 # Unreleased
 
-- On the phone, a late History reply no longer opens the view after a
-  timeout or after you tap **Done**. Tap **History** again to retry.
-  The first reply while you wait opens the view.
+- The phone ignores late History replies and errors after a timeout,
+  after you tap **Done**, and while you wait for a newer request.
+  Tap **History** again to retry.

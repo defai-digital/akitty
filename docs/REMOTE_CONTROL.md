@@ -116,9 +116,9 @@ tap **Copy All**. Tap **History** again to refresh the text, at most once
 every 2 seconds. **Done** returns to the live screen and stops waiting for
 any refresh in progress.
 
-If nothing arrives within 5 seconds, tap **History** again to retry. A late
-reply cannot open the view while you are no longer waiting. A retry shows
-the first reply that arrives, which may be from the previous request.
+If nothing arrives within 5 seconds, tap **History** again to retry.
+The phone ignores replies and errors from earlier requests, including
+refreshes you dismissed with **Done**.
 
 ### Paste
 

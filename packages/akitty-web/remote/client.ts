@@ -290,7 +290,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let zoom = 1;
   let fitSize = 0;
   let lastCols = 0;
-  let historyPending = false;
+  let historySequence = 0;
+  let historyPending: number | undefined;
+  let historyNotice = false;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
   let historyCoolingDown = false;
   let historyCooldownTimer: ReturnType<typeof setTimeout> | undefined;
@@ -313,7 +315,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let pinchPadTop = 0;
 
   const clearHistoryPending = (): void => {
-    historyPending = false;
+    historyPending = undefined;
     if (historyTimer !== undefined) {
       clearTimeout(historyTimer);
       historyTimer = undefined;
@@ -339,8 +341,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       historyButton.disabled = false;
     }, HISTORY_COOLDOWN);
   };
-  const finishHistoryRequest = (): boolean => {
-    if (!historyPending) return false;
+  const finishHistoryRequest = (historyId: number | undefined): boolean => {
+    if (historyPending === undefined || historyId !== historyPending) return false;
     clearHistoryPending();
     startHistoryCooldown();
     return true;
@@ -352,18 +354,15 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       clipboardTimer = undefined;
     }
   };
-  const showNotice = (text: string): void => {
-    if (text.startsWith('History ') && !finishHistoryRequest()) return;
+  const showNotice = (text: string, fromHistory = false): void => {
+    historyNotice = fromHistory;
     notice.textContent = text;
     notice.hidden = false;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => {
-      noticeTimer = undefined;
-      notice.textContent = '';
-      notice.hidden = true;
-    }, NOTICE_DURATION);
+    noticeTimer = setTimeout(hideNotice, NOTICE_DURATION);
   };
   const hideNotice = (): void => {
+    historyNotice = false;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
     noticeTimer = undefined;
     notice.textContent = '';
@@ -511,7 +510,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   copyAllButton.addEventListener('click', () => { void copyHistory(); });
   doneButton.addEventListener('click', () => {
     // The toolbar allows another request while the previous snapshot is visible.
-    finishHistoryRequest();
+    finishHistoryRequest(historyPending);
     closeHistory();
   });
   pasteButton.addEventListener('click', () => { void pasteFromClipboard(); });
@@ -521,18 +520,18 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   });
   cancelPasteButton.addEventListener('click', closePasteSheet);
   historyButton.addEventListener('click', () => {
-    if (historyPending || historyCoolingDown || ended || disposed) return;
-    if (notice.textContent === HISTORY_TIMEOUT_NOTICE || notice.textContent?.startsWith('History ')) {
-      hideNotice();
-    }
-    historyPending = true;
+    if (historyPending !== undefined || historyCoolingDown || ended || disposed) return;
+    if (historyNotice) hideNotice();
+    const historyId = ++historySequence;
+    historyPending = historyId;
     historyButton.textContent = 'Loading…';
     historyButton.disabled = true;
     historyTimer = setTimeout(() => {
+      if (historyPending !== historyId) return;
       clearHistoryPending();
-      showNotice(HISTORY_TIMEOUT_NOTICE);
+      showNotice(HISTORY_TIMEOUT_NOTICE, true);
     }, HISTORY_TIMEOUT);
-    sendMessage({ t: 'history' });
+    sendMessage({ t: 'history', historyId });
   });
 
   const ctrlButton = document.createElement('button');
@@ -869,12 +868,14 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     switch (message.t) {
       case 'pending': showPending(message.code); break;
       case 'screen': handleScreen(message); break;
-      case 'notice': showNotice(message.text); break;
+      case 'notice':
+        if (message.historyId === undefined) showNotice(message.text);
+        else if (finishHistoryRequest(message.historyId)) showNotice(message.text, true);
+        break;
       case 'pong': break;
       case 'end': handleEnd(message.reason); break;
       case 'history':
-        // Replies have no request ID. Only the first reply while the user is waiting may open History.
-        if (finishHistoryRequest()) openHistory(message.text);
+        if (finishHistoryRequest(message.historyId)) openHistory(message.text);
         break;
     }
   };

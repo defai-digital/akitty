@@ -46,6 +46,7 @@ export interface ScreenMessage {
 export interface NoticeMessage {
   t: 'notice';
   text: string;
+  historyId?: number;
 }
 
 export interface PongMessage {
@@ -60,6 +61,7 @@ export interface EndMessage {
 export interface HistoryMessage {
   t: 'history';
   text: string;
+  historyId?: number;
 }
 
 export type ServerMessage = PendingMessage | ScreenMessage | NoticeMessage | PongMessage | EndMessage | HistoryMessage;
@@ -70,7 +72,7 @@ export type ClientMessage =
   | { t: 'ack'; seq: number }
   | { t: 'resync' }
   | { t: 'ping' }
-  | { t: 'history' }
+  | { t: 'history'; historyId: number }
   | { t: 'paste'; data: string };
 
 const END_REASONS: readonly EndReason[] = ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'];
@@ -182,16 +184,16 @@ export function parseServerMessage(text: string): ServerMessage | null {
     case 'screen':
       return parseScreen(raw);
     case 'notice':
-      if (!isString(raw.text) || raw.text.length > MAX_NOTICE) return null;
-      return { t: 'notice', text: raw.text };
+    case 'history':
+      if (!isString(raw.text) || raw.text.length > (raw.t === 'notice' ? MAX_NOTICE : MAX_HISTORY)) return null;
+      if (raw.historyId === undefined) return { t: raw.t, text: raw.text };
+      if (!isInteger(raw.historyId, 1, Number.MAX_SAFE_INTEGER)) return null;
+      return { t: raw.t, text: raw.text, historyId: raw.historyId };
     case 'pong':
       return { t: 'pong' };
     case 'end':
       if (!isString(raw.reason) || !isEndReason(raw.reason)) return null;
       return { t: 'end', reason: raw.reason };
-    case 'history':
-      if (!isString(raw.text) || raw.text.length > MAX_HISTORY) return null;
-      return { t: 'history', text: raw.text };
     default:
       return null;
   }

@@ -678,12 +678,21 @@ While the Mac viewport shows scrollback, the phone view pauses and receives one
 notice until the Mac returns to the live screen. Input is bounded, rate limited
 and refused while an agent holds the input lease. Session authentication expires
 after 5 minutes idle or 60 minutes absolute. The phone can request the pane's
-recent text with `history` and receives a `history` reply at most once every
-2 seconds: the last 200 lines and 16 KiB of the core's recent text, trimmed
-from the start at a character boundary so the newest text survives. It can also
-send `paste` with up to 16 KiB of text and no NUL; paste uses bracketed paste
-through the pane, shares the input rate limit, is further limited to 2 pastes
-per second and is refused while an agent controls the pane. The phone checks
+recent text with `history` at most once every 2 seconds. The Mac returns
+up to 200 lines and 16 KiB, trimming the oldest text at a character boundary.
+The bundled page numbers each request with a positive safe integer
+`historyId`. The Mac echoes it on the corresponding reply or notice.
+Only the current number can complete a request. Timeout, dismissal and
+disconnect clear that number. If a stalled link delivers several retries
+together, the Mac sends the first rate notice immediately and keeps at
+most one delayed notice for the newest numbered retry. It never repeats
+a history read automatically. Older clients that omit the field still
+receive unnumbered responses.
+
+The phone can also send `paste` with up to 16 KiB of text and no NUL.
+Paste uses bracketed paste through the pane, shares the input rate limit,
+is further limited to 2 pastes per second and is refused while an agent
+controls the pane. The phone checks
 that an encoded paste stays under the 64 KiB WebSocket frame limit.
 
 `cloudflared tunnel --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
