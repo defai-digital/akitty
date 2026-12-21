@@ -3,12 +3,19 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig, firefox } from '@playwright/test'
+import { firefoxHome } from './test/firefox-home'
 
 // On macOS Firefox looks up its profile registry through Core Foundation
 // even with an explicit Playwright profile. HOME alone leaves that lookup
 // in the user's account. Give only the probe and Firefox a disposable home.
 function macFirefoxEnvironment() {
-  if (process.platform !== 'darwin') return undefined
+  const mode = firefoxHome(process.platform, process.env)
+  if (mode === 'default') return undefined
+  if (mode === 'job') {
+    // Hosted Mac workers stalled on exit with the extra home and cleanup hooks.
+    if (!process.env.TEST_WORKER_INDEX) console.log('[akitty-web] Firefox uses the disposable macOS runner account.')
+    return undefined
+  }
   const home = mkdtempSync(join(tmpdir(), 'akitty-firefox-home-'))
   const cleanup = () => rmSync(home, { recursive: true, force: true, maxRetries: 2 })
   process.once('exit', cleanup)
@@ -73,7 +80,10 @@ export default defineConfig({
   workers: 1,
   use: { baseURL: 'http://127.0.0.1:4179', viewport: { width: 800, height: 600 }, trace: 'retain-on-failure' },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } },
-    ...(skipFirefox ? [] : [{ name: 'firefox', use: { browserName: 'firefox' as const, launchOptions: { env: firefoxEnv } } }]),
+    ...(skipFirefox ? [] : [{
+      name: 'firefox',
+      use: { browserName: 'firefox' as const, ...(firefoxEnv && { launchOptions: { env: firefoxEnv } }) },
+    }]),
     { name: 'webkit', use: { browserName: 'webkit' } }],
   webServer: { command: 'npm run browser:serve', url: 'http://127.0.0.1:4179/browser/', reuseExistingServer: false },
 })

@@ -41,8 +41,9 @@ What stays with the host:
 Checks in this repository type-check the package and run Vitest under Happy DOM. They run on the macOS CI job.
 Playwright also checks real canvas pixels, keyboard input, reset, resize and disposal
 in Chromium, Firefox and WebKit. It runs in the macOS gate, with additional Ubuntu
-and Windows CI jobs. On macOS the Firefox probe and browser use a temporary
-home for profile discovery. CI always requires all three browsers. Locally,
+and Windows CI jobs. On local and self-hosted Macs, the Firefox probe and
+browser use a temporary home for profile discovery. On GitHub-hosted Macs,
+Firefox uses the job's disposable account. CI always requires all three browsers. Locally,
 check for a warning if Firefox still cannot create a profile. This component
 coverage does not establish packaged-host PTY behavior, physical IME or
 every OS/font combination.
