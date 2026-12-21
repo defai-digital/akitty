@@ -677,6 +677,36 @@ describe('startRemoteClient', () => {
     expect(pre.textContent).toBe('requested');
   });
 
+  test('Done cancels a refresh without reopening History or reporting a stale timeout', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const history = actionButton(root, 'history');
+    const overlay = root.querySelector<HTMLElement>('.remote-history')!;
+    history.click();
+    socket.message({ t: 'history', text: 'shown' });
+    await vi.advanceTimersByTimeAsync(2000);
+    history.click();
+    expect(history.textContent).toBe('Loading…');
+    actionButton(root, 'done').click();
+    expect(overlay.hidden).toBe(true);
+    expect(history.textContent).toBe('History');
+    expect(history.disabled).toBe(true);
+
+    socket.message({ t: 'history', text: 'late refresh' });
+    socket.message({ t: 'notice', text: 'History is not available.' });
+    expect(overlay.hidden).toBe(true);
+    expect(root.querySelector('.remote-history-text')?.textContent).toBe('shown');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(history.disabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(root.querySelector<HTMLElement>('.remote-notice')?.hidden).toBe(true);
+
+    history.click();
+    socket.message({ t: 'history', text: 'new' });
+    expect(overlay.hidden).toBe(false);
+    expect(root.querySelector('.remote-history-text')?.textContent).toBe('new');
+  });
+
   test('retrying history preserves an unrelated input notice', async () => {
     vi.useFakeTimers();
     const { root, socket } = await goLive();

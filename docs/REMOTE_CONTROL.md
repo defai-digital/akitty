@@ -112,8 +112,9 @@ above the keyboard adds keys that phone keyboards lack:
 
 Tap **History** to see up to the last 200 lines of the pane, as plain text
 without colours (at most 16 KB). Long-press to select and copy part of it, or
-tap **Copy All**. Tap **Done** to return to the live screen. History can be
-fetched at most once every 2 seconds.
+tap **Copy All**. Tap **History** again to refresh the text, at most once
+every 2 seconds. **Done** returns to the live screen and stops waiting for
+any refresh in progress.
 
 If nothing arrives within 5 seconds, tap **History** again to retry. A late
 reply cannot open the view while you are no longer waiting. A retry shows

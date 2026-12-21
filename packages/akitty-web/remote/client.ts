@@ -339,6 +339,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       historyButton.disabled = false;
     }, HISTORY_COOLDOWN);
   };
+  const finishHistoryRequest = (): boolean => {
+    if (!historyPending) return false;
+    clearHistoryPending();
+    startHistoryCooldown();
+    return true;
+  };
   const cancelClipboardRead = (): void => {
     pasteAttempt++;
     if (clipboardTimer !== undefined) {
@@ -347,11 +353,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
   };
   const showNotice = (text: string): void => {
-    if (text.startsWith('History ')) {
-      if (!historyPending) return;
-      clearHistoryPending();
-      startHistoryCooldown();
-    }
+    if (text.startsWith('History ') && !finishHistoryRequest()) return;
     notice.textContent = text;
     notice.hidden = false;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
@@ -507,7 +509,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   copyAllButton.addEventListener('click', () => { void copyHistory(); });
-  doneButton.addEventListener('click', closeHistory);
+  doneButton.addEventListener('click', () => {
+    // The toolbar allows another request while the previous snapshot is visible.
+    finishHistoryRequest();
+    closeHistory();
+  });
   pasteButton.addEventListener('click', () => { void pasteFromClipboard(); });
   sendPasteButton.addEventListener('click', () => {
     const text = pasteInput.value;
@@ -868,10 +874,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       case 'end': handleEnd(message.reason); break;
       case 'history':
         // Replies have no request ID. Only the first reply while the user is waiting may open History.
-        if (!historyPending) break;
-        clearHistoryPending();
-        startHistoryCooldown();
-        openHistory(message.text);
+        if (finishHistoryRequest()) openHistory(message.text);
         break;
     }
   };
