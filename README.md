@@ -16,10 +16,10 @@ the desk, scan a QR code to keep using a pane from your phone.
 [Agents](#work-with-ai-agents) · [Phone](#use-a-pane-from-your-phone) · [User guide](docs/USER_GUIDE.md) ·
 [Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
 
-AkiTTY 2.7.3 is the latest published release. It closes the workspace window
-after cleanup reports a warning, and it processes escape-heavy output faster.
-[2.7.3 release notes](docs/releases/2.7.3.md). Work on `main` since that
-release is listed in [unreleased changes](docs/releases/unreleased.md).
+AkiTTY 2.8.0 adds phone Remote Control, persistent workspaces with up to
+eight panes, and four workspace actions in Shortcuts.
+[2.8.0 release notes](docs/releases/2.8.0.md) ·
+[Unreleased changes](docs/releases/unreleased.md)
 
 ## Install
 
@@ -51,11 +51,11 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | Keep several tasks in view | Split a tab into side-by-side panes. Switching tabs returns you to the last focused pane. Drag a tab onto another window's title bar to move its running shells. [Organize a project](docs/USER_GUIDE.md#organize-a-project) |
 | Find output you saw earlier | **⌘F** searches the current pane, including a persistent workspace. **⌥⌘F** searches retained output across open ordinary terminals and skips persistent workspaces. |
 | Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
-| Leave shells running after you close a window | **Shell → New Workspace…** starts a named workspace on this Mac or on a Linux host over SSH. On this Mac, start with one, three, or five shells. Over SSH, start with one. With a current helper, add tabs and side-by-side or stacked splits, up to eight panes. Close the window to detach. **Attach Workspace…** restores the same processes, tab order, divider positions, and focus. The published 2.7.3 app and older helpers keep one pane per workspace. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
+| Leave shells running after you close a window | **Shell → New Workspace…** starts a named workspace on this Mac or on a Linux host over SSH. On this Mac, start with one, three, or five shells. Over SSH, start with one. With a current helper, add tabs and side-by-side or stacked splits, up to eight panes. Close the window to detach. **Attach Workspace…** restores the same processes, tab order, divider positions, and focus. Older helpers keep one pane per workspace. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
 | Review requests in a persistent local shell | Enable **Local Agent Requests** and select **Review local agent requests while attached** when creating a workspace on this Mac. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
 | Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
-| Use the focused pane from your phone | In the source build, choose **Remote Control…** in the command palette (**⇧⌘P**) and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
+| Use the focused pane from your phone | Choose **Remote Control…** in the command palette (**⇧⌘P**) and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
 | Open Unix executables from Finder | Choose **AkiTTY → Make AkiTTY the Default Terminal**. AkiTTY asks before it runs a program. [Open folders and programs](docs/USER_GUIDE.md#open-folders-and-programs) |
 | Find an app command | Press **⇧⌘P** and search by name or keyword. For example, `zoom` finds the font size commands. |
@@ -72,8 +72,7 @@ confirmation are on by default. [Compatibility and test coverage](docs/COMPATIBI
 ## Use a pane from your phone
 
 **Remote Control** lets you keep working in a terminal pane from your phone's
-browser, even when the phone is on a different network. It is in the source
-build on `main` and is not yet in a published release.
+browser, even when the phone is on a different network.
 
 1. Click in the pane, press **⇧⌘P**, and choose **Remote Control…**.
    If `cloudflared` is missing, click **Download cloudflared** or run
@@ -119,7 +118,7 @@ shows which CLIs it found and installs the integration for each one.
    **⌥⇧⌘A** jumps to the next pane that needs attention.
    Open [Request History](docs/USER_GUIDE.md#find-a-request-and-check-its-receipt)
    to return to an approval or check a workspace receipt without sending
-   the command again. The source build can also keep up to 1,024 read-only
+   the command again. AkiTTY can also keep up to 1,024 read-only
    summaries across launches when you turn on **Save Summaries**.
 3. **Approve or deny.** Review the exact command and its target pane in the
    native sheet. **Deny** is selected by default. In ordinary panes, an eligible Claude Code or
@@ -159,8 +158,7 @@ reviewed before anything runs. A current helper keeps up to eight panes in
 a workspace, including tab order, side-by-side and stacked splits, and
 focus. Local review stays off until you opt in on that attachment. You can
 also [review remote Bash permission requests](docs/USER_GUIDE.md#review-a-remote-bash-permission-request)
-from Claude Code and Codex in one selected SSH pane. The published AkiTTY 2.7.3
-app supports one pane per workspace and local approvals only.
+from Claude Code and Codex in one selected SSH pane.
 [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) ·
 [Agent approvals](docs/AGENT_NATIVE.md) ·
 [Workspace test results](docs/WORKSPACE_QUALIFICATION.md)
@@ -178,9 +176,9 @@ workspace daemon.
 
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**
 The Mac app includes ten default App Shortcuts for opening folders, managing
-ordinary terminals and requesting a command for review. The current source
-build adds four Swift App Intents for local and SSH workspaces. Choose
-**Help → Siri and Shortcuts…** in that build to see all 14 actions, try
+ordinary terminals and requesting a command for review. Four more Swift App
+Intents work with local and SSH workspaces. Choose
+**Help → Siri and Shortcuts…** to see all 14 actions, try
 English phrases and open the Shortcuts app. If two terminals have the same
 title, search for the full **Pane Location**, such as
 **Window 1, Tab 2, Pane 1**. Pass the selected pane to the next action.

@@ -10,13 +10,12 @@ can meet the minimum deployment requirement, but 27.3-specific integration and
 behavior are outside the current qualification scope. Installing a beta SDK or
 upgrading the OS is not part of the macOS 27.2 setup.
 
-AkiTTY 2.7.3 includes ten Swift App Intents with matching default App Shortcuts.
-The current source build packages 14 actions for Shortcuts, including four
-[workspace actions](#use-an-attached-workspace-in-shortcuts). The same ten
-default shortcuts ship with English trigger phrases. System language,
+AkiTTY 2.8.0 includes 14 actions for Shortcuts, including four
+[workspace actions](#use-an-attached-workspace-in-shortcuts). The ten
+default App Shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
 
-In the current source build, open **Help → Siri and Shortcuts…**. The
+Open **Help → Siri and Shortcuts…**. The
 **Terminals** tab pairs the ten action names with example phrases. The
 **Workspaces** tab shows how to create a shortcut for switching panes.
 Choose **Open Shortcuts** to launch the Mac app, then create a shortcut
@@ -65,7 +64,7 @@ in the same app instance; saved shortcuts must query or select current panes.
 
 ## Use an attached workspace in Shortcuts
 
-These actions are available in the current source build. Create a workspace
+These actions are available in AkiTTY 2.8.0 or later. Create a workspace
 in AkiTTY first. You can attach through Shortcuts even when the window is
 closed. Older single-pane helpers also work.
 
@@ -124,7 +123,7 @@ reattaching, even if the same shell is alive.
 | AkiTTY actions are missing | Confirm the installed app contains this integration, open the app bundle, then reopen Shortcuts. For source builds, use the packaging script above. |
 | Shortcuts works but a spoken phrase does not | Check that Siri is enabled and that its language matches the bundled English phrases. Spoken recognition remains a separate device check. |
 | A saved terminal is no longer available | Run List Terminals or choose a current pane again. Pane references expire when a pane closes or the app restarts. |
-| A workspace is missing from the list | Check that its window is attached and connected. Use List AkiTTY Workspace Panes in the source build. List Terminals only shows ordinary panes. |
+| A workspace is missing from the list | Check that its window is attached and connected. Use List AkiTTY Workspace Panes. List Terminals only shows ordinary panes. |
 | A command request is rejected | The chosen pane needs an idle integrated shell and must remain open. Finish or cancel any other pending request, then review a new request in AkiTTY. |
 | A command was dispatched but the outcome is unclear | Inspect the terminal before issuing another command. Dispatch does not prove successful completion; avoid automatic retries. |
 
@@ -169,7 +168,7 @@ actions. Each pane's AppKit view carries its entity identifier. A transferable
 text representation contains its location, name, reported status, host input
 ownership and shell-reported readiness.
 
-In the current source build, **Pane Location** helps distinguish terminals
+**Pane Location** helps distinguish terminals
 with the same title. For example, two panes named `zsh` can appear in
 **Window 1, Tab 1, Pane 2** and **Window 1, Tab 2, Pane 1**. List Terminals
 includes the location when speaking a repeated name. Search by part of a
@@ -182,7 +181,7 @@ use Terminal Status to refresh its position. Pass the pane reference to
 later actions. A position may change or be reused when you close a pane.
 
 Terminal Status reads current core state without consuming terminal events.
-In the current source build, entering text after a prompt changes **Shell
+Entering text after a prompt changes **Shell
 Readiness** to **Input entered since the last prompt**. AkiTTY rejects
 new command requests until the shell reports a fresh prompt, even if you
 erase the line. A retained pane with an exited shell reports **Shell exited**.

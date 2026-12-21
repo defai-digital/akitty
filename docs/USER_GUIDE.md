@@ -158,7 +158,7 @@ press **Create** again. If the connection drops during creation, check
 running. Even if a later shell failed to launch, the earlier shells'
 startup files may have run.
 
-**Tabs and splits in the current source build.** With a matching helper,
+**Workspace tabs and splits.** With a matching helper,
 use **⌘T** for a new tab or **⌘D** for a side-by-side pane. Each starts its
 own shell on the same machine, using the original workspace's shell,
 starting folder and scrollback setting. You can have up to eight panes across
@@ -346,7 +346,7 @@ the old daemon. An older app cannot attach to a multi-pane workspace.
 
 ### Check a local project after reattaching
 
-Use the current source build on this Mac. No agent or SSH host is required.
+Use AkiTTY 2.8.0 or later on this Mac. No agent or SSH host is required.
 
 1. Choose **Shell → New Workspace…** and enter a new test name. Leave
    SSH blank and request review off. Select **3 shells in 2 tabs** or
@@ -431,8 +431,8 @@ before restarting the Mac. The new helper starts on demand.
 
 ### Use an SSH host
 
-Use workspace protocol 1 on Linux. For the features in this source build,
-build the Mac app and the helper from the same reviewed revision. The macOS
+Use workspace protocol 1 on Linux. Build the helper from the same
+reviewed revision as the Mac app. The macOS
 download does not include a signed Linux executable. If your team supplies a
 Linux build, use its trusted signing key and verification procedure to check
 the signature and match the binary to its signed SHA-256 manifest **before**
@@ -489,7 +489,7 @@ remain unavailable for workspaces.
 
 ### Review a remote Bash permission request
 
-**Preview** requires a [matching source build](#use-an-ssh-host) on the Mac
+**Preview** requires [matching versions](#use-an-ssh-host) on the Mac
 and Linux host. This option is unavailable in the 2.7.3 release. Only enable
 it on a trusted host and account.
 

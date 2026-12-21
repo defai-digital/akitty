@@ -4,7 +4,7 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 2.7.3 release notes](releases/2.7.3.md)
+[AkiTTY 2.8.0 release notes](releases/2.8.0.md)
 
 ## Use the app
 
@@ -15,7 +15,7 @@ Read the [latest published release notes](https://github.com/defai-digital/akitt
 | [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
-| [Siri and Shortcuts](SIRI.md) | The ten default App Shortcuts, four workspace actions in the source build, setup and troubleshooting. |
+| [Siri and Shortcuts](SIRI.md) | The ten default App Shortcuts, four workspace actions, setup and troubleshooting. |
 | [Accessibility](ACCESSIBILITY.md) | Keyboard and VoiceOver use, and current validation status. |
 
 ## Integrate with AkiTTY

@@ -33,6 +33,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Agent Request History and local workspace receipt checks | 2.7.1 | [Request History](USER_GUIDE.md#find-a-request-and-check-its-receipt) |
 | Faster scrolling and colour updates, selection repair, and reattach after an app update | 2.7.2 | [2.7.2 notes](releases/2.7.2.md) |
 | Workspace cleanup warning and faster escape-heavy output | 2.7.3 | [2.7.3 notes](releases/2.7.3.md) |
+| Phone Remote Control, eight-pane persistent workspaces, and workspace Shortcuts | 2.8.0 | [2.8.0 notes](releases/2.8.0.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 
@@ -104,12 +105,12 @@ scrollback, and behavior during sustained output. See
 
 ## Persistent workspace integration
 
-The following workflows are in the development build. The
+The following workflows are available in AkiTTY 2.8.0. The
 [workspace release checks](WORKSPACE_QUALIFICATION.md#workspace-release-checks)
 track each target, observed limitations and outstanding hardware and human
 verification. SSH review and Web distribution have separate release decisions.
 
-| Workflow | Available in source | Limit to check |
+| Workflow | Available in AkiTTY | Limit to check |
 | --- | --- | --- |
 | [Start a project](USER_GUIDE.md#keep-a-workspace-running) | Start with one, three or five shells locally or one over SSH. Add tabs and splits with independent PTYs and scrollback. | Up to eight panes per workspace and 32 per account on a host, subject to available resources. Detached panes and retained exited shells use slots. |
 | [Reattach](ARCHITECTURE.md#persistent-workspaces) | Recover the layout and original surviving shells. Distinguish live updates, polling, stale screens and lost connections. | Older helpers keep their single-pane polling path. A replacement workspace cannot stand in for the original. |
