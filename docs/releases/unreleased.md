@@ -140,11 +140,14 @@
   same files without embedding local checkout paths in module comments.
   Hosts can check a separate build against a reviewed version and
   manifest digest with `npm run verify:standalone` before loading it.
-  Web 0.6.32 also includes a [repeatable Desktop source check](../../packages/akitty-web/README.md#reproduce-a-desktop-source-import)
+  Web 0.6.33 includes a [repeatable Desktop source check](../../packages/akitty-web/README.md#reproduce-a-desktop-source-import)
   and opt-in browser and Electron checks for the host's terminal component.
   Hosts should subscribe to `onResize` so rapid window changes reach the
   PTY after a deferred fit. Desktop selects its own version. The Web
   package remains private.
+- Web 0.6.33 measures tall glyphs and descenders when sizing rows.
+  The private Web package and Desktop import exclude the Remote Control
+  phone page. The Mac app still bundles the page.
 - Keep up to eight panes across tabs and splits in one local or SSH
   workspace with a matching helper. Reattaching restores the same shells,
   tab order, divider positions and focus. Reopening a workspace preserves

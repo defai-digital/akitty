@@ -1,5 +1,5 @@
 /** Phone-side remote control client: pairing, WebSocket stream, renderer and input. */
-import { CanvasRenderer } from '../renderer';
+import { CanvasRenderer } from '../lib/renderer';
 import { applyCtrl, keyBarBytes, softKeyboardBytes } from './key-bar';
 import type { KeyBarKey } from './key-bar';
 import { MAX_PASTE_BYTES, encodeInput, encodePaste, parseServerMessage } from './protocol';

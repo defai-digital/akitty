@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { CellFlags } from '../types';
+import { CellFlags } from '../lib/types';
 import { RemoteScreenBuffer } from './screen-buffer';
 import type { RemoteCell, ScreenMessage } from './protocol';
 

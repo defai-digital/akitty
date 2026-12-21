@@ -1,8 +1,8 @@
 /** Latest phone screen as an IRenderable, rebuilt from non-default wire cells. */
-import { isRenderableCodepoint } from '../codepoint';
-import type { IRenderable } from '../renderer';
-import { CellFlags } from '../types';
-import type { TerminalCell } from '../types';
+import { isRenderableCodepoint } from '../lib/codepoint';
+import type { IRenderable } from '../lib/renderer';
+import { CellFlags } from '../lib/types';
+import type { TerminalCell } from '../lib/types';
 import type { RemoteCell, ScreenMessage } from './protocol';
 
 interface RGB {

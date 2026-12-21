@@ -9,7 +9,7 @@ export default defineConfig({
   test: {
     // Happy DOM, because jsdom rejects some of the synthetic events these tests dispatch.
     environment: "happy-dom",
-    include: ["lib/**/*.test.ts", "test/firefox-home.test.ts"],
+    include: ["lib/**/*.test.ts", "remote/**/*.test.ts", "test/firefox-home.test.ts"],
     setupFiles: ["./test/setup.ts"],
   },
 })

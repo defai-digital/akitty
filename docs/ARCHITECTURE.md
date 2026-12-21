@@ -934,6 +934,12 @@ app are separate. A reauthored DOM/Canvas frontend provides an xterm.js-style AP
 It runs in browsers on Windows, Linux and macOS. Version 0.6 changes the old
 engine-specific exports; see the package README migration notes.
 
+The native [Remote Control](#remote-control) phone page imports the canvas
+renderer from `lib/`. Its separate entry point in `packages/akitty-web/remote/`
+belongs to the Mac app bundle. The private package, standalone ES module and
+Desktop source export all exclude the phone client. Type checking and Vitest
+cover both source directories.
+
 The package does not spawn a PTY. The host starts the shell on that operating system, writes output into the
 terminal, and receives keystrokes from the terminal. Browser keyboard events supply Ctrl, Alt, and Meta. Ctrl+C is
 the interrupt on every platform, and links open on Ctrl-click or Command-click. A Windows `file://` wasm path is

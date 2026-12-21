@@ -42,6 +42,27 @@ class WebSourceTests(unittest.TestCase):
             web["export"](self.path, self.files, self.version)
         self.verify()
 
+    def test_desktop_import_keeps_the_renderer_and_excludes_the_phone_client(self):
+        entry = f"{self.commit}:{web['PACKAGE']}/remote/main.ts"
+        self.assertEqual(web["git"]("cat-file", "-t", entry), b"blob\n")
+        self.assertIn("lib/renderer.ts", self.files)
+        self.assertEqual([name for name in self.files if "remote" in name.split("/")[:-1]], [])
+
+    def test_previous_web_pin_still_reproduces_its_original_file_set(self):
+        # That tree included the phone client under lib/. A new exclusion
+        # in the snapshot reader would change an already pinned import.
+        revision = "906fc12aefb6a625580185975cfe282d0ac8777d"
+        try:
+            web["git"]("rev-parse", "--verify", "--quiet", revision + "^{commit}")
+        except subprocess.CalledProcessError:
+            if web["git"]("rev-parse", "--is-shallow-repository").strip() == b"true":
+                self.skipTest("Earlier Web pin unavailable in a shallow checkout")
+            raise
+        files = web["snapshot"](revision, "0.6.32")
+        self.assertIn("lib/remote/main.ts", files)
+        self.assertEqual(web["digest"](files["SOURCE.json"]),
+                         "513722cdcc6b13077f0d9e3b52bc070e85b5bdd9f36b4eae93684f29208e31be")
+
     def test_partial_exports_leave_no_files_and_can_be_retried(self):
         output = self.path.parent / "retry"
         with self.assertRaises(TypeError):

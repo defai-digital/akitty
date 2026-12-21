@@ -23,8 +23,8 @@ test("an offline package consumer can render with default and explicit WASM URLs
     const [archive] = JSON.parse(npm(root, "pack", "--json", "--pack-destination", directory))
     const files = archive.files.map(({ path }: { path: string }) => path) as string[]
     expect(files).toEqual(expect.arrayContaining(["LICENSE", "LICENSE-GHOSTTY", "ENGINE_LICENSES.txt", "PROVENANCE.md",
-      "lib/index.ts", "types/index.d.ts", "akitty-vt.wasm", "wasm-provenance.json"]))
-    expect(files.filter(path => /(^|\/)(test|browser|playwright-report|test-results)\/|\.test\.ts$|test-helpers/.test(path))).toEqual([])
+      "lib/index.ts", "lib/renderer.ts", "types/index.d.ts", "akitty-vt.wasm", "wasm-provenance.json"]))
+    expect(files.filter(path => /(^|\/)(test|browser|remote|playwright-report|test-results)\/|\.test\.ts$|test-helpers/.test(path))).toEqual([])
     cpSync(join(root, "test/consumer"), directory, { recursive: true })
     writeFileSync(join(directory, "package.json"), JSON.stringify({
       name: "isolated-web-host", private: true, type: "module",

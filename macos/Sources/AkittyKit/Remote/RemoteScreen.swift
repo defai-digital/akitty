@@ -38,7 +38,7 @@ struct RemoteScreenRows: Equatable, Sendable {
 /// state the phone draws is exported; clipboard, links, images, selection and search stay
 /// on the Mac.
 enum RemoteScreen {
-    // These limits must match the phone validator in packages/akitty-web/lib/remote/protocol.ts.
+    // These limits must match the phone validator in packages/akitty-web/remote/protocol.ts.
     // Text limits are measured in UTF-16 code units like JavaScript's String.length.
     static let maxCols = 1024
     static let maxRows = 512

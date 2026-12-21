@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify production dependency resolution and owned WASM artifact provenance."""
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -25,7 +26,7 @@ web = root / 'packages/akitty-web'
 assert not violations('akitty-vt.wasm', (web / 'akitty-vt.wasm').read_bytes()), 'WASM contains private build data'
 exports = json.loads((web / 'package.json').read_text())['exports']
 assert './akitty-vt.wasm' in exports and './ghostty-vt.wasm' not in exports
-for path in (web / 'lib').rglob('*.ts'):
+for path in chain((web / 'lib').rglob('*.ts'), (web / 'remote').rglob('*.ts')):
     if path.name.endswith('.test.ts') or path.name == 'test-helpers.ts':
         continue
     assert not re.search(r'ghostty|alacritty|@cmux', path.read_text(), re.I), f'Old engine binding: {path.relative_to(root)}'
