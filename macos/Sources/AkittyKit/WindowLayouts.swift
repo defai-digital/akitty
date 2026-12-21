@@ -235,6 +235,14 @@ extension WindowLayout.Tab {
 @MainActor enum WindowLayoutGeometry {
     static let minimumSize = NSSize(width: 400, height: 250)
 
+    static func workspaceContentSize(_ stored: WorkspaceLayout.WindowSize?, available: NSSize?) -> NSSize {
+        let standard = NSSize(width: 1000, height: 650)
+        guard let stored, stored.isValid else { return standard }
+        let limit = available ?? standard
+        return NSSize(width: max(minimumSize.width, min(CGFloat(stored.width), limit.width.rounded(.down))),
+                      height: max(minimumSize.height, min(CGFloat(stored.height), limit.height.rounded(.down))))
+    }
+
     static func restoredFrame(_ values: [Double]) -> NSRect {
         func component(_ index: Int, _ fallback: CGFloat) -> CGFloat {
             guard values.indices.contains(index), values[index].isFinite else { return fallback }

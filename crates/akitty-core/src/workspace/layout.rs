@@ -18,6 +18,17 @@ pub(super) enum Placement {
 pub(super) struct Layout {
     selected: u32,
     tabs: Vec<Tab>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window_size: Option<WindowSize>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct WindowSize {
+    width: u16,
+    height: u16,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -93,7 +104,15 @@ impl Tab {
 
 impl Layout {
     pub(super) fn new() -> Self {
-        Self { selected: 1, tabs: vec![Tab::new(1)] }
+        Self::with_tabs(vec![Tab::new(1)])
+    }
+
+    fn with_tabs(tabs: Vec<Tab>) -> Self {
+        Self {
+            selected: 1, tabs,
+            #[cfg(target_os = "macos")]
+            window_size: None,
+        }
     }
 
     pub(super) fn has_stacks(&self) -> bool {
@@ -102,6 +121,12 @@ impl Layout {
 
     /// Saving geometry cannot add, hide, duplicate or delete a live shell.
     pub(super) fn validate(&self, ids: impl Iterator<Item = u32>) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(size) = &self.window_size
+            && (!(400..=16_384).contains(&size.width) || !(250..=16_384).contains(&size.height))
+        {
+            return Err("Invalid workspace window size.".into());
+        }
         let mut missing: BTreeSet<_> = ids.collect();
         if !(1..=MAX_PANES).contains(&missing.len())
             || !(1..=MAX_PANES).contains(&self.tabs.len())
@@ -200,7 +225,7 @@ impl Starter {
         let tabs = ids.chunks(2).map(|panes| Tab {
             panes: panes.to_vec(), focused: panes[0], weights: vec![1; panes.len()], row_weights: None,
         }).collect();
-        Layout { selected: 1, tabs }
+        Layout::with_tabs(tabs)
     }
 }
 

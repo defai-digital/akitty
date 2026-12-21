@@ -589,7 +589,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         guard let session = opening.sessions.first else { throw AkittyError.core("No panes in this workspace.") }
         var mounted = false
         defer { if !mounted { opening.discard() } }
-        let controller = try TerminalWindow(app: self, workspaceSession: session)
+        let controller = try TerminalWindow(app: self, workspaceSession: session, workspaceSize: opening.layout?.windowSize)
         do { try controller.restoreWorkspace(opening) }
         catch { controller.window?.close(); throw error }
         mounted = true

@@ -1,5 +1,9 @@
 # Unreleased
 
+- Reattaching a local workspace restores its window size when it fits on
+  the current display. This helps keep a wrapped shell prompt from
+  redrawing over earlier output. Older helpers and SSH workspaces use
+  the usual starting size.
 - Reopening a workspace waits until a pane status message is on screen
   before adding its glass effect. This avoids display updates for unused
   backgrounds after detach. Short messages now fit on first appearance.

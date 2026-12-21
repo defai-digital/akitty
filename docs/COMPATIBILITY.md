@@ -83,8 +83,14 @@ the window, the suite also moves an invisible test window between them.
 The [window lifecycle tests](../macos/Tests/AkittyKitTests/WorkspaceTests.swift)
 close an occluded three-pane window without animation, then verify that
 the original workspace identity, shell PID and keyboard focus return in a
-new window with default transitions. The tests leave screen locking and
-sleep settings alone. A [simulated wake](../macos/Tests/AkittyKitTests/SleepWakeTests.swift)
+new window with default transitions. A second test uses a wrapped
+`/bin/sh` prompt and a resize trap. It checks the shell PID, screen
+text and grid after reattaching, then checks that an intentional
+resize reaches the shell. A separate test restores a resized five-pane
+workspace without re-enabling local review. The [size tests](../macos/Tests/AkittyKitTests/WorkspaceWindowSizeTests.swift)
+simulate a smaller visible area, full-screen entry and a failed save
+during a later resize. They leave screen locking and sleep settings alone.
+A [simulated wake](../macos/Tests/AkittyKitTests/SleepWakeTests.swift)
 checks immediate refresh in both tabs and verifies all four original
 shells, including an ordinary terminal, with fresh replies. [Physical
 sleep and wake](../CONTRIBUTING.md#check-system-sleep-and-wake) remain

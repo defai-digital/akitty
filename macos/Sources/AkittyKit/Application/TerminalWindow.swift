@@ -96,16 +96,25 @@ import AppKit
     let workspace: WorkspaceTarget?
     private(set) var workspaceBar: WorkspaceBar?
     private var workspaceController: WorkspaceLayoutController?
+    private var fullScreenSession = false
     private var endingWorkspace = false
     private var searchRequest = 0
-    init(app: AkittyApplication, headless: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil, createInitialTab: Bool = true, workspaceSession: TerminalSession? = nil) throws {
+    init(app: AkittyApplication, headless: Bool = false, directory: String? = nil, profile: UUID? = nil, restoredText: String? = nil, createInitialTab: Bool = true,
+         workspaceSession: TerminalSession? = nil, workspaceSize: WorkspaceLayout.WindowSize? = nil) throws {
         workspace = workspaceSession?.workspace
         self.headless = headless
         self.directory = directory
         self.profile = profile
         self.app = app
-        let window = NSWindow(contentRect: NSRect(x: 0,y: 0,width: 1000,height: 650), styleMask: [.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView], backing: .buffered, defer: false)
-        window.title = TabTitle.appName; window.minSize = NSSize(width: 400,height: 250); window.center()
+        let style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        // Mount the panes at the restored width. Even a temporary resize
+        // can cause shells to redraw a wrapped prompt over retained output.
+        let stored = workspaceSession?.workspacePane?.attachment.supportsWindowSize == true ? workspaceSize : nil
+        let screen = stored == nil ? nil : NSScreen.main ?? NSScreen.screens.first
+        let available = screen.map { NSWindow.contentRect(forFrameRect: $0.visibleFrame, styleMask: style).size }
+        let size = WindowLayoutGeometry.workspaceContentSize(stored, available: available)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: style, backing: .buffered, defer: false)
+        window.title = TabTitle.appName; window.minSize = WindowLayoutGeometry.minimumSize; window.center()
         // The tabs take the title's place in the title bar; the title stays set for the Window menu,
         // Mission Control and assistive technology.
         window.titlebarAppearsTransparent = true; window.titleVisibility = .hidden
@@ -1306,7 +1315,7 @@ import AppKit
             if item === tabs.selectedTabViewItem { selected = focused }
             rows.append(tab)
         }
-        return selected.map { WorkspaceLayout(selected: $0, tabs: rows) }
+        return selected.map { WorkspaceLayout(selected: $0, tabs: rows, windowSize: workspaceController?.windowSize) }
     }
 
     func splitViewDidResizeSubviews(_ notification: Notification) {
@@ -1461,8 +1470,20 @@ import AppKit
         }
     }
 
+    private func recordWorkspaceSize() {
+        guard let workspaceController, let window, !closing, !fullScreenSession,
+              !window.styleMask.contains(.fullScreen), !window.isMiniaturized else { return }
+        workspaceController.resized(to: window.contentRect(forFrameRect: window.frame).size)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        if window?.inLiveResize == false { recordWorkspaceSize() }
+    }
+    func windowDidEndLiveResize(_ notification: Notification) { recordWorkspaceSize() }
+    func windowWillEnterFullScreen(_ notification: Notification) { fullScreenSession = true }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { fullScreenSession = false }
     func windowDidEnterFullScreen(_ notification: Notification) { layoutTitlebar() }
-    func windowDidExitFullScreen(_ notification: Notification) { layoutTitlebar() }
+    func windowDidExitFullScreen(_ notification: Notification) { fullScreenSession = false; layoutTitlebar() }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let quickDismiss { quickDismiss(); return false }
         if workspace != nil || panes.isEmpty || panes.allSatisfy({ $0.terminal.snapshot?.exited == true }) { return true }

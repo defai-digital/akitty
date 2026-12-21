@@ -7,6 +7,7 @@ import AppKit
     private weak var window: TerminalWindow?
     private let attachment: WorkspaceAttachment
     private var lastSaved: WorkspaceLayout
+    private(set) var windowSize: WorkspaceLayout.WindowSize?
     private var pending = false
     private var saving = false
     private var finishing = false
@@ -16,6 +17,16 @@ import AppKit
         self.window = window
         self.attachment = attachment
         self.lastSaved = layout
+        windowSize = layout.windowSize
+    }
+
+    func resized(to size: NSSize) {
+        guard attachment.supportsWindowSize, !finishing,
+              let width = Int(exactly: size.width.rounded()), let height = Int(exactly: size.height.rounded()) else { return }
+        let next = WorkspaceLayout.WindowSize(width: width, height: height)
+        guard next.isValid, next != windowSize else { return }
+        windowSize = next
+        changed()
     }
 
     func changed() {
@@ -40,7 +51,11 @@ import AppKit
                 case .success:
                     self.lastSaved = layout
                     self.changed()
-                case .failure(let error): self.window?.active?.show(error)
+                case .failure(let error):
+                    self.window?.active?.show(error)
+                    // A resize or focus edit may have arrived while saving.
+                    // Only schedule that newer geometry, never the refused save.
+                    if let latest = self.window?.workspaceLayout(), latest != layout { self.changed() }
                 }
             }
         }

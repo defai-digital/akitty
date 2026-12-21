@@ -39,6 +39,46 @@ fn reattach(daemon: &Daemon) -> (Client, Value) {
 }
 
 #[test]
+fn only_mac_layout_writers_retain_bounded_window_dimensions() {
+    let daemon = Daemon::start();
+    let mut client = daemon.connect();
+    let reply = ok(client.rpc(json!({"op":"create_layout","name":"group","shell":"/bin/sh"})));
+    assert_eq!(reply["supports_window_size"], cfg!(target_os = "macos"));
+    let original = reply["layout"].clone();
+    assert!(original.get("window_size").is_none());
+    let mut saved = original.clone();
+    for (width, height) in [(400, 250), (16_384, 16_384), (768, 542)] {
+        saved["window_size"] = json!({"width":width,"height":height});
+        let result = client.rpc(json!({"op":"save_layout","layout":saved}));
+        assert_eq!(result["ok"], cfg!(target_os = "macos"));
+    }
+    for size in [
+        json!({"width":399,"height":250}), json!({"width":400,"height":249}),
+        json!({"width":16_385,"height":542}), json!({"width":768,"height":16_385}),
+        json!({"width":768,"height":542,"x":0}), json!({"width":768}),
+        json!({"width":768.5,"height":542}), json!({"width":768,"height":-1}),
+    ] {
+        let mut invalid = original.clone();
+        invalid["window_size"] = size;
+        assert_eq!(client.rpc(json!({"op":"save_layout","layout":invalid}))["ok"], false);
+    }
+    drop(client);
+    let (mut client, restored) = reattach(&daemon);
+    let expected = if cfg!(target_os = "macos") { &saved } else { &original };
+    assert_eq!(&restored, expected);
+    let added = client.add(1, "split");
+    assert_eq!(added["layout"].get("window_size"), expected.get("window_size"));
+    let removed = ok(client.rpc(json!({"op":"end_panes","panes":[2]})));
+    assert_eq!(&removed["layout"], expected);
+    // An older writer can still save the flat layout and clear the old size.
+    ok(client.rpc(json!({"op":"save_layout","layout":original})));
+    drop(client);
+    let (mut client, restored) = reattach(&daemon);
+    assert_eq!(restored, original);
+    ok(client.rpc(json!({"op":"end"})));
+}
+
+#[test]
 fn compact_binary_and_json_snapshots_share_the_same_workspace_connection() {
     let daemon = Daemon::start();
     for grouped in [false, true] {

@@ -287,7 +287,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(connection.isConnected)
     }
 
-    private func editConnection(reply: String, log: URL? = nil, truncate: Bool = false) throws -> WorkspaceConnection {
+    func editConnection(reply: String, log: URL? = nil, truncate: Bool = false,
+                        rejectFirstSizeUntil: URL? = nil) throws -> WorkspaceConnection {
         let helper = FileManager.default.temporaryDirectory.appendingPathComponent("layout-reply-\(UUID().uuidString)")
         addTeardownBlock { try? FileManager.default.removeItem(at: helper) }
         let script = #"""
@@ -298,8 +299,17 @@ final class WorkspaceTests: XCTestCase {
             request = json.loads(stream.read(int.from_bytes(header, 'big')))
             data = b'{"version":1,"ok":true,"data":{}}'
             if "EDIT_LOG" in os.environ:
+                size = request.get("layout", {}).get("window_size", {})
                 with open(os.environ["EDIT_LOG"], "a") as log:
-                    print(request["op"], request.get("placement", "-"), file=log)
+                    print(request["op"], size.get("width", request.get("placement", "-")), file=log)
+            if request["op"] == "save_layout" and "REFUSE_SIZE_UNTIL" in os.environ:
+                import time
+                path = os.environ.pop("REFUSE_SIZE_UNTIL")
+                for _ in range(300):
+                    if os.path.exists(path):
+                        break
+                    time.sleep(0.01)
+                data = b'{"version":1,"ok":false,"error":"Layout refused."}'
             if request["op"] in ("add_pane", "end_panes"):
                 data = os.environ["REPLY"].encode()
                 if os.environ.get("TRUNCATE") == "1":
@@ -312,6 +322,7 @@ final class WorkspaceTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
         var env = ProcessInfo.processInfo.environment
         env["REPLY"] = reply; env["EDIT_LOG"] = log?.path; env["TRUNCATE"] = truncate ? "1" : nil
+        env["REFUSE_SIZE_UNTIL"] = rejectFirstSizeUntil?.path
         return try WorkspaceConnection(host: nil, helper: helper, environment: env)
     }
 
@@ -1469,6 +1480,7 @@ final class WorkspaceTests: XCTestCase {
         hidden.frame.size.width = 0
         for pane in hidden.arrangedSubviews { pane.frame.size.width = 0 }
         let saved = try XCTUnwrap(window.workspaceLayout())
+        XCTAssertEqual(saved.windowSize, .init(width: 768, height: 542))
         XCTAssertEqual(saved.selected, 5)
         XCTAssertEqual(saved.tabs[0].focused, 1)
         XCTAssertEqual(Double(saved.tabs[0].weights[0]), 280_000, accuracy: 12_000)

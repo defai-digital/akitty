@@ -377,9 +377,13 @@ impl Attachment<'_> {
         Ok(Arc::clone(&self.pane(&mut self.sessions.entries(), id)?.session))
     }
 
-    fn layout(&self) -> Result<Layout, String> {
+    fn opening_reply(&self) -> Result<serde_json::Value, String> {
         self.require_layout()?;
-        Ok(self.entry(&mut self.sessions.entries())?.layout.clone())
+        let layout = self.entry(&mut self.sessions.entries())?.layout.clone();
+        // Bind the optional geometry to this writer, including when the
+        // local review channel opens a different connection from hello.
+        Ok(json!({"layout":layout, "workspace_id":self.template.id,
+                  "supports_window_size":cfg!(target_os = "macos")}))
     }
 
     fn save(&self, layout: Layout) -> Result<(), String> {
@@ -636,9 +640,7 @@ fn handle_action<'a>(
                     ClientLayout::Tabs { supports_stacks: listed.supports_stacks })?,
                 _ => unreachable!(),
             };
-            let response = if layouts {
-                json!({"layout":owner.layout()?, "workspace_id":owner.template.id})
-            } else { json!({}) };
+            let response = if layouts { owner.opening_reply()? } else { json!({}) };
             *attached = Some(owner);
             response
         }

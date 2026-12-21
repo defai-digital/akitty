@@ -481,7 +481,9 @@ fn open_reviews(terminal: &mut Attachment<'_>, data: UnixStream, peer: peer::Tok
         controls.push(reviews.open(pane, &workspace)?);
     }
     let response = if terminal.layouts {
-        json!({"layout":terminal.layout()?, "workspace_id":terminal.template.id, "controls":controls})
+        let mut reply = terminal.opening_reply()?;
+        reply["controls"] = Value::Array(controls);
+        reply
     } else {
         // Existing clients pass the entire response into the strict bind frame.
         let mut record = controls.pop().ok_or(STALE)?;

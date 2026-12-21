@@ -305,6 +305,11 @@ import XCTest
         let old = try XCTUnwrap(owner.active)
         let id = try XCTUnwrap(old.session.workspacePane?.attachment.workspaceID)
         let order = owner.panes.map { $0.terminal.session.workspacePane?.id }
+        let window = try XCTUnwrap(owner.window)
+        let area = window.screen.map { window.contentRect(forFrameRect: $0.visibleFrame).size }
+        let normal = NSSize(width: min(860, floor(area?.width ?? 860)), height: min(540, floor(area?.height ?? 540)))
+        window.setContentSize(normal)
+        window.layoutIfNeeded()
         old.send("echo $$ > overview-before\r")
         let before = fixture.root.appendingPathComponent("overview-before")
         try await fixture.wait { (try? Data(contentsOf: before).isEmpty) == false }
@@ -338,6 +343,7 @@ import XCTest
         let active = try XCTUnwrap(current.active)
         XCTAssertEqual(active.session.workspacePane?.attachment.workspaceID, id)
         XCTAssertEqual(current.panes.map { $0.terminal.session.workspacePane?.id }, order)
+        XCTAssertEqual(current.window?.contentView?.bounds.size, normal)
         XCTAssertEqual(current.panes.count, 5)
         XCTAssertTrue(current.panes.allSatisfy { !$0.terminal.session.acceptsLocalAgentRequests })
         XCTAssertTrue(overview.openPaneCount.stringValue.contains("0 of 5 open panes"))

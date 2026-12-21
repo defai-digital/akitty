@@ -422,6 +422,16 @@ have been created. On connection loss, check again before attempting
 another create. A complete group may already exist. Older helpers cannot
 interpret this operation as a one-pane creation.
 
+A layout opening can also report `supports_window_size: true` for that
+writer. Only a local Mac connection with a workspace ID and this flag
+may include `"window_size":{"width":768,"height":542}` in `layout`.
+These are integer content dimensions in points. Width must be 400–16,384
+and height 250–16,384. Invalid saves leave the prior layout intact.
+The initial layout omits the pair. Adding or removing panes preserves
+it, and saving a layout without it clears it. Both ordinary and reviewed
+openings use the same rules. Never send or apply dimensions over SSH.
+Linux helpers reject the field on save. Older helpers omit the flag.
+
 An example layout with two tabs and three panes follows.
 
 ```json

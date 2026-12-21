@@ -470,6 +470,15 @@ width-only changes from undoing a row edit. PTY resize uses the settled
 grid on the next main queue turn, so mounting siblings does not resize
 a running shell to a temporary full-window grid.
 
+On this Mac the writer can also retain the last normal window content
+size in points with the layout. The app records a resize after a drag
+settles and skips full-screen transitions and minimised windows. Before
+mounting any panes it limits the saved size to the visible area of the
+current display. This avoids an extra resize on reattach that can make
+a shell redraw a wrapped prompt over earlier output. The helper keeps
+the pair in memory and drops it when a legacy client saves a layout
+without dimensions. There is no position, display ID or extra file.
+
 With three or more panes an AppKit divider can redistribute space
 across multiple siblings. During restoration each divider temporarily
 lowers the holding priority of its two neighbors. The split reinstates

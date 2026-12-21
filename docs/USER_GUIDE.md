@@ -166,6 +166,12 @@ Workspace…** for account usage. Detached panes and exited shells kept for
 review still occupy slots. If there is no room, choose a smaller layout or
 end a pane you no longer need. Detaching leaves its slot in use.
 
+When you resize a local workspace window, the current Mac helper remembers
+its width and height while the workspace lives. Reattaching uses that size
+if it fits on your display. A smaller display, a font change or changing
+the dividers can still cause a shell to redraw. The window opens centred.
+SSH workspaces and older helpers use the standard window size.
+
 Reorder tabs in the same window and drag the dividers to resize the panes.
 When you press **⌘D**, the new column goes on the right and the
 existing columns keep their relative widths.
