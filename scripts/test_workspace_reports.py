@@ -976,17 +976,23 @@ class WorkspaceReports(unittest.TestCase):
                 nvim = versions["nvim"].replace("NVIM v", "Neovim ")
                 tools += f", {nvim}, {versions['tmux']}"
             system = set()
-            for mode, label, seconds in (("quick", "immediate", 0), ("away", "60 seconds away", 60)):
-                filename = f"workspace-{name}-{mode}-52ec221.json"
-                with self.subTest(report=filename):
-                    data = json.loads((base / filename).read_bytes())
-                    self.assertEqual((data["platform"], data["helper_sha256"]), (platform, helper))
-                    system.add(data["os_release"])
-                    for key in ("versions", "panes", "tabs", "architecture"):
-                        self.assertEqual(data[key], earlier[key])
-                    self.assertEqual((data["reattachments"], data["detached_seconds_per_round"]), (1000, seconds))
-                    self.assertIn(f"| [{title}, {label}](qualification/{filename}) | {tools} and a shell | "
-                                  f"{data['elapsed_seconds']:,.3f} |", text)
+            for revision, schema in (("52ec221", 1), ("76996e6", 2)):
+                for mode, label, seconds in (("quick", "immediate", 0), ("away", "60 seconds away", 60)):
+                    filename = f"workspace-{name}-{mode}-{revision}.json"
+                    with self.subTest(report=filename):
+                        data = json.loads((base / filename).read_bytes())
+                        self.assertEqual((data["platform"], data["helper_sha256"]), (platform, helper))
+                        self.assertEqual(data["schema"], schema)
+                        system.add(data["os_release"])
+                        for key in ("versions", "panes", "tabs", "architecture"):
+                            self.assertEqual(data[key], earlier[key])
+                        self.assertEqual((data["reattachments"], data["detached_seconds_per_round"]), (1000, seconds))
+                        self.assertIn(f"| [{title}, {label}](qualification/{filename}) | {tools} and a shell | "
+                                      f"{data['elapsed_seconds']:,.3f} |", text)
+                        if schema == 2:
+                            waits = data["detached_waits_ns"]
+                            self.assertIn(f"| {title}, {label} | {min(waits):,} | {median(waits):,.1f} | "
+                                          f"{max(waits):,} | {sum(waits) / 1e9:,.6f} |", text)
             self.assertEqual(len(system), 1)
 
     def check_programs(self, data, filename):

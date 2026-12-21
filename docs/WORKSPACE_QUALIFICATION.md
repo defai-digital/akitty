@@ -1,6 +1,6 @@
 # Persistent workspace qualification
 
-These development runs started on 17–19 December 2026 UTC. The Mac was an Apple
+These development runs started on 17–20 December 2026 UTC. The Mac was an Apple
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
@@ -40,7 +40,7 @@ tests verify execution separately with files written by private shells.
 | Q8. Foreground input P95 ≤ 100 ms | [Input under output](PERFORMANCE.md#workspace-output-across-displays) uses eight continuously updating background panes. | Check performance on the second Mac. The probe excludes hardware keyboard and panel response time. |
 | Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment), [500 shutdowns](PERFORMANCE.md#daemon-memory-after-workspace-shutdown), [detached host counters](#host-memory-after-detaching) and [interactive workloads](PERFORMANCE.md#workspace-output-across-displays) cover different costs. | The hidden comparison at `ed62246` stopped three times and remains inconclusive. Review individual increases above 10%, including the Mac's 52.177% post-shutdown RSS increase, separately from combined totals and long-run growth. |
 | Q10. Paired throughput | [Two sets of 24 pairs](PERFORMANCE.md#workspace-pty-and-headless-checks) against 2.7.3. The [repeat](PERFORMANCE.md#repeat-after-workspace-transport-changes) found a 3.96% median drop in native synchronized-screen throughput with 11 losses over 5%. | Track that workload and investigate any reproducible decline over 5% on the candidate. |
-| Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, offscreen software and Metal image replacement across tabs, and input regressions. [Live editors](#editor-and-shell-checks-after-the-pty-startup-changes) cover file writes and resize signals. | Exercise real input methods and third-party programs interactively. |
+| Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, offscreen software and Metal image replacement across tabs, and input regressions. [Live editors](#measuring-waits-and-checking-fresh-resize-signals) cover file writes and resize signals. | Exercise real input methods and third-party programs interactively. |
 | Q12. Local decisions | [Approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) cover concurrent decisions, cancellation, expiry, detach and uncertain delivery. The [private host](SIRI.md#test-app-intents-in-a-private-app) checks refusal when a signing identity cannot be verified. | Confirm the target, one-shot decision and receipt in the Developer ID signed app. Keep SSH preview assessment separate. |
 | Q13. Wake and helper loss | [Delayed screens](../macos/Tests/AkittyKitTests/WorkspaceDelayTests.swift), [two groups of panes](../macos/Tests/AkittyKitTests/WorkspaceWakeTests.swift) and [four shell identities](../macos/Tests/AkittyKitTests/SleepWakeTests.swift) use simulated wake. [Reconnection](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) checks replacement and removal. | Run the [physical sleep and wake checks](../CONTRIBUTING.md#check-system-sleep-and-wake) with local and SSH workspaces. |
 | Q14. Accessibility | [System accessibility audit](../macos/Tests/AkittyKitTests/WorkspaceAccessibilityTests.swift) and keyboard tests exercise review controls and workspace selection. | Have a person complete the [VoiceOver and keyboard walkthrough](ACCESSIBILITY.md#workspace-walkthrough) and record the outcome. |
@@ -951,6 +951,44 @@ that was reset after each marker. It could also be set between rounds.
 These checks use scripted input. Physical input methods, visual rendering
 and custom editor configurations need separate tests.
 
+### Measuring waits and checking fresh resize signals
+
+The [updated harness](../scripts/qualify-workspace-tools.py) at `76996e6`
+used the same helpers and editor versions as the preceding tests. Each
+platform ran its immediate test first, then used a new daemon for the
+one-minute waits. The runs started on 20 December. The two platforms
+shared the same Mac. Linux ran in isolated containers.
+
+| Run | Programs | Elapsed s | Reattaches · files · grids · signals |
+| --- | --- | ---: | ---: |
+| [Mac, immediate](qualification/workspace-macos-vim-quick-76996e6.json) | Vim 9.1 and a shell | 13.288 | 1,000 · 1,000 · 2,000 · 1,000 |
+| [Mac, 60 seconds away](qualification/workspace-macos-vim-away-76996e6.json) | Vim 9.1 and a shell | 60,020.593 | 1,000 · 1,000 · 2,000 · 1,000 |
+| [Linux, immediate](qualification/workspace-linux-editors-quick-76996e6.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell | 251.102 | 1,000 · 2,000 · 4,000 · 2,000 |
+| [Linux, 60 seconds away](qualification/workspace-linux-editors-away-76996e6.json) | Vim 9.0, Neovim 0.7.2, tmux 3.3a and a shell | 60,017.466 | 1,000 · 2,000 · 4,000 · 2,000 |
+
+Each grid check now includes the daemon snapshot dimensions and row
+count as well as the program marker. After each reattachment, the test reads
+the resize signal counter in the shell and, on Linux, in the shell
+inside tmux. Each counter must then increase and each shell must report
+the new dimensions. The signal column counts successful checks. It
+does not count individual signals. The test compares each file after
+every write and checks that the editors, tmux server and inner shell
+exit during cleanup.
+
+| Run | Shortest wait ns | Median wait ns | Longest wait ns | Total wait s |
+| --- | ---: | ---: | ---: | ---: |
+| Mac, immediate | 959 | 1,959.0 | 20,958 | 0.002200 |
+| Mac, 60 seconds away | 60,000,016,125 | 60,006,525,979.0 | 60,010,100,375 | 60,006.055977 |
+| Linux, immediate | 5,792 | 82,083.5 | 192,750 | 0.081971 |
+| Linux, 60 seconds away | 60,000,049,130 | 60,001,595,577.0 | 60,010,175,743 | 60,002.438457 |
+
+Each report retains all 1,000 waits. The clock measures the pause
+between confirmation of detach and the next connection attempt.
+Immediate runs request a zero-second wait. The difference between
+elapsed time and total wait includes startup, resizing, program
+responses, file checks and teardown. These scripted tests make no
+measurement of keyboard input or display latency.
+
 ## Concurrent agent sessions
 
 | Run | Simultaneous Muse Code processes | Verified ACP responses on screen | Reattachments | Clean exits |
@@ -1356,6 +1394,8 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac host interruptions after the window close change | `8f40f57` | `8f40f57` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac editor reattachments, immediate and one minute | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux editor reattachments, immediate and one minute | `8acf561` | `52ec221` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
+| Mac editors with measured waits | `52ec221` | `76996e6` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Linux editors with measured waits | `8acf561` | `76996e6` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
 | Mac host interruptions after relay cleanup | `f8ffd84` | `f8ffd84` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after status overlay changes | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux shell cycles and SSH interruptions | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
