@@ -836,8 +836,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
         if (ended || disposed || reconnecting) return;
         const event = rawEvent as PointerEvent;
         if (secondaryTouch(event) || (event.button !== undefined && event.button > 0)) return;
-        // WebKit can blur an already focused button as the press starts.
-        event.preventDefault();
+        // Prevent WebKit's mouse press from blurring a focused arrow. Cancelling
+        // a touch press here would also suppress the click for a short tap.
+        if (event.pointerType === 'mouse') event.preventDefault();
         suppressClick = false;
         stop();
         holding = true;

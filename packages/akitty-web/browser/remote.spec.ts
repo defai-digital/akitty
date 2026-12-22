@@ -61,11 +61,14 @@ test("a shared pane cancels unfinished input on switch and repeats a held arrow 
   await expect.poll(() => inputs.slice(1)).toEqual([{ t: "input", pane: "1", data: "中文" }])
 
   const up = page.locator('.remote-keybar [data-key="up"]')
+  await up.tap()
+  await expect.poll(() => inputs.slice(2)).toEqual([{ t: "input", pane: "1", data: "\x1b[A" }])
+  await expect(input).toBeFocused()
   await up.focus()
   await up.hover()
   await page.mouse.down()
   try {
-    await expect.poll(() => inputs.length).toBeGreaterThanOrEqual(4)
+    await expect.poll(() => inputs.length).toBeGreaterThanOrEqual(5)
   } finally {
     await page.mouse.up()
   }
