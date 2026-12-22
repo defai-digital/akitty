@@ -12,12 +12,6 @@ struct RemotePaneItem {
 /// Floating panel for one Remote Control share. It only renders state and forwards button
 /// actions; the controller owns the session. Closing the panel during a share only hides it.
 @MainActor final class RemoteControlPanel: NSPanel, NSWindowDelegate {
-    enum DownloadState: Equatable {
-        case idle
-        case downloading(progress: Double)
-        case failed(String)
-    }
-
     var onAllow: (() -> Void)?
     var onDeny: (() -> Void)?
     var onStop: (() -> Void)?
@@ -67,7 +61,6 @@ struct RemotePaneItem {
     private var panesVisible = true
     private var closingFromUser = false
     private var isNotInstalled = false
-    private var downloadState: DownloadState = .idle
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 460),
@@ -87,7 +80,7 @@ struct RemotePaneItem {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func render(_ state: RemoteShareSession.State) {
+    func render(_ state: RemoteShareSession.State, download: CloudflaredManager.DownloadState = .idle) {
         for group in [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, failureGroup, installGroup, panesGroup] {
             group.isHidden = true
         }
@@ -117,7 +110,6 @@ struct RemotePaneItem {
             if message == RemoteTunnelError.notInstalledMessage {
                 installGroup.isHidden = false
                 isNotInstalled = true
-                downloadState = .idle
             } else {
                 failureGroup.isHidden = false
                 failureLabel.isHidden = false
@@ -132,7 +124,7 @@ struct RemotePaneItem {
             stopButton.isHidden = true
             closeButton.isHidden = false
         }
-        applyDownloadState()
+        applyDownloadState(download)
         applyPanesVisibility()
         fit()
     }
@@ -158,9 +150,9 @@ struct RemotePaneItem {
     }
 
     /// Updates the install section while the not-installed state stays on screen.
-    func renderDownload(_ state: DownloadState) {
-        downloadState = state
-        applyDownloadState()
+    func renderDownload(_ state: CloudflaredManager.DownloadState) {
+        guard isNotInstalled else { return }
+        applyDownloadState(state)
         fit()
     }
 
@@ -180,10 +172,10 @@ struct RemotePaneItem {
         panesGroup.isHidden = !(panesVisible && !paneItems.isEmpty)
     }
 
-    private func applyDownloadState() {
+    private func applyDownloadState(_ state: CloudflaredManager.DownloadState) {
         guard isNotInstalled else { return }
         allowButton.keyEquivalent = ""
-        switch downloadState {
+        switch state {
         case .idle:
             downloadExplanation.isHidden = false
             downloadButton.isHidden = false
@@ -210,7 +202,7 @@ struct RemotePaneItem {
             downloadErrorLabel.isHidden = false
             downloadErrorLabel.stringValue = message
             retryDownloadButton.isHidden = false
-            retryButton.isHidden = true
+            retryButton.isHidden = false
             downloadButton.keyEquivalent = ""
             retryDownloadButton.keyEquivalent = "\r"
         }

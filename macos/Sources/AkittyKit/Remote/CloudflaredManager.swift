@@ -90,16 +90,19 @@ import Foundation
         URL(fileURLWithPath: managedPath).deletingLastPathComponent().deletingLastPathComponent()
     }
 
-    /// True only when the pinned version's binary is at the managed path.
+    /// True when the pinned binary at the managed path can be executed.
     var hasCurrentManagedCopy: Bool {
         var info = stat()
         guard lstat(managedPath, &info) == 0 else { return false }
-        return (info.st_mode & S_IFMT) == S_IFREG
+        return (info.st_mode & S_IFMT) == S_IFREG && isExecutable(managedPath)
     }
 
-    /// True while the active share runs the managed copy.
+    /// True while the active share runs any version stored in the managed folder.
     var isManagedCopyInUse: Bool {
-        pathInUse() == managedPath
+        guard let path = pathInUse() else { return false }
+        let runningBinary = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        let managedDirectory = managedDirectoryURL.resolvingSymlinksInPath()
+        return runningBinary.pathComponents.starts(with: managedDirectory.pathComponents)
     }
 
     /// Re-locates cloudflared with the PATH the tunnel uses and reads its version.
@@ -160,6 +163,8 @@ import Foundation
         guard (info.st_mode & S_IFMT) == S_IFDIR else {
             throw RemovalError.filesystem("the managed cloudflared path is not a folder.")
         }
+        // Earlier entries may have been removed before an error on a later entry.
+        defer { refresh() }
         do {
             let children = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
             for child in children { try removeItem(at: child) }
@@ -168,7 +173,6 @@ import Foundation
         } catch {
             throw RemovalError.filesystem(error.localizedDescription)
         }
-        refresh()
     }
 
     // MARK: Source
@@ -275,9 +279,9 @@ import Foundation
     private func finishInstall(_ result: Result<String, CloudflaredInstallError>) {
         guard installing else { return }
         installing = false
+        refresh()
         switch result {
         case .success:
-            refresh()
             download = .idle
         case .failure(let error):
             download = .failed(message: error.errorDescription ?? "Could not install cloudflared.")

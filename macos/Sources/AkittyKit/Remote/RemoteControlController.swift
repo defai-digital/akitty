@@ -54,19 +54,12 @@ extension Notification.Name {
         cloudflared.pathInUse = { [weak self] in self?.isActive == true ? self?.launchedPath : nil }
         downloadObserver = cloudflared.$download.sink { [weak self] state in
             guard let self, let panel = self.panel else { return }
-            switch state {
-            case .downloading(let progress):
-                panel.renderDownload(.downloading(progress: progress))
-            case .failed(let message):
-                panel.renderDownload(.failed(message))
-            case .idle:
-                // A download started in Settings still retries this panel if it is still showing
-                // the not-installed state.
-                if self.panel === panel, case .failed(let message)? = self.session?.state,
-                   message == RemoteTunnelError.notInstalledMessage,
-                   self.cloudflared.installation != nil {
-                    self.retry()
-                }
+            panel.renderDownload(state)
+            // A completed download retries an open panel waiting for an installation.
+            if state == .idle, self.panel === panel,
+               self.session?.state == .failed(RemoteTunnelError.notInstalledMessage),
+               self.cloudflared.installation != nil {
+                self.retry()
             }
         }
     }
@@ -170,7 +163,7 @@ extension Notification.Name {
         panel.onDeny = { [weak self] in self?.session?.deny() }
         panel.onStop = { [weak self] in self?.stop() }
         panel.onRetry = { [weak self] in self?.retry() }
-        panel.onDownload = { [weak self] in self?.downloadCloudflared() }
+        panel.onDownload = { [weak self] in self?.cloudflared.install { _ in } }
         panel.onClose = { [weak self] in self?.panelClosed() }
         panel.onTogglePane = { [weak self] identifier, share in self?.togglePane(identifier, share: share) }
         panel.onRefreshPanes = { [weak self] in self?.refreshPanelPanes() }
@@ -258,36 +251,8 @@ extension Notification.Name {
         return left == right ? lhs < rhs : left < right
     }
 
-    /// Downloads the pinned cloudflared build only after the user clicks the button. A
-    /// running download is not cancelled by Stop; it simply finishes installing and leaves
-    /// the ended session alone.
-    private func downloadCloudflared() {
-        guard let panel else { return }
-        if case .downloading(let progress) = cloudflared.download {
-            panel.renderDownload(.downloading(progress: progress))
-        } else {
-            panel.renderDownload(.downloading(progress: 0))
-        }
-        cloudflared.install { [weak self, weak panel] result in
-            guard let self, let panel, self.panel === panel else { return }
-            switch result {
-            case .success:
-                if case .failed(let message)? = self.session?.state,
-                   message == RemoteTunnelError.notInstalledMessage {
-                    self.retry()
-                }
-            case .failure(let error):
-                panel.renderDownload(.failed(error.errorDescription ?? "Could not install cloudflared."))
-            }
-        }
-    }
-
     private func render(_ state: RemoteShareSession.State) {
-        panel?.render(state)
-        // A download started earlier, here or in Settings, may still be running.
-        if case .failed(RemoteTunnelError.notInstalledMessage) = state, case .downloading(let progress) = cloudflared.download {
-            panel?.renderDownload(.downloading(progress: progress))
-        }
+        panel?.render(state, download: cloudflared.download)
         switch state {
         case .ended(let reason):
             // A hidden panel has nobody to explain the end to; keeping it would leak it.

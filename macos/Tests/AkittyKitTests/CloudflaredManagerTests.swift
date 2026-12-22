@@ -375,7 +375,99 @@ private final class FetchBox: @unchecked Sendable {
         XCTAssertFalse(manager.hasManagedCopy)
     }
 
+    func testFailedDownloadRefreshesCopiesAddedDuringTheDownload() async throws {
+        let root = try makeRoot()
+        let managed = managedPath(in: root)
+        let box = FetchBox()
+        let started = expectation(description: "fetch started")
+        box.onStart = { DispatchQueue.main.async { started.fulfill() } }
+        let manager = CloudflaredManager(pathEnvironment: { nil }, managedPath: managed.path,
+                                         isExecutable: { $0 == managed.path && FileManager.default.isExecutableFile(atPath: $0) },
+                                         installerFactory: {
+            CloudflaredInstaller(managedPath: managed.path, fetch: { _, completion in box.store(completion) })
+        })
+        let finished = expectation(description: "download finished")
+        manager.install { _ in finished.fulfill() }
+        await fulfillment(of: [started], timeout: 5)
+        XCTAssertFalse(manager.hasManagedCopy)
+        try writeExecutable(fakeScript, to: managed)
+        box.complete(with: root, root: root, fail: .download("offline"))
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertTrue(manager.hasManagedCopy)
+        XCTAssertEqual(manager.installation?.path, managed.path)
+    }
+
     // MARK: Removal
+
+    func testNonExecutableManagedCopyCanBeDownloadedAgain() throws {
+        let root = try makeRoot()
+        let managed = managedPath(in: root)
+        try writeExecutable(fakeScript, to: managed)
+        let manager = CloudflaredManager(pathEnvironment: { nil }, managedPath: managed.path,
+                                         isExecutable: { $0 == managed.path && FileManager.default.isExecutableFile(atPath: $0) })
+        manager.refresh()
+        XCTAssertEqual(manager.installation?.path, managed.path)
+        XCTAssertTrue(manager.hasCurrentManagedCopy)
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: managed.path)
+        manager.refresh()
+        XCTAssertNil(manager.installation)
+        XCTAssertFalse(manager.hasCurrentManagedCopy, "Settings should offer a fresh download")
+        XCTAssertTrue(manager.hasManagedCopy, "Settings should still offer removal")
+    }
+
+    func testRemoveManagedCopyRefusesAnOlderCopyInUseThroughPATH() throws {
+        let root = try makeRoot()
+        let managed = managedPath(in: root)
+        let support = managed.deletingLastPathComponent().deletingLastPathComponent()
+        let older = support.appendingPathComponent("2024.1.0/cloudflared")
+        try writeExecutable(fakeScript, to: older)
+        let aliasDirectory = root.appendingPathComponent("bin")
+        try FileManager.default.createDirectory(at: aliasDirectory, withIntermediateDirectories: true)
+        let alias = aliasDirectory.appendingPathComponent("cloudflared")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: older)
+        var runningPath: String? = alias.path
+        let manager = CloudflaredManager(pathEnvironment: { aliasDirectory.path }, managedPath: managed.path,
+                                         isExecutable: { $0 == alias.path && FileManager.default.isExecutableFile(atPath: $0) },
+                                         versionReader: { _, completion in completion("2024.1.0") },
+                                         pathInUse: { runningPath })
+        manager.refresh()
+        XCTAssertEqual(manager.installation?.path, alias.path)
+        XCTAssertTrue(manager.isManagedCopyInUse)
+        XCTAssertThrowsError(try manager.removeManagedCopy()) { error in
+            XCTAssertEqual(error as? CloudflaredManager.RemovalError, .inUse)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: older.path))
+
+        runningPath = nil
+        try manager.removeManagedCopy()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: older.path))
+        XCTAssertNil(manager.installation)
+    }
+
+    func testRemovalFailureRefreshesTheInstallationAfterPartialRemoval() throws {
+        let root = try makeRoot()
+        let support = root.appendingPathComponent("Akitty/cloudflared")
+        for version in ["2024.1.0", "2026.12.2"] {
+            try writeExecutable(fakeScript, to: support.appendingPathComponent("\(version)/cloudflared"))
+        }
+        let folders = try FileManager.default.contentsOfDirectory(at: support, includingPropertiesForKeys: nil)
+        // Hold the binary in the second folder in place so removing it fails after the first is gone.
+        let managed = folders[0].appendingPathComponent("cloudflared")
+        let remaining = folders[1].appendingPathComponent("cloudflared")
+        try XCTSkipIf(chflags(remaining.path, UInt32(UF_IMMUTABLE)) != 0, "File flags unavailable")
+        defer { _ = chflags(remaining.path, 0) }
+        let manager = CloudflaredManager(pathEnvironment: { nil }, managedPath: managed.path,
+                                         isExecutable: { $0 == managed.path && FileManager.default.isExecutableFile(atPath: $0) })
+        manager.refresh()
+        XCTAssertEqual(manager.installation?.path, managed.path)
+
+        XCTAssertThrowsError(try manager.removeManagedCopy())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: managed.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: remaining.path))
+        XCTAssertNil(manager.installation)
+        XCTAssertTrue(manager.hasManagedCopy)
+    }
 
     func testRemoveManagedCopyRemovesOldVersionsAndKeepsOutsideFiles() throws {
         let root = try makeRoot()

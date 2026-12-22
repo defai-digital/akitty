@@ -194,16 +194,22 @@ private final class FakeTunnel: RemoteTunnel {
     var onStop: (() -> Void)?
     private var exited: ((Int32) -> Void)?
     let url: URL
+    private let startError: RemoteTunnelError?
 
-    init(url: URL = URL(string: "https://test-tunnel.trycloudflare.com")!) {
+    init(url: URL = URL(string: "https://test-tunnel.trycloudflare.com")!, startError: RemoteTunnelError? = nil) {
         self.url = url
+        self.startError = startError
     }
 
     func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
         starts += 1
         self.port = port
         self.exited = exited
-        ready(.success(url))
+        if let startError {
+            ready(.failure(startError))
+        } else {
+            ready(.success(url))
+        }
     }
 
     func stop() {
@@ -1853,6 +1859,53 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertFalse(controller.isActive)
         XCTAssertFalse(controller.isPanelVisible)
         XCTAssertEqual(tunnel.stops, 1)
+    }
+
+    func testPanelShowsTheEarlierSettingsDownloadFailureAndAllowsRetry() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let error = CloudflaredInstallError.download("offline")
+        let cloudflared = CloudflaredManager(pathEnvironment: { nil }, isExecutable: { _ in false },
+                                             installerFactory: {
+            CloudflaredInstaller(fetch: { _, completion in completion(.failure(error)) })
+        })
+        let downloadFinished = expectation(description: "Settings download finished")
+        cloudflared.install { _ in downloadFinished.fulfill() }
+        await fulfillment(of: [downloadFinished], timeout: 5)
+        let message = try XCTUnwrap(error.errorDescription)
+        XCTAssertEqual(cloudflared.download, .failed(message: message))
+
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let missing = FakeTunnel(startError: .notInstalled)
+        let available = FakeTunnel()
+        var canStart = false
+        let assets = bundledAssets
+        let controller = RemoteControlController(makeTunnel: { canStart ? available : missing },
+                                                 assets: { assets[$0] },
+                                                 makeReadiness: { ImmediateReadiness() },
+                                                 cloudflared: cloudflared)
+        defer { controller.stop(); terminal.shutdown() }
+        controller.start(for: terminal, anchor: nil)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while controller.isActive, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(controller.isActive)
+        XCTAssertEqual(missing.starts, 1)
+        let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? RemoteControlPanel }.last { $0.isVisible })
+
+        func visibleViews(_ view: NSView) -> [NSView] {
+            guard !view.isHidden else { return [] }
+            return [view] + view.subviews.flatMap(visibleViews)
+        }
+        let views = visibleViews(try XCTUnwrap(panel.contentView))
+        XCTAssertTrue(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue == message })
+        let buttons = views.compactMap { $0 as? NSButton }
+        XCTAssertTrue(buttons.contains { $0.title == "Retry download" })
+        let retry = try XCTUnwrap(buttons.first { $0.title == "Retry" })
+        canStart = true
+        retry.performClick(nil)
+        let retryDeadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while available.starts == 0, ContinuousClock.now < retryDeadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(available.starts, 1)
     }
 
     func testRetryOrdersPaneIDsNumerically() {

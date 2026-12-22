@@ -10,6 +10,10 @@
   Control**.
 - **Settings → Remote Control** shows which `cloudflared` AkiTTY uses, and can
   download it or remove the downloaded copy.
+- Remote Control shows download errors in both Settings and the sharing panel.
+  You can retry sharing after installing with Homebrew or download a fresh copy
+  if the current one cannot run. Settings refreshes the installation after
+  failed downloads and removals and protects older downloaded copies in use.
 - Settings shows its tabs in the window at every size. They no longer collapse
   into an overflow button in the title bar.
 - Agent commands moved from the AkiTTY, Shell, Edit and Window menus to a new
