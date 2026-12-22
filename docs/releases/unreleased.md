@@ -26,3 +26,6 @@
   An interrupted arrow hold or delayed swipe click no longer sends an
   extra key or selects another pane. The phone stops waiting at the
   original reconnect deadline even after a reload during a retry.
+- After an arrow hold, a delayed pointer click cannot add a step to
+  the next tap. Keyboard and assistive clicks still work if you
+  release outside the button.

@@ -700,6 +700,29 @@ describe('startRemoteClient', () => {
     expect(inputs()).toHaveLength(3);
   });
 
+  test('a delayed pointer click after the next short arrow tap cannot add a second step', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((m) => m.t === 'input');
+    const click = () => up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    up.dispatchEvent(pointerEvent('pointerdown', 20, 20));
+    vi.advanceTimersByTime(400);
+    up.dispatchEvent(pointerEvent('pointerup', 20, 20));
+    expect(inputs()).toHaveLength(1);
+    up.dispatchEvent(pointerEvent('pointerdown', 20, 20, 2));
+    up.dispatchEvent(pointerEvent('pointerup', 20, 20, 2));
+    click();
+    expect(inputs()).toHaveLength(2);
+    vi.advanceTimersByTime(300);
+    click();
+    expect(inputs()).toHaveLength(2);
+    up.dispatchEvent(pointerEvent('pointerdown', 20, 20, 3));
+    up.dispatchEvent(pointerEvent('pointerup', 20, 20, 3));
+    click();
+    expect(inputs()).toHaveLength(3);
+  });
+
   test('a second touch on a held arrow cannot restart the delay or release it', async () => {
     vi.useFakeTimers();
     const { root, socket } = await goLive();
@@ -2258,6 +2281,22 @@ describe('startRemoteClient', () => {
     expect(inputs()).toEqual([{ t: 'input', data: '\x03', pane: '1' }]);
   });
 
+  test('a click without pointer or keyboard events still works after leaving a held arrow', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+
+    up.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    vi.advanceTimersByTime(400);
+    up.dispatchEvent(new Event('pointerleave'));
+    expect(inputs()).toHaveLength(1);
+    up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    expect(inputs()).toHaveLength(2);
+    up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(inputs()).toHaveLength(2);
+  });
+
   test('a stale arrow hold suppression does not swallow the next keyboard or pointer activation', async () => {
     vi.useFakeTimers();
     const { root, socket } = await goLive();
@@ -2271,8 +2310,10 @@ describe('startRemoteClient', () => {
     vi.advanceTimersByTime(1000);
     expect(inputs()).toHaveLength(1);
 
-    up.dispatchEvent(new Event('keydown'));
-    up.dispatchEvent(new Event('click'));
+    up.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }));
+    expect(inputs()).toHaveLength(2);
+    up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(inputs()).toHaveLength(2);
     expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b[A', pane: '1' });
 

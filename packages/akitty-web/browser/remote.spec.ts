@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
-test("a shared pane cancels unfinished input on switch and repeats a held arrow until release", async ({ page }) => {
+test("a shared pane cancels unfinished input on switch and repeats a held arrow until release", async ({ page, browserName }) => {
   // Keep the native page layout and browser click sequence. Only the Mac is simulated.
   const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
   const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
@@ -61,19 +61,38 @@ test("a shared pane cancels unfinished input on switch and repeats a held arrow 
   await expect.poll(() => inputs.slice(1)).toEqual([{ t: "input", pane: "1", data: "中文" }])
 
   const up = page.locator('.remote-keybar [data-key="up"]')
+  const arrow = { t: "input", pane: "1", data: "\x1b[A" }
   await up.tap()
-  await expect.poll(() => inputs.slice(2)).toEqual([{ t: "input", pane: "1", data: "\x1b[A" }])
+  await expect.poll(() => inputs.slice(2)).toEqual([arrow])
+  await expect(input).toBeFocused()
+  await up.click()
+  await expect.poll(() => inputs.slice(2)).toEqual([arrow, arrow])
   await expect(input).toBeFocused()
   await up.focus()
   await up.hover()
   await page.mouse.down()
   try {
-    await expect.poll(() => inputs.length).toBeGreaterThanOrEqual(5)
+    await expect.poll(() => inputs.length).toBeGreaterThanOrEqual(6)
   } finally {
     await page.mouse.up()
   }
   await expect(input).toBeFocused()
-  for (const message of inputs.slice(2)) {
-    expect(message).toEqual({ t: "input", pane: "1", data: "\x1b[A" })
+  if (browserName === "chromium") {
+    // Playwright's touchscreen exposes tap only. Hold an emulated touch across the repeat delay.
+    await up.focus()
+    const session = await page.context().newCDPSession(page)
+    const rect = (await up.boundingBox())!
+    const start = inputs.length
+    await session.send("Input.dispatchTouchEvent", {
+      type: "touchStart", touchPoints: [{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }],
+    })
+    try {
+      await expect.poll(() => inputs.length).toBeGreaterThanOrEqual(start + 2)
+    } finally {
+      await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+      await session.detach()
+    }
+    await expect(input).toBeFocused()
   }
+  for (const message of inputs.slice(2)) expect(message).toEqual(arrow)
 })

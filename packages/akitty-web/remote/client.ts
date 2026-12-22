@@ -871,15 +871,17 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       button.addEventListener('pointercancel', release);
       button.addEventListener('pointerleave', release);
       button.addEventListener('blur', stop);
-      button.addEventListener('keydown', () => {
-        suppressClick = false;
-      });
       button.addEventListener('click', (event) => {
-        if (holding && event.detail > 0) return;
-        if (suppressClick) {
-          suppressClick = false;
-          input.focus();
-          return;
+        // A pointer press gets one click or a stream of repeats. A delayed click
+        // from an earlier hold must not add a step after the next tap.
+        // Keyboard and assistive clicks have zero detail and work independently.
+        if (event.detail !== 0) {
+          if (holding) return;
+          if (suppressClick) {
+            input.focus();
+            return;
+          }
+          suppressClick = pressGenerations.has(button);
         }
         press();
         input.focus();
