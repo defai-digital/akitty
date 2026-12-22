@@ -22,3 +22,7 @@
 - The terminal keeps more of a program's final output during short reads
   and slow parsing. It can finish a partial terminal reply when a program
   resumes reading during shutdown.
+- Switching a shared pane cancels unfinished input and resets panning.
+  An interrupted arrow hold or delayed swipe click no longer sends an
+  extra key or selects another pane. The phone stops waiting at the
+  original reconnect deadline even after a reload during a retry.

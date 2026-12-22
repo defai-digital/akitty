@@ -581,10 +581,11 @@ previous or next pane, wrapping around. Swiping left or right across the top
 bar also switches panes. Each row shows the pane's title with **Agent** and
 **Exited** badges when they apply; pick a different pane to switch, pick the
 current pane to just close the list, or tap **Close**. Each pane remembers its
-own zoom. Switching resets the screen view, closes History and any paste
-sheet, cancels a clipboard read, and clears held Ctrl and Alt. At most 4
-switches are allowed per second; extra switches are ignored and the phone
-stays on the current pane.
+own zoom. Switching resets the pan position, closes History and any paste
+sheet, cancels a clipboard read and clears **Ctrl** and **Alt**. Finish
+composing text before switching. A pane change or disconnect discards
+unfinished text and stops held keys. The phone accepts up to 4 switches
+per second and returns to the last accepted pane if you switch too fast.
 
 - **History** fetches up to 200 recent lines of the selected pane from the Mac
   on request, at most once every 2 seconds across all shared panes, and shows

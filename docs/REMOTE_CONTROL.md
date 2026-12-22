@@ -120,12 +120,15 @@ swipe left for the next pane, right for the previous one. Swipes that start on
 **Fit**, **Paste**, or **History** are ignored, and the terminal screen keeps
 its own pan and zoom gestures.
 
-Switching resets the screen view, closes History and any open paste sheet,
-cancels a clipboard read, clears the **Ctrl** and **Alt** latches, and
-restores that pane's remembered zoom. Each shared pane remembers its own
-zoom. At most 4 switches are allowed per second; extra switches are ignored,
-the phone shows **Switching panes too fast.**, and the phone stays on (returns
-to) the current pane until a switch is accepted again.
+Switching panes restores that pane's zoom and resets the pan position.
+It closes History and the paste sheet, cancels pending clipboard reads
+and clears **Ctrl** and **Alt**. Finish composing text before switching.
+The phone discards unfinished text and stops held keys when the pane
+changes or the connection drops.
+
+You can switch up to 4 times per second. If the phone shows **Switching
+panes too fast.**, it returns to the last accepted pane. Wait a moment
+before switching again.
 
 ### Type
 
@@ -201,7 +204,9 @@ when it refuses input. Approvals stay on the Mac.
 After you approve a share, the phone reconnects by itself for up to 2
 minutes if its connection drops, for example when the phone locks, you
 switch apps, the network changes, or Safari reloads the page. The tunnel
-stays open while it waits.
+stays open while it waits. If a retry takes more than 10 seconds to open
+the connection, the phone makes another attempt after a short delay.
+Retries share the same 2-minute limit.
 
 The phone keeps the last screen visible but dimmed and shows
 **Reconnecting…**. Typing, Paste, History and pane switching are blocked

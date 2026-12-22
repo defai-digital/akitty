@@ -212,6 +212,12 @@ const fireBeforeInput = (textarea: HTMLTextAreaElement, inputType: string, data:
   textarea.dispatchEvent(event);
 };
 
+const fireCompositionEnd = (textarea: HTMLTextAreaElement, data: string): void => {
+  const event = new Event('compositionend');
+  Object.defineProperty(event, 'data', { value: data });
+  textarea.dispatchEvent(event);
+};
+
 const parsedMessages = (socket: FakeSocket) => socket.sent.map((data) => JSON.parse(data));
 
 const openPaneSheet = (root: HTMLElement, socket: FakeSocket): HTMLElement => {
@@ -590,6 +596,248 @@ describe('startRemoteClient', () => {
     textarea.dispatchEvent(commit);
     expect(resumedSocket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([]);
     expect(textarea.value).toBe('');
+  });
+
+  for (const action of ['next', 'sheet', 'host', 'round trip']) {
+    test(`switching panes discards unfinished IME input via ${action}`, async () => {
+      const { root, socket } = await goLive();
+      const items = [
+        { id: '1', title: 'shell', agent: false, exited: false },
+        { id: '2', title: 'build', agent: false, exited: false },
+      ];
+      socket.message(panesMessage({ active: '1', items }));
+      const textarea = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+      const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+      textarea.dispatchEvent(new Event('compositionstart'));
+      textarea.value = 'にほ';
+      if (action === 'sheet') {
+        root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+        root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+      } else if (action === 'host') {
+        socket.message(panesMessage({ active: '2', items }));
+      } else {
+        actionButton(root, 'next-pane').click();
+        if (action === 'round trip') actionButton(root, 'prev-pane').click();
+      }
+      const draft = textarea.value;
+      fireCompositionEnd(textarea, '日本');
+      expect(inputs()).toEqual([]);
+      expect(draft).toBe('');
+      expect(textarea.value).toBe('');
+      textarea.dispatchEvent(new Event('compositionstart'));
+      fireCompositionEnd(textarea, '中文');
+      expect(inputs()).toEqual([{ t: 'input', data: '中文', pane: action === 'round trip' ? '1' : '2' }]);
+    });
+  }
+
+  test('a focused arrow repeats until release and then restores typing focus', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((m) => m.t === 'input');
+    up.focus();
+    up.dispatchEvent(pointerEvent('pointerdown', 20, 20));
+    vi.advanceTimersByTime(640);
+    expect(inputs().map((m) => m.data)).toEqual(Array(4).fill('\x1b[A'));
+    up.dispatchEvent(pointerEvent('pointerup', 20, 20));
+    up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    vi.advanceTimersByTime(500);
+    expect(inputs()).toHaveLength(4);
+    expect(document.activeElement).toBe(root.querySelector('.remote-input'));
+  });
+
+  test('an interrupted IME cannot send edits while the system is still composing', async () => {
+    const { root, socket } = await goLive();
+    const textarea = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    openPaneSheet(root, socket);
+    textarea.dispatchEvent(new Event('compositionstart'));
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    for (const inputType of ['insertText', 'deleteContentBackward', 'insertLineBreak']) {
+      const edit = new Event('beforeinput');
+      Object.defineProperties(edit, {
+        data: { value: '日' }, inputType: { value: inputType }, isComposing: { value: true },
+      });
+      textarea.dispatchEvent(edit);
+    }
+    fireCompositionEnd(textarea, '日本');
+    fireBeforeInput(textarea, 'insertText', 'a');
+    expect(parsedMessages(socket).filter((m) => m.t === 'input')).toEqual([{ t: 'input', data: 'a', pane: '2' }]);
+  });
+
+  test('switching panes resets the previous viewport and a pending pinch', async () => {
+    const { root, socket } = await goLive();
+    openPaneSheet(root, socket);
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    stage.scrollLeft = 82;
+    stage.scrollTop = 115;
+    stage.dispatchEvent(new Event('scroll'));
+    stage.dispatchEvent(touchSwipeEvent('touchstart', [[25, 40], [75, 40]]));
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0 }));
+    expect([stage.scrollLeft, stage.scrollTop]).toEqual([0, 0]);
+    stage.dispatchEvent(touchSwipeEvent('touchmove', [[5, 40], [105, 40]]));
+    expect(actionButton(root, 'fit').disabled).toBe(true);
+  });
+
+  test('a delayed click during the next arrow hold cannot send or stop it', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((m) => m.t === 'input');
+    const click = () => up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    up.focus();
+    up.dispatchEvent(pointerEvent('pointerdown', 20, 20));
+    vi.advanceTimersByTime(400);
+    up.dispatchEvent(pointerEvent('pointerup', 20, 20));
+    up.dispatchEvent(pointerEvent('pointerdown', 20, 20, 2));
+    vi.advanceTimersByTime(300);
+    click();
+    expect(inputs()).toHaveLength(1);
+    vi.advanceTimersByTime(180);
+    up.dispatchEvent(pointerEvent('pointerup', 20, 20, 2));
+    expect(document.activeElement).toBe(root.querySelector('.remote-input'));
+    click();
+    expect(inputs()).toHaveLength(3);
+  });
+
+  test('a second touch on a held arrow cannot restart the delay or release it', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((m) => m.t === 'input');
+    const touch = (type: string, id: number) => {
+      const event = pointerEvent(type, 20, 20, id);
+      Object.defineProperties(event, { pointerType: { value: 'touch' }, isPrimary: { value: id === 1 } });
+      up.dispatchEvent(event);
+    };
+    touch('pointerdown', 1);
+    vi.advanceTimersByTime(400);
+    touch('pointerdown', 2);
+    touch('pointerup', 2);
+    touch('pointerleave', 2);
+    vi.advanceTimersByTime(80);
+    expect(inputs()).toHaveLength(2);
+    touch('pointerup', 1);
+    up.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(2);
+  });
+
+  test('the next press does not release a delayed swipe click before its own pointerup', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    openPaneSheet(root, socket);
+    const next = actionButton(root, 'next-pane');
+    const selects = () => parsedMessages(socket).filter((m) => m.t === 'select');
+    const click = () => next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    next.dispatchEvent(pointerEvent('pointerdown', 220, 20));
+    next.dispatchEvent(pointerEvent('pointerup', 150, 20));
+    next.dispatchEvent(pointerEvent('pointerdown', 120, 20, 2));
+    await vi.advanceTimersByTimeAsync(300);
+    click();
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
+    next.dispatchEvent(pointerEvent('pointerup', 120, 20, 2));
+    click();
+    expect(selects()).toHaveLength(2);
+  });
+
+  for (const withPointers of [false, true]) {
+    test(`a completed swipe cancels touch click synthesis but a tap still works (pointers: ${withPointers})`, async () => {
+      const { root, socket } = await goLive();
+      openPaneSheet(root, socket);
+      const next = actionButton(root, 'next-pane');
+      const touch = (endX: number) => {
+        if (withPointers) next.dispatchEvent(pointerEvent('pointerdown', 200, 20));
+        next.dispatchEvent(touchSwipeEvent('touchstart', [[200, 20]]));
+        if (withPointers) next.dispatchEvent(pointerEvent('pointerup', endX, 20));
+        return next.dispatchEvent(touchSwipeEvent('touchend', [[endX, 20]]));
+      };
+      expect(touch(140)).toBe(false);
+      expect(touch(200)).toBe(true);
+      next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      expect(parsedMessages(socket).filter((m) => m.t === 'select').map((m) => m.pane)).toEqual(['2', '1']);
+    });
+  }
+
+  test('a delayed touch click after a top-bar swipe does not advance twice', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.message(panesMessage({
+      items: [
+        { id: '1', title: 'shell', agent: false, exited: false },
+        { id: '2', title: 'build', agent: false, exited: false },
+      ],
+    }));
+    const next = actionButton(root, 'next-pane');
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const click = () => next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    next.dispatchEvent(touchSwipeEvent('touchstart', [[220, 20]]));
+    next.dispatchEvent(touchSwipeEvent('touchend', [[150, 20]]));
+    await vi.advanceTimersByTimeAsync(300);
+    click();
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
+    next.dispatchEvent(pointerEvent('pointerdown', 100, 20));
+    next.dispatchEvent(pointerEvent('pointerup', 100, 20));
+    click();
+    expect(selects()).toHaveLength(2);
+  });
+
+  test('a wake lets a stalled connection attempt time out and resume the normal backoff', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const stalled = FakeSocket.instances[1];
+    await wakeVisible();
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(stalled.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(stalled.closed).toBe(true);
+    stalled.open();
+    expect(stalled.sent).toEqual([]);
+    expect(FakeSocket.instances).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    const current = FakeSocket.instances[2];
+    current.open();
+    current.message({ t: 'resumed' });
+    expect(root.dataset.state).toBe('live');
+  });
+
+  for (const state of [2, 3]) {
+    test(`wake replaces a closing or closed resume socket before its close event (state ${state})`, async () => {
+      vi.useFakeTimers();
+      const { socket, root } = await goLive();
+      socket.closeFromServer();
+      await vi.advanceTimersByTimeAsync(1000);
+      const previous = FakeSocket.instances[1];
+      previous.open();
+      previous.readyState = state;
+      await wakeVisible();
+      await wakeVisible();
+      expect(previous.closed).toBe(true);
+      expect(FakeSocket.instances).toHaveLength(3);
+      previous.closeFromServer();
+      const current = FakeSocket.instances[2];
+      current.open();
+      current.message({ t: 'resumed' });
+      expect(root.dataset.state).toBe('live');
+      expect(parsedMessages(current).map((m) => m.t)).toEqual(['hello']);
+    });
+  }
+
+  test('a pending connection that opens during the wake grace period is kept', async () => {
+    vi.useFakeTimers();
+    const { socket } = await goLive();
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const current = FakeSocket.instances[1];
+    await wakeVisible();
+    await vi.advanceTimersByTimeAsync(2000);
+    current.open();
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(current.closed).toBe(false);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(parsedMessages(current).map((m) => m.t)).toEqual(['hello']);
   });
 
   test('top bar is hidden before live, shows the title and disables Fit at zoom 1', async () => {
@@ -1963,6 +2211,53 @@ describe('startRemoteClient', () => {
     }
   });
 
+  for (const key of ['up', 'ctrl-c', 'ctrl']) {
+    test(`pressing ${key} on another pane cannot send input or set a modifier here`, async () => {
+      vi.useFakeTimers();
+      const { root, socket } = await goLive();
+      const items = [
+        { id: '1', title: 'shell', agent: false, exited: false },
+        { id: '2', title: 'build', agent: false, exited: false },
+      ];
+      socket.message(panesMessage({ items }));
+      const button = keyButton(root, key);
+      const click = () => button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+      const inputs = () => parsedMessages(socket).filter((m) => m.t === 'input' && m.pane === '2');
+      button.dispatchEvent(pointerEvent('pointerdown', 20, 20));
+      if (key === 'up') vi.advanceTimersByTime(400);
+      socket.message(panesMessage({ active: '2', items }));
+      button.dispatchEvent(pointerEvent('pointerup', 20, 20));
+      click();
+      expect(inputs()).toEqual([]);
+      if (key === 'ctrl') expect(button.getAttribute('aria-pressed')).toBe('false');
+      button.dispatchEvent(pointerEvent('pointerdown', 20, 20));
+      button.dispatchEvent(pointerEvent('pointerup', 20, 20));
+      click();
+      if (key === 'ctrl') expect(button.getAttribute('aria-pressed')).toBe('true');
+      else expect(inputs()).toHaveLength(1);
+    });
+  }
+
+  test('a key-bar press cannot cross a reconnect on the same pane', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const button = keyButton(root, 'ctrl-c');
+    button.dispatchEvent(pointerEvent('pointerdown', 20, 20));
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const resumed = FakeSocket.instances[1];
+    resumed.open();
+    resumed.message({ t: 'resumed' });
+    resumed.message(panesMessage());
+    resumed.message(screenMessage({ seq: 8 }));
+    button.dispatchEvent(pointerEvent('pointerup', 20, 20));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    const inputs = () => parsedMessages(resumed).filter((m) => m.t === 'input');
+    expect(inputs()).toEqual([]);
+    button.click();
+    expect(inputs()).toEqual([{ t: 'input', data: '\x03', pane: '1' }]);
+  });
+
   test('a stale arrow hold suppression does not swallow the next keyboard or pointer activation', async () => {
     vi.useFakeTimers();
     const { root, socket } = await goLive();
@@ -2435,6 +2730,29 @@ describe('startRemoteClient', () => {
     expect(FakeSocket.instances).toHaveLength(2);
   });
 
+  for (const event of ['wake connecting', 'wake open', 'open', 'resumed', 'heartbeat']) {
+    test(`expires an overdue reconnect when ${event} runs before the deadline timer`, async () => {
+      vi.useFakeTimers();
+      const { root, socket, storage } = await goLive();
+      socket.closeFromServer();
+      await vi.advanceTimersByTimeAsync(1000);
+      const resume = FakeSocket.instances[1];
+      if (event !== 'wake connecting' && event !== 'open') resume.open();
+      const sent = resume.sent.slice();
+      vi.setSystemTime(Date.now() + 120000);
+      if (event.startsWith('wake')) await wakeVisible();
+      if (event === 'open') resume.open();
+      if (event === 'resumed') resume.message({ t: 'resumed' });
+      if (event === 'heartbeat') await vi.advanceTimersByTimeAsync(20000);
+      expect(root.dataset.state).toBe('ended');
+      expect(storage.data.has('akitty-remote-resume')).toBe(false);
+      expect(resume.closed).toBe(true);
+      expect(resume.sent).toEqual(sent);
+      await vi.advanceTimersByTimeAsync(120000);
+      expect(FakeSocket.instances).toHaveLength(2);
+    });
+  }
+
   test('gives up at the 120 s reconnect deadline, ends the session and clears the token', async () => {
     vi.useFakeTimers();
     const { root, storage } = await goLive();
@@ -2445,11 +2763,50 @@ describe('startRemoteClient', () => {
     expect(root.textContent).toContain('Session ended');
     expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
     expect(storage.data.has('akitty-remote-resume')).toBe(false);
-    expect(FakeSocket.instances).toHaveLength(2);
+    // The first socket was live. Subsequent opens time out after 10 s with
+    // waits of 1, 2, 4 and then 8 s, all inside the original 120 s window.
+    expect(FakeSocket.instances).toHaveLength(9);
+    expect(FakeSocket.instances.slice(1).every((s) => s.closed && s.sent.length === 0)).toBe(true);
 
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(60000);
-    expect(FakeSocket.instances).toHaveLength(2);
+    expect(FakeSocket.instances).toHaveLength(9);
+  });
+
+  for (const elapsed of [90000, 121000]) {
+    test(`reloading after ${elapsed} ms cannot extend the current reconnect window`, async () => {
+      vi.useFakeTimers();
+      const { socket, handle, storage } = await goLive();
+      socket.closeFromServer();
+      handle.dispose();
+      vi.setSystemTime(Date.now() + elapsed);
+      const { root } = setup({ noHash: true, storage });
+      if (elapsed < 120000) {
+        expect(root.dataset.state).toBe('reconnecting');
+        await vi.advanceTimersByTimeAsync(120000 - elapsed - 1);
+        expect(root.dataset.state).toBe('reconnecting');
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        expect(FakeSocket.instances).toHaveLength(1);
+      }
+      expect(root.dataset.state).toBe('ended');
+      expect(storage.data.size).toBe(0);
+    });
+  }
+
+  test('a successful resume clears the previous reconnect deadline', async () => {
+    vi.useFakeTimers();
+    const { socket, handle, storage } = await goLive();
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const resume = FakeSocket.instances[1];
+    resume.open();
+    resume.message({ t: 'resumed' });
+    handle.dispose();
+    vi.setSystemTime(Date.now() + 125000);
+    const { root } = setup({ noHash: true, storage });
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(FakeSocket.instances).toHaveLength(3);
   });
 
   test('reload resume gives up at the deadline measured from page load', async () => {

@@ -61,7 +61,9 @@ export interface RemoteClientHandle {
 
 const PING_INTERVAL = 20000;
 const RESUME_STORAGE_KEY = 'akitty-remote-resume';
+const RECONNECT_DEADLINE_KEY = 'akitty-remote-reconnect-deadline';
 const RECONNECT_DEADLINE = 120000;
+const RESUME_OPEN_TIMEOUT = 10000;
 const RECONNECT_BACKOFF = [1000, 2000, 4000, 8000, 8000] as const;
 const WAKE_PING_TIMEOUT = 3000;
 const NOTICE_DURATION = 4000;
@@ -152,7 +154,30 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       // Keep the token in memory for this page.
     }
   };
+  const storeDeadline = (deadline: number | null): void => {
+    if (!storage) return;
+    try {
+      if (deadline === null) storage.removeItem(RECONNECT_DEADLINE_KEY);
+      else storage.setItem(RECONNECT_DEADLINE_KEY, String(deadline));
+    } catch {
+      // The deadline still applies in memory if sessionStorage is unavailable.
+    }
+  };
+  const reloadDeadline = (): number => {
+    const limit = pageLoadedAt + RECONNECT_DEADLINE;
+    try {
+      const value = storage?.getItem(RECONNECT_DEADLINE_KEY);
+      if (value && value.length <= 16 && /^\d+$/.test(value)) {
+        // A reload may shorten the local wait. It cannot extend the Mac's window.
+        return Math.min(limit, Number(value));
+      }
+    } catch {
+      // Without a saved deadline, start from this page load.
+    }
+    return limit;
+  };
   const clearResumeToken = (): void => {
+    storeDeadline(null);
     memoryResumeToken = '';
     resumeToken = '';
     if (!storage) return;
@@ -418,6 +443,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let reconnectDeadline = 0;
   let reconnectFailures = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let openingTimer: ReturnType<typeof setTimeout> | undefined;
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   let wakePingTimer: ReturnType<typeof setTimeout> | undefined;
   let wakePingSocket: RemoteSocket | null = null;
@@ -433,15 +459,34 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let paneItems: RemotePaneItem[] = [];
   let topbarSwipe: { pointerId?: number; x: number; y: number; ignore: boolean } | null = null;
   let suppressTopbarClick = false;
+  let suppressTopbarPointerClick = false;
   let suppressTopbarClickTimer: ReturnType<typeof setTimeout> | undefined;
   const repeatStops: Array<() => void> = [];
-  const stopAllRepeats = (): void => {
+  const pressGenerations = new WeakMap<EventTarget, number>();
+  let keyGeneration = 0;
+  const cancelKeyPresses = (): void => {
+    keyGeneration++;
     for (const stop of repeatStops) stop();
   };
+  // A click can arrive after a held key was stopped by a pane change or reconnect.
+  const secondaryTouch = (event: PointerEvent) => event.pointerType === 'touch' && !event.isPrimary;
+  keybar.addEventListener('pointerdown', (event) => {
+    if (secondaryTouch(event)) return;
+    if (event.target) pressGenerations.set(event.target, reconnecting ? -1 : keyGeneration);
+  }, true);
+  keybar.addEventListener('click', (event) => {
+    if (!event.target || event.detail === 0) return;
+    const generation = pressGenerations.get(event.target);
+    if (generation === undefined || generation === keyGeneration) return;
+    pressGenerations.delete(event.target);
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
   const clearTopbarSwipe = (): void => {
     topbarSwipe = null;
   };
   const clearTopbarClickSuppression = (): void => {
+    suppressTopbarPointerClick = false;
     suppressTopbarClick = false;
     if (suppressTopbarClickTimer !== undefined) {
       clearTimeout(suppressTopbarClickTimer);
@@ -450,6 +495,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const suppressNextTopbarClick = (): void => {
     suppressTopbarClick = true;
+    suppressTopbarPointerClick = true;
     if (suppressTopbarClickTimer !== undefined) clearTimeout(suppressTopbarClickTimer);
     suppressTopbarClickTimer = setTimeout(() => {
       suppressTopbarClickTimer = undefined;
@@ -540,7 +586,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const stopTimers = (): void => {
     if (pingTimer !== undefined) clearInterval(pingTimer);
     pingTimer = undefined;
-    stopAllRepeats();
+    cancelKeyPresses();
     clearTopbarSwipe();
     clearTopbarClickSuppression();
     clearHistoryPending();
@@ -789,16 +835,18 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       button.addEventListener('pointerdown', (rawEvent) => {
         if (ended || disposed || reconnecting) return;
         const event = rawEvent as PointerEvent;
+        if (secondaryTouch(event) || (event.button !== undefined && event.button > 0)) return;
+        // WebKit can blur an already focused button as the press starts.
+        event.preventDefault();
         suppressClick = false;
-        if (event.button !== undefined && event.button > 0) return;
         stop();
         holding = true;
         delayTimer = setTimeout(() => {
           delayTimer = undefined;
           if (!holding) return;
           suppressClick = true;
+          // Restoring input focus here would blur a focused arrow and stop its hold.
           press();
-          input.focus();
           repeatTimer = setInterval(() => {
             if (!holding) {
               stop();
@@ -808,14 +856,25 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
           }, REPEAT_INTERVAL);
         }, REPEAT_DELAY);
       });
-      button.addEventListener('pointerup', stop);
-      button.addEventListener('pointercancel', stopAndReset);
-      button.addEventListener('pointerleave', stop);
+      const release = (event: PointerEvent): void => {
+        if (secondaryTouch(event)) return;
+        if (event.type === 'pointercancel') {
+          stopAndReset();
+          return;
+        }
+        const repeated = repeatTimer !== undefined;
+        stop();
+        if (repeated && event.type === 'pointerup') input.focus();
+      };
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointercancel', release);
+      button.addEventListener('pointerleave', release);
       button.addEventListener('blur', stop);
       button.addEventListener('keydown', () => {
         suppressClick = false;
       });
-      button.addEventListener('click', () => {
+      button.addEventListener('click', (event) => {
+        if (holding && event.detail > 0) return;
         if (suppressClick) {
           suppressClick = false;
           input.focus();
@@ -861,7 +920,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   appendKey('tilde', '~', { symbols: true });
   appendKey('slash', '/', { symbols: true });
   appendKey('dash', '-', { symbols: true });
-  window.addEventListener('blur', stopAllRepeats);
+  window.addEventListener('blur', cancelKeyPresses);
 
   const focusInput = (): void => {
     if (Date.now() - lastPinchAt < PINCH_TAP_GUARD) return;
@@ -917,7 +976,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       input.value = '';
       return;
     }
-    if (composing) return;
+    if (composing || event.isComposing) return;
     const inputType = typeof event.inputType === 'string' ? event.inputType : '';
     const data = typeof event.data === 'string' ? event.data : null;
     if (inputType === 'insertFromPaste') {
@@ -1140,7 +1199,14 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const switchPane = (paneId: string, userInitiated: boolean): void => {
     if (userInitiated && (ended || disposed || reconnecting)) return;
     clearTopbarSwipe();
-    if (activePane !== null) zoomByPane.set(activePane, zoom);
+    if (activePane !== null && paneItems.some((item) => item.id === activePane)) zoomByPane.set(activePane, zoom);
+    // A late compositionend belongs to the previous pane, even after a round trip.
+    composing = false;
+    input.value = '';
+    pinchActive = false;
+    lastInteractionAt = 0;
+    stage.scrollLeft = ignoreScrollLeft = 0;
+    stage.scrollTop = ignoreScrollTop = 0;
     activePane = paneId;
     buffer = new RemoteScreenBuffer();
     renderer.clear();
@@ -1151,7 +1217,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     cancelClipboardRead();
     setCtrl(false);
     setAlt(false);
-    stopAllRepeats();
+    cancelKeyPresses();
     closePaneSheet();
     zoom = zoomByPane.get(paneId) ?? 1;
     pendingScrollLeft = null;
@@ -1185,8 +1251,10 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const endTopbarSwipe = (x: number, y: number, pointerId?: number): void => {
     const swipe = topbarSwipe;
     topbarSwipe = null;
-    if (!swipe || swipe.ignore) return;
+    if (!swipe) return;
     if (pointerId !== undefined && swipe.pointerId !== undefined && swipe.pointerId !== pointerId) return;
+    clearTopbarClickSuppression();
+    if (swipe.ignore) return;
     const dx = x - swipe.x;
     const dy = y - swipe.y;
     if (Math.abs(dx) < TOPBAR_SWIPE_MIN || Math.abs(dx) <= Math.abs(dy)) return;
@@ -1195,8 +1263,10 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   prevPaneButton.addEventListener('click', () => { stepPane(-1); });
   nextPaneButton.addEventListener('click', () => { stepPane(1); });
   topbar.addEventListener('click', (rawEvent) => {
-    if (!suppressTopbarClick) return;
     const event = rawEvent as MouseEvent;
+    // Compatibility clicks can arrive during the next press. Its release
+    // clears the guard. Keyboard and assistive clicks have zero detail.
+    if (!suppressTopbarClick && !(suppressTopbarPointerClick && event.detail > 0)) return;
     clearTopbarClickSuppression();
     event.stopPropagation();
     event.preventDefault();
@@ -1204,7 +1274,6 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   topbar.addEventListener('pointerdown', (rawEvent) => {
     const event = rawEvent as PointerEvent;
     if (event.button !== undefined && event.button > 0) return;
-    clearTopbarClickSuppression();
     startTopbarSwipe(event.target, event.clientX, event.clientY, event.pointerId);
   });
   topbar.addEventListener('pointerup', (rawEvent) => {
@@ -1214,7 +1283,6 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   topbar.addEventListener('pointercancel', () => { clearTopbarSwipe(); });
   topbar.addEventListener('touchstart', (rawEvent) => {
     const event = rawEvent as TouchEvent;
-    clearTopbarClickSuppression();
     if (!event.touches || event.touches.length !== 1) {
       clearTopbarSwipe();
       return;
@@ -1232,7 +1300,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return;
     }
     endTopbarSwipe(touch.clientX, touch.clientY);
-  });
+    // Cancel click synthesis at the source, including a swipe handled by pointerup.
+    if (suppressTopbarPointerClick) event.preventDefault();
+  }, { passive: false });
   topbar.addEventListener('touchcancel', () => { clearTopbarSwipe(); });
   const renderPaneSheet = (): void => {
     paneSheetList.textContent = '';
@@ -1268,6 +1338,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const handlePanes = (message: PanesMessage): void => {
     paneItems = message.items;
+    for (const id of zoomByPane.keys()) {
+      if (!paneItems.some((item) => item.id === id)) zoomByPane.delete(id);
+    }
     if (message.active !== activePane) {
       switchPane(message.active, false);
       return;
@@ -1308,7 +1381,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     followCursor();
   };
 
+  const cancelOpeningTimer = (): void => {
+    if (openingTimer !== undefined) clearTimeout(openingTimer);
+    openingTimer = undefined;
+  };
+
   const detachSocket = (): void => {
+    cancelOpeningTimer();
     const current = socket;
     socket = null;
     socketOpened = false;
@@ -1369,6 +1448,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     detachSocket();
   };
 
+  // On wake, browser events can run before the overdue deadline timer.
+  const expireReconnect = (): boolean => {
+    if (!reconnecting || Date.now() < reconnectDeadline) return false;
+    endSession('Scan a new QR code on the Mac to reconnect.');
+    return true;
+  };
+
   const armReconnectDeadline = (): void => {
     if (deadlineTimer !== undefined) {
       clearTimeout(deadlineTimer);
@@ -1383,11 +1469,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     deadlineTimer = setTimeout(() => {
       deadlineTimer = undefined;
       if (ended || disposed || !reconnecting) return;
-      if (Date.now() < reconnectDeadline) {
-        armReconnectDeadline();
-        return;
-      }
-      endSession('Scan a new QR code on the Mac to reconnect.');
+      if (!expireReconnect()) armReconnectDeadline();
     }, remaining);
   };
 
@@ -1411,6 +1493,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     reconnecting = false;
     reconnectFailures = 0;
     reconnectDeadline = 0;
+    storeDeadline(null);
     clearReconnectTimers();
     showLive();
   };
@@ -1444,7 +1527,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     helloSent = true;
     sendMessage(helloPayload);
     if (pingTimer === undefined) {
-      pingTimer = setInterval(() => { sendMessage({ t: 'ping' }); }, PING_INTERVAL);
+      pingTimer = setInterval(() => {
+        if (!expireReconnect()) sendMessage({ t: 'ping' });
+      }, PING_INTERVAL);
     }
   };
 
@@ -1459,10 +1544,6 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
       if (ended || disposed || !reconnecting) return;
-      if (Date.now() >= reconnectDeadline) {
-        endSession('Scan a new QR code on the Mac to reconnect.');
-        return;
-      }
       openResumeSocket();
     }, Math.min(delay, remaining));
   };
@@ -1471,11 +1552,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const openResumeSocket = (): void => {
     if (ended || disposed || !reconnecting) return;
-    if (socket !== null) return;
-    if (Date.now() >= reconnectDeadline) {
-      endSession('Scan a new QR code on the Mac to reconnect.');
-      return;
-    }
+    if (expireReconnect() || socket !== null) return;
     const known = knownResumeToken();
     if (!known) {
       endSession('Scan a new QR code on the Mac to reconnect.');
@@ -1490,10 +1567,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const handleReconnectAttemptFailed = (): void => {
     if (ended || disposed || !reconnecting) return;
-    if (Date.now() >= reconnectDeadline) {
-      endSession('Scan a new QR code on the Mac to reconnect.');
-      return;
-    }
+    if (expireReconnect()) return;
     scheduleReconnect(nextReconnectDelay());
   };
 
@@ -1509,8 +1583,10 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (!reconnecting) {
       reconnecting = true;
       reconnectFailures = 0;
-      reconnectDeadline = (fromPageLoad ? pageLoadedAt : Date.now()) + RECONNECT_DEADLINE;
+      reconnectDeadline = fromPageLoad ? reloadDeadline() : Date.now() + RECONNECT_DEADLINE;
+      storeDeadline(reconnectDeadline);
       armReconnectDeadline();
+      if (ended) return;
     }
     clearWakePing();
     cleanupSessionUi();
@@ -1557,28 +1633,15 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const handleWake = (): void => {
-    if (ended || disposed) return;
+    if (ended || disposed || expireReconnect()) return;
     const state = root.dataset.state;
     if (state !== 'live' && !reconnecting) return;
-    const socketOpen = socket !== null && (socket.readyState === undefined || socket.readyState === OPEN);
-    if (socket !== null && socketOpen) {
+    if (socket && (socket.readyState === undefined || socket.readyState === OPEN)) {
       sendWakePing(socket);
       return;
     }
-    if (reconnecting) {
-      if (socket !== null) return;
-      if (Date.now() >= reconnectDeadline) {
-        endSession('Scan a new QR code on the Mac to reconnect.');
-        return;
-      }
-      if (reconnectTimer !== undefined) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = undefined;
-      }
-      openResumeSocket();
-      return;
-    }
-    detachSocket();
+    // Keep a pending handshake. A closing socket may not have delivered its close event yet.
+    if (reconnecting && socket?.readyState === 0) return;
     beginReconnecting(true);
   };
 
@@ -1588,6 +1651,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const handleSocketClose = (socketRef: RemoteSocket, event?: unknown): void => {
     if (socket !== socketRef) return;
+    cancelOpeningTimer();
     socket = null;
     socketOpened = false;
     if (ended || disposed) return;
@@ -1619,6 +1683,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const handleSocketError = (socketRef: RemoteSocket): void => {
     if (socket !== socketRef) return;
     if (ended || disposed) return;
+    cancelOpeningTimer();
     socket = null;
     socketOpened = false;
     if (pingTimer !== undefined) {
@@ -1653,16 +1718,25 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return;
     }
     socket = nextSocket;
+    if (resumeAttempt) {
+      // A network change can leave the browser connecting without an error event.
+      // Bound this attempt independently of the original reconnect deadline.
+      openingTimer = setTimeout(() => {
+        if (socket !== nextSocket || socketOpened || !reconnecting) return;
+        handleSocketError(nextSocket);
+      }, RESUME_OPEN_TIMEOUT);
+    }
     const onOpen = (): void => {
       if (socket !== nextSocket) return;
-      if (ended || disposed) return;
+      if (ended || disposed || expireReconnect()) return;
+      cancelOpeningTimer();
       socketOpened = true;
       sendHello();
     };
     listen(nextSocket, 'open', onOpen);
     listen(nextSocket, 'message', (event: { data?: unknown }) => {
       if (socket !== nextSocket) return;
-      if (ended || disposed) return;
+      if (ended || disposed || expireReconnect()) return;
       const data = event?.data;
       if (typeof data !== 'string') return;
       const message = parseServerMessage(data);
@@ -1687,7 +1761,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     closePaneSheet();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('orientationchange', handleResize);
-    window.removeEventListener('blur', stopAllRepeats);
+    window.removeEventListener('blur', cancelKeyPresses);
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('pageshow', handleWake);
     window.removeEventListener('online', handleWake);

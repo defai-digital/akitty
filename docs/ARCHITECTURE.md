@@ -816,9 +816,12 @@ rate limit, is further limited to 2 pastes per second and is refused while an
 agent controls the pane. The phone checks that an encoded paste stays under
 the 64 KiB WebSocket frame limit. The phone client keeps `activePane`, ignores
 `screen` and `history` messages for another pane, and on a selection change
-resets its screen buffer and clears the canvas, closes History and the paste
-sheet, cancels a clipboard read, clears the Ctrl latch and restores that
-pane's remembered zoom; it sends `select` only for a user-initiated switch to
+resets its screen buffer, canvas and pan position. It closes History and the
+paste sheet, cancels clipboard reads, pinches and unfinished text composition,
+clears both modifier latches and restores the selected pane's zoom. It drops
+zoom settings when panes leave the share. A key press that began before a
+pane switch or disconnect cannot finish on the new target. The phone sends
+`select` only for a user-initiated switch to
 a different pane (picking the active pane just closes the sheet). The title is
 a button showing `▾ <index>/<count>` when more than one pane is shared, and
 opens a pane sheet with each pane's title and **Agent**/**Exited** badges.
@@ -844,12 +847,20 @@ token, as does a live close when no resume token is known; a 1008 during a
 resume attempt stays on the retry path. It retries with 1, 2, 4, 8, then
 8-second backoff, and immediately on a visible `visibilitychange`, `pageshow`
 or `online`, one attempt at a time and ignoring events from stale sockets by
-identity. On wake, if the current socket still reports OPEN, it sends a ping
-and reconnects if no pong arrives within 3 seconds. The 120-second deadline
-runs from the disconnect, or from page load for a reload-resume; at the
-deadline it shows **Session ended** with detail **Scan a new QR code on the
-Mac to reconnect.** and clears the token. On `resumed` it hides the overlay
-and keeps the current screen buffer and canvas; the following full frame
+identity. Each resume socket has 10 seconds to open before the next backoff.
+This limit ends on open and does not apply to initial pairing. On wake, the
+phone first checks the overall deadline. For a current open socket it sends
+a ping and reconnects if no pong arrives within 3 seconds. The 120-second
+deadline runs from the disconnect. During retries the phone stores it in
+`sessionStorage` under `akitty-remote-reconnect-deadline`. A reload uses
+the earlier of that deadline and 120 seconds from page load. With no saved
+deadline the local timer starts at page load. The Mac enforces its own
+deadline throughout. The phone checks the local deadline before sending a
+resume hello or accepting a delayed reply, even if sleep suspended timers.
+At expiry it shows **Session ended** and **Scan a new QR code on the Mac
+to reconnect.** and clears both stored values. On `resumed` it clears the
+saved deadline, hides the overlay and keeps the current screen buffer and
+canvas. The following full frame
 (base 0) replaces the buffer, and only a `panes` change of the active pane
 resets it. It keeps `activePane` until `panes` says otherwise and keeps
 per-pane zoom. A close with reason "replaced" ends at once with **This page
