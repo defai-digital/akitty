@@ -41,9 +41,12 @@ npm --prefix packages/akitty-web run test:browser
 python3 scripts/test_window_batches.py
 # A locked display can leave AppKit animation workers blocked across
 # tests. Run the window-heavy suites in bounded processes after the build.
-window_tests='^AkittyKitTests[.](Agent|(Akitty|CalmChrome|SiriIntent)Tests/|Tab|Window|Workspace)'
+window_tests='^AkittyKitTests[.](Agent|(Akitty|CalmChrome|RemoteNamedTunnelSettings|SiriIntent)Tests/|Tab|Window|Workspace)'
 saved_approval_test='AkittyKitTests.AgentDecisionTests/testAlwaysAllowPersistsOnlyTheExactRequestAndCanBeCleared'
 ax_tests=(
+    'AkittyKitTests.RemoteNamedTunnelSettingsTests/testNotSetUpShowsSetupFields'
+    'AkittyKitTests.RemoteNamedTunnelSettingsTests/testSavedTokenNeverAppearsInAccessibilityTree'
+    'AkittyKitTests.RemoteNamedTunnelSettingsTests/testSetUpShowsSavedAddressAndChangeControls'
     'AkittyKitTests.WorkspaceAccessibilityTests/testSystemAccessibilityForWorkspaceSelectionStatusAndReview'
     'AkittyKitTests.WorkspaceTests/testSystemAccessibilityReadsOnlyVisibleWorkspacePanes'
     'AkittyKitTests.AgentAccessibilityAuditTests/testAgentsSettingsTabReadsEveryAgentAndNamesEveryControl'
