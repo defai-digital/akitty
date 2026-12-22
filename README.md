@@ -16,9 +16,9 @@ the desk, scan a QR code to keep using a pane from your phone.
 [Agents](#work-with-ai-agents) · [Phone](#use-a-pane-from-your-phone) · [User guide](docs/USER_GUIDE.md) ·
 [Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
 
-AkiTTY 2.8.1 lets you switch between up to 16 shared panes on your phone
-and reconnect after a brief drop. It also improves terminal output at exit.
-[2.8.1 release notes](docs/releases/2.8.1.md) ·
+AkiTTY 2.8.2 supports up to four phones at once. Each phone has its own
+panes, approval and sharing controls. You can also use your own Cloudflare address.
+[2.8.2 release notes](docs/releases/2.8.2.md) ·
 [Unreleased changes](docs/releases/unreleased.md)
 
 ## Install
@@ -89,8 +89,12 @@ up to 2 minutes to reconnect. Sharing ends when you click **Stop Sharing**,
 the Mac sleeps or locks, or AkiTTY quits. A phone icon stays in the menu bar
 while sharing is active.
 
-The connection goes through a temporary Cloudflare quick tunnel, so no port is
-opened on your Mac, but Cloudflare can read the session while it is shared.
+To connect another phone, focus an unshared pane and choose **Shell → Share
+Pane to Another Phone…**. Each pane belongs to one phone at a time.
+
+AkiTTY uses a temporary Cloudflare quick tunnel by default. You can configure
+a fixed address for one phone in **Settings → Remote Control**. Cloudflare
+can read the session while it is shared.
 Persistent workspaces cannot be shared yet.
 [Remote Control manual](docs/REMOTE_CONTROL.md) ·
 [Troubleshooting](docs/REMOTE_CONTROL.md#troubleshooting)

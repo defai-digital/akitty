@@ -3,12 +3,12 @@
 Remote Control lets you use up to 16 AkiTTY terminal panes from your phone's
 web browser. Scan a QR code, check that a 6-digit code matches, and click
 **Allow** on the Mac. You can share with up to 4 phones at once. Each phone
-share has its own QR code, 6-digit code, approval, Cloudflare quick tunnel and
+share has its own QR code, 6-digit code, approval, Cloudflare tunnel and
 up to 16 panes. A pane is on one phone at a time. You tick the panes to include
 in the Remote Control panel and switch between them on the phone. The phone
 needs no app, and it does not have to be on the same Wi-Fi network as the Mac.
-The connection goes through a temporary Cloudflare quick tunnel that AkiTTY
-starts and stops for you.
+AkiTTY starts and stops a temporary quick tunnel by default. One phone at a
+time can use [your own address](#use-your-own-address-optional).
 
 **Before you start, know who can see the session.** Cloudflare terminates the
 tunnel's HTTPS, so Cloudflare can read the screen, the History text and

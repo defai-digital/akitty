@@ -35,6 +35,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Workspace cleanup warning and faster escape-heavy output | 2.7.3 | [2.7.3 notes](releases/2.7.3.md) |
 | Phone Remote Control, eight-pane persistent workspaces, and workspace Shortcuts | 2.8.0 | [2.8.0 notes](releases/2.8.0.md) |
 | Share up to 16 ordinary panes with a phone and reconnect after a brief drop | 2.8.1 | [2.8.1 notes](releases/2.8.1.md) |
+| Independent phone shares, optional fixed address and menu changes | 2.8.2 | [2.8.2 notes](releases/2.8.2.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 

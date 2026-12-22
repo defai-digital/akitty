@@ -4,14 +4,14 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 2.8.1 release notes](releases/2.8.1.md) · [2.8.0](releases/2.8.0.md)
+[AkiTTY 2.8.2 release notes](releases/2.8.2.md) · [2.8.1](releases/2.8.1.md)
 
 ## Use the app
 
 | Guide | Covers |
 | --- | --- |
 | [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, window layouts, persistent workspaces of up to eight panes, phone sharing, the Quick Terminal, sounds, agent tasks, settings, and keyboard shortcuts. |
-| [Remote Control](REMOTE_CONTROL.md) | Using a terminal pane from a phone through a Cloudflare quick tunnel: setup, pairing, the phone controls, security and troubleshooting. |
+| [Remote Control](REMOTE_CONTROL.md) | Share panes with up to four phones, configure a tunnel, pair devices and troubleshoot connections. |
 | [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
