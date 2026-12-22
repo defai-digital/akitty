@@ -491,14 +491,37 @@ class WorkspaceReports(unittest.TestCase):
         self.assertIn(report["previous_helper_sha256"], (DOCS / "COMPATIBILITY.md").read_text())
         self.assertIn(report["next_helper_sha256"], text)
 
-    def test_signed_helper_reattachment_and_cleanup_in_three_layouts(self):
+    def test_signed_281_upgrade_preserved_five_shells_across_three_tabs(self):
+        name = "qualification/sparkle-workspace-280-281.json"
+        report = json.loads((DOCS / name).read_bytes())
+        prior = json.loads((DOCS / "qualification/sparkle-workspace-273-280.json").read_bytes())
         text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
-        upgrade = json.loads((DOCS / "qualification/sparkle-workspace-273-280.json").read_bytes())
+        self.assertIn(f"({name})", text)
+        self.assertEqual((report["from"], report["to"], report["result"]), ("2.8.0", "2.8.1", "pass"))
+        self.assertEqual(report["previous_helper_sha256"], prior["next_helper_sha256"])
+        self.assertNotEqual(report["previous_helper_sha256"], report["next_helper_sha256"])
+        self.assertEqual(report["tab_sizes"], [2, 2, 1])
+        self.assertEqual(report["shells"], sum(report["tab_sizes"]))
+        self.assertEqual(report["restored_markers"], ["before", "detached", "installed"])
+        self.assertEqual(report["verified_markers"], report["shells"] * (len(report["restored_markers"]) + 1))
+        for field in ("same_workspace", "same_socket", "same_daemon", "same_shell", "same_layout_and_selection",
+                      "fresh_input", "empty_registry_after_end", "no_children_after_end"):
+            self.assertIs(report[field], True)
+        self.assertEqual(report["sparkle"], prior["sparkle"])
+
+    def test_signed_helper_reattachment_and_cleanup_in_three_layouts(self):
+        for previous, current in (("273", "280"), ("280", "281")):
+            with self.subTest(version=current):
+                self.check_signed_helper(previous, current)
+
+    def check_signed_helper(self, previous, current):
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        upgrade = json.loads((DOCS / f"qualification/sparkle-workspace-{previous}-{current}.json").read_bytes())
         for variant, groups, cycles, interval, step in (
             ("grouped", 8, 1, .5, 3), ("single", 32, 1, 1, 1), ("churn", 4, 100, .5, 3)
         ):
             with self.subTest(workload=variant):
-                path = DOCS / "qualification" / f"workspace-macos-signed-280-{variant}.json"
+                path = DOCS / "qualification" / f"workspace-macos-signed-{current}-{variant}.json"
                 data = json.loads(path.read_bytes())
                 self.assertEqual(data["helper_sha256"], upgrade["next_helper_sha256"])
                 self.assertEqual((data["workspaces"], data["panes_per_workspace"], data.get("cycles", 1)),

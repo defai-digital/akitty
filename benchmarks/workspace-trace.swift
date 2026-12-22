@@ -106,3 +106,42 @@ struct WorkspaceTrace {
         return result
     }
 }
+
+// Never forward arbitrary screen contents. A malformed final marker
+// cannot make an older timing sample describe this exit.
+func workspaceClientFailure(code: UInt32?, lines: [String]) -> String {
+    guard let code else { return "client exited without a status" }
+    let status = "client exited with status \(code)"
+    guard code == 27 || code == 28 else { return status }
+    let reason = code == 27 ? "late wake" : "late finish"
+    let generic = "\(status) (\(reason))"
+    guard let line = lines.last(where: { $0 == "WS_LATE" || $0.hasPrefix("WS_LATE ") }) else { return generic }
+    let fields = line.split(separator: " ")
+    guard fields.count == 4, let tick = UInt32(fields[1]), (1...1400).contains(tick),
+          let wake = UInt64(fields[2]), let finish = UInt64(fields[3]),
+          finish >= wake, finish >= 100_000_000, (wake >= 100_000_000) == (code == 27) else { return generic }
+    return "\(status) (\(reason) at tick \(tick), wake +\(wake) ns, finish +\(finish) ns)"
+}
+
+// A producer can disappear from process accounting before a hidden view
+// receives its exit status. Let pending snapshots arrive after the sample
+// has failed. Cancellation stops observation and preserves the prior
+// failure. PID order does not identify a pane.
+@MainActor func workspaceProducerFailure(
+    _ original: String, until deadline: ContinuousClock.Instant = .now + .seconds(1),
+    observedExit: () -> (pane: Int, message: String)?
+) async -> String {
+    while !Task.isCancelled {
+        if let exit = observedExit() {
+            return "\(original). Separate observation in pane \(exit.pane): \(exit.message)"
+        }
+        // The final sleep can deliver a snapshot too. Read it before
+        // deciding whether there is any time left to wait.
+        let now = ContinuousClock.now
+        guard now < deadline else { break }
+        let next = min(now + .milliseconds(25), deadline)
+        do { try await Task.sleep(until: next, clock: .continuous) }
+        catch { break }
+    }
+    return original
+}

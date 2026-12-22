@@ -1,0 +1,40 @@
+{
+  "started": "2026-12-22T17:05:58+00:00",
+  "previous_helper_sha256": "9f81fa5dc30150ee7e9b6b6c3d365d2f9607cf4efef19492bfffce2ed61eeb90",
+  "from": "2.8.0",
+  "to": "2.8.1",
+  "shells": 5,
+  "same_daemon": true,
+  "same_socket": true,
+  "same_shell": true,
+  "same_layout_and_selection": true,
+  "same_workspace": true,
+  "tab_sizes": [
+    2,
+    2,
+    1
+  ],
+  "verified_markers": 20,
+  "restored_markers": [
+    "before",
+    "detached",
+    "installed"
+  ],
+  "fresh_input": true,
+  "empty_registry_after_end": true,
+  "no_children_after_end": true,
+  "next_helper_sha256": "bcf6143d7a9e4e330ef74d10bf8a94ef6c8793befe75dcbfcf69a9dd60355fdc",
+  "sparkle": [
+    "host",
+    "checking",
+    "found",
+    "downloading",
+    "download_length",
+    "extracting",
+    "ready_to_install",
+    "dismissed",
+    "test_host_exit"
+  ],
+  "result": "pass",
+  "finished": "2026-12-22T17:06:01+00:00"
+}

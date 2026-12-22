@@ -1,7 +1,7 @@
 import Foundation
 
 @main struct WorkspaceTraceTests {
-    static func main() {
+    @MainActor static func main() async {
         var sample = WorkspaceTrace(sequence: 1, base: 7, start: 10)
         let text = "WS001:00000000010002000000!"
         for wrong in ["WS002:00000000010002000000!", "WS001:00000000010002000000", "prefix" + text,
@@ -71,6 +71,57 @@ import Foundation
         precondition(WorkspaceTrace.percentiles([1, .nan], expected: 2).isEmpty)
         precondition(WorkspaceTrace.percentiles([1, 300], expected: 2)["p95"] == 300)
         precondition(WorkspaceTrace.percentiles((1...100).reversed().map(Double.init), expected: 100) == ["p50": 50, "p95": 95, "p99": 99])
+        await checkDelayedExit()
         print("Workspace output and presentation correlation passed")
+    }
+
+    @MainActor private static func checkDelayedExit() async {
+        let original = "producer 2 of 8: proc_pidinfo returned 0 of 96 bytes (errno 3)"
+        var checks = 0
+        let delayed = await workspaceProducerFailure(original) {
+            checks += 1
+            return checks < 3 ? nil : (7, "client exited with status 28")
+        }
+        precondition(checks == 3)
+        precondition(delayed == original + ". Separate observation in pane 7: client exited with status 28")
+        let late = "WS_LATE 97 500000 215000000"
+        let detail = workspaceClientFailure(code: 28, lines: [late])
+        precondition(detail == "client exited with status 28 (late finish at tick 97, wake +500000 ns, finish +215000000 ns)")
+        let generic = "client exited with status 28 (late finish)"
+        for newer in ["WS_LATE unrelated text", "WS_LATE 0 20 123456789", "WS_LATE 97 200 99999999",
+                      "WS_LATE 97 110000000 210000000", "WS_LATE 97 50 220000000 extra"] {
+            precondition(workspaceClientFailure(code: 28, lines: [late, newer]) == generic)
+        }
+        let wake = "WS_LATE 1400 100000000 100000000"
+        precondition(workspaceClientFailure(code: 27, lines: [wake]) ==
+                     "client exited with status 27 (late wake at tick 1400, wake +100000000 ns, finish +100000000 ns)")
+        for invalid in ["WS_LATE", "WS_LATE 1401 100000000 150000000", "WS_LATE 97 200000000 100000000", late] {
+            precondition(workspaceClientFailure(code: 27, lines: [wake, invalid]) == "client exited with status 27 (late wake)")
+        }
+        let final = await workspaceProducerFailure(original, until: .now) { (3, "client exited with status 42") }
+        precondition(final == original + ". Separate observation in pane 3: client exited with status 42")
+        precondition(workspaceClientFailure(code: 42, lines: [late]) == "client exited with status 42")
+        let noStatus = await workspaceProducerFailure(original) {
+            (1, workspaceClientFailure(code: nil, lines: [late]))
+        }
+        precondition(noStatus == original + ". Separate observation in pane 1: client exited without a status")
+        let unknown = await workspaceProducerFailure(original) { nil }
+        precondition(unknown == original)
+        let cancelled = Task { @MainActor in
+            await workspaceProducerFailure(original) { preconditionFailure("cancelled probe read a view") }
+        }
+        cancelled.cancel()
+        let result = await cancelled.value
+        precondition(result == original)
+        let interrupted = Task { @MainActor in
+            var reads = 0
+            let text = await workspaceProducerFailure(original) {
+                reads += 1
+                withUnsafeCurrentTask { $0?.cancel() }
+                return nil
+            }
+            precondition(reads == 1 && text == original)
+        }
+        await interrupted.value
     }
 }

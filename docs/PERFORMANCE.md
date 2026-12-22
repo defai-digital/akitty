@@ -1128,6 +1128,51 @@ did not change between the initial reading and checks at 1, 10 and
 30 seconds. These observations leave the cause of the RSS increases
 unresolved. No allocator changes shipped.
 
+## Signed 2.8.1 shutdowns
+
+On 22 December 2026 UTC, the [signed helper from `4fc8774`](../benchmarks/results/workspace-cleanup-4fc8774-2026-12-22.json)
+completed 500 shutdowns on the M3 Max. **The driver exited with status 1**
+for RSS growth and missed cadence. The workload matched the preceding
+eight-workspace runs. The driver recorded all 4,000 per-workspace batch
+counts, 11 allocator summaries and eight idle samples. The archive keeps
+the original report under `report`. Its `result` covers the operations
+issued. The separate `review` field records both warnings.
+
+Each of the 191,904 markers sent matched the expected output and
+shell PID in a snapshot. The run completed 15,984 reattachments.
+It fell short of the schedule by 96 markers and 16 reattachments,
+all in cycles 379 and 380.
+In both cycles all eight workspaces completed fewer than 12 batches
+of four markers each. The first send includes setup time. The gap
+column measures the longest interval between batch starts.
+
+| Cycle | Batches per workspace | Reattachments per workspace | First send (ms) | Longest gap (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 379 | 11 | 3 | 252–308 | 845 |
+| 380 | 10 | 3 | 746–804 | 659 |
+
+Each shutdown left five descriptors and two threads. The table compares
+50-cycle medians in KiB for cycles 101–150 and 451–500. Each rise count
+covers the last seven changes between successive medians.
+
+| Run (cycles) | RSS (101–150 → 451–500) | Change | Rises | Physical footprint (101–150 → 451–500) | Change | Rises |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1–500 | 144,336 → 412,192 | +185.578% | 5/7 | 15,048 → 12,528 | -16.746% | 1/7 |
+
+RSS measured 412,192 KiB at every shutdown from cycle 365 through 500
+and at all readings through 900 seconds idle. During the same 136 cycles,
+the same counter reader recorded 29 samples with workspaces active.
+Their RSS had eight distinct values from 412,880 to 414,624 KiB.
+
+At the individual endpoints of cycles 150 and 500, RSS rose from
+174,464 to 412,192 KiB, a difference of 237,728 KiB. Resident pages
+in `Malloc Small (empty)` rose from 9,834 to 24,634. At 16 KiB per page
+the difference was 236,800 KiB, equivalent to 99.61% of that RSS
+increase. All 11 allocator readings showed 932
+live allocations and about 91 KiB in use. Other allocator counters varied.
+A single run on a shared host cannot establish a leak or a regression
+between releases.
+
 ## Workspace PTY and headless checks
 
 On 18 December 2026 UTC the same M3 Max compared clean optimized builds

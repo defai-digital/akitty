@@ -1,12 +1,13 @@
 # Persistent workspace qualification
 
-These runs started on 17–21 December 2026 UTC. The Mac was an Apple
+These runs started on 17–22 December 2026 UTC. The Mac was an Apple
 M3 Max running macOS 27.2.1. The Mac reports identify the Darwin kernel
 release as 27.2.0. Linux ran in ARM64 containers. Each test started a
 private daemon and used live PTYs. Runs overlap in time and use different
-development revisions. The [signed release checks](#signed-280-installation-and-upgrade)
-use the public packages. One project kept its five shells through 100
-forced exits of the AppKit test host over 48 hours. On both macOS and Linux,
+development revisions. The [2.8.0](#signed-280-installation-and-upgrade) and
+[2.8.1](#signed-281-installation-and-upgrade) checks used public packages.
+One project kept its five shells through 100 forced exits of the AppKit
+test host over 48 hours. On both macOS and Linux,
 [32 shells ran for 72 hours](#three-days-with-the-original-32-shells)
 with repeated reattachments. A separate [AppKit test](#longer-appkit-attachments)
 restored the same 32 panes across 1,200 rounds. Memory trends in the Linux
@@ -37,11 +38,11 @@ tests verify execution separately with files written by private shells.
 | Q2. 72 continuous hours with 32 PTYs | [Six runs](#three-days-with-the-original-32-shells) kept the original 32 shells on Mac and Linux at `ed62246`, `10e7a69` and `8acf561`. | The signed 2.8.0 helper has [11 hours of continuous coverage](#reattachment-and-resource-recovery). Repeat the full duration on the signed build and monitor the GUI separately. |
 | Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fully covered windows](#fully-covered-windows), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. The [72-hour tests](#three-days-with-the-original-32-shells) counted 68,936 Mac and 138,144 Linux workspace reattachments. The [signed helper](#reattachment-and-resource-recovery) completed 1,592 grouped and 1,952 single-pane reattachments. | Repeat the [moving and fixed layout comparison](#long-memory-comparisons-with-moving-and-fixed-panes) on the signed GUI. The test host exceeded its memory budget at `ed78b71` and stayed within it at `f8ffd84`. |
 | Q4. 100 SSH interruptions | [Short, four-minute and five-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
-| Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions), [repeated window closes](#repeated-window-closes-with-three-coding-clients) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. The [signed update](#signed-280-installation-and-upgrade) retained a 2.7.3 shell. | Verify approvals across a signed upgrade. |
+| Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions), [repeated window closes](#repeated-window-closes-with-three-coding-clients) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. Signed updates retained [one 2.7.3 shell](#signed-280-installation-and-upgrade) and [five 2.8.0 shells](#signed-281-installation-and-upgrade). | Verify approvals across a signed upgrade. |
 | Q6. 100 creation and shutdown cycles | The [signed helper](#reattachment-and-resource-recovery) created and ended 3,200 PTYs in 100 cycles, returning to five descriptors and two threads each time. The [2,000-cycle repeat](PERFORMANCE.md#repeating-2000-shutdowns-with-one-counter-reader) used a development build. | Investigate the early rise in resident memory on a second Mac. |
 | Q7. Visible output P95 ≤ 50 ms | [Three display modes](PERFORMANCE.md#workspace-output-across-displays) show repeated passes at 75 and 120 Hz. [Per-frame measurements](PERFORMANCE.md#workspace-presentation-by-frame) confirm the 30 Hz delay. [Four more pairs](PERFORMANCE.md#presentation-experiments-at-30-hz) show no consistent output improvement. | The 30 Hz result remains outside the target. |
 | Q8. Foreground input P95 ≤ 100 ms | [Input under output](PERFORMANCE.md#workspace-output-across-displays) uses eight continuously updating background panes. | Check performance on the second Mac. The probe excludes hardware keyboard and panel response time. |
-| Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment), [500 shutdowns](PERFORMANCE.md#daemon-memory-after-workspace-shutdown), [the shutdown repeat](PERFORMANCE.md#repeat-after-the-hangup-changes), [2,000 shutdowns](PERFORMANCE.md#two-thousand-shutdowns-on-one-mac-daemon), [detached host counters](#host-memory-after-detaching) and [interactive workloads](PERFORMANCE.md#workspace-output-across-displays) cover different costs. | The [72-hour Linux run](#three-days-with-the-original-32-shells) flagged a +0.738% trend. The [AppKit host](#longer-appkit-attachments) grew 20.764% after detach. The [signed helper](PERFORMANCE.md#five-hundred-shutdowns-with-the-signed-280-helper) showed +4.542% RSS in one run and [another](PERFORMANCE.md#allocator-observations-on-a-separate-signed-run) showed +108.134% RSS and +10.294% physical footprint. The hidden comparisons at `ed62246` and `d373439` remain inconclusive. The latter stopped on a baseline process accounting error after seven pairs. Investigate the 52.177%, 34.055% and [11.007%](PERFORMANCE.md#repeating-2000-shutdowns-with-one-counter-reader) post-shutdown RSS increases separately from continuous use. |
+| Q9. CPU and memory within 10% | [Hidden windows](PERFORMANCE.md#hidden-workspace-cpu-and-memory), [history growth](PERFORMANCE.md#memory-during-repeated-workspace-attachment), [500 shutdowns](PERFORMANCE.md#daemon-memory-after-workspace-shutdown), [the shutdown repeat](PERFORMANCE.md#repeat-after-the-hangup-changes), [2,000 shutdowns](PERFORMANCE.md#two-thousand-shutdowns-on-one-mac-daemon), [detached host counters](#host-memory-after-detaching) and [interactive workloads](PERFORMANCE.md#workspace-output-across-displays) cover different costs. | The [2.8.1 shutdown test](PERFORMANCE.md#signed-281-shutdowns) flagged +185.578% RSS growth and two short cycles. The [72-hour Linux run](#three-days-with-the-original-32-shells) flagged a +0.738% trend. The [AppKit host](#longer-appkit-attachments) grew 20.764% after detach. The [signed helper](PERFORMANCE.md#five-hundred-shutdowns-with-the-signed-280-helper) showed +4.542% RSS in one run and [another](PERFORMANCE.md#allocator-observations-on-a-separate-signed-run) showed +108.134% RSS and +10.294% physical footprint. The hidden comparisons at `ed62246` and `d373439` remain inconclusive. The latter stopped on a baseline process accounting error after seven pairs. Investigate the 52.177%, 34.055% and [11.007%](PERFORMANCE.md#repeating-2000-shutdowns-with-one-counter-reader) post-shutdown RSS increases separately from continuous use. |
 | Q10. Paired throughput | In [24 pairs from the release tags](PERFORMANCE.md#throughput-at-the-280-tag), all 27 median changes stayed above −5%. The largest drop was 2.56% for WASM alternate-screen feed. [Three earlier comparisons](PERFORMANCE.md#workspace-pty-and-headless-checks) cover development builds. | Check the wide PTY ranges on an otherwise idle Mac. |
 | Q11. Terminal content and input | [Detached content](../macos/Tests/AkittyKitTests/WorkspaceContentTests.swift) and the [compatibility matrix](COMPATIBILITY.md) cover Unicode, synchronized output, offscreen software and Metal image replacement across tabs, and input regressions. [Live editors](#measuring-waits-and-checking-fresh-resize-signals) cover file writes and resize signals. | Exercise real input methods and third-party programs interactively. |
 | Q12. Local decisions | [Approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift) cover concurrent decisions, cancellation, expiry, detach and uncertain delivery. The [private host](SIRI.md#test-app-intents-in-a-private-app) checks refusal when a signing identity cannot be verified. | Confirm the target, one-shot decision and receipt in the Developer ID signed app. Keep SSH preview assessment separate. |
@@ -414,6 +415,35 @@ The daemon's settled RSS rose from 18,192 KiB after cycle 1 to 30,064 KiB
 after cycle 10 and 40,160 KiB after cycle 100. The [longer shutdown
 study](PERFORMANCE.md#repeating-2000-shutdowns-with-one-counter-reader)
 examines memory retention under a different workload.
+
+### Signed 2.8.1 installation and upgrade
+
+On 22 December the [2.8.1 GitHub release](https://github.com/defai-digital/akitty/releases/tag/v2.8.1),
+website and gateway served the same 7,832,318-byte ZIP. The
+[manifest](https://download.automatosx.com/akitty/releases/download/v2.8.1/release.json)
+identifies build 20801 from `4fc8774d00f807017762231238f531644e17298a`.
+The ZIP SHA-256 was `769f4ec49d4d70a159fa7a188cbee759918aebbe7e5448c7b6b3f5f6db1348c6`.
+The extracted app passed signature, stapled ticket and Gatekeeper checks.
+A fresh install and an upgrade from 2.8.0 in private homes matched all 182
+bundle entries. Sparkle reported that 2.8.1 was current.
+
+In a [separate upgrade](qualification/sparkle-workspace-280-281.json),
+a test host drove Sparkle with relaunch disabled. Five shells stayed
+on the original 2.8.0 daemon while the app was replaced. The new relay
+reconnected to the same socket and workspace. All three tabs kept their
+splits and selection. Each shell retained its PID, returned the three
+markers from before and during detach, and answered fresh input after
+reattachment. All 20 markers matched. Explicitly ending the workspace
+left no children and an empty registry. This test used ordinary shells
+and did not exercise approval requests across an update.
+
+The [first three workloads above](#signed-280-installation-and-upgrade)
+also ran with the 2.8.1 helper, SHA-256
+`bcf6143d7a9e4e330ef74d10bf8a94ef6c8793befe75dcbfcf69a9dd60355fdc`.
+Both continuous runs exceeded 1,000 reattachments. In the 100-cycle run,
+settled RSS reached 18,112 KiB after cycle 1, 21,504 KiB after cycle 10
+and 26,960 KiB after cycle 100. A [separate 500-cycle test](PERFORMANCE.md#signed-281-shutdowns)
+flagged RSS growth and two cycles that missed the planned batch count.
 
 ### Repeated detach in one AppKit process
 
@@ -913,6 +943,9 @@ slower growth on other machines.
 
 | Test | Load | Observed result |
 | --- | --- | --- |
+| [Signed 2.8.1, four panes per workspace](qualification/workspace-macos-signed-281-grouped.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 19,032 output checks and 1,585 reattachments in 300.922 s |
+| [Signed 2.8.1, single panes](qualification/workspace-macos-signed-281-single.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 1,984 output checks and 1,952 reattachments in 61.05 s |
+| [Signed 2.8.1, repeated shutdowns](qualification/workspace-macos-signed-281-churn.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 12,800 output checks and 400 reattachments in 235.873 s |
 | [Signed 2.8.0, four panes per workspace](qualification/workspace-macos-signed-280-grouped.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 19,120 output checks and 1,592 reattachments in 300.713 s |
 | [Signed 2.8.0, single panes](qualification/workspace-macos-signed-280-single.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 1,984 output checks and 1,952 reattachments in 60.812 s |
 | [Signed 2.8.0, repeated shutdowns](qualification/workspace-macos-signed-280-churn.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 12,800 output checks and 400 reattachments in 235.76 s |

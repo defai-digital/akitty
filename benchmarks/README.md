@@ -498,7 +498,7 @@ the synthetic clients separately. Do not include them in application
 cost. One-second samples do not establish peak memory or energy usage.
 
 For a comparison with 2.7.3, copy the same harness files listed above
-to that checkout, including `workspace-counter.c` and
+to that checkout, including `workspace-counter.c`, `workspace-trace.swift` and
 `workspace-resources.swift`. Run the first two commands in the respective
 baseline and candidate checkouts with different absolute paths for the
 saved probes. Keep both build directories, which contain the linked
@@ -533,6 +533,13 @@ elapsed time, process role and counter or system call. A child number
 is its one-based position among the sorted process IDs for its role.
 It cannot identify a pane. Keep the failing sample out of the report
 even when some roles have already returned counters.
+
+After a producer counter fails, the probe allows up to one second for
+a connected hidden pane to report an exit. It records the first observed
+exit separately, even when the status is unknown. The exit does not
+identify the failed process or establish why the counter failed. Cancellation
+stops this extra observation. The original failure stands and the probe
+never retries the sample or admits a partial row.
 
 The synthetic client uses these exit codes for failed runs.
 

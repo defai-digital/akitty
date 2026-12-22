@@ -1,0 +1,177 @@
+{
+  "verified_overlap_ns": 300000344375,
+  "workspace_windows": [
+    {
+      "first_complete_ns": 9210709,
+      "released_ns": 9879792,
+      "first_live_send_ns": 12266125,
+      "final_send_ns": 300093607542,
+      "max_send_gap_ns": 522043458,
+      "rounds": 595,
+      "reattachments": 198
+    },
+    {
+      "first_complete_ns": 1313625,
+      "released_ns": 9955167,
+      "first_live_send_ns": 12878667,
+      "final_send_ns": 300087105834,
+      "max_send_gap_ns": 529051208,
+      "rounds": 594,
+      "reattachments": 198
+    },
+    {
+      "first_complete_ns": 1403125,
+      "released_ns": 9977375,
+      "first_live_send_ns": 13178542,
+      "final_send_ns": 300012213000,
+      "max_send_gap_ns": 525843125,
+      "rounds": 594,
+      "reattachments": 198
+    },
+    {
+      "first_complete_ns": 9695084,
+      "released_ns": 9831084,
+      "first_live_send_ns": 12940042,
+      "final_send_ns": 300086494500,
+      "max_send_gap_ns": 522159125,
+      "rounds": 595,
+      "reattachments": 198
+    },
+    {
+      "first_complete_ns": 7733750,
+      "released_ns": 9867292,
+      "first_live_send_ns": 12044917,
+      "final_send_ns": 300010039459,
+      "max_send_gap_ns": 534427709,
+      "rounds": 594,
+      "reattachments": 198
+    },
+    {
+      "first_complete_ns": 907625,
+      "released_ns": 9859750,
+      "first_live_send_ns": 13166917,
+      "final_send_ns": 300497342209,
+      "max_send_gap_ns": 524592167,
+      "rounds": 596,
+      "reattachments": 199
+    },
+    {
+      "first_complete_ns": 948959,
+      "released_ns": 10003584,
+      "first_live_send_ns": 12249000,
+      "final_send_ns": 300494108500,
+      "max_send_gap_ns": 529362750,
+      "rounds": 595,
+      "reattachments": 198
+    },
+    {
+      "first_complete_ns": 0,
+      "released_ns": 9842917,
+      "first_live_send_ns": 12982500,
+      "final_send_ns": 300086985167,
+      "max_send_gap_ns": 523951584,
+      "rounds": 595,
+      "reattachments": 198
+    }
+  ],
+  "elapsed_seconds": 300.922,
+  "workspaces": 8,
+  "panes_per_workspace": 4,
+  "verified_output_samples": 19032,
+  "verified_reattachments": 1585,
+  "input_to_snapshot_histogram_upper_ms": {
+    "50": 27,
+    "2": 5085,
+    "5": 2185,
+    "1": 11137,
+    "10": 496,
+    "25": 97,
+    "100": 5
+  },
+  "daemon_baseline": {
+    "rss_kib": 6080,
+    "descriptors": 5,
+    "threads": 1
+  },
+  "daemon_peak": {
+    "rss_kib": 27104,
+    "descriptors": 365,
+    "threads": 106
+  },
+  "daemon_after": {
+    "rss_kib": 24944,
+    "descriptors": 5,
+    "threads": 2
+  },
+  "daemon_samples": [
+    {
+      "seconds": 0,
+      "rss_kib": 6080,
+      "descriptors": 5,
+      "threads": 1
+    },
+    {
+      "seconds": 30.51,
+      "rss_kib": 27008,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 61.02,
+      "rss_kib": 27008,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 91.54,
+      "rss_kib": 27008,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 122.07,
+      "rss_kib": 27040,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 152.61,
+      "rss_kib": 27056,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 183.11,
+      "rss_kib": 27072,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 213.6,
+      "rss_kib": 27088,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 244.39,
+      "rss_kib": 27088,
+      "descriptors": 365,
+      "threads": 106
+    },
+    {
+      "seconds": 275.18,
+      "rss_kib": 27088,
+      "descriptors": 365,
+      "threads": 106
+    }
+  ],
+  "result": "pass",
+  "schema": 1,
+  "helper_sha256": "bcf6143d7a9e4e330ef74d10bf8a94ef6c8793befe75dcbfcf69a9dd60355fdc",
+  "platform": "Darwin",
+  "os_release": "27.2.0",
+  "architecture": "arm64",
+  "requested_seconds": 300,
+  "interval_seconds": 0.5,
+  "reattach_every": 3
+}

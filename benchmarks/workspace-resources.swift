@@ -12,22 +12,8 @@ import Darwin
     private var snapshots = 0
     private var processes: [Int32: (start: UInt64, cpu: Double)] = [:]
 
-    // The producer and host have separate clocks. Report only its own
-    // numeric offsets, never forward arbitrary screen contents to the log.
     private func clientFailure(_ snapshot: Snapshot) -> String {
-        guard let code = snapshot.exit_code else { return "client exited without a status" }
-        let status = "client exited with status \(code)"
-        guard code == 27 || code == 28 else { return status }
-        let reason = code == 27 ? "late wake" : "late finish"
-        for line in snapshot.lines.reversed() where line.hasPrefix("WS_LATE ") {
-            let fields = line.split(separator: " ")
-            if fields.count == 4, let tick = UInt32(fields[1]), (1...1400).contains(tick),
-               let wake = UInt64(fields[2]), let finish = UInt64(fields[3]),
-               finish >= wake, finish >= 100_000_000, (wake >= 100_000_000) == (code == 27) {
-                return "\(status) (\(reason) at tick \(tick), wake +\(wake) ns, finish +\(finish) ns)"
-            }
-        }
-        return "\(status) (\(reason))"
+        workspaceClientFailure(code: snapshot.exit_code, lines: snapshot.lines)
     }
 
     /// Attribute the probe's direct children and the daemon's synthetic
@@ -115,11 +101,26 @@ import Darwin
             if active, i > 0, advancing != views.count {
                 throw failure("no fresh output", pane: current.indices.first { current[$0] <= last[$0] })
             }
+            let host, server, connections, clients: [String: Any]
             do {
-                rows.append(["seconds": elapsed, "advancing": advancing, "snapshots": snapshots,
-                             "host": try totals("host", [getpid()]), "daemon": try totals("daemon", [daemon]),
-                             "relays": try totals("relay", relays), "producers": try totals("producer", producers)])
+                host = try totals("host", [getpid()])
+                server = try totals("daemon", [daemon])
+                connections = try totals("relay", relays)
             } catch { throw failure(error.localizedDescription) }
+            do { clients = try totals("producer", producers) }
+            catch {
+                let detail = await workspaceProducerFailure(error.localizedDescription) {
+                    for (index, view) in views.enumerated() {
+                        guard !view.session.workspaceDisconnected, let snapshot = view.snapshot,
+                              snapshot.exited else { continue }
+                        return (index + 1, clientFailure(snapshot))
+                    }
+                    return nil
+                }
+                throw failure(detail)
+            }
+            rows.append(["seconds": elapsed, "advancing": advancing, "snapshots": snapshots,
+                         "host": host, "daemon": server, "relays": connections, "producers": clients])
             last = current
         }
     }

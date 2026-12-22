@@ -1094,6 +1094,53 @@ class WorkspaceBenchmarks(unittest.TestCase):
         self.assertEqual([p["rss_kib"] for p in data["idle"]], [95168] * 2 + [95152] * 6)
         self.assertEqual({p["physical_footprint_kib"] for p in data["idle"]}, {9120})
 
+    def test_signed_281_shutdowns_reconcile_each_worker_and_keep_both_flags(self):
+        path = RESULTS / "workspace-cleanup-4fc8774-2026-12-22.json"
+        text = performance_section("Signed 2.8.1 shutdowns")
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        archive = json.loads(path.read_bytes())
+        self.assertEqual(archive["source"], "4fc8774d00f807017762231238f531644e17298a")
+        self.assertEqual(archive["exit_status"], 1)
+        data = archive["report"]
+        raw = (json.dumps(data, indent=2, allow_nan=False) + "\n").encode()
+        self.assertEqual(sha256(raw).hexdigest(), archive["report_sha256"])
+        self.assertEqual(archive["report_sha256"], "81e821ab4e96e7f50dc5c93e519970d1581ddaa12fd0f7b59aa51e5036183d14")
+        upgrade = json.loads((ROOT / "docs/qualification/sparkle-workspace-280-281.json").read_bytes())
+        self.assertEqual(data["helper_sha256"], upgrade["next_helper_sha256"])
+        self.assertEqual(data["schema"], "workspace-shutdown-2")
+        self.assertEqual(data["review"], shutdown["review"](data))
+        self.assertEqual(data["review"]["flags"], ["rss_kib.1-500.growth", "cadence"])
+        self.assertEqual(data["review"]["assessment"], "inspect")
+        self.check_shutdown_medians(data, data["review"], text, cycles=500)
+        self.assertEqual((data["verified_output_samples"], data["verified_reattachments"]), (191904, 15984))
+        for field in ("verified_output_samples", "verified_reattachments"):
+            self.assertIn(f"{data[field]:,}", text)
+
+        rows = data["cycle_samples"]
+        short = [(r["cycle"], w["workspace"], w["batches"], w["reattachments"])
+                 for r in rows for w in r["workers"] if w["batches"] < 12]
+        self.assertEqual(short, [(c, i, n, 3) for c, n in ((379, 11), (380, 10)) for i in range(8)])
+        for cycle in (379, 380):
+            workers = rows[cycle - 1]["workers"]
+            ready = [w["ready_ms"] for w in workers]
+            gap = max(w["max_gap_ms"] for w in workers)
+            self.assertIn(f"| {cycle} | {workers[0]['batches']} | 3 | {min(ready)}–{max(ready)} | {gap} |", text)
+
+        self.assertEqual({r["rss_kib"] for r in rows[364:] + data["idle"]}, {412192})
+        active = [r for r in data["daemon_samples"] if rows[364]["seconds"] <= r["seconds"] <= rows[-1]["seconds"]]
+        rss = {r["rss_kib"] for r in active}
+        self.assertEqual((len(active), len(rss)), (29, 8))
+        self.assertTrue(all(r["descriptors"] > 5 for r in active))
+        self.assertIn(f"{min(rss):,} to {max(rss):,} KiB", text)
+        self.assertEqual(len({tuple(m["malloc_zones"]) for m in data["maps"]}), 11)
+        self.assertEqual({tuple(m["malloc_zones"][4:6]) for m in data["maps"]}, {("932", "91K")})
+        pages = {m["cycle"]: int(m["categories"]["Malloc Small (empty)"][1]) for m in data["maps"]}
+        empty_kib = (pages[500] - pages[150]) * 16
+        rss_kib = rows[499]["rss_kib"] - rows[149]["rss_kib"]
+        for value in (pages[150], pages[500], empty_kib, rss_kib):
+            self.assertIn(f"{value:,}", text)
+        self.assertIn(f"{100 * empty_kib / rss_kib:.2f}%", text)
+
     def test_30_hz_experiments_keep_missing_timestamps_out_of_latency_percentiles(self):
         path = RESULTS / "workspace-presentation-30hz-cd19926-2026-12-21.json"
         report = json.loads(path.read_bytes())
