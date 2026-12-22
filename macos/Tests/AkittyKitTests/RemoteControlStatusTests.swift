@@ -77,10 +77,28 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.reconnecting(deadline: now.addingTimeInterval(-30)), now: now),
                        "Reconnecting, up to 0:00 left")
         XCTAssertEqual(RemoteControlStatusItem.buttonLabel(for: .startingTunnel), "AkiTTY Remote Control: Starting")
+        XCTAssertEqual(RemoteControlStatusItem.buttonLabel(for: .publishingAddress(since: now)),
+                       "AkiTTY Remote Control: Waiting for Cloudflare")
         XCTAssertEqual(RemoteControlStatusItem.buttonLabel(for: .waitingForScan(qrURL: qr)), "AkiTTY Remote Control: Waiting for scan")
         XCTAssertEqual(RemoteControlStatusItem.buttonLabel(for: .awaitingApproval(code: "123456")), "AkiTTY Remote Control: Awaiting approval")
         XCTAssertEqual(RemoteControlStatusItem.buttonLabel(for: .live), "AkiTTY Remote Control: Connected")
         XCTAssertEqual(RemoteControlStatusItem.buttonLabel(for: .reconnecting(deadline: now)), "AkiTTY Remote Control: Reconnecting")
+    }
+
+    func testPublishingPhaseNameAndTextCountUpAndNeverGoNegative() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(RemoteControlStatusItem.phaseName(.publishingAddress(since: now)), "Waiting for Cloudflare")
+        XCTAssertEqual(RemoteControlStatusItem.phaseName(.publishingAddress(since: now.addingTimeInterval(500))),
+                       "Waiting for Cloudflare")
+        XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now), now: now),
+                       "Waiting for Cloudflare, 0:00")
+        XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(-65)), now: now),
+                       "Waiting for Cloudflare, 1:05")
+        XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(-899)), now: now),
+                       "Waiting for Cloudflare, 14:59")
+        // A clock before the state's start date must clamp to 0:00 instead of going negative.
+        XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(30)), now: now),
+                       "Waiting for Cloudflare, 0:00")
     }
 
     @MainActor func testStatusImageIsATemplate() {
@@ -377,5 +395,123 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertFalse(window.tabChips[0].sharedWithPhone)
         destination.window?.close()
         XCTAssertFalse(controller.isActive)
+    }
+
+    // MARK: Several shares
+
+    func testSeveralShareButtonLabelMentionsAwaitingApproval() {
+        XCTAssertEqual(
+            RemoteControlStatusItem.buttonLabel(activeCount: 2, states: [.live, .awaitingApproval(code: "123456")]),
+            "AkiTTY Remote Control: 2 phones, awaiting approval")
+        XCTAssertEqual(
+            RemoteControlStatusItem.buttonLabel(activeCount: 3, states: [.startingTunnel, .live, .reconnecting(deadline: Date())]),
+            "AkiTTY Remote Control: 3 phones")
+        XCTAssertEqual(
+            RemoteControlStatusItem.buttonLabel(activeCount: 1, states: [.awaitingApproval(code: "123456")]),
+            "AkiTTY Remote Control: Awaiting approval")
+    }
+
+    @MainActor func testSeveralSharesShowOneRowPerPhoneAndStopIndividually() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let paneA = try TerminalPane(headless: true)
+        let paneB = try TerminalPane(headless: true)
+        defer { paneA.terminal.shutdown(); paneB.terminal.shutdown() }
+        let controller = RemoteControlController(candidates: { [paneA.terminal, paneB.terminal] },
+                                                makeTunnel: { FakeTunnel() }, assets: { _ in Data("test".utf8) })
+        defer { controller.stop() }
+        let button = NSButton()
+        var removed = 0
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let status = RemoteControlStatusItem(controller: controller, makeItem: {
+            .init(button: button, setMenu: { _ in }, remove: { removed += 1 })
+        }, now: { now })
+        controller.start(for: paneA.terminal, anchor: nil)
+        await settle()
+        controller.startAnother(for: paneB.terminal, anchor: nil)
+        await settle()
+        XCTAssertEqual(controller.activeShares.count, 2)
+        XCTAssertEqual(button.accessibilityLabel(), "AkiTTY Remote Control: 2 phones")
+        XCTAssertEqual(button.toolTip, "AkiTTY Remote Control: 2 phones")
+
+        status.menuNeedsUpdate(status.menu)
+        XCTAssertEqual(status.menu.items.map(\.title), ["Phone 1: Starting", "Phone 2: Starting", "", "Stop All Sharing"])
+        let rowOne = status.menu.items[0], rowTwo = status.menu.items[1]
+        XCTAssertEqual(rowOne.submenu?.items.map(\.title), ["1 shared pane", "Show Remote Control…", "Stop Sharing"])
+        XCTAssertEqual(rowTwo.submenu?.items.map(\.title), ["1 shared pane", "Show Remote Control…", "Stop Sharing"])
+        XCTAssertFalse(rowOne.submenu?.items[0].isEnabled ?? true)
+        XCTAssertTrue(rowOne.submenu?.items[1].isEnabled ?? false)
+        XCTAssertTrue(rowOne.submenu?.items[2].isEnabled ?? false)
+        for item in status.menu.items {
+            for entry in [item] + (item.submenu?.items ?? []) {
+                let title = entry.title.lowercased()
+                XCTAssertFalse(title.contains("allow"))
+                XCTAssertFalse(title.contains("deny"))
+                XCTAssertFalse(title.contains("code"))
+            }
+        }
+
+        let stopTwo = try XCTUnwrap(rowTwo.submenu?.items.first { $0.title == "Stop Sharing" })
+        _ = status.perform(stopTwo.action!, with: stopTwo)
+        XCTAssertEqual(controller.activeShares.count, 1)
+        XCTAssertEqual(controller.activeShares.first?.number, 1)
+        XCTAssertEqual(button.accessibilityLabel(), "AkiTTY Remote Control: Starting")
+        status.menuNeedsUpdate(status.menu)
+        XCTAssertEqual(status.menu.items.map(\.title), ["Starting", "1 shared pane", "", "Show Remote Control…", "Stop Sharing"])
+
+        // A stale Phone 2 row does nothing after that share ended.
+        _ = status.perform(stopTwo.action!, with: stopTwo)
+        XCTAssertEqual(controller.activeShares.count, 1)
+        XCTAssertTrue(controller.isSharing(paneA.terminal))
+
+        controller.startAnother(for: paneB.terminal, anchor: nil)
+        await settle()
+        XCTAssertEqual(controller.activeShares.count, 2)
+        status.menuNeedsUpdate(status.menu)
+        XCTAssertEqual(status.menu.items.map(\.title), ["Phone 1: Starting", "Phone 2: Starting", "", "Stop All Sharing"])
+        let stopAll = try XCTUnwrap(status.menu.items.last)
+        _ = status.perform(stopAll.action!, with: stopAll)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertFalse(status.isInstalled)
+        XCTAssertEqual(removed, 1)
+    }
+
+    @MainActor func testSeveralShareMarkersNameEachPhoneAndRestoreGenericText() async throws {
+        try requireLoopbackBind()
+        let env = try makeWindowApp()
+        let app = env.app, controller = env.controller, window = env.window
+        defer { controller.stop(); app.windows.forEach { $0.window?.close() } }
+        let paneA = try XCTUnwrap(window.panes.first)
+        let splitTerminal = try window.splitPane(containing: paneA.terminal)
+        let paneB = try XCTUnwrap(window.panes.first { $0.terminal === splitTerminal })
+        window.selectTab(at: 0)
+        controller.start(for: paneA.terminal, anchor: nil)
+        await settle()
+        controller.startAnother(for: paneB.terminal, anchor: nil)
+        await settle()
+        XCTAssertEqual(controller.activeShares.count, 2)
+        XCTAssertTrue(paneA.sharedWithPhone)
+        XCTAssertEqual(paneA.sharedPhoneNumber, 1)
+        XCTAssertEqual(paneA.sharedMark.accessibilityLabel(), "Shared with Phone 1")
+        XCTAssertTrue(paneB.sharedWithPhone)
+        XCTAssertEqual(paneB.sharedPhoneNumber, 2)
+        XCTAssertEqual(paneB.sharedMark.accessibilityLabel(), "Shared with Phone 2")
+        let chip = try XCTUnwrap(window.tabChips.first)
+        XCTAssertTrue(chip.sharedWithPhone)
+        XCTAssertEqual(chip.sharedPhoneNumbers, [1, 2])
+        XCTAssertTrue(chip.accessibilityLabel()?.contains(", shared with Phone 1 and Phone 2") == true)
+
+        let first = try XCTUnwrap(controller.shares.first)
+        controller.stop(first)
+        XCTAssertEqual(controller.shares.count, 1)
+        XCTAssertFalse(paneA.sharedWithPhone)
+        XCTAssertTrue(paneA.sharedMark.isHidden)
+        XCTAssertTrue(paneB.sharedWithPhone)
+        XCTAssertNil(paneB.sharedPhoneNumber)
+        XCTAssertEqual(paneB.sharedMark.accessibilityLabel(), "Shared with phone")
+        XCTAssertTrue(chip.sharedWithPhone)
+        XCTAssertEqual(chip.sharedPhoneNumbers, [])
+        XCTAssertTrue(chip.accessibilityLabel()?.contains(", shared with phone") == true)
+        XCTAssertFalse(chip.accessibilityLabel()?.contains("Phone 1") == true)
     }
 }

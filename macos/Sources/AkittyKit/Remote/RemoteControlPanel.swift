@@ -16,13 +16,16 @@ struct RemotePaneItem {
     var onDeny: (() -> Void)?
     var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
+    var onUseTemporaryAddress: (() -> Void)?
     var onDownload: (() -> Void)?
     var onClose: (() -> Void)?
     var onTogglePane: ((ObjectIdentifier, Bool) -> Void)?
     var onRefreshPanes: (() -> Void)?
 
     private let spinner = NSProgressIndicator()
-    private let startingLabel = NSTextField(labelWithString: "Starting a Cloudflare tunnel… This can take up to a minute.")
+    private let startingLabel = NSTextField(labelWithString: "Starting a Cloudflare tunnel…")
+    private let publishingLabel = NSTextField(labelWithString: "")
+    private let publishingDetailLabel = NSTextField(labelWithString: "This usually takes seconds, but Cloudflare can need many minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait.")
     private let qrImageView = NSImageView()
     private let scanLabel = NSTextField(labelWithString: "Scan with your phone's camera. The code works once and expires in 5 minutes.")
     private let codeLabel = NSTextField(labelWithString: "")
@@ -33,6 +36,7 @@ struct RemotePaneItem {
     private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected. Waiting up to 2 minutes for it to reconnect.")
     private let failureLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
+    private let useTemporaryButton = NSButton(title: "Use Temporary Address", target: nil, action: nil)
     private let installLabel = NSTextField(labelWithString: "Remote Control uses cloudflared to create a Cloudflare tunnel. Install it with Homebrew or download it below, then try again.")
     private let installField = NSTextField(labelWithString: "brew install cloudflared")
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
@@ -50,6 +54,8 @@ struct RemotePaneItem {
     private let panesGroup = NSStackView()
 
     private let startingGroup = NSStackView()
+    private let publishingGroup = NSStackView()
+    private let publishingHeader = NSStackView()
     private let qrGroup = NSStackView()
     private let approvalGroup = NSStackView()
     private let liveGroup = NSStackView()
@@ -61,6 +67,34 @@ struct RemotePaneItem {
     private var panesVisible = true
     private var closingFromUser = false
     private var isNotInstalled = false
+    private var isFailedState = false
+    private var publishSince: Date?
+    private var publishTimer: Timer?
+
+    /// Tests observe the elapsed label and its timer without a window server.
+    var publishElapsedText: String { publishingLabel.stringValue }
+    var publishTimerActive: Bool { publishTimer?.isValid == true }
+
+    /// The named tunnel's host name for the waiting and failed states, or nil for a temporary share.
+    var namedHostname: String? {
+        didSet {
+            guard namedHostname != oldValue else { return }
+            if let since = publishSince {
+                publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname)
+                publishingDetailLabel.isHidden = namedHostname != nil
+            }
+            if isFailedState {
+                useTemporaryButton.isHidden = !(namedHostname != nil && !isNotInstalled)
+                fit()
+            }
+        }
+    }
+
+    /// The share's phone number when several share objects exist, or nil for one share.
+    /// Setting it changes the texts and removes Return as Allow's key equivalent.
+    var phoneNumber: Int? {
+        didSet { applyPhoneNumber() }
+    }
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 460),
@@ -81,19 +115,33 @@ struct RemotePaneItem {
     }
 
     func render(_ state: RemoteShareSession.State, download: CloudflaredManager.DownloadState = .idle) {
-        for group in [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, failureGroup, installGroup, panesGroup] {
+        publishSince = nil
+        publishTimer?.invalidate()
+        publishTimer = nil
+        for group in [startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup,
+                      failureGroup, installGroup, panesGroup] {
             group.isHidden = true
         }
         retryButton.isHidden = true
+        useTemporaryButton.isHidden = true
         failureLabel.isHidden = true
         stopButton.isHidden = false
         closeButton.isHidden = true
         spinner.stopAnimation(nil)
         isNotInstalled = false
+        isFailedState = false
         panesVisible = true
         switch state {
         case .startingTunnel:
             startingGroup.isHidden = false
+            placeSpinner(in: startingGroup)
+            spinner.startAnimation(nil)
+        case .publishingAddress(let since):
+            publishingGroup.isHidden = false
+            placeSpinner(in: publishingHeader)
+            publishSince = since
+            publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname)
+            publishingDetailLabel.isHidden = namedHostname != nil
             spinner.startAnimation(nil)
         case .waitingForScan(let url):
             qrGroup.isHidden = false
@@ -107,6 +155,7 @@ struct RemotePaneItem {
             reconnectingGroup.isHidden = false
         case .failed(let message):
             panesVisible = false
+            isFailedState = true
             if message == RemoteTunnelError.notInstalledMessage {
                 installGroup.isHidden = false
                 isNotInstalled = true
@@ -116,6 +165,9 @@ struct RemotePaneItem {
                 failureLabel.stringValue = message
             }
             retryButton.isHidden = false
+            if namedHostname != nil, message != RemoteTunnelError.notInstalledMessage {
+                useTemporaryButton.isHidden = false
+            }
         case .ended(let reason):
             panesVisible = false
             failureGroup.isHidden = false
@@ -127,6 +179,45 @@ struct RemotePaneItem {
         applyDownloadState(download)
         applyPanesVisibility()
         fit()
+        syncPublishTimer()
+    }
+
+    /// "Waiting for Cloudflare to publish the address… m:ss" or the named host's wait, never negative.
+    nonisolated static func publishingText(since: Date, now: Date, hostname: String? = nil) -> String {
+        let seconds = Int(max(0, now.timeIntervalSince(since)))
+        if let hostname {
+            return String(format: "Waiting for %@ to answer… %d:%02d", hostname, seconds / 60, seconds % 60)
+        }
+        return String(format: "Waiting for Cloudflare to publish the address… %d:%02d", seconds / 60, seconds % 60)
+    }
+
+    /// The timer only exists while this state is shown on a visible panel.
+    private func syncPublishTimer() {
+        guard let since = publishSince, isVisible else {
+            publishTimer?.invalidate()
+            publishTimer = nil
+            return
+        }
+        publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname)
+        guard publishTimer?.isValid != true else { return }
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let since = self.publishSince else { return }
+                self.publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: self.namedHostname)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        publishTimer = timer
+    }
+
+    /// The spinner is shared by the two waiting states; a view can only live in one stack at a time.
+    private func placeSpinner(in group: NSStackView) {
+        guard spinner.superview !== group else { return }
+        if let current = spinner.superview as? NSStackView {
+            current.removeArrangedSubview(spinner)
+        }
+        spinner.removeFromSuperview()
+        group.insertArrangedSubview(spinner, at: 0)
     }
 
     /// Rebuilds the "Shared panes" checkbox list.
@@ -161,6 +252,33 @@ struct RemotePaneItem {
     override func makeKeyAndOrderFront(_ sender: Any?) {
         keyboardRequests += 1
         super.makeKeyAndOrderFront(sender)
+        syncPublishTimer()
+    }
+
+    override func orderFront(_ sender: Any?) {
+        super.orderFront(sender)
+        syncPublishTimer()
+    }
+
+    override func orderFrontRegardless() {
+        super.orderFrontRegardless()
+        syncPublishTimer()
+    }
+
+    override func orderOut(_ sender: Any?) {
+        publishTimer?.invalidate()
+        publishTimer = nil
+        super.orderOut(sender)
+    }
+
+    override func close() {
+        publishTimer?.invalidate()
+        publishTimer = nil
+        super.close()
+    }
+
+    deinit {
+        publishTimer?.invalidate()
     }
 
     override func becomeKey() {
@@ -170,6 +288,23 @@ struct RemotePaneItem {
 
     private func applyPanesVisibility() {
         panesGroup.isHidden = !(panesVisible && !paneItems.isEmpty)
+    }
+
+    private func applyPhoneNumber() {
+        if let phoneNumber {
+            title = "Remote Control — Phone \(phoneNumber)"
+            allowButton.title = "Allow Phone \(phoneNumber)"
+            denyButton.title = "Deny Phone \(phoneNumber)"
+            qrImageView.setAccessibilityLabel("QR code for Remote Control, Phone \(phoneNumber)")
+            allowButton.keyEquivalent = ""
+        } else {
+            title = "Remote Control"
+            allowButton.title = "Allow"
+            denyButton.title = "Deny"
+            qrImageView.setAccessibilityLabel("QR code for Remote Control")
+            // Leave the install state's default button alone; otherwise Return approves.
+            allowButton.keyEquivalent = isNotInstalled ? "" : "\r"
+        }
     }
 
     private func applyDownloadState(_ state: CloudflaredManager.DownloadState) {
@@ -240,10 +375,13 @@ struct RemotePaneItem {
             field.alignment = .center
             field.translatesAutoresizingMaskIntoConstraints = false
         }
-        for field in [startingLabel, scanLabel, approvalLabel, liveLabel, reconnectingLabel, failureLabel, installLabel,
-                      downloadExplanation, downloadingLabel, downloadErrorLabel, footnote, sharedPanesLabel] {
+        for field in [startingLabel, publishingLabel, publishingDetailLabel, scanLabel, approvalLabel, liveLabel,
+                      reconnectingLabel, failureLabel, installLabel, downloadExplanation, downloadingLabel,
+                      downloadErrorLabel, footnote, sharedPanesLabel] {
             configure(field)
         }
+        // Monospaced digits keep the elapsed time from shifting the sentence as it counts up.
+        publishingLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
         sharedPanesLabel.alignment = .left
         configure(codeLabel, size: 44, weight: .bold)
         codeLabel.font = .monospacedDigitSystemFont(ofSize: 44, weight: .bold)
@@ -273,7 +411,7 @@ struct RemotePaneItem {
         qrImageView.setAccessibilityLabel("QR code for Remote Control")
 
         for button in [allowButton, denyButton, stopButton, closeButton, copyButton, retryButton,
-                       downloadButton, retryDownloadButton] {
+                       useTemporaryButton, downloadButton, retryDownloadButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.bezelStyle = .rounded
             button.target = self
@@ -285,6 +423,7 @@ struct RemotePaneItem {
         closeButton.action = #selector(closeClicked)
         copyButton.action = #selector(copyClicked)
         retryButton.action = #selector(retryClicked)
+        useTemporaryButton.action = #selector(useTemporaryClicked)
         downloadButton.action = #selector(downloadClicked)
         retryDownloadButton.action = #selector(downloadClicked)
 
@@ -293,6 +432,16 @@ struct RemotePaneItem {
         startingGroup.spacing = 8
         startingGroup.addArrangedSubview(spinner)
         startingGroup.addArrangedSubview(startingLabel)
+
+        publishingHeader.orientation = .horizontal
+        publishingHeader.alignment = .centerY
+        publishingHeader.spacing = 8
+        publishingHeader.addArrangedSubview(publishingLabel)
+        publishingGroup.orientation = .vertical
+        publishingGroup.alignment = .centerX
+        publishingGroup.spacing = 6
+        publishingGroup.addArrangedSubview(publishingHeader)
+        publishingGroup.addArrangedSubview(publishingDetailLabel)
 
         qrGroup.orientation = .vertical
         qrGroup.alignment = .centerX
@@ -354,8 +503,13 @@ struct RemotePaneItem {
         downloadErrorLabel.isHidden = true
         retryDownloadButton.isHidden = true
 
-        let root = NSStackView(views: [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, panesGroup,
-                                       failureGroup, installGroup, retryButton, footnote, stopButton, closeButton])
+        let failureButtons = NSStackView(views: [retryButton, useTemporaryButton])
+        failureButtons.orientation = .horizontal
+        failureButtons.alignment = .centerY
+        failureButtons.spacing = 10
+        let root = NSStackView(views: [startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup,
+                                       reconnectingGroup, panesGroup, failureGroup, installGroup, failureButtons,
+                                       footnote, stopButton, closeButton])
         root.orientation = .vertical
         root.alignment = .centerX
         root.spacing = 14
@@ -374,6 +528,8 @@ struct RemotePaneItem {
             qrImageView.heightAnchor.constraint(equalToConstant: 240),
             installField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
             startingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
+            publishingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
+            publishingDetailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             scanLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             approvalLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             liveLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
@@ -421,6 +577,7 @@ struct RemotePaneItem {
     @objc private func stopClicked() { onStop?() }
     @objc private func closeClicked() { onClose?() }
     @objc private func retryClicked() { onRetry?() }
+    @objc private func useTemporaryClicked() { onUseTemporaryAddress?() }
     @objc private func downloadClicked() { onDownload?() }
     @objc private func paneToggled(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < paneItems.count else { return }

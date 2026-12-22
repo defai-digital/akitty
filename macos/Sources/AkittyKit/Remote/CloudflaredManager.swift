@@ -49,9 +49,9 @@ import Foundation
     /// version or one that a Homebrew copy takes precedence over.
     @Published private(set) var hasManagedCopy: Bool
 
-    /// The cloudflared path the active share was started with, or nil without a share. The app's
-    /// controller wires this in its init. Locating again would miss a copy installed since then.
-    var pathInUse: () -> String?
+    /// The cloudflared paths the active shares were started with. The app's controller wires this
+    /// in its init. Locating again would miss a copy installed since then.
+    var pathsInUse: () -> Set<String>
 
     let managedPath: String
     private let pathEnvironment: () -> String?
@@ -70,14 +70,14 @@ import Foundation
              CloudflaredManager.readVersion(of: path, completion: completion)
          },
          installerFactory: (() -> CloudflaredInstaller)? = nil,
-         pathInUse: @escaping () -> String? = { nil }) {
+         pathsInUse: @escaping () -> Set<String> = { [] }) {
         self.pathEnvironment = pathEnvironment
         self.managedPath = managedPath
         self.isExecutable = isExecutable
         self.versionReader = versionReader
         // A custom managed path must also be where the installer writes.
         self.installerFactory = installerFactory ?? { CloudflaredInstaller(managedPath: managedPath) }
-        self.pathInUse = pathInUse
+        self.pathsInUse = pathsInUse
         self.hasManagedCopy = Self.managedCopyExists(in: Self.managedDirectory(for: managedPath))
     }
 
@@ -97,12 +97,13 @@ import Foundation
         return (info.st_mode & S_IFMT) == S_IFREG && isExecutable(managedPath)
     }
 
-    /// True while the active share runs any version stored in the managed folder.
+    /// True while any active share runs a version stored in the managed folder.
     var isManagedCopyInUse: Bool {
-        guard let path = pathInUse() else { return false }
-        let runningBinary = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         let managedDirectory = managedDirectoryURL.resolvingSymlinksInPath()
-        return runningBinary.pathComponents.starts(with: managedDirectory.pathComponents)
+        return pathsInUse().contains { path in
+            let runningBinary = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+            return runningBinary.pathComponents.starts(with: managedDirectory.pathComponents)
+        }
     }
 
     /// Re-locates cloudflared with the PATH the tunnel uses and reads its version.

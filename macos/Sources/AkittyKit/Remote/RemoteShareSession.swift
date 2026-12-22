@@ -15,6 +15,35 @@ struct RemoteSharedPane {
     let history: () -> String?
 }
 
+/// How a share reaches the phone: a temporary Cloudflare address on any loopback port, or the
+/// user's own hostname on the fixed port that Cloudflare tunnel publishes it to.
+struct RemoteRoute: Equatable {
+    var port: UInt16?
+    var readyTimeout: TimeInterval
+    var unreachableMessage: String
+    var hostname: String?
+
+    static let temporary = RemoteRoute(
+        port: nil,
+        readyTimeout: 1800,
+        unreachableMessage: "Cloudflare did not publish the tunnel address within 30 minutes. Try again."
+    )
+
+    static func named(_ hostname: String) -> RemoteRoute {
+        RemoteRoute(
+            port: RemoteNamedTunnel.servicePort,
+            readyTimeout: 60,
+            unreachableMessage: "\(hostname) did not answer. In the Cloudflare dashboard, check that this tunnel publishes it with the service \(RemoteNamedTunnel.serviceURL).",
+            hostname: hostname
+        )
+    }
+
+    var portInUseMessage: String? {
+        guard port != nil, let hostname else { return nil }
+        return "Port \(RemoteNamedTunnel.servicePort) is in use by another app. Remote Control needs it for \(hostname)."
+    }
+}
+
 /// One Remote Control share: pairing, loopback server, tunnel, WebSocket stream and approval.
 /// UI state and WebSocket protocol work run on the main actor; the listener's routing decisions
 /// read a lock-protected snapshot of pairing, tunnel host and cookie.
@@ -24,6 +53,7 @@ struct RemoteSharedPane {
 
     enum State: Equatable {
         case startingTunnel
+        case publishingAddress(since: Date)
         case waitingForScan(qrURL: URL)
         case awaitingApproval(code: String)
         case live
@@ -216,7 +246,6 @@ struct RemoteSharedPane {
 
     private static let ackTimeout: TimeInterval = 15
     private static let ackGiveUpTimeout: TimeInterval = 60
-    private static let tunnelReadyTimeout: TimeInterval = 90
     private static let reconnectGrace: TimeInterval = 120
     private static let livenessTimeout: TimeInterval = 45
     private static let maxPasteBytes = 16_384
@@ -228,6 +257,7 @@ struct RemoteSharedPane {
     private let tunnel: RemoteTunnel
     private let readiness: RemoteTunnelReadiness
     private let now: () -> Date
+    private let route: RemoteRoute
     private let shared = SharedState()
     private let server: RemoteLoopbackServer
 
@@ -280,10 +310,12 @@ struct RemoteSharedPane {
          assets: @escaping (String) -> Data?,
          panes: [RemoteSharedPane],
          now: @escaping () -> Date = Date.init,
-         readiness: RemoteTunnelReadiness = RemoteTunnelProbe()) {
+         readiness: RemoteTunnelReadiness = RemoteTunnelProbe(),
+         route: RemoteRoute = .temporary) {
         self.tunnel = tunnel
         self.readiness = readiness
         self.now = now
+        self.route = route
         self.server = RemoteLoopbackServer()
         self.selectedPaneID = nil
         self.shared.setAssets(assets)
@@ -302,16 +334,28 @@ struct RemoteSharedPane {
                      input: @escaping (String, Bool) -> RemoteInputResult,
                      history: @escaping () -> String?,
                      now: @escaping () -> Date = Date.init,
-                     readiness: RemoteTunnelReadiness = RemoteTunnelProbe()) {
+                     readiness: RemoteTunnelReadiness = RemoteTunnelProbe(),
+                     route: RemoteRoute = .temporary) {
         self.init(tunnel: tunnel, assets: assets,
                   panes: [RemoteSharedPane(id: Self.defaultPaneID, input: input, history: history)],
-                  now: now, readiness: readiness)
+                  now: now, readiness: readiness, route: route)
     }
 
     @discardableResult
-    func addPane(_ pane: RemoteSharedPane) -> Bool {
+    func addPane(_ pane: RemoteSharedPane,
+                 initial: (snapshot: Snapshot, appearance: RenderAppearance)? = nil) -> Bool {
         guard !finished, paneStates[pane.id] == nil, paneOrder.count < Self.maxPanes else { return false }
-        paneStates[pane.id] = PaneState(pane)
+        let paneState = PaneState(pane)
+        if let initial {
+            paneState.latestMetadata = Self.metadata(for: initial.snapshot)
+            if initial.snapshot.offset > 0 {
+                paneState.scrollbackPaused = true
+            } else {
+                paneState.screenVersion &+= 1
+                paneState.screen = Screen(snapshot: initial.snapshot, appearance: initial.appearance)
+            }
+        }
+        paneStates[pane.id] = paneState
         paneOrder.append(pane.id)
         if selectedPaneID == nil {
             selectedPaneID = pane.id
@@ -351,7 +395,7 @@ struct RemoteSharedPane {
             return
         }
         setState(.startingTunnel)
-        server.start { [weak self] result in
+        server.start(port: route.port) { [weak self] result in
             remoteOnMain { [weak self] in self?.serverReady(result) }
         }
     }
@@ -429,7 +473,11 @@ struct RemoteSharedPane {
         guard !finished else { return }
         switch result {
         case .failure(let error):
-            fail("Could not start the local remote-control server: \(error.localizedDescription)")
+            if RemoteLoopbackServer.isAddressInUse(error), let message = route.portInUseMessage {
+                fail(message)
+            } else {
+                fail("Could not start the local remote-control server: \(error.localizedDescription)")
+            }
         case .success(let port):
             startExpiryTimer()
             tunnel.start(port: port, ready: { [weak self] result in
@@ -464,7 +512,10 @@ struct RemoteSharedPane {
             shared.setTunnelHost(host)
             readinessGeneration &+= 1
             let generation = readinessGeneration
-            readiness.waitUntilReachable(host: host, timeout: Self.tunnelReadyTimeout) { [weak self] reachable in
+            // Keep the same hostname and cloudflared process for the whole wait so the address
+            // counters are never reset by a retry.
+            setState(.publishingAddress(since: now()))
+            readiness.waitUntilReachable(host: host, timeout: route.readyTimeout) { [weak self] reachable in
                 remoteOnMain { [weak self] in
                     self?.tunnelReachability(reachable, generation: generation)
                 }
@@ -473,9 +524,9 @@ struct RemoteSharedPane {
     }
 
     private func tunnelReachability(_ reachable: Bool, generation: Int) {
-        guard !finished, generation == readinessGeneration, state == .startingTunnel else { return }
+        guard !finished, generation == readinessGeneration, case .publishingAddress = state else { return }
         guard reachable else {
-            fail("Cloudflare did not publish the tunnel address in time. Try again.")
+            fail(route.unreachableMessage)
             return
         }
         let pairing: RemotePairing
@@ -589,7 +640,8 @@ struct RemoteSharedPane {
         }
         switch state {
         case .waitingForScan:
-            if let scanDeadline, !(now() < scanDeadline) {
+            // Once the token is redeemed, the ticket TTL above replaces the QR code deadline.
+            if pairedAt == nil, let scanDeadline, !(now() < scanDeadline) {
                 end(.expired)
                 return
             }

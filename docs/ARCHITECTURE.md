@@ -660,35 +660,61 @@ requests. See [Siri and Shortcuts](SIRI.md).
 ## Remote Control
 
 Choose **Shell → Share Pane to Phone…** or the palette's **Remote Control…** to
-share up to 16 ordinary terminal panes with a phone through one Cloudflare quick
-tunnel, one pairing and one phone session. Persistent workspaces are refused,
-and only one share runs at a time app-wide. Each shared pane has an id assigned
-in insertion order (`1`, `2`, …, never reused within the share, at most 16).
-Exactly one selected pane streams `screen` frames; it starts as the first pane
-added. Nothing about the panes is sent before the Mac user clicks **Allow**. The
-Mac controller offers every ordinary terminal pane (windows with `workspace ==
-nil`, excluding `isShutdown` views) as a checkbox under **Shared panes**:
-ticking adds a pane, unticking removes it and revokes access immediately, the
-checkbox of the only remaining pane is disabled, and when 16 panes are shared
-unchecked boxes are disabled. The section appears while starting the tunnel,
-waiting for the scan, awaiting approval, live and reconnecting, and is hidden
-when the share fails or ends. While reconnecting it shows **Phone disconnected.
-Waiting up to 2 minutes for it to reconnect.**, with **Stop Sharing** and the
-**Shared panes** list still available; after resume it returns to the normal
-live text. The list is rebuilt when the panel is shown, becomes key, or a pane
-is added or removed. Only an explicit action adds a pane to an active share: its
-checkbox, or **Add Pane to Phone Share** in the Shell menu or palette. Starting
-Remote Control during a share just shows the panel. Closing the panel hides it
-and keeps the share. `RemoteControlController` posts `remoteControlChanged` when
-the phase or the shared panes change; the menu bar status item, the pane markers
-and the tab badges follow it. The panel returns by itself when a phone waits for
-approval or the share fails.
+share up to 16 ordinary terminal panes with a phone. Persistent workspaces are
+refused. Up to four shares run at once, one phone each. A share has its own
+Cloudflare quick tunnel, listener, pairing, approval, resume token and panel,
+and a pane belongs to at most one share.
+
+`RemoteShare` owns one share: its `RemoteShareSession`, panel, pane map and
+tunnel. `RemoteControlController` owns the list of shares and every decision
+that crosses them:
+
+- **Numbers.** A new share takes the lowest free number from 1 to 4. A failed or
+  ended share keeps its number while its panel is open, and is discarded first
+  when no number is free, so Retry always has room.
+- **Pane ownership.** Another active share is never robbed of a pane. A failed
+  share gives up a pane that another share takes and never takes it back, and is
+  discarded when none are left. Retry uses only the panes it still holds. A
+  share clears the `TerminalView` callbacks only of panes in its own map.
+- **Starting and adding.** Remote Control during a share only shows panels.
+  **Share Pane to Another Phone…** starts the next share. **Add Pane to Phone
+  Share** needs a target when several shares are active, so the Shell menu lists
+  the phones and the palette hides the command.
+- **Stopping.** Stop, Deny, expiry and tunnel failure end one share. Sleep,
+  display sleep, screen lock, session resign, quit, **Stop All Sharing** and the
+  Dock's **Stop Remote Control** end all of them, including failed ones. Quit
+  stops every tunnel in parallel before any terminal closes, so it waits about
+  one second in total for `cloudflared` instead of one second per share.
+- **cloudflared.** The downloaded copy cannot be removed while any active share
+  runs it. A finished download retries every share that failed without it.
+
+Within a share, each pane has an id assigned in insertion order (`1`, `2`, …,
+never reused within the share, at most 16). Exactly one selected pane streams
+`screen` frames; it starts as the first pane added. Nothing about the panes is
+sent before the Mac user clicks **Allow**.
+
+The panel offers every ordinary terminal pane as a checkbox under **Shared
+panes**. Ticking adds a pane; unticking removes it and revokes access
+immediately. The checkbox of the only remaining pane is disabled, as are
+unchecked boxes when 16 panes are shared and panes that belong to another
+share, which are listed as `<title> — Phone 2`. The section is hidden when the
+share fails or ends. While reconnecting, **Stop Sharing** and the list stay
+available. Every open panel's list is rebuilt when any share changes.
+
+When more than one panel exists, titles and buttons name the phone, as in
+**Allow Phone 2**, panels open 40 points apart, and Allow loses its Return key
+equivalent so a key press cannot approve the wrong phone. Closing a panel hides
+it and keeps the share. It returns by itself, without taking the keyboard, when
+its phone waits for approval or its share fails. `RemoteControlController` posts
+`remoteControlChanged` when a phase, a share or a shared pane changes; the menu
+bar status item, the pane markers and the tab badges follow it.
 
 The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while a share is
-active, including while `.reconnecting`. It closes when sharing stops, the last
-shared pane shuts down, the Mac sleeps or its screens lock, the session resigns
-active, or the app quits. The listener accepts at most 16 connections, times out
-plain HTTP connections after 10 seconds, and serves one request per connection.
+active, including while `.reconnecting`; each share has its own listener. It
+closes when that share stops, the last shared pane shuts down, the Mac sleeps or
+its screens lock, the session resigns active, or the app quits. The listener
+accepts at most 16 connections, times out plain HTTP connections after 10
+seconds, and serves one request per connection.
 Every request must name the assigned `*.trycloudflare.com` host in `Host`;
 `POST` and WebSocket upgrades must also carry the exact `https://` origin. `GET
 /ready` is the readiness probe: it requires only the Host match, no origin or
@@ -724,7 +750,7 @@ fire; per-pane screens keep updating in memory. `checkExpiry` ends the share
 cookie's 5-minute idle or 60-minute absolute limit passes first. A disconnect
 before **Allow**, a Mac-initiated 1008 protocol close (`malformed`, `resync` or
 `hello required`), **Stop**, **Deny**, sleep, screen lock, quit, an empty pane
-set or expiry ends the share immediately.
+set or expiry ends that share immediately.
 
 The Mac records `lastReceivedAt` for any text frame from the owner socket,
 including `ping`. In `checkExpiry`, before the acknowledgement-timeout checks,
@@ -803,8 +829,9 @@ phone always sends it. `ack`, `resync` and
 `ping` are unchanged. Session authentication expires after 5 minutes idle or
 60 minutes absolute. The phone can request the selected pane's recent text
 with `history` and receives a `history` reply (with its required `pane` id)
-at most once every 2 seconds across all panes: the last 200 lines and 16 KiB
-of the core's recent text, trimmed from the start at a character boundary so
+at most once every 2 seconds across all panes of that share: the last 200 lines
+and 16 KiB of the core's recent text, trimmed from the start at a character
+boundary so
 the newest text survives. The bundled page sends a positive safe integer
 `historyId`, which the Mac echoes on the reply or notice. Only the current
 number can complete a request. Timeout, dismissal, pane switching and
@@ -869,20 +896,49 @@ per-pane zoom. A close with reason "replaced" ends at once with **This page
 was replaced by another connection.** and clears the token; a server `end`
 also ends at once. Nothing typed while disconnected is queued or replayed.
 
-`cloudflared tunnel --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
+Each share runs its own `cloudflared` process. `cloudflared tunnel
+--no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
 throwaway HOME/TMPDIR and `PATH=/usr/bin:/bin`. Its output is parsed only for
 the tunnel hostname and never logged. The QR code appears only after the Mac
-resolves the tunnel hostname with DNS-over-HTTPS (`https://1.1.1.1/dns-query`,
-never the system resolver) and completes a TLS probe to the resolved IPv4
+resolves the tunnel hostname with DNS-over-HTTPS (`https://1.1.1.1/dns-query`
+and `https://dns.google/resolve`, never the system resolver) and completes a TLS probe to the resolved IPv4
 address with the tunnel hostname as SNI, requesting `/ready`, until a `204`
 comes back; the 5-minute QR token and scan deadline start when the QR is shown.
 This avoids negative DNS caching on the Mac and phone while a new quick-tunnel
-hostname is still unpublished. Cloudflare terminates the tunnel and can read
+hostname is still unpublished. The session stays in `publishingAddress` for up
+to 30 minutes with the same process and hostname, because Cloudflare can take
+many minutes to publish a name and a restart gets a new one. The probe polls
+every 2 seconds for the first minute, then every 5, and asks Cloudflare's and
+Google's DNS-over-HTTPS services together so one blocked service does not fail
+the share. The controller keeps the display awake only while a share is in this
+state, because display sleep ends every share. A hidden panel returns when
+the QR code is ready.
+
+`RemoteNamedTunnelSettings` holds an optional tunnel on the user's own domain:
+the host name in preferences, the token in the keychain. The first active share
+uses it and any other share uses a quick tunnel. `cloudflared tunnel run
+--token-file` reads the token from a 0600 file in the throwaway folder, which
+AkiTTY deletes once the connection registers; the token is never an argument or
+environment variable. Cloudflare stores the service URL, so this share listens
+on the fixed loopback port 47831 and fails if another process holds it. The
+same `/ready` probe must succeed within 60 seconds. A failure never changes
+provider by itself: the panel offers **Use Temporary Address**. A token that
+Cloudflare rejects is reported at once from fixed patterns in the output, which
+is still never logged or shown.
+
+A `cloudflared` whose AkiTTY was killed keeps running, so each child's pid and
+start time are recorded under `~/Library/Application Support/Akitty/run/cloudflared`.
+The first tunnel of a launch stops a recorded process only if it has the same
+start time, is still `cloudflared` and has lost its parent. The keychain is
+read off the tunnel's queue, so a keychain prompt cannot hold up **Stop**. When a share stops, its loopback server still writes
+the queued `end` message and close before it goes away, for at most 2 seconds.
+
+Cloudflare terminates the tunnel and can read
 session traffic in this version. If the tunnel exits after reporting its URL,
-the share fails and the panel offers Retry. Remote Control exports only the
-selected pane's visible screen, the last 200 lines of recent text, shared pane
-titles and flags, and typed or pasted input: clipboard, older scrollback,
-approvals, image transfer and pane resize are unavailable remotely.
+the share fails and that phone's panel offers Retry. Remote Control exports
+only the selected pane's visible screen, the last 200 lines of recent text,
+shared pane titles and flags, and typed or pasted input: clipboard, older
+scrollback, approvals, image transfer and pane resize are unavailable remotely.
 
 The installer never runs on its own: only a click on **Download cloudflared**
 starts it. It fetches the pinned 2026.12.2 asset for the app's architecture
@@ -900,7 +956,10 @@ atomically replaces
 (directories 0700, binary 0755). Temporary files are removed on every path.
 Homebrew and `PATH` locations still take precedence; the managed copy is
 checked against the same signature requirement before each launch, while
-Homebrew and `PATH` binaries are not.
+Homebrew and `PATH` binaries are not. `CloudflaredManager.pathsInUse` returns
+the set of paths in use (default empty); removal is refused when any path is
+inside the managed folder. `RemoteControlSettingsView` and the installer tests
+pass that set.
 
 ## Native rendering
 

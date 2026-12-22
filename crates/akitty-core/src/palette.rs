@@ -47,6 +47,7 @@ const COMMANDS: &[Command] = &[
     Command { id: "toggle-full-screen", title: "Toggle Full Screen", shortcut: "⌃⌘F", keywords: &["fullscreen", "window", "maximize"] },
     Command { id: "remote-control", title: "Remote Control…", shortcut: "", keywords: &["phone", "mobile", "qr", "share", "tunnel", "cloudflare"] },
     Command { id: "add-to-phone-share", title: "Add Pane to Phone Share", shortcut: "", keywords: &["phone", "share", "remote", "pane"] },
+    Command { id: "share-to-another-phone", title: "Share Pane to Another Phone…", shortcut: "", keywords: &["phone", "share", "remote", "second", "qr"] },
 ];
 
 pub fn search(input: &str) -> Result<Value, String> {
@@ -113,7 +114,7 @@ mod tests {
     fn empty_query_returns_the_complete_catalog_in_declaration_order() {
         let result = search("").unwrap();
         assert_eq!(result["version"], 1);
-        assert_eq!(result["commands"].as_array().unwrap().len(), 33);
+        assert_eq!(result["commands"].as_array().unwrap().len(), 34);
         assert_eq!(ids("").first().map(String::as_str), Some("new-window"));
         assert_eq!(result["commands"][7]["shortcut"], "⌘G");
         assert_eq!(result["commands"][8]["shortcut"], "⌘⇧G");
@@ -144,10 +145,20 @@ mod tests {
     #[test]
     fn phone_queries_find_both_remote_commands() {
         // The app hides Add Pane to Phone Share unless a share can take the pane.
-        assert_eq!(ids("phone")[..2], ["add-to-phone-share", "remote-control"]);
+        assert_eq!(ids("phone")[..3], ["add-to-phone-share", "share-to-another-phone", "remote-control"]);
         assert_eq!(ids("remote").first().map(String::as_str), Some("remote-control"));
         assert_eq!(ids("cloudflare").first().map(String::as_str), Some("remote-control"));
         assert_eq!(ids("add pane").first().map(String::as_str), Some("add-to-phone-share"));
+        assert_eq!(ids("another phone").first().map(String::as_str), Some("share-to-another-phone"));
+    }
+
+    #[test]
+    fn share_to_another_phone_follows_add_to_phone_share_with_expected_descriptor() {
+        let commands = search("").unwrap()["commands"].as_array().unwrap().clone();
+        let add = commands.iter().position(|command| command["id"] == "add-to-phone-share").unwrap();
+        assert_eq!(commands[add + 1]["id"], "share-to-another-phone");
+        assert_eq!(commands[add + 1]["title"], "Share Pane to Another Phone…");
+        assert_eq!(commands[add + 1]["keywords"], json!(["phone", "share", "remote", "second", "qr"]));
     }
 
     #[test]

@@ -235,6 +235,13 @@ enum TabTitle {
             refresh()
         }
     }
+    /// The phone numbers of the shares that own panes in this tab, sorted; empty for a single share.
+    var sharedPhoneNumbers: [Int] = [] {
+        didSet {
+            guard sharedPhoneNumbers != oldValue else { return }
+            refresh()
+        }
+    }
     var workspaceSummary: WorkspaceTabSummary? {
         didSet {
             guard workspaceSummary != oldValue else { return }
@@ -336,6 +343,13 @@ enum TabTitle {
         refresh()
     }
     required init?(coder: NSCoder) { nil }
+    private static func sharedDescription(_ numbers: [Int]) -> String {
+        guard !numbers.isEmpty else { return ", shared with phone" }
+        let names = numbers.map { "Phone \($0)" }
+        if names.count == 1 { return ", shared with \(names[0])" }
+        if names.count == 2 { return ", shared with \(names[0]) and \(names[1])" }
+        return ", shared with " + names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+    }
     private func refresh() {
         closeButton.alphaValue = (isSelected && !isSole) || hovering ? 1 : 0
         // A narrow tab gives its room to the title first.
@@ -373,7 +387,7 @@ enum TabTitle {
         title.isHidden = workspaceSummary != nil && bounds.width < 78
         title.textColor = isSelected ? .labelColor : .secondaryLabelColor
         let state = activity.accessibilityName.map { ", \($0.lowercased())" } ?? ""
-        let shared = sharedWithPhone ? ", shared with phone" : ""
+        let shared = sharedWithPhone ? Self.sharedDescription(sharedPhoneNumbers) : ""
         let hint = workspaceSummary.map { ". " + $0.detail } ?? ""
         setAccessibilityLabel(label + state + shared + hint); setAccessibilityValue(isSelected)
         refreshHelp()

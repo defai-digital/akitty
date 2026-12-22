@@ -466,20 +466,33 @@ import AppKit
             }
             self?.refreshPaneFocus()
         }
-        if let app { pane.sharedWithPhone = app.remoteControl.isSharing(pane.terminal) }
+        if let app {
+            let controller = app.remoteControl
+            let share = controller.share(for: pane.terminal)
+            pane.sharedPhoneNumber = controller.shares.count > 1 ? share?.number : nil
+            pane.sharedWithPhone = share != nil
+        }
     }
     @objc private func remoteControlChanged() { refreshRemoteControlMarkers() }
-    /// Keeps pane corners and tab badges in step with the app's Remote Control share. Unchanged
+    /// Keeps pane corners and tab badges in step with the app's Remote Control shares. Unchanged
     /// panes and chips ignore the assignment, so unshared tabs are not laid out or redrawn.
     private func refreshRemoteControlMarkers() {
         let controller = app?.remoteControl
         let active = controller?.isActive == true
+        let several = (controller?.shares.count ?? 0) > 1
         for pane in panes {
-            pane.sharedWithPhone = active && (controller?.isSharing(pane.terminal) == true)
+            let share = active ? controller?.share(for: pane.terminal) : nil
+            pane.sharedPhoneNumber = several ? share?.number : nil
+            pane.sharedWithPhone = share != nil
         }
         for (chip, item) in zip(tabChips, tabs.tabViewItems) {
             let split = item.view as? NSSplitView
-            let shared = active && (split?.terminalPanes.contains { controller?.isSharing($0.terminal) == true } ?? false)
+            let terminals = split?.terminalPanes.map(\.terminal) ?? []
+            let numbers = active && several
+                ? Array(Set(terminals.compactMap { controller?.share(for: $0)?.number })).sorted()
+                : []
+            let shared = active && terminals.contains { controller?.share(for: $0) != nil }
+            chip.sharedPhoneNumbers = numbers
             chip.sharedWithPhone = shared
         }
     }
@@ -1015,6 +1028,7 @@ import AppKit
             case .toggleFullScreen: window?.toggleFullScreen(nil)
             case .remoteControl: if let terminal { app?.remoteControl.start(for: terminal, anchor: window) }
             case .addToPhoneShare: if let terminal { app?.remoteControl.add(terminal, anchor: window) }
+            case .shareToAnotherPhone: if let terminal { app?.remoteControl.startAnother(for: terminal, anchor: window) }
             case .settings, .soundSettings, .quickTerminal, .saveLayout, .agentIntegrations, .agentTimeline, .checkUpdates:
                 app?.performAppCommand(command, anchor: self)
             }
@@ -1028,6 +1042,10 @@ import AppKit
             if command == .addToPhoneShare {
                 guard let self, let target else { return false }
                 return self.app?.remoteControl.canAdd(target) == true
+            }
+            if command == .shareToAnotherPhone {
+                guard let self, let target else { return false }
+                return self.app?.remoteControl.canStartAnother(target) == true
             }
             guard command.tabMove != nil else { return true }
             guard let self, let selected, self.tabs.selectedTabViewItem === selected else { return false }

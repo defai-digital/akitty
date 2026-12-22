@@ -11,6 +11,7 @@ public enum NativeCommand: String, CaseIterable, Codable {
     case reclaimControl = "reclaim-control", resumeAgent = "resume-agent", agentIntegrations = "agent-integrations"
     case agentTimeline = "agent-timeline", checkUpdates = "check-updates", toggleFullScreen = "toggle-full-screen"
     case remoteControl = "remote-control", addToPhoneShare = "add-to-phone-share"
+    case shareToAnotherPhone = "share-to-another-phone"
     var tabMove: Int? {
         switch self {
         case .moveTabLeft: return -1
@@ -53,6 +54,7 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .toggleFullScreen: return "Toggle Full Screen"
         case .remoteControl: return "Remote Control…"
         case .addToPhoneShare: return "Add Pane to Phone Share"
+        case .shareToAnotherPhone: return "Share Pane to Another Phone…"
         }
     }
     /// The SF Symbol the command palette shows beside the command.
@@ -89,6 +91,7 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .toggleFullScreen: return "arrow.up.left.and.arrow.down.right"
         case .remoteControl: return "qrcode"
         case .addToPhoneShare: return "plus.square.on.square"
+        case .shareToAnotherPhone: return "qrcode"
         }
     }
 }

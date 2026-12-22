@@ -1,248 +1,190 @@
 import AppKit
 import Combine
 
-private func loadRemoteAsset(_ name: String) -> Data? {
-    guard name == "index.html" || name == "remote.js" else { return nil }
-    guard let base = Bundle.main.resourceURL?.appendingPathComponent("remote", isDirectory: true) else { return nil }
-    return try? Data(contentsOf: base.appendingPathComponent(name))
-}
-
 extension Notification.Name {
-    /// Posted on the main thread after the share's phase or its set of shared panes changes.
+    /// Posted on the main thread after a share's phase or its set of shared panes changes.
     static let remoteControlChanged = Notification.Name("AkittyRemoteControlChanged")
 }
 
-/// Owns the app's single Remote Control share: starts a session for one or more panes, forwards
-/// screen updates and input, shows the panel, and stops sharing on user action, pane shutdown,
-/// sleep, screen lock, session deactivation or app termination.
+/// App-level Remote Control controller: owns up to four shares, routes pane ownership between
+/// them and keeps the sleep, lock and deactivation observers installed while any share exists.
 @MainActor final class RemoteControlController {
-    private final class WeakTerminal {
-        weak var value: TerminalView?
+    nonisolated static let maxShares = 4
 
-        init(_ value: TerminalView) {
-            self.value = value
-        }
-    }
-
-    private let candidates: () -> [TerminalView]
-    private var session: RemoteShareSession?
-    private var paneTerminals: [String: WeakTerminal] = [:]
-    private var nextPaneNumber = 1
-    private var panel: RemoteControlPanel?
-    private var anchoredWindow: NSWindow?
+    /// Shares sorted by number, including failed or ended shares whose panel is still open.
+    private(set) var shares: [RemoteShare] = []
     private var observers: [NSObjectProtocol] = []
-    private let cloudflared: CloudflaredManager
-    private var downloadObserver: AnyCancellable?
-    /// The cloudflared copy the current session was started with.
-    private var launchedPath: String?
-
+    private let candidates: () -> [TerminalView]
     private let makeTunnel: () -> any RemoteTunnel
+    private let namedTunnel: () -> RemoteNamedTunnel?
+    private let makeNamedTunnel: (RemoteNamedTunnel) -> any RemoteTunnel
     private let assets: (String) -> Data?
     private let makeReadiness: () -> any RemoteTunnelReadiness
+    private let beginAwake: () -> NSObjectProtocol
+    private let endAwake: (NSObjectProtocol) -> Void
+    private var awakeActivity: NSObjectProtocol?
+    private let cloudflared: CloudflaredManager
+    private var downloadObserver: AnyCancellable?
+    /// Replaceable so tests do not open a modal alert.
+    var presentWorkspaceAlert: (NSWindow?) -> Void = { RemoteShare.presentWorkspaceAlert(in: $0) }
 
     init(candidates: @escaping () -> [TerminalView] = { [] },
          makeTunnel: @escaping () -> any RemoteTunnel = { CloudflaredTunnel() },
+         namedTunnel: @escaping () -> RemoteNamedTunnel? = { nil },
+         makeNamedTunnel: @escaping (RemoteNamedTunnel) -> any RemoteTunnel = { CloudflaredTunnel(named: $0) },
          assets: ((String) -> Data?)? = nil,
          makeReadiness: @escaping () -> any RemoteTunnelReadiness = { RemoteTunnelProbe() },
-         cloudflared: CloudflaredManager? = nil) {
+         cloudflared: CloudflaredManager? = nil,
+         beginAwake: @escaping () -> NSObjectProtocol = {
+             ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled],
+                                                   reason: "Waiting for a Remote Control address")
+         },
+         endAwake: @escaping (NSObjectProtocol) -> Void = { ProcessInfo.processInfo.endActivity($0) }) {
+        let cloudflared = cloudflared ?? .shared
         self.candidates = candidates
         self.makeTunnel = makeTunnel
+        self.namedTunnel = namedTunnel
+        self.makeNamedTunnel = makeNamedTunnel
         self.assets = assets ?? loadRemoteAsset
         self.makeReadiness = makeReadiness
-        let cloudflared = cloudflared ?? .shared
+        self.beginAwake = beginAwake
+        self.endAwake = endAwake
         self.cloudflared = cloudflared
-        cloudflared.pathInUse = { [weak self] in self?.isActive == true ? self?.launchedPath : nil }
+        cloudflared.pathsInUse = { [weak self] in
+            guard let self else { return [] }
+            return Set(self.activeShares.compactMap(\.launchedPath))
+        }
         downloadObserver = cloudflared.$download.sink { [weak self] state in
-            guard let self, let panel = self.panel else { return }
-            panel.renderDownload(state)
-            // A completed download retries an open panel waiting for an installation.
-            if state == .idle, self.panel === panel,
-               self.session?.state == .failed(RemoteTunnelError.notInstalledMessage),
-               self.cloudflared.installation != nil {
-                self.retry()
-            }
+            guard let self else { return }
+            // Retrying a share can change the share list; iterate over a copy.
+            let shares = self.shares
+            for share in shares { share.downloadChanged(state) }
         }
     }
 
+    var activeShares: [RemoteShare] { shares.filter(\.isActive) }
+
     /// True from the start of a share until it ends or fails.
-    var isActive: Bool { hasActiveShare }
-    /// The active share's state, or nil when nothing is shared.
-    var activeState: RemoteShareSession.State? { hasActiveShare ? session?.state : nil }
-    var sharedPaneCount: Int { hasActiveShare ? session?.paneIDs.count ?? 0 : 0 }
-    var isPanelVisible: Bool { panel?.isVisible == true }
+    var isActive: Bool { shares.contains(where: \.isActive) }
+    /// The first active share's state, or nil when nothing is shared.
+    var activeState: RemoteShareSession.State? { activeShares.first?.state }
+    var sharedPaneCount: Int { activeShares.reduce(0) { $0 + $1.paneCount } }
+    var isPanelVisible: Bool { shares.contains(where: \.isPanelVisible) }
 
-    func isSharing(_ terminal: TerminalView) -> Bool { hasActiveShare && isShared(terminal) }
+    /// The active share that owns the pane, if any.
+    func share(for terminal: TerminalView) -> RemoteShare? {
+        activeShares.first { $0.contains(terminal) }
+    }
 
-    /// Whether an explicit Add would share this pane with the phone.
+    func isSharing(_ terminal: TerminalView) -> Bool { share(for: terminal) != nil }
+
+    /// Whether an explicit Add would share this pane with the phone; works with exactly one active share.
     func canAdd(_ terminal: TerminalView) -> Bool {
-        hasActiveShare && !terminal.isShutdown && terminal.session.workspace == nil && !isShared(terminal)
-            && (session?.paneIDs.count ?? 0) < RemoteShareSession.maxPanes
+        let active = activeShares
+        guard active.count == 1, let share = active.first else { return false }
+        return share.canAdd(terminal)
     }
 
     /// Adds a pane to the active share, at the user's explicit request, and shows the panel.
     func add(_ terminal: TerminalView, anchor window: NSWindow?) {
-        guard canAdd(terminal), addSharedPane(terminal) else { return }
-        showPanel(anchor: window)
+        let active = activeShares
+        guard active.count == 1, let share = active.first else { return }
+        share.add(terminal, anchor: window)
     }
 
-    /// Brings the panel forward. Never changes which panes are shared.
-    func show(anchor window: NSWindow?) { showPanel(anchor: window) }
+    /// Whether an explicit Add would share this pane with that share.
+    func canAdd(_ terminal: TerminalView, to share: RemoteShare) -> Bool {
+        shares.contains(where: { $0 === share }) && share.canAdd(terminal)
+    }
 
-    /// Starts a share of this pane. During a share it only shows the panel: giving the phone
-    /// another pane takes an explicit `add`.
+    /// Adds a pane to the given share, at the user's explicit request, and shows its panel.
+    func add(_ terminal: TerminalView, to share: RemoteShare, anchor window: NSWindow?) {
+        guard shares.contains(where: { $0 === share }) else { return }
+        share.add(terminal, anchor: window)
+    }
+
+    /// Whether another share can be started for this pane.
+    func canStartAnother(_ terminal: TerminalView) -> Bool {
+        let active = activeShares
+        return !active.isEmpty
+            && active.count < Self.maxShares
+            && !terminal.isShutdown
+            && terminal.session.workspace == nil
+            && !active.contains { $0.contains(terminal) }
+    }
+
+    /// Starts a share for this pane alongside the active shares.
+    func startAnother(for terminal: TerminalView, anchor window: NSWindow?) {
+        guard canStartAnother(terminal), let number = allocateNumber() else { return }
+        let share = makeShare(number: number)
+        guard claimTerminal(terminal, for: share) else { return }
+        shares.append(share)
+        shares.sort { $0.number < $1.number }
+        share.begin(with: terminal, anchor: window)
+    }
+
+    /// Starts a share of this pane. During a share it only shows a panel: giving a phone
+    /// another pane takes an explicit `add` or `startAnother`.
     func start(for terminal: TerminalView, anchor window: NSWindow?) {
-        if hasActiveShare {
-            showPanel(anchor: window)
+        if activeShares.isEmpty {
+            // Refuse first: a pane that cannot be shared must not cost the user an open Retry panel.
+            guard terminal.session.workspace == nil else {
+                presentWorkspaceAlert(window)
+                return
+            }
+            guard !terminal.isShutdown else { return }
+            for share in Array(shares) { share.stop() }
+            guard let number = allocateNumber() else { return }
+            let share = makeShare(number: number)
+            guard claimTerminal(terminal, for: share) else { return }
+            shares.append(share)
+            shares.sort { $0.number < $1.number }
+            share.begin(with: terminal, anchor: window)
             return
         }
-        guard terminal.session.workspace == nil else {
-            presentAlert("Remote Control does not support persistent workspaces yet.", in: window)
-            return
+        if let owner = share(for: terminal) {
+            owner.show(anchor: window)
+        } else {
+            show(anchor: window)
         }
-        begin(for: terminal, anchor: window)
     }
 
+    /// Stops one share, leaving the others running. No-op when it is not in `shares`.
+    func stop(_ share: RemoteShare) {
+        guard shares.contains(where: { $0 === share }) else { return }
+        share.stop()
+    }
+
+    /// Stops what is being shared now. A failed share keeps its panel, so its Retry stays available.
+    func stopActive() {
+        for share in activeShares { share.stop() }
+    }
+
+    /// Stops every share, including failed ones. During app termination all tunnels wait together.
     func stop(terminating: Bool = false) {
-        if let session {
-            session.onChange = nil
-            if terminating {
-                session.stopForTermination()
-            } else {
-                session.stop()
+        let all = shares
+        if terminating {
+            let tunnels = all.compactMap { $0.stop(terminating: true) }
+            guard !tunnels.isEmpty else { return }
+            let box = TunnelBox(tunnels: tunnels)
+            DispatchQueue.concurrentPerform(iterations: box.tunnels.count) { index in
+                box.tunnels[index].stopForTermination()
             }
-        }
-        finishSession()
-    }
-
-    private var hasActiveShare: Bool {
-        guard let session else { return false }
-        switch session.state {
-        case .ended, .failed: return false
-        default: return true
+        } else {
+            for share in all { share.stop() }
         }
     }
 
-    private func begin(for terminal: TerminalView, anchor window: NSWindow?) {
-        restart(with: [terminal], anchor: window)
-    }
-
-    private func restart(with terminals: [TerminalView], anchor window: NSWindow?) {
-        if let existing = session {
-            existing.onChange = nil
-            existing.stop()
+    /// Shows every active share's panel; the first takes the keyboard. With no active share,
+    /// shows any panel that exists.
+    func show(anchor window: NSWindow?) {
+        let active = activeShares
+        let targets = active.isEmpty ? shares.filter(\.hasPanel) : active
+        var first = true
+        for share in targets {
+            share.show(anchor: window, takingKeyboard: first)
+            first = false
         }
-        finishSession()
-        if terminals.contains(where: { $0.session.workspace != nil }) {
-            presentAlert("Remote Control does not support persistent workspaces yet.", in: window)
-            return
-        }
-        let valid = terminals.filter { !$0.isShutdown }
-        guard !valid.isEmpty else { return }
-        nextPaneNumber = 1
-        var panes: [RemoteSharedPane] = []
-        var assignments: [(id: String, terminal: TerminalView)] = []
-        for terminal in valid.prefix(RemoteShareSession.maxPanes) {
-            let id = allocatePaneID()
-            panes.append(makeSharedPane(for: terminal, id: id))
-            assignments.append((id: id, terminal: terminal))
-        }
-        let session = RemoteShareSession(
-            tunnel: makeTunnel(),
-            assets: assets,
-            panes: panes,
-            now: Date.init,
-            readiness: makeReadiness()
-        )
-        self.session = session
-        for assignment in assignments {
-            paneTerminals[assignment.id] = WeakTerminal(assignment.terminal)
-        }
-        anchoredWindow = window
-        let panel = RemoteControlPanel()
-        panel.onAllow = { [weak self] in self?.session?.allow() }
-        panel.onDeny = { [weak self] in self?.session?.deny() }
-        panel.onStop = { [weak self] in self?.stop() }
-        panel.onRetry = { [weak self] in self?.retry() }
-        panel.onDownload = { [weak self] in self?.cloudflared.install { _ in } }
-        panel.onClose = { [weak self] in self?.panelClosed() }
-        panel.onTogglePane = { [weak self] identifier, share in self?.togglePane(identifier, share: share) }
-        panel.onRefreshPanes = { [weak self] in self?.refreshPanelPanes() }
-        self.panel = panel
-        for assignment in assignments {
-            attachCallbacks(for: assignment.terminal, id: assignment.id)
-            if let snapshot = assignment.terminal.snapshot {
-                session.updateScreen(snapshot, appearance: assignment.terminal.renderAppearance, pane: assignment.id)
-            }
-        }
-        session.onChange = { [weak self] state in self?.render(state) }
-        installObservers()
-        refreshPanelPanes()
-        showPanel(anchor: window)
-        panel.render(session.state)
-        launchedPath = cloudflared.locate()
-        session.start()
-        notifyChange()
-    }
-
-    private func notifyChange() {
-        NotificationCenter.default.post(name: .remoteControlChanged, object: self)
-    }
-
-    /// Closing the panel hides an active share, which the menu bar status item keeps visible.
-    /// Closing it on the approval question declines the phone, which must not be left waiting unseen.
-    /// Once the share has ended or failed there is nothing left to hide, so it is torn down.
-    private func panelClosed() {
-        if case .awaitingApproval? = session?.state { session?.deny() }
-        if !hasActiveShare { stop() }
-    }
-
-    private func allocatePaneID() -> String {
-        let id = String(nextPaneNumber)
-        nextPaneNumber += 1
-        return id
-    }
-
-    private func makeSharedPane(for terminal: TerminalView, id: String) -> RemoteSharedPane {
-        RemoteSharedPane(
-            id: id,
-            input: { [weak terminal] text, paste in
-                guard let terminal, !terminal.isShutdown, terminal.snapshot?.exited != true else { return .unavailable }
-                if terminal.snapshot?.control?.agent == true { return .agentControls }
-                if paste {
-                    terminal.send(text, paste: true)
-                } else {
-                    let translated = RemoteInputMapping.translate(text, appCursor: terminal.snapshot?.app_cursor == true)
-                    terminal.send(translated)
-                }
-                return .sent
-            },
-            history: { [weak terminal] in
-                guard let terminal, !terminal.isShutdown else { return nil }
-                return try? terminal.session.recentText()
-            }
-        )
-    }
-
-    private func attachCallbacks(for terminal: TerminalView, id: String) {
-        terminal.onRemoteSnapshot = { [weak self, weak terminal] snapshot in
-            guard let self, let terminal, let session = self.session else { return }
-            session.updateScreen(snapshot, appearance: terminal.renderAppearance, pane: id)
-        }
-        terminal.onRemoteShutdown = { [weak self] in
-            self?.paneShutdown(id: id)
-        }
-    }
-
-    private func retry() {
-        let terminals = paneTerminals
-            .compactMap { id, box -> (id: String, terminal: TerminalView)? in
-                guard let terminal = box.value, !terminal.isShutdown else { return nil }
-                return (id, terminal)
-            }
-            .sorted { Self.paneIDComesBefore($0.id, $1.id) }
-            .map { $0.terminal }
-        guard !terminals.isEmpty else { return }
-        restart(with: terminals, anchor: anchoredWindow)
     }
 
     nonisolated static func paneIDComesBefore(_ lhs: String, _ rhs: String) -> Bool {
@@ -251,178 +193,99 @@ extension Notification.Name {
         return left == right ? lhs < rhs : left < right
     }
 
-    private func render(_ state: RemoteShareSession.State) {
-        panel?.render(state, download: cloudflared.download)
-        switch state {
-        case .ended(let reason):
-            // A hidden panel has nobody to explain the end to; keeping it would leak it.
-            if reason == .stopped || !isPanelVisible {
-                finishSession()
-            } else {
-                detachEndedSession()
+    private func makeShare(number: Int) -> RemoteShare {
+        RemoteShare(
+            number: number,
+            candidates: candidates,
+            makeTunnel: makeTunnel,
+            namedTunnel: namedTunnel,
+            makeNamedTunnel: makeNamedTunnel,
+            otherShareUsesNamedTunnel: { [weak self] share in
+                guard let self else { return false }
+                return self.shares.contains { $0 !== share && $0.isActive && $0.namedHostname != nil }
+            },
+            assets: assets,
+            makeReadiness: makeReadiness,
+            cloudflared: cloudflared,
+            onChange: { [weak self] in self?.shareDidChange() },
+            claimTerminal: { [weak self] share, terminal in
+                self?.claimTerminal(terminal, for: share) ?? false
+            },
+            otherShareNumber: { [weak self] share, terminal in
+                self?.otherShareNumber(for: terminal, excluding: share)
+            },
+            panelNumber: { [weak self] share in
+                self?.panelNumber(for: share)
             }
-        case .awaitingApproval, .failed:
-            // Both need the user, who may have closed the panel after scanning.
-            // Never take the keyboard here: Return is the panel's Allow button, and a Return typed
-            // into a terminal just as a phone connects must not approve it.
-            if !isPanelVisible { showPanel(anchor: anchoredWindow, takingKeyboard: false) }
-            notifyChange()
-        default:
-            notifyChange()
+        )
+    }
+
+    /// Lowest free number in 1...maxShares, discarding the lowest-numbered inactive share
+    /// first when every number is taken.
+    private func allocateNumber() -> Int? {
+        var used = Set(shares.map(\.number))
+        if let free = (1...Self.maxShares).first(where: { !used.contains($0) }) { return free }
+        guard let victim = shares.filter({ !$0.isActive }).min(by: { $0.number < $1.number }) else { return nil }
+        stop(victim)
+        used = Set(shares.map(\.number))
+        return (1...Self.maxShares).first(where: { !used.contains($0) })
+    }
+
+    /// Makes `terminal` available to `share`: refuses when another active share owns it and
+    /// releases it from every inactive share. An inactive failed share left without panes is discarded.
+    private func claimTerminal(_ terminal: TerminalView, for share: RemoteShare) -> Bool {
+        if shares.contains(where: { $0 !== share && $0.isActive && $0.contains(terminal) }) { return false }
+        let others = shares.filter { $0 !== share && !$0.isActive }
+        for other in others where other.holds(terminal) {
+            other.release(terminal)
         }
-    }
-
-    /// Releases the session while keeping the panel visible to explain why sharing ended.
-    /// Its Close button or window close calls `stop()`, which runs `finishSession()`.
-    private func detachEndedSession() {
-        removeObservers()
-        clearPaneCallbacks()
-        session?.onChange = nil
-        session = nil
-        anchoredWindow = nil
-        nextPaneNumber = 1
-        notifyChange()
-    }
-
-    private func showPanel(anchor window: NSWindow? = nil, takingKeyboard: Bool = true) {
-        guard let panel else { return }
-        refreshPanelPanes()
-        if let window, window.isVisible {
-            let frame = window.frame
-            let size = panel.frame.size
-            panel.setFrameOrigin(NSPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2))
-        } else {
-            panel.center()
+        for other in others where other.isFailed && !other.hasPanes && shares.contains(where: { $0 === other }) {
+            stop(other)
         }
-        if takingKeyboard { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
-    }
-
-    private func finishSession() {
-        removeObservers()
-        clearPaneCallbacks()
-        session?.onChange = nil
-        session = nil
-        anchoredWindow = nil
-        nextPaneNumber = 1
-        if let panel {
-            panel.onAllow = nil
-            panel.onDeny = nil
-            panel.onStop = nil
-            panel.onRetry = nil
-            panel.onDownload = nil
-            panel.onClose = nil
-            panel.onTogglePane = nil
-            panel.onRefreshPanes = nil
-            panel.delegate = nil
-            panel.orderOut(nil)
-            panel.close()
-        }
-        panel = nil
-        notifyChange()
-    }
-
-    private func clearPaneCallbacks() {
-        for box in paneTerminals.values {
-            box.value?.onRemoteSnapshot = nil
-            box.value?.onRemoteShutdown = nil
-        }
-        paneTerminals.removeAll()
-    }
-
-    private func paneID(for terminal: TerminalView) -> String? {
-        for (id, box) in paneTerminals where box.value === terminal { return id }
-        return nil
-    }
-
-    private func isShared(_ terminal: TerminalView) -> Bool {
-        paneTerminals.values.contains { $0.value === terminal }
-    }
-
-    private func candidateTerminals() -> [TerminalView] {
-        candidates().filter { !$0.isShutdown && $0.session.workspace == nil }
-    }
-
-    private func refreshPanelPanes() {
-        guard let panel else { return }
-        paneTerminals = paneTerminals.filter { $0.value.value != nil }
-        let sharedCount = paneTerminals.count
-        var seen = Set<ObjectIdentifier>()
-        var items: [RemotePaneItem] = []
-        for terminal in candidateTerminals() {
-            let identifier = ObjectIdentifier(terminal)
-            guard seen.insert(identifier).inserted else { continue }
-            let shared = isShared(terminal)
-            let rawTitle = terminal.snapshot?.title ?? ""
-            let title = rawTitle.isEmpty ? "Terminal" : rawTitle
-            let enabled: Bool
-            if shared && sharedCount <= 1 {
-                enabled = false
-            } else if !shared && sharedCount >= RemoteShareSession.maxPanes {
-                enabled = false
-            } else {
-                enabled = true
-            }
-            items.append(RemotePaneItem(identifier: identifier, title: title, shared: shared, enabled: enabled))
-        }
-        panel.renderPanes(items)
-    }
-
-    private func togglePane(_ identifier: ObjectIdentifier, share: Bool) {
-        guard let session else { return }
-        guard let terminal = candidateTerminals().first(where: { ObjectIdentifier($0) == identifier }) else { return }
-        if share {
-            if !isShared(terminal), session.paneIDs.count < RemoteShareSession.maxPanes {
-                addSharedPane(terminal)
-            }
-        } else if let id = paneID(for: terminal) {
-            removeSharedPane(id: id)
-        }
-        refreshPanelPanes()
-    }
-
-    @discardableResult
-    private func addSharedPane(_ terminal: TerminalView) -> Bool {
-        guard let session, !terminal.isShutdown, terminal.session.workspace == nil else { return false }
-        guard session.paneIDs.count < RemoteShareSession.maxPanes, !isShared(terminal) else { return false }
-        let id = allocatePaneID()
-        let pane = makeSharedPane(for: terminal, id: id)
-        guard session.addPane(pane) else { return false }
-        paneTerminals[id] = WeakTerminal(terminal)
-        attachCallbacks(for: terminal, id: id)
-        if let snapshot = terminal.snapshot {
-            session.updateScreen(snapshot, appearance: terminal.renderAppearance, pane: id)
-        }
-        refreshPanelPanes()
-        notifyChange()
         return true
     }
 
-    private func removeSharedPane(id: String) {
-        guard let session else { return }
-        if let terminal = paneTerminals[id]?.value {
-            terminal.onRemoteSnapshot = nil
-            terminal.onRemoteShutdown = nil
+    private func otherShareNumber(for terminal: TerminalView, excluding share: RemoteShare) -> Int? {
+        shares.first { $0 !== share && $0.isActive && $0.contains(terminal) }?.number
+    }
+
+    private func panelNumber(for share: RemoteShare) -> Int? {
+        shares.count > 1 ? share.number : nil
+    }
+
+    private func shareDidChange() {
+        if shares.contains(where: \.isFinished) {
+            shares.removeAll(where: \.isFinished)
         }
-        paneTerminals.removeValue(forKey: id)
-        session.removePane(id: id)
-        refreshPanelPanes()
+        shares.sort { $0.number < $1.number }
+        let several = shares.count > 1
+        for share in shares { share.panelPhoneNumber = several ? share.number : nil }
+        for share in shares { share.refreshOpenPanelPanes() }
+        updateAwakeActivity()
+        if shares.isEmpty {
+            removeObservers()
+        } else if observers.isEmpty {
+            installObservers()
+        }
         notifyChange()
     }
 
-    private func paneShutdown(id: String) {
-        guard let session else { return }
-        if let terminal = paneTerminals[id]?.value {
-            terminal.onRemoteSnapshot = nil
-            terminal.onRemoteShutdown = nil
+    /// Holds one display-sleep assertion only while at least one share waits for its tunnel address.
+    private func updateAwakeActivity() {
+        let waiting = shares.contains { share in
+            if case .publishingAddress? = share.state { return true }
+            return false
         }
-        paneTerminals.removeValue(forKey: id)
-        session.removePane(id: id)
-        if paneTerminals.isEmpty {
-            stop()
-        } else {
-            refreshPanelPanes()
-            notifyChange()
+        if waiting {
+            if awakeActivity == nil { awakeActivity = beginAwake() }
+        } else if let activity = awakeActivity {
+            awakeActivity = nil
+            endAwake(activity)
         }
+    }
+
+    private func notifyChange() {
+        NotificationCenter.default.post(name: .remoteControlChanged, object: self)
     }
 
     private func installObservers() {
@@ -448,15 +311,9 @@ extension Notification.Name {
         }
         observers.removeAll()
     }
+}
 
-    private func presentAlert(_ message: String, in window: NSWindow?) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        if let window, window.isVisible {
-            alert.beginSheetModal(for: window) { _ in }
-        } else {
-            alert.runModal()
-        }
-    }
+/// Carries tunnels across `DispatchQueue.concurrentPerform`'s @Sendable closure.
+private struct TunnelBox: @unchecked Sendable {
+    let tunnels: [any RemoteTunnel]
 }

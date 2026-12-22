@@ -32,12 +32,19 @@ enum HelpLinks {
 /// Changes apply at once; they do not use Settings' Apply button.
 @MainActor struct RemoteControlSettingsView: View {
     @ObservedObject var manager: CloudflaredManager
+    @ObservedObject var named: RemoteNamedTunnelSettings
     @State private var confirmRemove = false
     @State private var removalError = ""
     @State private var shareActive = false
+    @State private var editingNamed = false
+    @State private var namedHostname = ""
+    @State private var namedToken = ""
+    @State private var namedError = ""
+    @State private var confirmRemoveNamed = false
 
-    init(manager: CloudflaredManager? = nil) {
+    init(manager: CloudflaredManager? = nil, named: RemoteNamedTunnelSettings? = nil) {
         _manager = ObservedObject(wrappedValue: manager ?? .shared)
+        _named = ObservedObject(wrappedValue: named ?? .shared)
     }
 
     private var installation: CloudflaredManager.Installation? { manager.installation }
@@ -63,6 +70,15 @@ enum HelpLinks {
     private var showsDownloadButton: Bool { !manager.hasCurrentManagedCopy }
     private var removeDisabled: Bool { manager.isDownloading || manager.isManagedCopyInUse }
     private var downloadMegabytes: Int { max(1, Int(CloudflaredRelease.pinned.size / 1_000_000)) }
+
+    private var showsNamedFields: Bool { named.hostname == nil || editingNamed }
+    private var namedSaveDisabled: Bool {
+        namedHostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (named.hostname == nil && namedToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+    private var namedTokenPrompt: String {
+        named.hostname == nil ? "Paste the token or the install command" : "Leave empty to keep the saved token"
+    }
 
     var body: some View {
         Form {
@@ -130,6 +146,8 @@ enum HelpLinks {
                 }
             }
 
+            namedSection
+
             Section("Privacy") {
                 Text("Cloudflare ends the encryption of the tunnel and can read the shared screen, History text and input.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -149,7 +167,7 @@ enum HelpLinks {
             .onAppear { reload() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in reload() }
             .onReceive(NotificationCenter.default.publisher(for: .remoteControlChanged)) { _ in
-                shareActive = manager.pathInUse() != nil
+                shareActive = !manager.pathsInUse().isEmpty
             }
             // A copy can be installed from an AkiTTY terminal, without the app ever becoming active again.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
@@ -186,8 +204,72 @@ enum HelpLinks {
         }
     }
 
+    private var namedSection: some View {
+        Section("Your Own Address (Optional)") {
+            Text("By default each share gets a temporary Cloudflare address, which can take several minutes to appear. If you have a domain on Cloudflare, one phone at a time can use a fixed address that is ready at once.")
+                .font(.caption).foregroundStyle(.secondary)
+            if showsNamedFields {
+                TextField("Host name", text: $namedHostname, prompt: Text("terminal.example.com"))
+                    .accessibilityIdentifier("remote-control-named-host")
+                SecureField("Tunnel token", text: $namedToken, prompt: Text(namedTokenPrompt))
+                    .accessibilityIdentifier("remote-control-named-token")
+                namedServiceURL
+                HStack {
+                    Button("Save") { saveNamed() }
+                        .accessibilityIdentifier("remote-control-named-save")
+                        .disabled(namedSaveDisabled)
+                    if editingNamed {
+                        Button("Cancel") { cancelNamed() }
+                            .accessibilityIdentifier("remote-control-named-cancel")
+                    }
+                }
+            } else if let hostname = named.hostname {
+                LabeledContent("Address", value: hostname)
+                    .accessibilityIdentifier("remote-control-named-address")
+                namedServiceURL
+                HStack {
+                    Button("Change…") { beginChangeNamed() }
+                        .accessibilityIdentifier("remote-control-named-change")
+                    Button("Remove") { confirmRemoveNamed = true }
+                        .accessibilityIdentifier("remote-control-named-remove")
+                        .confirmationDialog("Remove your own address?", isPresented: $confirmRemoveNamed, titleVisibility: .visible) {
+                            Button("Remove", role: .destructive) { removeNamed() }
+                                .accessibilityIdentifier("remote-control-named-remove-confirm")
+                            Button("Cancel", role: .cancel) {}
+                                .accessibilityIdentifier("remote-control-named-remove-cancel")
+                        } message: {
+                            Text("Deletes the tunnel token from the keychain. Nothing changes in your Cloudflare account.")
+                        }
+                }
+            }
+            if !namedError.isEmpty {
+                Text(namedError).font(.caption).foregroundStyle(.red)
+                    .accessibilityIdentifier("remote-control-named-error")
+            }
+            Text("The token is stored in your keychain. Changes apply to the next share. Do not run the dashboard's install command: AkiTTY runs cloudflared only while you share.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var namedServiceURL: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Service URL")
+                Spacer(minLength: 12)
+                Text(RemoteNamedTunnel.serviceURL)
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .accessibilityIdentifier("remote-control-named-service")
+                Button("Copy") { copyServiceURL() }
+                    .accessibilityIdentifier("remote-control-named-service-copy")
+            }
+            Text("Enter this as the service URL in the Cloudflare dashboard.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private func reload() {
-        shareActive = manager.pathInUse() != nil
+        shareActive = !manager.pathsInUse().isEmpty
         manager.refresh()
     }
 
@@ -213,6 +295,48 @@ enum HelpLinks {
             removalError = ""
         } catch {
             removalError = error.localizedDescription
+        }
+    }
+
+    private func copyServiceURL() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(RemoteNamedTunnel.serviceURL, forType: .string)
+    }
+
+    private func saveNamed() {
+        do {
+            try named.save(hostname: namedHostname, token: namedToken)
+            namedToken = ""
+            editingNamed = false
+            namedError = ""
+        } catch {
+            namedError = error.localizedDescription
+        }
+    }
+
+    private func beginChangeNamed() {
+        namedHostname = named.hostname ?? ""
+        namedToken = ""
+        namedError = ""
+        editingNamed = true
+    }
+
+    private func cancelNamed() {
+        editingNamed = false
+        namedHostname = named.hostname ?? ""
+        namedToken = ""
+        namedError = ""
+    }
+
+    private func removeNamed() {
+        do {
+            try named.remove()
+            namedHostname = ""
+            namedToken = ""
+            namedError = ""
+            editingNamed = false
+        } catch {
+            namedError = error.localizedDescription
         }
     }
 }

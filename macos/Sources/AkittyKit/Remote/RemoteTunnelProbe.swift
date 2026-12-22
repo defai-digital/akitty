@@ -18,9 +18,16 @@ protocol RemoteTunnelReadiness: AnyObject {
 /// `false` on timeout or `cancel()`.
 final class RemoteTunnelProbe: RemoteTunnelReadiness, @unchecked Sendable {
     static let pollInterval: TimeInterval = 2
+    static let slowPollInterval: TimeInterval = 5
+    /// A long wait re-resolves DNS less often once the quick tunnel has had time to publish.
+    static let fastPollDuration: TimeInterval = 60
     static let requestTimeout: TimeInterval = 5
     static let attemptTimeout: TimeInterval = 5
     static let maxResponseBytes = 4096
+
+    static func pollDelay(elapsed: TimeInterval) -> TimeInterval {
+        elapsed < fastPollDuration ? pollInterval : slowPollInterval
+    }
 
     /// Starts a DoH lookup and returns a cancellation closure. The completion receives the parsed
     /// IPv4 addresses, or an empty array when the lookup failed.
@@ -38,6 +45,7 @@ final class RemoteTunnelProbe: RemoteTunnelReadiness, @unchecked Sendable {
     private var generation: UInt64 = 0
     private var host = ""
     private var completion: ((Bool) -> Void)?
+    private var startedAt: DispatchTime = .now()
     private var deadline: DispatchTime = .now()
     private var pollItem: DispatchWorkItem?
     private var timeoutItem: DispatchWorkItem?
@@ -108,41 +116,75 @@ final class RemoteTunnelProbe: RemoteTunnelReadiness, @unchecked Sendable {
 
     // MARK: Default network dependencies
 
-    private static func defaultResolver(host: String, completion: @escaping ([String]) -> Void) -> () -> Void {
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "1.1.1.1"
-        components.path = "/dns-query"
-        components.queryItems = [URLQueryItem(name: "name", value: host), URLQueryItem(name: "type", value: "A")]
-        guard let url = components.url else {
-            completion([])
-            return {}
-        }
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = Self.requestTimeout
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = Self.requestTimeout
-        configuration.timeoutIntervalForResource = Self.requestTimeout
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.urlCache = nil
-        configuration.httpCookieStorage = nil
-        configuration.httpShouldSetCookies = false
-        let session = URLSession(configuration: configuration)
-        let task = session.dataTask(with: request) { data, response, error in
-            guard error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200, let data else {
+    /// One DoH endpoint; Cloudflare and Google return the same `Status`/`Answer` JSON shape.
+    private static func dohResolver(hostname: String, path: String) -> Resolver {
+        return { host, completion in
+            var components = URLComponents()
+            components.scheme = "https"
+            components.host = hostname
+            components.path = path
+            components.queryItems = [URLQueryItem(name: "name", value: host), URLQueryItem(name: "type", value: "A")]
+            guard let url = components.url else {
                 completion([])
-                return
+                return {}
             }
-            completion(Self.parseAddresses(data))
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = Self.requestTimeout
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = Self.requestTimeout
+            configuration.timeoutIntervalForResource = Self.requestTimeout
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            configuration.urlCache = nil
+            configuration.httpCookieStorage = nil
+            configuration.httpShouldSetCookies = false
+            let session = URLSession(configuration: configuration)
+            let task = session.dataTask(with: request) { data, response, error in
+                // The combined resolver no longer cancels a lookup that has answered, and a
+                // session that is never invalidated stays alive for the rest of a long wait.
+                session.finishTasksAndInvalidate()
+                guard error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200, let data else {
+                    completion([])
+                    return
+                }
+                completion(Self.parseAddresses(data))
+            }
+            task.resume()
+            return {
+                task.cancel()
+                session.invalidateAndCancel()
+            }
         }
-        task.resume()
-        return {
-            task.cancel()
-            session.invalidateAndCancel()
+    }
+
+    /// Combines resolvers so the first non-empty answer wins and cancels the others. When every
+    /// resolver answers with nothing, the result is empty. Completion runs exactly once and no
+    /// completion is delivered after the returned cancel closure runs.
+    static func firstAnswer(of resolvers: [Resolver]) -> Resolver {
+        return { host, completion in
+            guard !resolvers.isEmpty else {
+                completion([])
+                return {}
+            }
+            let state = FirstAnswerState(count: resolvers.count)
+            for (index, resolver) in resolvers.enumerated() {
+                let cancel = resolver(host) { addresses in
+                    state.answer(from: index, addresses: addresses, completion: completion)
+                }
+                state.storeCancel(cancel, for: index)
+            }
+            return { state.cancel() }
         }
+    }
+
+    private static func defaultResolver(host: String, completion: @escaping ([String]) -> Void) -> () -> Void {
+        let resolvers = [
+            dohResolver(hostname: "1.1.1.1", path: "/dns-query"),
+            dohResolver(hostname: "dns.google", path: "/resolve")
+        ]
+        return firstAnswer(of: resolvers)(host, completion)
     }
 
     private static func defaultConnector(address: String, host: String,
@@ -197,6 +239,7 @@ final class RemoteTunnelProbe: RemoteTunnelReadiness, @unchecked Sendable {
         }
         self.host = host
         self.completion = completion
+        startedAt = .now()
         deadline = .now() + max(0, timeout)
         let timeoutItem = DispatchWorkItem { [weak self] in
             self?.timeoutFired(gen: gen)
@@ -314,7 +357,8 @@ final class RemoteTunnelProbe: RemoteTunnelReadiness, @unchecked Sendable {
             self?.pollFired(gen: gen)
         }
         pollItem = item
-        queue.asyncAfter(deadline: .now() + Self.pollInterval, execute: item)
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000_000
+        queue.asyncAfter(deadline: .now() + Self.pollDelay(elapsed: elapsed), execute: item)
     }
 
     private func pollFired(gen: UInt64) {
@@ -458,5 +502,86 @@ private final class RemoteTunnelProbeConnection: @unchecked Sendable {
         connection?.stateUpdateHandler = nil
         connection?.cancel()
         if let report { completion(report) }
+    }
+}
+
+/// Thread-safe coordinator for `RemoteTunnelProbe.firstAnswer(of:)`: the first non-empty answer
+/// wins and cancels the other pending resolvers, duplicate or late answers are ignored, and the
+/// completion is delivered at most once. Resolver callbacks may arrive on any queue.
+private final class FirstAnswerState: @unchecked Sendable {
+    private let lock = NSLock()
+    private let count: Int
+    private var finished = false
+    private var answered: [Bool]
+    private var answeredEmpty = 0
+    private var cancelNeeded: [Bool]
+    private var cancels: [(() -> Void)?]
+
+    init(count: Int) {
+        self.count = count
+        answered = Array(repeating: false, count: count)
+        cancelNeeded = Array(repeating: false, count: count)
+        cancels = Array(repeating: nil, count: count)
+    }
+
+    func answer(from index: Int, addresses: [String], completion: @escaping ([String]) -> Void) {
+        var delivered: [String]?
+        var toCancel: [() -> Void] = []
+        lock.lock()
+        if !finished, !answered[index] {
+            answered[index] = true
+            if !addresses.isEmpty {
+                finished = true
+                for other in 0..<count where other != index {
+                    collectCancel(other, into: &toCancel)
+                }
+                delivered = addresses
+            } else {
+                answeredEmpty += 1
+                if answeredEmpty == count {
+                    finished = true
+                    delivered = []
+                }
+            }
+        }
+        let cancels = toCancel
+        lock.unlock()
+        for cancel in cancels { cancel() }
+        if let delivered { completion(delivered) }
+    }
+
+    func storeCancel(_ cancel: @escaping () -> Void, for index: Int) {
+        lock.lock()
+        let callNow = cancelNeeded[index]
+        cancelNeeded[index] = false
+        if !finished, !callNow {
+            cancels[index] = cancel
+        }
+        lock.unlock()
+        if callNow { cancel() }
+    }
+
+    func cancel() {
+        var toCancel: [() -> Void] = []
+        lock.lock()
+        if !finished {
+            finished = true
+            for index in 0..<count {
+                collectCancel(index, into: &toCancel)
+            }
+        }
+        let cancels = toCancel
+        lock.unlock()
+        for cancel in cancels { cancel() }
+    }
+
+    /// Must be called with `lock` held.
+    private func collectCancel(_ index: Int, into list: inout [() -> Void]) {
+        if let cancel = cancels[index] {
+            cancels[index] = nil
+            list.append(cancel)
+        } else {
+            cancelNeeded[index] = true
+        }
     }
 }

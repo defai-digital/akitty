@@ -538,8 +538,10 @@ The [Remote Control manual](REMOTE_CONTROL.md) walks through setup, the phone
 controls and troubleshooting step by step.
 
 Choose **Shell → Share Pane to Phone…**, or **Remote Control…** in the command
-palette (**⇧⌘P**), to share an ordinary terminal pane. Persistent workspaces are
-not supported. If `cloudflared` is not installed, the panel offers two choices.
+palette (**⇧⌘P**), to share an ordinary terminal pane. You can share with up to
+4 phones at once, each with its own QR code, code, approval, tunnel and up to 16
+panes. A pane is on one phone at a time. Persistent workspaces are not
+supported. If `cloudflared` is not installed, the panel offers two choices.
 Click **Download cloudflared** to fetch Cloudflare's signed cloudflared
 2026.12.2 (about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and
 Cloudflare signature before installing it at `~/Library/Application
@@ -555,21 +557,35 @@ A Homebrew or `PATH` installation still works and takes precedence over the
 app-managed copy, which is checked against its Cloudflare signature before
 every launch.
 
-The Remote Control panel shows a QR code. Scan it with your phone's camera; the
+The Remote Control panel shows a QR code once Cloudflare has published the
+tunnel address. This usually takes seconds, but AkiTTY waits up to 30 minutes
+and shows the time. Scan the code with your phone's camera; the
 code works once and expires after 5 minutes. Compare the 6-digit code on your
 phone with the one in the panel, then click **Allow** to let the phone see the
-checked panes and their last 200 lines and type or paste into them.
+checked panes and their last 200 lines and type or paste into them. With
+several phones shared, each panel is titled with its phone, for example
+**Remote Control — Phone 2**, and its buttons read **Allow Phone 2** and **Deny
+Phone 2**. **Return** does not approve while several panels are open, so a
+keypress cannot approve the wrong phone. Panels open slightly offset from each
+other.
 
-Use **Shared panes** in the panel to choose up to 16 ordinary panes. Each
-checkbox is labelled with the pane's current title (**Terminal** when it has
-none). Ticking adds the pane; unticking removes it and revokes access
-immediately. The checkbox of the only remaining shared pane is disabled, and
-unchecked boxes are disabled when 16 panes are shared. **Shell → Add Pane to
-Phone Share** adds the focused pane. **Show Remote Control…** only opens the
-panel. Closing the panel does not stop sharing: a phone icon stays in the menu
-bar, and shared panes and their tabs are marked, until you choose **Stop
-Sharing**. The phone starts on the first pane added and receives the screen of
-the selected pane only.
+Use **Shared panes** in the panel to choose up to 16 ordinary panes for that
+phone. Each checkbox is labelled with the pane's current title (**Terminal**
+when it has none). Ticking adds the pane; unticking removes it and revokes
+access immediately. The checkbox of the only remaining shared pane is disabled,
+and unchecked boxes are disabled when 16 panes are shared. With several phones
+shared, panes on another phone appear unchecked and disabled with that phone's
+number, for example **zsh — Phone 2**. **Shell → Share Pane to Another Phone…**
+starts another phone share for the focused pane, up to 4 phones. **Add Pane to
+Phone Share** adds the focused pane. With several phones, **Add**, **Show** and
+**Stop** list **Phone 1** to **Phone 4**, and **Stop** also has **Stop All
+Sharing**. The panel's checkboxes and the Shell menu add panes when several
+phones are shared; the palette's **Add Pane to Phone Share** works with one
+phone only. **Show Remote Control…** only opens the panels. Closing a panel
+does not stop sharing: a phone icon stays in the menu bar, and shared panes and
+their tabs are marked, until you stop that phone share. Stopping one phone
+leaves the others running. The phone starts on the first pane added and
+receives the screen of the selected pane only.
 
 On the phone, the page fits the selected pane to the phone's width with sharp
 text. Pinch with two fingers to zoom in (up to 4x) and drag to pan; while
@@ -624,13 +640,16 @@ panel returns to its normal live message.
 **Cloudflare can read this session while it is shared.** The phone still
 cannot use approvals, resize the pane, or scroll the live screen into older
 scrollback beyond the 200-line History view, and typing and pasting are not
-sent while an agent controls the selected pane. Click **Stop Sharing** or close
-the panel to end the session; sleeping the Mac, locking the screen or quitting
-AkiTTY also ends it. If the phone does not reconnect within 2 minutes, or the
-connection drops before you click **Allow**, sharing ends immediately and the
-phone shows **Session ended**; scan a new QR code on the Mac to share again.
-The session's 5-minute idle or 60-minute total limit also ends it. Closing one
-shared pane removes it, and sharing ends when the last shared pane closes.
+sent while an agent controls the selected pane. Choose **Stop Sharing** to end
+that phone's share; stopping one phone leaves the others running. Sleeping the
+Mac, locking the screen or quitting AkiTTY stops every phone share, and **Stop
+Remote Control** in the Dock menu stops them all. If the phone does not
+reconnect within 2 minutes, or the connection drops before you click **Allow**,
+that phone's share ends immediately and the phone shows **Session ended**; scan
+a new QR code on the Mac to share again. The session's 5-minute idle or
+60-minute total limit also ends that share. Closing one shared pane removes it
+from that phone, and sharing with that phone ends when its last shared pane
+closes.
 
 ## Make the terminal work the way you want
 

@@ -50,8 +50,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private var shellMenu: NSMenu?
     private var workspacePaneMenu: WorkspacePaneMenu?
     private var remoteShareItem: NSMenuItem?
+    private var remoteAnotherItem: NSMenuItem?
     private var showRemoteItem: NSMenuItem?
     private var stopRemoteItem: NSMenuItem?
+    private var remoteSubmenuShareIDs: [ObjectIdentifier] = []
     var taskOperationInProgress = false
     var taskReview: AgentTaskReviewController?
     private(set) lazy var agentRequests: AgentRequests = {
@@ -232,17 +234,128 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             .filter { $0.workspace == nil }
             .flatMap { $0.panes.map(\.terminal) }
             .filter { !$0.isShutdown }
-    })
+    }, namedTunnel: { RemoteNamedTunnelSettings.shared.tunnel })
     /// The menu bar item for the share above; it only exists while a share is active.
     private var remoteControlStatus: RemoteControlStatusItem?
-    /// Updates the Shell menu's Remote Control titles and visibility from the controller's state.
+    /// Updates the Shell menu's Remote Control items from the controller's active shares.
     private func updateRemoteControlItems() {
         guard let share = remoteShareItem, let show = showRemoteItem, let stop = stopRemoteItem else { return }
-        let active = remoteControl.isActive
-        share.title = active ? NativeCommand.addToPhoneShare.title : "Share Pane to Phone…"
-        share.representedObject = active ? "add" : "share"
-        show.isHidden = !active
-        stop.isHidden = !active
+        let active = remoteControl.activeShares
+        remoteAnotherItem?.isHidden = active.isEmpty
+        if active.count > 1 {
+            configureRemoteSubmenus(active: active)
+            show.isHidden = false
+            stop.isHidden = false
+        } else {
+            remoteSubmenuShareIDs = []
+            let idle = active.isEmpty
+            restoreRemoteItem(share, title: idle ? "Share Pane to Phone…" : NativeCommand.addToPhoneShare.title,
+                              action: #selector(sharePaneToPhone(_:)), represented: idle ? "share" : "add")
+            restoreRemoteItem(show, title: "Show Remote Control…", action: #selector(showRemoteControl(_:)), represented: nil)
+            restoreRemoteItem(stop, title: "Stop Sharing", action: #selector(stopRemoteControl(_:)), represented: nil)
+            show.isHidden = idle
+            stop.isHidden = idle
+        }
+        refreshRemotePlainItems(active: active)
+    }
+    private func restoreRemoteItem(_ item: NSMenuItem, title: String, action: Selector, represented: Any?) {
+        item.title = title
+        item.action = action
+        item.target = self
+        item.representedObject = represented
+        item.submenu = nil
+        item.toolTip = nil
+        item.isHidden = false
+        item.isEnabled = true
+    }
+    private func configureRemoteSubmenus(active: [RemoteShare]) {
+        guard let shareItem = remoteShareItem, let show = showRemoteItem, let stop = stopRemoteItem else { return }
+        let ids = active.map(ObjectIdentifier.init)
+        guard remoteSubmenuShareIDs != ids || shareItem.submenu == nil || show.submenu == nil || stop.submenu == nil else { return }
+        remoteSubmenuShareIDs = ids
+        let addTitle = NativeCommand.addToPhoneShare.title
+        let addMenu = NSMenu(title: addTitle)
+        let showMenu = NSMenu(title: "Show Remote Control…")
+        let stopMenu = NSMenu(title: "Stop Sharing")
+        for share in active {
+            addMenu.addItem(makeShareRow(title: "Phone \(share.number)", action: #selector(addPaneToShare(_:)), share: share))
+            showMenu.addItem(makeShareRow(title: "Phone \(share.number)", action: #selector(showShare(_:)), share: share))
+            stopMenu.addItem(makeShareRow(title: "Phone \(share.number)", action: #selector(stopShare(_:)), share: share))
+        }
+        stopMenu.addItem(.separator())
+        let stopAll = stopMenu.addItem(withTitle: "Stop All Sharing", action: #selector(stopAllSharing(_:)), keyEquivalent: "")
+        stopAll.target = self
+        stopAll.isEnabled = true
+        configureRemoteParent(shareItem, title: addTitle, submenu: addMenu)
+        configureRemoteParent(show, title: "Show Remote Control…", submenu: showMenu)
+        configureRemoteParent(stop, title: "Stop Sharing", submenu: stopMenu)
+    }
+    private func configureRemoteParent(_ item: NSMenuItem, title: String, submenu: NSMenu) {
+        item.title = title
+        item.action = nil
+        item.target = nil
+        item.representedObject = nil
+        item.toolTip = nil
+        item.isHidden = false
+        item.isEnabled = true
+        item.submenu = submenu
+    }
+    private func makeShareRow(title: String, action: Selector, share: RemoteShare) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = WeakRemoteShare(share)
+        item.isEnabled = true
+        return item
+    }
+    private func refreshRemotePlainItems(active: [RemoteShare]) {
+        let terminal = remoteMenuTarget()
+        if let share = remoteShareItem {
+            if active.isEmpty {
+                let canShare = shareablePane(terminal)
+                share.toolTip = canShare ? nil : remoteShareDisabledReason(terminal)
+                share.isEnabled = canShare
+            } else if active.count == 1 {
+                let canAdd = terminal.map { remoteControl.canAdd($0) } ?? false
+                share.toolTip = canAdd ? nil : remoteShareDisabledReason(terminal)
+                share.isEnabled = canAdd
+            } else {
+                share.toolTip = nil
+                share.isEnabled = true
+            }
+        }
+        if let another = remoteAnotherItem, !active.isEmpty {
+            let canAnother = terminal.map { remoteControl.canStartAnother($0) } ?? false
+            another.toolTip = canAnother ? nil : shareAnotherDisabledReason(terminal)
+            another.isEnabled = canAnother
+        }
+        showRemoteItem?.isEnabled = true
+        stopRemoteItem?.isEnabled = true
+        refreshRemoteRowStates(active: active, terminal: terminal)
+    }
+    private func refreshRemoteRowStates(active: [RemoteShare], terminal: TerminalView?) {
+        guard active.count > 1 else { return }
+        if let rows = remoteShareItem?.submenu?.items {
+            for row in rows where !row.isSeparatorItem {
+                guard let share = heldShare(for: row) else { row.isEnabled = false; row.toolTip = nil; continue }
+                let canAdd = terminal.map { remoteControl.canAdd($0, to: share) } ?? false
+                row.isEnabled = canAdd
+                row.toolTip = canAdd ? nil : remoteShareDisabledReason(terminal, share: share)
+            }
+        }
+        for menu in [showRemoteItem?.submenu, stopRemoteItem?.submenu] {
+            guard let rows = menu?.items else { continue }
+            for row in rows where !row.isSeparatorItem {
+                guard row.action == #selector(showShare(_:)) || row.action == #selector(stopShare(_:)) else { continue }
+                row.isEnabled = heldShare(for: row) != nil
+                row.toolTip = nil
+            }
+        }
+    }
+    private func heldShare(for item: NSMenuItem) -> RemoteShare? {
+        guard let reference = item.representedObject as? WeakRemoteShare,
+              let share = reference.share,
+              remoteControl.shares.contains(where: { $0 === share }) else { return nil }
+        return share
     }
     /// Tests inject a window because a background test process cannot assume it owns macOS focus.
     var keyTerminalWindow: () -> TerminalWindow? = { NSApp.keyWindow?.windowController as? TerminalWindow }
@@ -255,13 +368,25 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         guard let terminal else { return false }
         return !terminal.isShutdown && terminal.session.workspace == nil
     }
-    private func remoteShareDisabledReason(_ terminal: TerminalView?) -> String {
+    private func remoteShareDisabledReason(_ terminal: TerminalView?, share: RemoteShare? = nil) -> String {
         guard let terminal else { return "Click a terminal pane to share it with the phone." }
         if terminal.isShutdown { return "This terminal pane has closed." }
         if terminal.session.workspace != nil { return "Remote Control does not support persistent workspaces yet." }
         if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
-        if remoteControl.sharedPaneCount >= RemoteShareSession.maxPanes { return "The phone share already has the maximum number of panes." }
+        let count = share?.paneCount ?? remoteControl.sharedPaneCount
+        if count >= RemoteShareSession.maxPanes { return "The phone share already has the maximum number of panes." }
         return "This pane cannot be added to the phone share."
+    }
+    private func shareAnotherDisabledReason(_ terminal: TerminalView?) -> String {
+        guard let terminal else { return "Click a terminal pane to share it with the phone." }
+        if terminal.isShutdown { return "This terminal pane has closed." }
+        if terminal.session.workspace != nil { return "Remote Control does not support persistent workspaces yet." }
+        if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
+        if remoteControl.activeShares.count >= RemoteControlController.maxShares {
+            return "Remote Control supports at most \(RemoteControlController.maxShares) phones."
+        }
+        if remoteControl.activeShares.isEmpty { return "Start sharing with a phone first." }
+        return "This pane cannot be shared with another phone."
     }
     @objc func sharePaneToPhone(_ sender: NSMenuItem) {
         let target = remoteMenuWindow()
@@ -276,8 +401,30 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             remoteControl.start(for: terminal, anchor: window)
         }
     }
+    @objc func sharePaneToAnotherPhone(_ sender: Any?) {
+        let target = remoteMenuWindow()
+        let window = target?.window ?? NSApp.keyWindow
+        guard let terminal = target?.focusedTerminal else { return }
+        remoteControl.startAnother(for: terminal, anchor: window)
+    }
+    @objc func addPaneToShare(_ sender: NSMenuItem) {
+        guard let share = heldShare(for: sender) else { return }
+        let target = remoteMenuWindow()
+        let window = target?.window ?? NSApp.keyWindow
+        guard let terminal = target?.focusedTerminal, remoteControl.canAdd(terminal, to: share) else { return }
+        remoteControl.add(terminal, to: share, anchor: window)
+    }
+    @objc func showShare(_ sender: NSMenuItem) {
+        guard let share = heldShare(for: sender) else { return }
+        share.show(anchor: remoteMenuWindow()?.window ?? NSApp.keyWindow)
+    }
+    @objc func stopShare(_ sender: NSMenuItem) {
+        guard let share = heldShare(for: sender) else { return }
+        remoteControl.stop(share)
+    }
     @objc func showRemoteControl(_ sender: Any?) { remoteControl.show(anchor: NSApp.keyWindow) }
-    @objc func stopRemoteControl(_ sender: Any?) { remoteControl.stop() }
+    @objc func stopRemoteControl(_ sender: Any?) { remoteControl.stopActive() }
+    @objc func stopAllSharing(_ sender: Any?) { remoteControl.stop() }
     @objc func stopRemoteControlFromDock(_ sender: Any?) { remoteControl.stop() }
     private var settingsWindow: PreferencesWindow?
     private(set) var shortcutsGuide: ShortcutsGuideWindow?
@@ -742,6 +889,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         guard terminationState == .idle else { return .terminateLater }
         guard !terminals.isEmpty || paneLabelStorage?.writing == true else { return .terminateNow }
         let stopTerminals = { [self] in
+            remoteControl.stop(terminating: true)
             terminationState = .closing
             for window in windows where window.workspace != nil { window.prepareWorkspaceDetach() }
             let group = DispatchGroup()
@@ -821,7 +969,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         case .newTab, .split, .closePane, .copy, .paste, .find, .findNext, .findPrevious, .fontIncrease, .fontDecrease,
              .fontReset, .nextTab, .previousTab, .moveTabLeft, .moveTabRight, .nextPane, .previousPane,
              .restartTerminal, .reclaimControl, .resumeAgent,
-             .toggleFullScreen, .remoteControl, .addToPhoneShare:
+             .toggleFullScreen, .remoteControl, .addToPhoneShare, .shareToAnotherPhone:
             return false
         }
         return true
@@ -1029,13 +1177,18 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")
         restart.keyEquivalentModifierMask = [.command, .shift]; restart.target = self
         file.addItem(.separator())
-        let share = file.addItem(withTitle: "Share Pane to Phone…", action: #selector(sharePaneToPhone(_:)), keyEquivalent: "")
+        let share = RemoteMenuItem(title: "Share Pane to Phone…", action: #selector(sharePaneToPhone(_:)), keyEquivalent: "")
         share.target = self; share.representedObject = "share"
-        let showRemote = file.addItem(withTitle: "Show Remote Control…", action: #selector(showRemoteControl(_:)), keyEquivalent: "")
+        file.addItem(share)
+        let another = file.addItem(withTitle: NativeCommand.shareToAnotherPhone.title, action: #selector(sharePaneToAnotherPhone(_:)), keyEquivalent: "")
+        another.target = self; another.isHidden = true
+        let showRemote = RemoteMenuItem(title: "Show Remote Control…", action: #selector(showRemoteControl(_:)), keyEquivalent: "")
         showRemote.target = self; showRemote.isHidden = true
-        let stopRemote = file.addItem(withTitle: "Stop Sharing", action: #selector(stopRemoteControl(_:)), keyEquivalent: "")
+        file.addItem(showRemote)
+        let stopRemote = RemoteMenuItem(title: "Stop Sharing", action: #selector(stopRemoteControl(_:)), keyEquivalent: "")
         stopRemote.target = self; stopRemote.isHidden = true
-        remoteShareItem = share; showRemoteItem = showRemote; stopRemoteItem = stopRemote
+        file.addItem(stopRemote)
+        remoteShareItem = share; remoteAnotherItem = another; showRemoteItem = showRemote; stopRemoteItem = stopRemote
         file.addItem(.separator())
         let newWorkspace = file.addItem(withTitle: "New Workspace…", action: #selector(newPersistentWorkspace(_:)), keyEquivalent: ""); newWorkspace.target = self
         let attach = file.addItem(withTitle: "Attach Workspace…", action: #selector(attachPersistentWorkspace(_:)), keyEquivalent: ""); attach.target = self
@@ -1183,11 +1336,42 @@ extension AkittyApplication: NSMenuItemValidation {
             item.toolTip = canShare ? nil : remoteShareDisabledReason(terminal)
             return canShare
         }
+        if item.action == #selector(sharePaneToAnotherPhone(_:)) {
+            updateRemoteControlItems()
+            let terminal = remoteMenuTarget()
+            let canStart = terminal.map { remoteControl.canStartAnother($0) } ?? false
+            item.toolTip = canStart ? nil : shareAnotherDisabledReason(terminal)
+            return canStart
+        }
+        if item.action == #selector(addPaneToShare(_:)) {
+            let terminal = remoteMenuTarget()
+            guard let share = heldShare(for: item) else {
+                item.isEnabled = false
+                item.toolTip = nil
+                return false
+            }
+            let canAdd = terminal.map { remoteControl.canAdd($0, to: share) } ?? false
+            item.toolTip = canAdd ? nil : remoteShareDisabledReason(terminal, share: share)
+            return canAdd
+        }
+        if item.action == #selector(showShare(_:)) || item.action == #selector(stopShare(_:)) {
+            let live = heldShare(for: item) != nil
+            item.toolTip = nil
+            return live
+        }
         if item.action == #selector(showRemoteControl(_:)) || item.action == #selector(stopRemoteControl(_:)) {
             updateRemoteControlItems()
             return true
         }
         return item.isEnabled
+    }
+}
+
+/// A Remote Control item that stays enabled while it is a submenu parent, so its rows remain reachable.
+final class RemoteMenuItem: NSMenuItem {
+    override var isEnabled: Bool {
+        get { submenu != nil ? true : super.isEnabled }
+        set { super.isEnabled = newValue }
     }
 }
 

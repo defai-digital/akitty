@@ -1,6 +1,6 @@
 import AppKit
 
-/// Menu bar item for the app's single Remote Control share. It exists only while the share does and
+/// Menu bar item for the app's Remote Control shares. It exists only while a share is active and
 /// reads the controller's state on every change, so stopping or a pane shutdown removes it.
 @MainActor final class RemoteControlStatusItem: NSObject, NSMenuDelegate {
     /// The status bar item's button and removal, injectable so tests need no window server.
@@ -61,6 +61,7 @@ import AppKit
     nonisolated static func phaseName(_ state: RemoteShareSession.State) -> String {
         switch state {
         case .startingTunnel: return "Starting"
+        case .publishingAddress: return "Waiting for Cloudflare"
         case .waitingForScan: return "Waiting for scan"
         case .awaitingApproval: return "Awaiting approval"
         case .live: return "Connected"
@@ -73,13 +74,29 @@ import AppKit
         "AkiTTY Remote Control: \(phaseName(state))"
     }
 
-    /// The menu phase line. Reconnecting counts down from the state's deadline each time the menu
-    /// opens and never shows a negative time.
+    nonisolated static func buttonLabel(activeCount: Int, states: [RemoteShareSession.State]) -> String {
+        if activeCount == 1, let state = states.first { return buttonLabel(for: state) }
+        let waiting = states.contains {
+            if case .awaitingApproval = $0 { return true }
+            return false
+        }
+        return "AkiTTY Remote Control: \(activeCount) phones" + (waiting ? ", awaiting approval" : "")
+    }
+
+    /// The menu phase line. Reconnecting counts down and publishing counts up from the state's
+    /// date each time the menu opens; neither ever shows a negative time.
     nonisolated static func phaseText(_ state: RemoteShareSession.State, now: Date) -> String {
-        guard case .reconnecting(let deadline) = state else { return phaseName(state) }
-        let remaining = max(0, deadline.timeIntervalSince(now))
-        let seconds = Int(ceil(remaining))
-        return "Reconnecting, up to \(seconds / 60):\(String(format: "%02d", seconds % 60)) left"
+        switch state {
+        case .reconnecting(let deadline):
+            let remaining = max(0, deadline.timeIntervalSince(now))
+            let seconds = Int(ceil(remaining))
+            return "Reconnecting, up to \(seconds / 60):\(String(format: "%02d", seconds % 60)) left"
+        case .publishingAddress(let since):
+            let seconds = Int(max(0, now.timeIntervalSince(since)))
+            return "Waiting for Cloudflare, \(seconds / 60):\(String(format: "%02d", seconds % 60))"
+        default:
+            return phaseName(state)
+        }
     }
 
     @objc private func remoteControlChanged(_ notification: Notification) {
@@ -103,8 +120,9 @@ import AppKit
             handle.setMenu(menu)
             item = handle
         }
-        guard let state = controller.activeState, let button = item?.button else { return }
-        let label = Self.buttonLabel(for: state)
+        guard let button = item?.button else { return }
+        let active = controller.activeShares
+        let label = Self.buttonLabel(activeCount: active.count, states: active.compactMap(\.state))
         if button.accessibilityLabel() != label { button.setAccessibilityLabel(label) }
         if button.toolTip != label { button.toolTip = label }
     }
@@ -120,6 +138,11 @@ import AppKit
 
     private func rebuildMenu(_ menu: NSMenu) {
         menu.removeAllItems()
+        let active = controller?.activeShares ?? []
+        if active.count > 1 {
+            rebuildMultiShareMenu(menu, active: active)
+            return
+        }
         let phaseTitle = controller?.activeState.map { Self.phaseText($0, now: now()) } ?? "Remote Control"
         let phase = NSMenuItem(title: phaseTitle, action: nil, keyEquivalent: "")
         phase.isEnabled = false
@@ -139,12 +162,65 @@ import AppKit
         menu.addItem(stop)
     }
 
+    private func rebuildMultiShareMenu(_ menu: NSMenu, active: [RemoteShare]) {
+        for share in active {
+            let stateTitle = share.state.map { Self.phaseText($0, now: now()) } ?? "Remote Control"
+            let row = NSMenuItem(title: "Phone \(share.number): \(stateTitle)", action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: row.title)
+            let count = share.paneCount
+            let panes = NSMenuItem(title: count == 1 ? "1 shared pane" : "\(count) shared panes", action: nil, keyEquivalent: "")
+            panes.isEnabled = false
+            submenu.addItem(panes)
+            let show = NSMenuItem(title: "Show Remote Control…", action: #selector(showShare(_:)), keyEquivalent: "")
+            show.target = self
+            show.representedObject = WeakRemoteShare(share)
+            show.isEnabled = true
+            submenu.addItem(show)
+            let stop = NSMenuItem(title: "Stop Sharing", action: #selector(stopShare(_:)), keyEquivalent: "")
+            stop.target = self
+            stop.representedObject = WeakRemoteShare(share)
+            stop.isEnabled = true
+            submenu.addItem(stop)
+            row.submenu = submenu
+            row.isEnabled = true
+            menu.addItem(row)
+        }
+        menu.addItem(.separator())
+        let stopAll = NSMenuItem(title: "Stop All Sharing", action: #selector(stopAllSharing), keyEquivalent: "")
+        stopAll.target = self
+        stopAll.isEnabled = true
+        menu.addItem(stopAll)
+    }
+
+    private func liveShare(_ sender: NSMenuItem) -> RemoteShare? {
+        guard let reference = sender.representedObject as? WeakRemoteShare,
+              let share = reference.share,
+              let controller,
+              controller.shares.contains(where: { $0 === share }) else { return nil }
+        return share
+    }
+
     @objc private func showRemoteControl() {
         NSApp.activate(ignoringOtherApps: true)
-        controller?.show(anchor: nil)
+        controller?.activeShares.first?.show(anchor: nil)
     }
 
     @objc private func stopSharing() {
+        controller?.stopActive()
+    }
+
+    @objc private func showShare(_ sender: NSMenuItem) {
+        guard let share = liveShare(sender) else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        share.show(anchor: nil)
+    }
+
+    @objc private func stopShare(_ sender: NSMenuItem) {
+        guard let share = liveShare(sender) else { return }
+        controller?.stop(share)
+    }
+
+    @objc private func stopAllSharing() {
         controller?.stop()
     }
 }

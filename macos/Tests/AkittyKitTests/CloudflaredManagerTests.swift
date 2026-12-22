@@ -430,7 +430,7 @@ private final class FetchBox: @unchecked Sendable {
         let manager = CloudflaredManager(pathEnvironment: { aliasDirectory.path }, managedPath: managed.path,
                                          isExecutable: { $0 == alias.path && FileManager.default.isExecutableFile(atPath: $0) },
                                          versionReader: { _, completion in completion("2024.1.0") },
-                                         pathInUse: { runningPath })
+                                         pathsInUse: { runningPath.map { [$0] } ?? [] })
         manager.refresh()
         XCTAssertEqual(manager.installation?.path, alias.path)
         XCTAssertTrue(manager.isManagedCopyInUse)
@@ -487,7 +487,7 @@ private final class FetchBox: @unchecked Sendable {
                                          managedPath: current.path,
                                          isExecutable: { $0 == current.path && FileManager.default.isExecutableFile(atPath: $0) },
                                          versionReader: { _, completion in completion(nil) },
-                                         pathInUse: { nil })
+                                         pathsInUse: { [] })
         manager.refresh()
         XCTAssertEqual(manager.installation?.source, .managed)
         XCTAssertTrue(manager.hasManagedCopy)
@@ -531,7 +531,7 @@ private final class FetchBox: @unchecked Sendable {
                                          managedPath: managed.path,
                                          isExecutable: { $0 == "/opt/homebrew/bin/cloudflared" || $0 == managed.path },
                                          versionReader: { _, completion in completion("2026.12.2") },
-                                         pathInUse: { "/opt/homebrew/bin/cloudflared" })
+                                         pathsInUse: { ["/opt/homebrew/bin/cloudflared"] })
         manager.refresh()
         XCTAssertEqual(manager.installation?.path, "/opt/homebrew/bin/cloudflared")
         XCTAssertEqual(manager.installation?.source, .homebrew)
@@ -608,7 +608,7 @@ private final class FetchBox: @unchecked Sendable {
                                          managedPath: managed.path,
                                          isExecutable: { $0 == managed.path || (homebrew && $0 == "/opt/homebrew/bin/cloudflared") },
                                          versionReader: { _, completion in completion(nil) },
-                                         pathInUse: { inUse ? managed.path : nil })
+                                         pathsInUse: { inUse ? [managed.path] : [] })
         manager.refresh()
         XCTAssertTrue(manager.isManagedCopyInUse)
         XCTAssertThrowsError(try manager.removeManagedCopy()) { error in

@@ -73,7 +73,7 @@ final class MenuTests: XCTestCase {
                 submenu("New Window with Profile"), submenu("New Tab with Profile"), sep,
                 item("Split Pane", "d", [.command]), item("Close Pane", "w", [.command]),
                 item("Restart Terminal", "r", [.command, .shift]), sep,
-                item("Share Pane to Phone…"), item("Show Remote Control…", hidden: true), item("Stop Sharing", hidden: true), sep,
+                item("Share Pane to Phone…"), item("Share Pane to Another Phone…", hidden: true), item("Show Remote Control…", hidden: true), item("Stop Sharing", hidden: true), sep,
                 item("New Workspace…"), item("Attach Workspace…"),
                 submenu("Current Workspace", [
                     item("Split Workspace Pane Below"),
@@ -413,5 +413,149 @@ final class MenuTests: XCTestCase {
         // A background test cannot own the key window, so follow the responder chain the menu would use.
         XCTAssertTrue(editor.tryToPerform(try XCTUnwrap(undo.action), with: undo))
         XCTAssertEqual(field.stringValue, "")
+    }
+
+    @MainActor func testRemoteSubmenusListPhonesAndRestorePlainItems() throws {
+        _ = NSApplication.shared
+        let previousMain = NSApp.mainMenu, previousHelp = NSApp.helpMenu
+        let previousWindows = NSApp.windowsMenu, previousServices = NSApp.servicesMenu
+        defer {
+            NSApp.mainMenu = previousMain; NSApp.helpMenu = previousHelp
+            NSApp.windowsMenu = previousWindows; NSApp.servicesMenu = previousServices
+        }
+        let app = AkittyApplication()
+        let windowA = try TerminalWindow(app: app, headless: true)
+        let windowB = try TerminalWindow(app: app, headless: true)
+        let paneA = try XCTUnwrap(windowA.panes.first?.terminal)
+        let paneB = try XCTUnwrap(windowB.panes.first?.terminal)
+        let paneC = try windowB.splitPane(containing: paneB)
+        let controller = RemoteControlController(candidates: { [paneA, paneB, paneC] },
+                                                makeTunnel: { MenuFakeTunnel() }, assets: { _ in Data("test".utf8) })
+        app.remoteControl = controller
+        defer {
+            controller.stop()
+            for window in [windowA, windowB] { window.panes.forEach { $0.terminal.shutdown() }; window.window?.close() }
+        }
+        app.makeMenu()
+        let shell = try shellMenu()
+        XCTAssertEqual(shell.item(withTitle: "Share Pane to Another Phone…")?.isHidden, true)
+
+        controller.start(for: paneA, anchor: nil)
+        app.keyTerminalWindow = { windowB }
+        focus(windowB, paneC)
+        shell.delegate?.menuNeedsUpdate?(shell)
+        let another = try XCTUnwrap(shell.item(withTitle: "Share Pane to Another Phone…"))
+        let share = try XCTUnwrap(shell.items.first { $0.title == "Add Pane to Phone Share" })
+        XCTAssertEqual(shell.index(of: another), shell.index(of: share) + 1)
+        XCTAssertEqual(another.action, #selector(AkittyApplication.sharePaneToAnotherPhone(_:)))
+        XCTAssertTrue(app.validateMenuItem(another))
+        XCTAssertNil(another.toolTip)
+
+        app.keyTerminalWindow = { windowA }
+        focus(windowA, paneA)
+        shell.delegate?.menuNeedsUpdate?(shell)
+        XCTAssertFalse(app.validateMenuItem(another))
+        XCTAssertNotNil(another.toolTip)
+
+        app.keyTerminalWindow = { windowB }
+        focus(windowB, paneC)
+        app.sharePaneToAnotherPhone(another)
+        XCTAssertEqual(controller.activeShares.count, 2)
+        XCTAssertTrue(controller.isSharing(paneC))
+        XCTAssertTrue(controller.isSharing(paneA))
+        XCTAssertFalse(controller.isSharing(paneB))
+        app.keyTerminalWindow = { windowB }
+        focus(windowB, paneB)
+        shell.delegate?.menuNeedsUpdate?(shell)
+
+        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.submenu?.items.map(\.title), ["Phone 1", "Phone 2"])
+        let show = try XCTUnwrap(shell.items.first { $0.title == "Show Remote Control…" })
+        XCTAssertEqual(show.submenu?.items.map(\.title), ["Phone 1", "Phone 2"])
+        let stop = try XCTUnwrap(shell.items.first { $0.title == "Stop Sharing" })
+        XCTAssertEqual(stop.submenu?.items.map(\.title), ["Phone 1", "Phone 2", "", "Stop All Sharing"])
+        XCTAssertTrue(stop.submenu?.items[2].isSeparatorItem == true)
+        XCTAssertEqual(stop.submenu?.items.last?.action, #selector(AkittyApplication.stopAllSharing(_:)))
+        XCTAssertNotEqual(show.action, #selector(AkittyApplication.showRemoteControl(_:)))
+        XCTAssertNotEqual(stop.action, #selector(AkittyApplication.stopRemoteControl(_:)))
+        XCTAssertNotEqual(share.action, #selector(AkittyApplication.sharePaneToPhone(_:)))
+
+        let addOne = try XCTUnwrap(share.submenu?.items.first { $0.title == "Phone 1" })
+        let addTwo = try XCTUnwrap(share.submenu?.items.first { $0.title == "Phone 2" })
+        XCTAssertTrue(app.validateMenuItem(addOne))
+        XCTAssertNil(addOne.toolTip)
+        XCTAssertTrue(app.validateMenuItem(addTwo))
+        XCTAssertNil(addTwo.toolTip)
+        XCTAssertTrue(app.validateMenuItem(another))
+        XCTAssertNil(another.toolTip)
+
+        // The pane owned by Phone 2 cannot be added to either share, and the pane is already shared.
+        focus(windowB, paneC)
+        shell.delegate?.menuNeedsUpdate?(shell)
+        XCTAssertFalse(app.validateMenuItem(addOne))
+        XCTAssertNotNil(addOne.toolTip)
+        XCTAssertFalse(app.validateMenuItem(addTwo))
+        XCTAssertNotNil(addTwo.toolTip)
+        XCTAssertFalse(app.validateMenuItem(another))
+        XCTAssertNotNil(another.toolTip)
+
+        // A row whose share ended before it was chosen does nothing.
+        let secondShare = controller.shares[1]
+        let showTwo = try XCTUnwrap(show.submenu?.items.first { $0.title == "Phone 2" })
+        let stopTwo = try XCTUnwrap(stop.submenu?.items.first { $0.title == "Phone 2" })
+        controller.stop(secondShare)
+        app.stopShare(stopTwo)
+        app.showShare(showTwo)
+        app.addPaneToShare(addTwo)
+        XCTAssertEqual(controller.activeShares.count, 1)
+        XCTAssertTrue(controller.isSharing(paneA))
+        XCTAssertFalse(controller.isSharing(paneB))
+        XCTAssertFalse(controller.isSharing(paneC))
+
+        shell.delegate?.menuNeedsUpdate?(shell)
+        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertTrue(share.submenu == nil)
+        XCTAssertEqual(share.action, #selector(AkittyApplication.sharePaneToPhone(_:)))
+        XCTAssertTrue(show.submenu == nil)
+        XCTAssertEqual(show.action, #selector(AkittyApplication.showRemoteControl(_:)))
+        XCTAssertFalse(show.isHidden)
+        XCTAssertTrue(stop.submenu == nil)
+        XCTAssertEqual(stop.action, #selector(AkittyApplication.stopRemoteControl(_:)))
+        XCTAssertFalse(stop.isHidden)
+        let restoredAnother = try XCTUnwrap(shell.item(withTitle: "Share Pane to Another Phone…"))
+        XCTAssertEqual(restoredAnother.action, #selector(AkittyApplication.sharePaneToAnotherPhone(_:)))
+    }
+
+    @MainActor func testRemoteAnotherPhoneIsDisabledAtFourShares() throws {
+        _ = NSApplication.shared
+        let previousMain = NSApp.mainMenu, previousHelp = NSApp.helpMenu
+        let previousWindows = NSApp.windowsMenu, previousServices = NSApp.servicesMenu
+        defer {
+            NSApp.mainMenu = previousMain; NSApp.helpMenu = previousHelp
+            NSApp.windowsMenu = previousWindows; NSApp.servicesMenu = previousServices
+        }
+        let app = AkittyApplication()
+        let window = try TerminalWindow(app: app, headless: true)
+        var terminals = [try XCTUnwrap(window.panes.first?.terminal)]
+        for _ in 0..<4 { terminals.append(try window.splitPane(containing: terminals.last)) }
+        let controller = RemoteControlController(candidates: { terminals },
+                                                makeTunnel: { MenuFakeTunnel() }, assets: { _ in Data("test".utf8) })
+        app.remoteControl = controller
+        app.keyTerminalWindow = { window }
+        defer {
+            controller.stop()
+            terminals.forEach { $0.shutdown() }
+            window.window?.close()
+        }
+        controller.start(for: terminals[0], anchor: nil)
+        for terminal in terminals.dropFirst().prefix(3) { controller.startAnother(for: terminal, anchor: nil) }
+        XCTAssertEqual(controller.activeShares.count, 4)
+        app.makeMenu()
+        let shell = try shellMenu()
+        focus(window, terminals[4])
+        shell.delegate?.menuNeedsUpdate?(shell)
+        let another = try XCTUnwrap(shell.item(withTitle: "Share Pane to Another Phone…"))
+        XCTAssertFalse(app.validateMenuItem(another))
+        XCTAssertNotNil(another.toolTip)
     }
 }

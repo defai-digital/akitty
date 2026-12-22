@@ -20,10 +20,17 @@ final class RemoteLoopbackServer: @unchecked Sendable {
     static let maxConnections = 16
     static let maxRequestBytes = 16 * 1024
     static let httpTimeout: TimeInterval = 10
+    static let drainTimeout: TimeInterval = 2
+    private static let portRetryDelay: TimeInterval = 0.1
+    private static let maxPortAttempts = 10
 
     private let queue = DispatchQueue(label: "com.defai.akitty.remote.loopback")
     private weak var delegate: RemoteLoopbackServerDelegate?
     private var listener: NWListener?
+    private var requestedPort: UInt16?
+    private var portAttempts = 0
+    private var retryGeneration = 0
+    private var retryItem: DispatchWorkItem?
     private var connections: [ConnectionID: Connection] = [:]
     private var nextID: UInt64 = 1
     private var started = false
@@ -57,34 +64,56 @@ final class RemoteLoopbackServer: @unchecked Sendable {
         queue.async { [weak self] in self?.delegate = delegate }
     }
 
-    func start(ready: @escaping (Result<UInt16, Error>) -> Void) {
+    func start(port: UInt16? = nil, ready: @escaping (Result<UInt16, Error>) -> Void) {
         queue.async { [weak self] in
             guard let self, !self.started else { return }
             self.started = true
             self.readyHandler = ready
             self.readyCalled = false
-            do {
-                let parameters = NWParameters.tcp
-                parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
-                parameters.acceptLocalOnly = true
-                let listener = try NWListener(using: parameters)
-                self.listener = listener
-                listener.stateUpdateHandler = { [weak self] state in
-                    self?.listenerStateChanged(state)
-                }
-                listener.newConnectionHandler = { [weak self] network in
-                    self?.accept(network)
-                }
-                listener.start(queue: self.queue)
-            } catch {
-                self.started = false
-                self.finishReady(.failure(error))
-            }
+            self.requestedPort = port
+            self.portAttempts = 1
+            self.retryGeneration &+= 1
+            self.makeListener()
         }
     }
 
+    private func makeListener() {
+        do {
+            let parameters = NWParameters.tcp
+            let endpointPort: NWEndpoint.Port
+            if let port = requestedPort {
+                endpointPort = NWEndpoint.Port(rawValue: port) ?? .any
+            } else {
+                endpointPort = .any
+            }
+            parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: endpointPort)
+            parameters.acceptLocalOnly = true
+            parameters.allowLocalEndpointReuse = false
+            let listener = try NWListener(using: parameters)
+            self.listener = listener
+            listener.stateUpdateHandler = { [weak self, weak listener] state in
+                guard let self, let listener else { return }
+                self.listenerStateChanged(state, for: listener)
+            }
+            listener.newConnectionHandler = { [weak self] network in
+                self?.accept(network)
+            }
+            listener.start(queue: self.queue)
+        } catch {
+            started = false
+            finishReady(.failure(error))
+        }
+    }
+
+    /// Queued frames still go out. The owner usually releases the server right after this call, so
+    /// the queue holds it until they are written, or until `drainTimeout` for a peer that stopped reading.
     func stop() {
-        queue.async { [weak self] in self?.stopOnQueue() }
+        queue.async { [self] in
+            stopOnQueue()
+            queue.asyncAfter(deadline: .now() + Self.drainTimeout) { [self] in
+                for connection in Array(connections.values) { connectionClosed(connection) }
+            }
+        }
     }
 
     /// Send one WebSocket text frame. Ignored after close or shutdown was requested.
@@ -103,19 +132,56 @@ final class RemoteLoopbackServer: @unchecked Sendable {
         }
     }
 
-    private func listenerStateChanged(_ state: NWListener.State) {
+    private func listenerStateChanged(_ state: NWListener.State, for listener: NWListener) {
+        guard self.listener === listener else { return }
         switch state {
         case .ready:
-            guard let port = listener?.port?.rawValue else { return }
+            guard let port = listener.port?.rawValue else { return }
             finishReady(.success(port))
+        case .waiting(let error):
+            // A fixed port in use arrives as `.waiting` (EADDRINUSE); retry briefly before failing.
+            guard requestedPort != nil, !readyCalled else { break }
+            handleStartFailure(error, listener: listener)
         case .failed(let error):
-            finishReady(.failure(error))
-            stopOnQueue()
+            handleStartFailure(error, listener: listener)
         case .cancelled:
             break
         default:
             break
         }
+    }
+
+    private func handleStartFailure(_ error: Error, listener: NWListener) {
+        if requestedPort != nil, !readyCalled, Self.isAddressInUse(error), portAttempts < Self.maxPortAttempts {
+            // A listener cancelled just before can leave a fixed port busy for a few milliseconds.
+            self.listener = nil
+            listener.cancel()
+            portAttempts += 1
+            retryGeneration &+= 1
+            let generation = retryGeneration
+            let item = DispatchWorkItem { [weak self] in self?.retryListenerStart(generation: generation) }
+            retryItem?.cancel()
+            retryItem = item
+            queue.asyncAfter(deadline: .now() + Self.portRetryDelay, execute: item)
+            return
+        }
+        finishReady(.failure(error))
+        stopOnQueue()
+    }
+
+    private func retryListenerStart(generation: Int) {
+        guard generation == retryGeneration else { return }
+        retryItem = nil
+        guard started, !readyCalled, requestedPort != nil else { return }
+        makeListener()
+    }
+
+    static func isAddressInUse(_ error: Error) -> Bool {
+        if let networkError = error as? NWError, case let .posix(code) = networkError {
+            return code == .EADDRINUSE
+        }
+        let nsError = error as NSError
+        return nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(POSIXErrorCode.EADDRINUSE.rawValue)
     }
 
     private func finishReady(_ result: Result<UInt16, Error>) {
@@ -159,8 +225,13 @@ final class RemoteLoopbackServer: @unchecked Sendable {
     }
 
     private func stopOnQueue() {
+        retryItem?.cancel()
+        retryItem = nil
+        retryGeneration &+= 1
+        portAttempts = 0
         listener?.cancel()
         listener = nil
+        requestedPort = nil
         started = false
         readyHandler = nil
         for connection in connections.values {

@@ -331,6 +331,7 @@ struct PaneTitleSchedule {
 @MainActor final class PaneSharedMark: NSView {
     private static let symbol = NSImage(systemSymbolName: "iphone.radiowaves.left.and.right", accessibilityDescription: nil)?
         .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.labelColor])))
+    private(set) var phoneNumber: Int?
     init() {
         super.init(frame: .zero)
         isHidden = true
@@ -338,6 +339,11 @@ struct PaneTitleSchedule {
         setAccessibilityLabel("Shared with phone"); setAccessibilityIdentifier("shared-with-phone")
     }
     required init?(coder: NSCoder) { nil }
+    func setPhoneNumber(_ number: Int?) {
+        guard number != phoneNumber else { return }
+        phoneNumber = number
+        setAccessibilityLabel(number.map { "Shared with Phone \($0)" } ?? "Shared with phone")
+    }
     override var acceptsFirstResponder: Bool { false }
     override var canBecomeKeyView: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -372,7 +378,15 @@ struct PaneTitleSchedule {
     var sharedWithPhone = false {
         didSet {
             guard sharedWithPhone != oldValue else { return }
+            if !sharedWithPhone { sharedPhoneNumber = nil }
             sharedMark.isHidden = !sharedWithPhone
+        }
+    }
+    /// The phone number whose share owns this pane when several shares exist; nil for a single share.
+    var sharedPhoneNumber: Int? {
+        didSet {
+            guard sharedPhoneNumber != oldValue else { return }
+            sharedMark.setPhoneNumber(sharedPhoneNumber)
         }
     }
     /// The latest status text, kept even while the capsule is hidden.

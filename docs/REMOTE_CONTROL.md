@@ -2,12 +2,13 @@
 
 Remote Control lets you use up to 16 AkiTTY terminal panes from your phone's
 web browser. Scan a QR code, check that a 6-digit code matches, and click
-**Allow** on the Mac. One share uses one Cloudflare quick tunnel, one pairing
-and one phone session; you tick the panes to include in the Remote Control
-panel and switch between them on the phone. The phone needs no app, and it
-does not have to be on the same Wi-Fi network as the Mac. The connection goes
-through a temporary Cloudflare quick tunnel that AkiTTY starts and stops for
-you.
+**Allow** on the Mac. You can share with up to 4 phones at once. Each phone
+share has its own QR code, 6-digit code, approval, Cloudflare quick tunnel and
+up to 16 panes. A pane is on one phone at a time. You tick the panes to include
+in the Remote Control panel and switch between them on the phone. The phone
+needs no app, and it does not have to be on the same Wi-Fi network as the Mac.
+The connection goes through a temporary Cloudflare quick tunnel that AkiTTY
+starts and stops for you.
 
 **Before you start, know who can see the session.** Cloudflare terminates the
 tunnel's HTTPS, so Cloudflare can read the screen, the History text and
@@ -18,6 +19,7 @@ secrets you would not send through Cloudflare.
 
 - [What you need](#what-you-need)
 - [Install cloudflared](#install-cloudflared)
+- [Use your own address (optional)](#use-your-own-address-optional)
 - [Share a pane](#share-a-pane)
 - [Use the pane on your phone](#use-the-pane-on-your-phone)
 - [Stop sharing](#stop-sharing)
@@ -32,8 +34,9 @@ secrets you would not send through Cloudflare.
 | Mac | AkiTTY on macOS 27.2 or later, with an internet connection |
 | Phone | A current browser, such as Safari on iPhone or Chrome on Android, with a camera to scan the QR code |
 | Tunnel | `cloudflared`, Cloudflare's tunnel program. AkiTTY can download it for you |
-| Panes | Up to 16 ordinary terminal panes. Persistent workspaces cannot be shared yet |
-| Account | None. Quick tunnels need no Cloudflare account or domain |
+| Panes | Up to 16 ordinary terminal panes per phone. Persistent workspaces cannot be shared yet |
+| Phones | Up to 4 phones at once, each with its own share |
+| Account | None. Your own address is optional and needs a Cloudflare account and domain |
 
 ## Install cloudflared
 
@@ -60,7 +63,7 @@ If the download fails, click **Retry download**.
 To prepare before you share, open **Settings → Remote Control**. It shows which
 copy AkiTTY will use, with its source, path and version, and can download it.
 **Remove Downloaded Copy** deletes only AkiTTY's own copy, including older
-versions. It is unavailable while a share uses that copy.
+versions. It is unavailable while any share uses that copy.
 
 **Option B: install it with Homebrew.** A Homebrew copy is used before the
 downloaded one, and Homebrew keeps it up to date. **Copy** in the panel copies
@@ -70,14 +73,50 @@ this command; run it in a terminal, then click **Retry**.
 brew install cloudflared
 ```
 
+## Use your own address (optional)
+
+A temporary address needs no setup, but Cloudflare can take several minutes to
+publish it. If you have a domain on Cloudflare, you can set up a tunnel once
+and use a fixed address that is ready at once.
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/tunnels),
+   create a tunnel. Copy the install command it shows, but **do not run it**.
+   AkiTTY runs `cloudflared` itself, and only while you share.
+2. In AkiTTY, open **Settings → Remote Control**. Under **Your Own Address**,
+   enter the host name you want, for example `terminal.example.com`, and paste
+   the command or its token into **Tunnel token**. Click **Save**.
+3. In the dashboard, open the tunnel's **Routes** tab and add a **Published
+   application** with that host name and the service URL
+   `http://127.0.0.1:47831`. Do not put Cloudflare Access in front of it: it
+   would block AkiTTY's own check and the phone.
+
+The next share uses this address. One phone at a time can use it. If it is
+taken, the other phones get temporary addresses, and so does **Retry** on a
+share that lost it to another phone. If the address does not
+answer, the panel offers **Retry** and **Use Temporary Address**. AkiTTY never
+switches by itself.
+
+The token is stored in your keychain. Anyone who has it can answer at that
+address, so treat it like a password. **Remove** in Settings deletes it from
+the Mac; delete the tunnel in the dashboard to make the token useless. The host
+name is the same for every share and can be found in public certificate logs.
+Nothing answers there while you are not sharing, and each share still needs a
+new QR code and your approval.
+
 ## Share a pane
 
 1. Click in the terminal pane you want to use from the phone.
 2. Choose **Shell → Share Pane to Phone…**. You can also press **⇧⌘P**, type
    `remote` (or `phone`, `qr` or `cloudflare`), and choose **Remote Control…**.
-3. Wait for the QR code. The panel shows **Starting a Cloudflare tunnel… This
-   can take up to a minute.** AkiTTY shows the QR code only after the new
-   tunnel address resolves and answers, so a scanned code opens right away.
+3. Wait for the QR code. The panel shows **Waiting for Cloudflare to publish
+   the address…** and how long it has waited. This usually takes seconds, but
+   Cloudflare can need many minutes, so AkiTTY waits up to 30. Keep waiting
+   rather than stopping: a new share gets a new address and the wait starts
+   over. You can close the panel; it returns when the QR code is ready. AkiTTY
+   keeps the display awake during this wait. Do not lock the Mac or close its
+   lid, because that ends the share.
+   AkiTTY shows the QR code only after the address resolves and answers, so a
+   scanned code opens right away.
 4. Scan the QR code with the phone's camera and open the link. The code works
    once and expires after 5 minutes.
 5. Compare codes. The phone shows **Confirm on your Mac:** with a 6-digit code,
@@ -90,33 +129,57 @@ brew install cloudflared
    last 200 lines, and type or paste into them.** The phone now shows the
    first shared pane live.
 
-Use **Shared panes** in the panel to choose which ordinary panes the phone can
-see. Each pane has a checkbox labelled with its current title (**Terminal**
-when it has none). Tick a pane to add it to the share; untick it to remove it
-and revoke access immediately. The checkbox of the only remaining shared pane
-is disabled; use **Stop Sharing** to end the share instead. When 16 panes are
-shared, unchecked boxes are disabled. The phone starts on the first pane you
-added and receives the screen of the selected pane only.
+When several phones are shared, each panel is titled with its phone, for
+example **Remote Control — Phone 2**, and its buttons read **Allow Phone 2**
+and **Deny Phone 2**. **Return** does not approve while several panels are
+open, so a keypress cannot approve the wrong phone. With one phone the panel
+reads **Allow** and **Deny**, and Return still approves. Panels open slightly
+offset from each other so you can see them all.
+
+Use **Shared panes** in the panel to choose which ordinary panes that phone can
+see, up to 16. Each pane has a checkbox labelled with its current title
+(**Terminal** when it has none). Tick a pane to add it to the share; untick it
+to remove it and revoke access immediately. The checkbox of the only remaining
+shared pane is disabled; use **Stop Sharing** to end that share instead. When
+16 panes are shared on that phone, unchecked boxes are disabled. With several
+phones shared, panes on another phone are listed unchecked and disabled, with
+that phone's number after the title, for example **zsh — Phone 2**. A pane can
+be on only one phone at a time, so you cannot tick a pane that is on another
+active phone. The phone starts on the first pane you added and receives the
+screen of the selected pane only.
 
 While a share is active, the Shell menu changes:
 
-- **Add Pane to Phone Share** gives the phone the focused pane. It is disabled
-  if the pane is already shared, 16 panes are shared, or the pane belongs to a
-  persistent workspace. The command palette has the same command.
-- **Show Remote Control…** opens the panel and never adds a pane. The palette's
+- **Share Pane to Another Phone…** starts another phone share for the focused
+  pane, up to 4 phones. It is disabled if the pane is already shared, 4 phones
+  are active, or the pane belongs to a persistent workspace.
+- **Add Pane to Phone Share** gives the phone the focused pane. With one
+  phone, it is disabled if the pane is already shared, 16 panes are shared, or
+  the pane belongs to a persistent workspace. With several phones, **Add**
+  lists **Phone 1** to **Phone 4**; each entry adds the focused pane to that
+  phone and is disabled when the pane is on a phone, that phone has 16 panes,
+  or the pane belongs to a persistent workspace. The panel's checkboxes also
+  add panes when several phones are shared. The palette's **Add Pane to Phone
+  Share** works with one phone only.
+- **Show Remote Control…** opens the panel and never adds a pane. With several
+  phones, **Show** lists **Phone 1** to **Phone 4**; opening Remote Control
+  shows every phone panel, and the first takes the keyboard. The palette's
   **Remote Control…** does the same during a share.
-- **Stop Sharing** ends the share.
+- **Stop Sharing** ends the share. With several phones, **Stop** lists **Phone
+  1** to **Phone 4** to stop one phone, and **Stop All Sharing** stops every
+  phone.
 
 ### See what is shared
 
 Closing the panel hides it; **sharing continues**. While a share is active:
 
 - A phone icon stays in the menu bar. Its menu shows the state and the number
-  of shared panes, and has **Show Remote Control…** and **Stop Sharing**.
+  of shared panes, and can show or stop each phone, or stop all sharing.
 - Each shared pane has a phone mark in its top-left corner, and its tab has a
   phone badge. VoiceOver reads both.
-- The panel opens again by itself when a phone waits for your approval or the
-  share fails. Closing it while a phone waits is the same as **Deny**.
+- The panel opens again by itself when a phone waits for your approval or its
+  share fails. It never takes the keyboard when it reopens. Closing a panel
+  while its phone waits is the same as **Deny**.
 
 ## Use the pane on your phone
 
@@ -243,21 +306,26 @@ for a new QR code.
 
 ## Stop sharing
 
-Sharing stops, and the tunnel and `cloudflared` are shut down, when any of
-these happens:
+Stopping one phone leaves the other phone shares running. A phone's share
+stops, and its tunnel and `cloudflared` process shut down, when any of these
+happens:
 
-- You choose **Stop Sharing** in the panel, the Shell menu or the menu bar icon,
-  or **Stop Remote Control** in the Dock menu. Closing the panel does not stop
-  sharing.
-- You click **Deny**, or close the panel while a phone waits for approval.
-- The last shared pane closes or its shell exits. Closing one shared pane
-  removes it from the share; sharing ends only when none remain.
+- You choose **Stop Sharing** in that phone's panel, or that phone under
+  **Stop** in the Shell menu or the menu bar icon. **Stop All Sharing** stops
+  every phone. Closing a panel does not stop sharing.
+- You click **Deny** on that phone, or close its panel while its phone waits
+  for approval.
+- The last shared pane on that phone closes or its shell exits. Closing one
+  shared pane removes it from that phone's share; sharing with that phone ends
+  only when none remain.
 - The Mac sleeps, its display sleeps, the screen locks, or you switch users.
-- You quit AkiTTY.
-- The phone disconnects before you approve it, or sends an invalid message.
-- The phone does not reconnect within 2 minutes of an approved share
+  This stops every phone share.
+- You quit AkiTTY. Every phone share stops together.
+- **Stop Remote Control** in the Dock menu stops every phone share.
+- That phone disconnects before you approve it, or sends an invalid message.
+- That phone does not reconnect within 2 minutes of its approved share
   disconnecting.
-- The QR code expires before it is scanned, or the session reaches its
+- The QR code expires before it is scanned, or that phone's session reaches its
   5-minute idle or 60-minute total limit.
 
 The phone then shows **Session ended**. To share again, choose
@@ -273,8 +341,10 @@ Phone browser ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudfl
 - **No open port.** AkiTTY listens on `127.0.0.1` only, and only while
   sharing. `cloudflared` makes an outbound connection to Cloudflare, so
   nothing on your network can reach the Mac directly.
-- **A new random address each time.** Each share gets its own
-  `*.trycloudflare.com` address, which stops working when sharing ends.
+- **A new random address each time.** Each phone share gets its own
+  `*.trycloudflare.com` address and its own `cloudflared` process, which stop
+  working when that share ends. [Your own address](#use-your-own-address-optional)
+  stays the same, but it answers only during a share.
 - **One-use pairing secret.** The secret is after `#` in the QR link, so
   browsers do not send it in requests or `Referer` headers. It works once and
   expires after 5 minutes.
@@ -302,10 +372,12 @@ it can read the session. End-to-end encryption is planned but not available.
 
 | | Limit |
 | --- | --- |
-| Panes shared at once | Up to 16 ordinary panes chosen on the Mac |
+| Panes shared at once | Up to 16 ordinary panes per phone, chosen on the Mac |
+| Phones at once | Up to 4, each with its own share |
 | Phones per share | 1 |
-| QR code | One use, valid for 5 minutes |
-| History | Last 200 lines of the selected pane, at most 16 KB, once every 2 seconds across all panes |
+| Pane on more than one phone | Not allowed. A pane is on one phone at a time |
+| QR code | One use, valid for 5 minutes, per phone share |
+| History | Last 200 lines of the selected pane, at most 16 KB, once every 2 seconds across that phone's panes |
 | Paste | 16 KB, 2 per second |
 | Typing | 64 inputs per second |
 | Pane switches | At most 4 per second |
@@ -322,15 +394,20 @@ larger on the phone.
 | --- | --- |
 | **Remote Control uses cloudflared to create a Cloudflare tunnel…** | `cloudflared` was not found. Click **Download cloudflared**, or run `brew install cloudflared` and click **Retry**. |
 | **The cloudflared download failed its Cloudflare signature check** or **…is damaged or does not match the pinned release** | The download was not the expected file. Click **Retry download**, or install with Homebrew. |
-| **Cloudflare did not publish the tunnel address in time. Try again.** | Check the Mac's internet connection and click **Retry**. Networks that block outbound connections to Cloudflare stop quick tunnels. |
+| **Waiting for Cloudflare to publish the address…** for several minutes | Cloudflare is publishing new addresses slowly. Leave it waiting. Stopping and starting again gets a new address and restarts the wait. |
+| **Cloudflare did not publish the tunnel address within 30 minutes. Try again.** | Check the Mac's internet connection and click **Retry**, or try again later. Networks that block outbound connections to Cloudflare stop quick tunnels. |
+| **… did not answer. In the Cloudflare dashboard, check that this tunnel publishes it…** | Check the route's host name and service URL, and that Cloudflare Access is not in front of it. Click **Retry**, or **Use Temporary Address** to share now. |
+| **Cloudflare did not accept the tunnel token…** | The token is wrong, or its tunnel was deleted. Copy the token again from the Cloudflare dashboard and save it in **Settings → Remote Control**. |
+| **Port 47831 is in use by another app…** | Quit the app that uses the port, or click **Use Temporary Address**. |
 | **The Cloudflare tunnel stopped. Try again.** | `cloudflared` exited, often because the network dropped. Click **Retry**. |
 | **Remote Control does not support persistent workspaces yet.** | Use an ordinary pane (**⌘T** or **⌘D**) instead of a workspace pane. |
-| The phone shows **Error: invalid or expired** | The QR code was already used or is older than 5 minutes. Stop sharing and start again for a new code. |
-| The phone shows **Error: too many attempts** | Wait a moment, then start a new share. |
+| The phone shows **Error: invalid or expired** | The QR code was already used or is older than 5 minutes. Stop that phone share and start again for a new code. |
+| The phone shows **Error: too many attempts** | Wait a moment, then stop that phone share and start a new one. |
 | The phone shows **Reconnecting…** | The phone locked, switched apps, changed networks, or reloaded the page. Keep the page open; AkiTTY retries for up to 2 minutes and Safari reloads reconnect without a new QR code. |
 | The phone shows **Session ended** with **Scan a new QR code on the Mac to reconnect.** | The phone did not reconnect within 2 minutes. Choose **Remote Control…** on the Mac and scan a new code. |
-| The phone shows **This page was replaced by another connection.** | Another page replaced this connection. Continue in that page, or stop sharing and start a new share. |
-| **Phone disconnected. Waiting up to 2 minutes for it to reconnect.** on the Mac panel | The phone lost its connection. Wait for it to reconnect, or click **Stop Sharing** to end the share now. |
+| The phone shows **This page was replaced by another connection.** | Another page replaced this connection. Continue in that page, or stop that phone share and start a new share. |
+| A pane cannot be added to a phone | The pane is on another active phone, that phone has 16 panes, or the pane is a persistent workspace. Untick it on the other phone or stop that share. |
+| **Phone disconnected. Waiting up to 2 minutes for it to reconnect.** on the Mac panel | The phone lost its connection. Wait for it to reconnect, or click **Stop Sharing** to end that phone's share now. |
 | **The Mac is showing scrollback. The phone view is paused.** | Someone scrolled the pane back on the Mac. Scroll to the bottom on the Mac to resume. |
 | **Input is arriving too fast; some input was dropped.** | Typing or pasting exceeded the limits above. Send it again more slowly. |
 | **Switching panes too fast.** | Wait a moment, then pick the pane again. The phone stays on the current pane. |

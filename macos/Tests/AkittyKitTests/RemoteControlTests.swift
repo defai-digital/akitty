@@ -1027,6 +1027,15 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(dohAddresses(#"{"Status":0,"Answer":[{"type":1,"data":"0.0.0.0"}]}"#), ["0.0.0.0"])
     }
 
+    func testTunnelProbePollDelaySlowsAfterTheFirstMinute() {
+        XCTAssertEqual(RemoteTunnelProbe.pollInterval, 2)
+        XCTAssertEqual(RemoteTunnelProbe.slowPollInterval, 5)
+        XCTAssertEqual(RemoteTunnelProbe.pollDelay(elapsed: 0), 2)
+        XCTAssertEqual(RemoteTunnelProbe.pollDelay(elapsed: 59.9), 2)
+        XCTAssertEqual(RemoteTunnelProbe.pollDelay(elapsed: 60), 5)
+        XCTAssertEqual(RemoteTunnelProbe.pollDelay(elapsed: 899), 5)
+    }
+
     func testTunnelProbeTriesNextAddressWithinOnePoll() {
         let lock = NSLock()
         var resolvedHosts: [String] = []
@@ -1060,5 +1069,159 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(reachable, true)
         XCTAssertEqual(hosts, ["probe-test.trycloudflare.com"], "one poll is enough")
         XCTAssertEqual(addresses, ["192.0.2.1", "192.0.2.2"])
+    }
+
+    private final class ControlledResolver: @unchecked Sendable {
+        private let lock = NSLock()
+        private var completion: (([String]) -> Void)?
+        private var cancels = 0
+        private var hosts: [String] = []
+
+        func resolver() -> RemoteTunnelProbe.Resolver {
+            { [self] host, completion in
+                lock.lock()
+                hosts.append(host)
+                self.completion = completion
+                lock.unlock()
+                return { [self] in
+                    lock.lock()
+                    cancels += 1
+                    lock.unlock()
+                }
+            }
+        }
+
+        var hostsAsked: [String] {
+            lock.lock(); defer { lock.unlock() }
+            return hosts
+        }
+
+        var cancelCount: Int {
+            lock.lock(); defer { lock.unlock() }
+            return cancels
+        }
+
+        func answer(_ addresses: [String]) {
+            lock.lock()
+            let completion = self.completion
+            lock.unlock()
+            completion?(addresses)
+        }
+    }
+
+    private final class AnswerLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [[String]] = []
+
+        func append(_ addresses: [String]) {
+            lock.lock()
+            values.append(addresses)
+            lock.unlock()
+        }
+
+        var all: [[String]] {
+            lock.lock(); defer { lock.unlock() }
+            return values
+        }
+    }
+
+    func testFirstAnswerWaitsForSecondResolverWhenFirstIsEmpty() {
+        let first = ControlledResolver(), second = ControlledResolver()
+        let log = AnswerLog()
+        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+            log.append($0)
+        }
+        defer { cancel() }
+        XCTAssertEqual(first.hostsAsked, ["probe.trycloudflare.com"])
+        XCTAssertEqual(second.hostsAsked, ["probe.trycloudflare.com"])
+        first.answer([])
+        XCTAssertEqual(log.all, [])
+        second.answer(["104.16.1.2"])
+        XCTAssertEqual(log.all, [["104.16.1.2"]])
+        XCTAssertEqual(first.cancelCount, 1)
+    }
+
+    func testFirstAnswerCancelsOtherResolverWhenOneHasAddresses() {
+        let first = ControlledResolver(), second = ControlledResolver()
+        let log = AnswerLog()
+        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+            log.append($0)
+        }
+        defer { cancel() }
+        first.answer(["104.16.1.2"])
+        XCTAssertEqual(log.all, [["104.16.1.2"]])
+        XCTAssertEqual(second.cancelCount, 1)
+        XCTAssertEqual(first.cancelCount, 0)
+    }
+
+    func testFirstAnswerCompletesWithEmptyOnlyAfterBothAreEmpty() {
+        let first = ControlledResolver(), second = ControlledResolver()
+        let log = AnswerLog()
+        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+            log.append($0)
+        }
+        defer { cancel() }
+        first.answer([])
+        XCTAssertEqual(log.all, [])
+        second.answer([])
+        XCTAssertEqual(log.all, [[]])
+        first.answer([])
+        second.answer(["104.16.1.2"])
+        XCTAssertEqual(log.all, [[]], "only one completion")
+    }
+
+    func testFirstAnswerCancelCancelsBothAndSuppressesCompletion() {
+        let first = ControlledResolver(), second = ControlledResolver()
+        let log = AnswerLog()
+        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+            log.append($0)
+        }
+        cancel()
+        XCTAssertEqual(first.cancelCount, 1)
+        XCTAssertEqual(second.cancelCount, 1)
+        first.answer(["104.16.1.2"])
+        second.answer(["104.16.1.3"])
+        XCTAssertEqual(log.all, [])
+    }
+
+    func testFirstAnswerIgnoresDuplicateAndLateAnswers() {
+        let first = ControlledResolver(), second = ControlledResolver()
+        let log = AnswerLog()
+        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+            log.append($0)
+        }
+        defer { cancel() }
+        first.answer(["104.16.1.2"])
+        first.answer(["104.16.1.9"])
+        second.answer(["104.16.1.3"])
+        XCTAssertEqual(log.all, [["104.16.1.2"]])
+        XCTAssertEqual(second.cancelCount, 1)
+    }
+
+    func testFirstAnswerIsThreadSafeUnderConcurrentAnswers() {
+        for _ in 0..<20 {
+            let first = ControlledResolver(), second = ControlledResolver()
+            let log = AnswerLog()
+            let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+                log.append($0)
+            }
+            let group = DispatchGroup()
+            group.enter()
+            DispatchQueue.global().async {
+                first.answer(["104.16.1.2"])
+                group.leave()
+            }
+            group.enter()
+            DispatchQueue.global().async {
+                second.answer(["104.16.1.3"])
+                group.leave()
+            }
+            XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+            XCTAssertEqual(log.all.count, 1)
+            let answer = log.all.first
+            XCTAssertTrue(answer == ["104.16.1.2"] || answer == ["104.16.1.3"])
+            XCTAssertEqual(first.cancelCount + second.cancelCount, 1)
+            cancel()
+        }
     }
 }

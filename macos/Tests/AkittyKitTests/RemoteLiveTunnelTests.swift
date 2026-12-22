@@ -6,6 +6,7 @@ import XCTest
 /// `AKITTY_REMOTE_LIVE=1 AKITTY_REMOTE_ASSETS=<dir with index.html and remote.js> swift test --filter RemoteLiveTunnelTests`.
 /// With `AKITTY_REMOTE_LIVE_DIR=<dir>` the test writes `url` and `code` files there and waits for a
 /// browser (for example scripts/remote-live-browser.mjs) to pair, instead of pairing over URLSession.
+/// The two-tunnel test runs two shares at once and always pairs over URLSession.
 private struct LiveTimeout: Error, CustomStringConvertible {
     let what: String
     var description: String { "Timed out waiting for \(what)." }
@@ -16,13 +17,27 @@ final class RemoteLiveTunnelTests: XCTestCase {
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
 
     func testRealTunnelPairsStreamsHistoryPasteAndInput() async throws {
+        let browserDirectory = environment["AKITTY_REMOTE_LIVE_DIR"].map { URL(fileURLWithPath: $0) }
+        _ = try await exerciseRealTunnel(browserDirectory: browserDirectory)
+    }
+
+    func testTwoRealTunnelsRunAtOnce() async throws {
+        async let first = exerciseRealTunnel(browserDirectory: nil)
+        async let second = exerciseRealTunnel(browserDirectory: nil)
+        let hosts = try await [first, second]
+        XCTAssertNotNil(hosts[0])
+        XCTAssertNotNil(hosts[1])
+        XCTAssertNotEqual(hosts[0], hosts[1])
+    }
+
+    /// Runs one share over its own quick tunnel and returns the tunnel host.
+    private func exerciseRealTunnel(browserDirectory: URL?) async throws -> String? {
         guard environment["AKITTY_REMOTE_LIVE"] == "1" else { throw XCTSkip("Set AKITTY_REMOTE_LIVE=1 to use a real Cloudflare tunnel.") }
         let assetDirectory = try XCTUnwrap(environment["AKITTY_REMOTE_ASSETS"], "AKITTY_REMOTE_ASSETS is required")
         let assets = [
             "index.html": try Data(contentsOf: URL(fileURLWithPath: assetDirectory).appendingPathComponent("index.html")),
             "remote.js": try Data(contentsOf: URL(fileURLWithPath: assetDirectory).appendingPathComponent("remote.js"))
         ]
-        let browserDirectory = environment["AKITTY_REMOTE_LIVE_DIR"].map { URL(fileURLWithPath: $0) }
         var inputs: [String] = []
         var pastes: [String] = []
         var historyCalls = 0
@@ -36,12 +51,12 @@ final class RemoteLiveTunnelTests: XCTestCase {
         defer { session.stop() }
         session.start()
 
-        let qrURL = try await waitFor(timeout: 120, "tunnel URL") { () -> URL? in
+        let qrURL = try await waitFor(timeout: 920, "tunnel URL") { () -> URL? in
             if case .failed(let message) = session.state { XCTFail(message); return URL(string: "about:blank") }
             if case .waitingForScan(let url) = session.state { return url }
             return nil
         }
-        guard qrURL.scheme == "https" else { return }
+        guard qrURL.scheme == "https" else { return nil }
         let host = try XCTUnwrap(qrURL.host)
         let origin = "https://\(host)"
         // No extra wait: the session shows the QR only once the address answers, so a scan right
@@ -88,14 +103,19 @@ final class RemoteLiveTunnelTests: XCTestCase {
             XCTAssertEqual(pending["t"] as? String, "pending")
             XCTAssertEqual(pending["code"] as? String, code)
         }
-        guard case .awaitingApproval(let shown) = session.state else { return XCTFail("expected approval, got \(session.state)") }
+        guard case .awaitingApproval(let shown) = session.state else {
+            XCTFail("expected approval, got \(session.state)")
+            return nil
+        }
         XCTAssertEqual(shown, code)
 
         session.updateScreen(try liveSnapshot("LIVE-OK from the Mac"), appearance: .standard)
         session.allow()
 
         if let socket {
-            let frame = try await receiveJSON(socket)
+            // The resume token and the pane list arrive before the first screen.
+            var frame = try await receiveJSON(socket)
+            for _ in 0..<8 where frame["t"] as? String != "screen" { frame = try await receiveJSON(socket) }
             XCTAssertEqual(frame["t"] as? String, "screen")
             let text = ((frame["cells"] as? [[Any]]) ?? []).compactMap { $0[2] as? String }.joined()
             XCTAssertTrue(text.contains("LIVE-OK"), text)
@@ -129,6 +149,7 @@ final class RemoteLiveTunnelTests: XCTestCase {
         if let browserDirectory {
             try "stopped".write(to: browserDirectory.appendingPathComponent("stopped"), atomically: true, encoding: .utf8)
         }
+        return host
     }
 
     private func waitFor<T>(timeout: TimeInterval, _ what: String, _ check: () -> T?) async throws -> T {
@@ -165,5 +186,23 @@ final class RemoteLiveTunnelTests: XCTestCase {
             "offset": 0, "history": 0, "clipboard": [], "exited": false
         ]
         return try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))
+    }
+}
+
+extension RemoteLiveTunnelTests {
+    /// Both DNS services the readiness probe asks must answer for a name that exists, so that
+    /// either one alone is enough when the other is blocked. Needs the network.
+    func testBothDNSServicesResolveAPublishedName() async throws {
+        guard ProcessInfo.processInfo.environment["AKITTY_REMOTE_LIVE"] == "1" else {
+            throw XCTSkip("Set AKITTY_REMOTE_LIVE=1 to use the network.")
+        }
+        for url in ["https://1.1.1.1/dns-query?name=cloudflare.com&type=A",
+                    "https://dns.google/resolve?name=cloudflare.com&type=A"] {
+            var request = URLRequest(url: try XCTUnwrap(URL(string: url)))
+            request.setValue("application/dns-json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, url)
+            XCTAssertFalse(RemoteTunnelProbe.parseAddresses(data).isEmpty, url)
+        }
     }
 }

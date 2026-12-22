@@ -196,3 +196,30 @@ extension WorkspaceTests {
         XCTAssertEqual(view.inputCount, count)
     }
 }
+
+/// A failed Remote Control share keeps its Retry panel when the next start comes from a workspace pane.
+extension WorkspaceTests {
+    @MainActor func testRemoteControlRefusesAWorkspacePaneWithoutDiscardingAFailedShare() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let group = try await client.open(.init(host: nil, name: "remote"), create: true, directory: nil,
+                                          instance: nil, allowRequests: false, preferences: .init())
+        let workspace = try TerminalView(forceSoftware: true, workspaceSession: try XCTUnwrap(group.sessions.first))
+        let ordinary = try TerminalView(headless: true, forceSoftware: true)
+        // Missing phone assets fail the share at once, without a tunnel.
+        let controller = RemoteControlController(candidates: { [ordinary] }, assets: { _ in nil })
+        defer { controller.stop(); ordinary.shutdown(); workspace.shutdown() }
+        var alerts = 0
+        controller.presentWorkspaceAlert = { _ in alerts += 1 }
+        controller.start(for: ordinary, anchor: nil)
+        let failed = try XCTUnwrap(controller.shares.first)
+        XCTAssertFalse(controller.isActive)
+        XCTAssertTrue(controller.isPanelVisible)
+
+        controller.start(for: workspace, anchor: nil)
+        XCTAssertEqual(alerts, 1)
+        XCTAssertTrue(controller.shares.first === failed)
+        XCTAssertTrue(controller.isPanelVisible)
+        XCTAssertTrue(failed.hasPanes, "Retry still has its pane")
+    }
+}

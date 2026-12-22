@@ -241,6 +241,7 @@ private final class HoldingReadiness: RemoteTunnelReadiness {
     private(set) var cancels = 0
     var onWait: (() -> Void)?
     private var completion: ((Bool) -> Void)?
+    private var cancelledCompletion: ((Bool) -> Void)?
 
     var isWaiting: Bool { completion != nil }
 
@@ -259,7 +260,15 @@ private final class HoldingReadiness: RemoteTunnelReadiness {
 
     func cancel() {
         cancels += 1
+        cancelledCompletion = completion
         completion = nil
+    }
+
+    /// Delivers a result even though the session cancelled the wait, to prove late results are ignored.
+    func completeAfterCancel(_ reachable: Bool) {
+        let callback = cancelledCompletion
+        cancelledCompletion = nil
+        callback?(reachable)
     }
 }
 
@@ -1012,6 +1021,31 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(session.state, .ended(.expired))
     }
 
+    func testScanDeadlineStopsAtPairingAndTicketTTLGoverns() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let tunnel = FakeTunnel()
+        let assets = bundledAssets
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, now: { clock.now }, readiness: ImmediateReadiness())
+        defer { session.stop() }
+        session.start()
+        await waitForState(session, isWaitingForScan)
+        guard case .waitingForScan(let qrURL) = session.state else {
+            return XCTFail("expected waitingForScan")
+        }
+        let port = try XCTUnwrap(tunnel.port)
+        clock.advance(297)
+        _ = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        XCTAssertTrue(isWaitingForScan(session.state))
+        clock.advance(4)
+        session.checkExpiry()
+        XCTAssertTrue(isWaitingForScan(session.state), "the QR deadline no longer applies after pairing")
+        clock.advance(57)
+        session.checkExpiry()
+        XCTAssertEqual(session.state, .ended(.expired))
+    }
+
     func testEmptyAndOversizeInputCountAsMalformed() async throws {
         try requireLoopbackBind()
         let (session, _, socket, _, _) = try await connectLive()
@@ -1035,19 +1069,75 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(String(decoding: payload.dropFirst(2), as: UTF8.self), "malformed")
     }
 
-    func testReadinessGateKeepsStartingTunnelAndServesReady() async throws {
+    /// Stopping a share releases its server at once. The phone must still get the final message and
+    /// the close; otherwise it shows "reconnecting" for a share that has ended.
+    func testStoppedServerDeliversTheEndAfterItsOwnerReleasesIt() async throws {
         try requireLoopbackBind()
+        final class Delegate: RemoteLoopbackServerDelegate, @unchecked Sendable {
+            let opened = DispatchSemaphore(value: 0)
+            let blocked = DispatchSemaphore(value: 0)
+            let unblock = DispatchSemaphore(value: 0)
+            var id: ConnectionID?
+            func handle(request: RemoteHTTPRequest) -> Data {
+                blocked.signal()
+                _ = unblock.wait(timeout: .now() + 5)
+                return Data("HTTP/1.1 204 No Content\r\n\r\n".utf8)
+            }
+            func shouldUpgrade(request: RemoteHTTPRequest) -> Bool { true }
+            func didOpenWebSocket(id: ConnectionID) { self.id = id; opened.signal() }
+            func didReceiveText(id: ConnectionID, _ text: String) {}
+            func didCloseWebSocket(id: ConnectionID) {}
+        }
+        let delegate = Delegate()
+        var server: RemoteLoopbackServer? = RemoteLoopbackServer(delegate: delegate)
+        weak let released = server
+        let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
+            server?.start { continuation.resume(with: $0) }
+        }
+        let (phone, upgrade) = try await openRawWebSocket(
+            port: port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: nil))
+        XCTAssertEqual(upgrade.status, 101)
+        XCTAssertEqual(delegate.opened.wait(timeout: .now() + 2), .success)
+        let id = try XCTUnwrap(delegate.id)
+
+        // Hold the server's queue so everything below is still queued when the owner lets go.
+        let blocker = try RawSocket(port: port)
+        try blocker.writeSync(Data(httpRequest("GET", "/", host: tunnelHost).utf8))
+        XCTAssertEqual(delegate.blocked.wait(timeout: .now() + 2), .success)
+        server?.send(Data("end".utf8), on: id)
+        server?.close(id, code: 1000, reason: "")
+        server?.stop()
+        server = nil
+        delegate.unblock.signal()
+
+        let end = try await phone.readFrame()
+        XCTAssertEqual(end.opcode, 1)
+        XCTAssertEqual(String(decoding: end.payload, as: UTF8.self), "end")
+        let close = try await readClose(phone)
+        XCTAssertEqual(close.code, 1000)
+        do {
+            _ = try await phone.readFrame()
+            XCTFail("the connection must close")
+        } catch RawSocketError.eof {}
+        let deadline = ContinuousClock.now.advanced(by: .seconds(4))
+        while released != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(released, "a stopped server must not outlive its drain")
+    }
+
+    func testReadinessGateKeepsPublishingAddressAndServesReady() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
         let tunnel = FakeTunnel()
         let readiness = HoldingReadiness()
         let assets = bundledAssets
         let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
-                                         history: { nil }, readiness: readiness)
+                                         history: { nil }, now: { clock.now }, readiness: readiness)
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
-        XCTAssertEqual(session.state, .startingTunnel)
+        XCTAssertEqual(session.state, .publishingAddress(since: clock.now))
         XCTAssertEqual(readiness.host, tunnelHost)
-        XCTAssertEqual(readiness.timeout, 90)
+        XCTAssertEqual(readiness.timeout, 1800)
         let port = try XCTUnwrap(tunnel.port)
 
         let ready = try await sendRawHTTP(port: port, raw: httpRequest("GET", "/ready", host: tunnelHost))
@@ -1070,6 +1160,47 @@ final class RemoteShareTests: XCTestCase {
 
     func testReadinessFailureFailsSession() async throws {
         try requireLoopbackBind()
+        let clock = TestClock()
+        let tunnel = FakeTunnel()
+        let readiness = HoldingReadiness()
+        let assets = bundledAssets
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, now: { clock.now }, readiness: readiness)
+        defer { session.stop() }
+        session.start()
+        await waitForReadiness(readiness)
+        XCTAssertEqual(session.state, .publishingAddress(since: clock.now))
+        readiness.complete(false)
+        let message = "Cloudflare did not publish the tunnel address within 30 minutes. Try again."
+        await waitForState(session) { $0 == .failed(message) }
+        XCTAssertEqual(session.state, .failed(message))
+        XCTAssertEqual(readiness.cancels, 1)
+    }
+
+    func testStopDuringPublishingWaitCancelsReadinessAndIgnoresLateResult() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let readiness = HoldingReadiness()
+        let assets = bundledAssets
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, readiness: readiness)
+        session.start()
+        await waitForReadiness(readiness)
+        guard case .publishingAddress = session.state else {
+            return XCTFail("expected publishingAddress, got \(session.state)")
+        }
+        session.stop()
+        XCTAssertEqual(session.state, .ended(.stopped))
+        XCTAssertEqual(readiness.cancels, 1)
+        XCTAssertEqual(tunnel.stops, 1)
+        readiness.completeAfterCancel(true)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(session.state, .ended(.stopped), "a late readiness result must be ignored")
+        XCTAssertEqual(tunnel.stops, 1)
+    }
+
+    func testTunnelExitDuringPublishingWaitFailsSession() async throws {
+        try requireLoopbackBind()
         let tunnel = FakeTunnel()
         let readiness = HoldingReadiness()
         let assets = bundledAssets
@@ -1078,9 +1209,11 @@ final class RemoteShareTests: XCTestCase {
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
-        XCTAssertEqual(session.state, .startingTunnel)
-        readiness.complete(false)
-        let message = "Cloudflare did not publish the tunnel address in time. Try again."
+        guard case .publishingAddress = session.state else {
+            return XCTFail("expected publishingAddress, got \(session.state)")
+        }
+        tunnel.exit(1)
+        let message = "The Cloudflare tunnel stopped. Try again."
         await waitForState(session) { $0 == .failed(message) }
         XCTAssertEqual(session.state, .failed(message))
         XCTAssertEqual(readiness.cancels, 1)
@@ -1097,8 +1230,9 @@ final class RemoteShareTests: XCTestCase {
         defer { session.stop() }
         session.start()
         await waitForReadiness(readiness)
+        let started = clock.now
         clock.advance(240)
-        XCTAssertEqual(session.state, .startingTunnel)
+        XCTAssertEqual(session.state, .publishingAddress(since: started))
         readiness.complete(true)
         await waitForState(session, isWaitingForScan)
         XCTAssertTrue(isWaitingForScan(session.state))
@@ -1676,6 +1810,20 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(end["reason"] as? String, "stopped")
     }
 
+    func testAddingTitledPaneToLiveSessionSendsItsTitleInFirstPanesMessage() async throws {
+        try requireLoopbackBind()
+        let (session, _, socket, _, _) = try await connectLive()
+        defer { session.stop() }
+        let initial = try makeSnapshot(title: "added")
+        let added = RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        XCTAssertTrue(session.addPane(added, initial: (snapshot: initial, appearance: .standard)))
+        let panes = try await readJSON(socket)
+        XCTAssertEqual(panes["t"] as? String, "panes")
+        let items = try XCTUnwrap(panes["items"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["id"] as? String }, ["1", "2"])
+        XCTAssertEqual(items.first { $0["id"] as? String == "2" }?["title"] as? String, "added")
+    }
+
     func testSelectUnknownPaneCountsAsMalformed() async throws {
         try requireLoopbackBind()
         let tunnel = FakeTunnel()
@@ -1861,6 +2009,267 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(tunnel.stops, 1)
     }
 
+    func testHiddenPanelReturnsForQRWithoutTakingTheKeyboard() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let tunnel = FakeTunnel(), assets = bundledAssets
+        let readiness = HoldingReadiness()
+        let controller = RemoteControlController(makeTunnel: { tunnel }, assets: { assets[$0] },
+                                                 makeReadiness: { readiness })
+        defer { controller.stop(); terminal.shutdown() }
+        controller.start(for: terminal, anchor: nil)
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        try await waitUntil { readiness.host != nil }
+        let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? RemoteControlPanel }.last { $0.isVisible })
+        let requests = panel.keyboardRequests
+        XCTAssertEqual(requests, 1, "starting a share takes the keyboard")
+        panel.performClose(nil)
+        try await waitUntil { !controller.isPanelVisible }
+        guard case .publishingAddress? = controller.activeState else {
+            return XCTFail("expected publishingAddress, got \(String(describing: controller.activeState))")
+        }
+        readiness.complete(true)
+        try await waitUntil { controller.isPanelVisible }
+        guard case .waitingForScan? = controller.activeState else {
+            return XCTFail("expected waitingForScan, got \(String(describing: controller.activeState))")
+        }
+        XCTAssertEqual(panel.keyboardRequests, requests, "a panel that returns for the QR must not take the keyboard")
+        XCTAssertTrue(panel.isVisible)
+    }
+
+    func testControllerKeepsOneDisplayAwakeWhileSharesWaitForTheirAddresses() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminals = try (0..<2).map { _ in try TerminalView(headless: true, forceSoftware: true) }
+        let tunnels = [FakeTunnel(), FakeTunnel()]
+        var tunnelSupply = tunnels
+        let readinesses = [HoldingReadiness(), HoldingReadiness()]
+        var readinessSupply = readinesses
+        let assets = bundledAssets
+        var begins = 0, ends = 0
+        let controller = RemoteControlController(
+            candidates: { terminals },
+            makeTunnel: { tunnelSupply.removeFirst() },
+            assets: { assets[$0] },
+            makeReadiness: { readinessSupply.removeFirst() },
+            beginAwake: {
+                begins += 1
+                return NSObject()
+            },
+            endAwake: { _ in ends += 1 }
+        )
+        defer { controller.stop(); terminals.forEach { $0.shutdown() } }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition())
+        }
+
+        controller.start(for: terminals[0], anchor: nil)
+        try await waitUntil { readinesses[0].host != nil }
+        XCTAssertEqual(begins, 1, "the first waiting share holds one assertion")
+        XCTAssertEqual(ends, 0)
+
+        controller.startAnother(for: terminals[1], anchor: nil)
+        try await waitUntil { readinesses[1].host != nil }
+        XCTAssertEqual(begins, 1, "two waiting shares share one assertion")
+        XCTAssertEqual(ends, 0)
+        let shares = controller.shares
+        XCTAssertEqual(shares.count, 2)
+
+        readinesses[0].complete(true)
+        try await waitUntil { if case .waitingForScan? = shares[0].state { return true }; return false }
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 0, "the second share is still waiting for its address")
+
+        readinesses[1].complete(true)
+        try await waitUntil { if case .waitingForScan? = shares[1].state { return true }; return false }
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 1, "the assertion ends once no share is waiting")
+    }
+
+    func testControllerEndsDisplayAwakeWhenWaitingShareStops() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let tunnel = FakeTunnel()
+        let readinesses = [HoldingReadiness(), HoldingReadiness()]
+        var readinessSupply = readinesses
+        let assets = bundledAssets
+        var begins = 0, ends = 0
+        let controller = RemoteControlController(
+            makeTunnel: { tunnel },
+            assets: { assets[$0] },
+            makeReadiness: { readinessSupply.removeFirst() },
+            beginAwake: {
+                begins += 1
+                return NSObject()
+            },
+            endAwake: { _ in ends += 1 }
+        )
+        defer { controller.stop(); terminal.shutdown() }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition())
+        }
+
+        controller.start(for: terminal, anchor: nil)
+        try await waitUntil { readinesses[0].host != nil }
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 0)
+
+        controller.stop()
+        XCTAssertEqual(ends, 1, "stopping the only waiting share ends the assertion")
+        XCTAssertEqual(begins, 1)
+        controller.stop()
+        XCTAssertEqual(ends, 1, "stopping again must not end a second assertion")
+
+        controller.start(for: terminal, anchor: nil)
+        try await waitUntil { readinesses[1].host != nil }
+        XCTAssertEqual(begins, 2, "a new waiting period holds a new assertion")
+        XCTAssertEqual(ends, 1)
+    }
+
+    func testControllerEndsDisplayAwakeWhenReadinessFails() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let tunnel = FakeTunnel()
+        let readiness = HoldingReadiness()
+        let assets = bundledAssets
+        var begins = 0, ends = 0
+        let controller = RemoteControlController(
+            makeTunnel: { tunnel },
+            assets: { assets[$0] },
+            makeReadiness: { readiness },
+            beginAwake: {
+                begins += 1
+                return NSObject()
+            },
+            endAwake: { _ in ends += 1 }
+        )
+        defer { controller.stop(); terminal.shutdown() }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition())
+        }
+
+        controller.start(for: terminal, anchor: nil)
+        try await waitUntil { readiness.host != nil }
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 0)
+
+        readiness.complete(false)
+        try await waitUntil { !controller.isActive }
+        XCTAssertEqual(begins, 1)
+        XCTAssertEqual(ends, 1, "a failed readiness check ends the assertion")
+    }
+
+    /// Two phones pair, wait for approval, type and reconnect at once without reaching each other's share.
+    func testTwoPhonesPairTypeAndReconnectIndependently() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        var preferences = TerminalPreferences()
+        preferences.shell = "/bin/cat"
+        let terminals = try (0..<2).map { _ in
+            try TerminalView(headless: false, forceSoftware: true, forceShaderFailure: false, initial: preferences)
+        }
+        let tunnels = [FakeTunnel(), FakeTunnel()]
+        var supply = tunnels
+        let assets = bundledAssets
+        let controller = RemoteControlController(candidates: { terminals }, makeTunnel: { supply.removeFirst() },
+                                                 assets: { assets[$0] }, makeReadiness: { ImmediateReadiness() })
+        defer { controller.stop(); terminals.forEach { $0.shutdown() } }
+        func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition(), what)
+        }
+        func next(_ type: String, from socket: RawSocket) async throws -> [String: Any] {
+            for _ in 0..<50 {
+                let message = try await readJSON(socket)
+                if message["t"] as? String == type { return message }
+            }
+            throw RawSocketError.badResponse
+        }
+
+        controller.start(for: terminals[0], anchor: nil)
+        controller.startAnother(for: terminals[1], anchor: nil)
+        let shares = controller.shares
+        XCTAssertEqual(shares.map(\.number), [1, 2])
+        var phones: [(port: UInt16, cookie: String, ticket: String, socket: RawSocket)] = []
+        for (share, tunnel) in zip(shares, tunnels) {
+            var token: String?
+            try await waitUntil("QR code for phone \(share.number)") {
+                if case .waitingForScan(let url)? = share.state { token = url.fragment }
+                return token != nil
+            }
+            let port = try XCTUnwrap(tunnel.port)
+            let paired = try await pairPhone(port: port, token: try XCTUnwrap(token))
+            let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+            try await waitUntil("approval for phone \(share.number)") { share.state == .awaitingApproval(code: connected.code) }
+            phones.append((port, paired.cookie, paired.ticket, connected.socket))
+        }
+        XCTAssertNotEqual(phones[0].port, phones[1].port)
+
+        // One phone's cookie does not open the other share.
+        let (stranger, refused) = try await openRawWebSocket(
+            port: phones[1].port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: phones[0].cookie))
+        XCTAssertNotEqual(refused.status, 101)
+        stranger.disconnect()
+
+        // Allow Phone 2 approves only phone 2.
+        func click(_ title: String) throws {
+            func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+            let buttons = NSApp.windows.compactMap { $0 as? RemoteControlPanel }.filter(\.isVisible)
+                .compactMap(\.contentView).flatMap(views).compactMap { $0 as? NSButton }.filter { $0.title == title }
+            XCTAssertEqual(buttons.count, 1, title)
+            try XCTUnwrap(buttons.first).performClick(nil)
+        }
+        try click("Allow Phone 2")
+        XCTAssertEqual(shares[1].state, .live)
+        guard case .awaitingApproval? = shares[0].state else { return XCTFail("phone 1 must still wait") }
+        try click("Allow Phone 1")
+        XCTAssertEqual(shares[0].state, .live)
+
+        var resumeTokens: [String] = []
+        for (index, phone) in phones.enumerated() {
+            let resume = try await next("resume", from: phone.socket)
+            resumeTokens.append(try XCTUnwrap(resume["token"] as? String))
+            try await phone.socket.sendText("{\"t\":\"input\",\"data\":\"typed-on-\(index + 1)\"}")
+        }
+        XCTAssertNotEqual(resumeTokens[0], resumeTokens[1])
+        for (index, terminal) in terminals.enumerated() {
+            try await waitUntil("input for pane \(index + 1)") { (try? terminal.session.recentText())?.contains("typed-on-\(index + 1)") == true }
+            XCTAssertFalse(try terminal.session.recentText().contains("typed-on-\(2 - index)"))
+        }
+
+        // Phone 1 drops: phone 2 stays live, and only phone 1's token resumes phone 1.
+        phones[0].socket.disconnect()
+        try await waitUntil("phone 1 reconnecting") { if case .reconnecting? = shares[0].state { return true } else { return false } }
+        XCTAssertEqual(shares[1].state, .live)
+        let (resumed, upgrade) = try await openRawWebSocket(
+            port: phones[0].port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: phones[0].cookie))
+        XCTAssertEqual(upgrade.status, 101)
+        try await resumed.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(resumeTokens[0])\"}")
+        try await waitUntil("phone 1 live again") { shares[0].state == .live }
+
+        // Stopping phone 1 ends only its session and tunnel.
+        controller.stop(shares[0])
+        let end = try await next("end", from: resumed)
+        XCTAssertEqual(end["reason"] as? String, "stopped")
+        XCTAssertEqual(tunnels.map(\.stops), [1, 0])
+        XCTAssertEqual(shares[1].state, .live)
+        try await phones[1].socket.sendText("{\"t\":\"input\",\"data\":\"still-here\"}")
+        try await waitUntil("phone 2 still types") { (try? terminals[1].session.recentText())?.contains("still-here") == true }
+    }
+
     func testPanelShowsTheEarlierSettingsDownloadFailureAndAllowsRetry() async throws {
         try requireLoopbackBind()
         _ = NSApplication.shared
@@ -1914,11 +2323,7 @@ final class RemoteShareTests: XCTestCase {
     }
 
     private func controllerSessionIsNil(_ controller: RemoteControlController) -> Bool {
-        guard let value = Mirror(reflecting: controller).children.first(where: { $0.label == "session" })?.value else {
-            return true
-        }
-        let mirror = Mirror(reflecting: value)
-        return mirror.displayStyle == .optional && mirror.children.isEmpty
+        controller.shares.isEmpty
     }
 
     func testTitleChangeOnUnselectedPaneSendsUpdatedPanes() async throws {
