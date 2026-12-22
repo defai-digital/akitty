@@ -3,6 +3,9 @@ import XCTest
 @testable import AkittyKit
 
 final class SettingsWindowTests: XCTestCase {
+    // These layout checks do not depend on the system's font catalogue.
+    private let fonts = SettingsFontChoices(monospaced: ["System Monospaced"], cjk: [])
+
     private func scrollViews(in view: NSView) -> [NSScrollView] {
         [view].compactMap { $0 as? NSScrollView } + view.subviews.flatMap(scrollViews(in:))
     }
@@ -14,8 +17,6 @@ final class SettingsWindowTests: XCTestCase {
         let suite = "akitty-settings-scroll-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        // The Appearance tab's system font discovery is independent of Sessions layout.
-        let fonts = SettingsFontChoices(monospaced: ["System Monospaced"], cjk: [])
         let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults, fonts: fonts)
         defer { controller.window?.close() }
         let window = try XCTUnwrap(controller.window)
@@ -65,7 +66,7 @@ final class SettingsWindowTests: XCTestCase {
         let suite = "SettingsTabs-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults)
+        let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults, fonts: fonts)
         let window = try XCTUnwrap(controller.window)
         defer { window.close() }
         window.setContentSize(window.contentMinSize)
