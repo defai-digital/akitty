@@ -285,7 +285,7 @@ def overlap_report(windows, count, seconds):
 
 def resources(pid):
     """Sample only the test daemon, with no process command lines in the report."""
-    rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)], text=True)
+    rss = subprocess.check_output(["ps", "-o", "rss=", "-p", str(pid)], text=True, timeout=10)
     proc = Path(f"/proc/{pid}")
     if proc.is_dir():
         return {
@@ -293,8 +293,8 @@ def resources(pid):
             "descriptors": len(list((proc / "fd").iterdir())),
             "threads": len(list((proc / "task").iterdir())),
         }
-    threads = subprocess.check_output(["ps", "-M", "-p", str(pid)], text=True)
-    descriptors = subprocess.check_output(["lsof", "-a", "-p", str(pid), "-Ff"], text=True)
+    threads = subprocess.check_output(["ps", "-M", "-p", str(pid)], text=True, timeout=10)
+    descriptors = subprocess.check_output(["lsof", "-a", "-p", str(pid), "-Ff"], text=True, timeout=10)
     return {
         "rss_kib": int(rss),
         "descriptors": sum(line.startswith("f") and line[1:].isdigit() for line in descriptors.splitlines()),
@@ -303,11 +303,15 @@ def resources(pid):
 
 
 def daemon_children(pid):
-    pairs = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid="], text=True)
+    pairs = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid="], text=True, timeout=10)
     return sum(int(parent) == pid for _, parent in (line.split() for line in pairs.splitlines() if line.strip()))
 
 
-def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
+def daemon_resources(daemon):
+    return resources(daemon.pid)
+
+
+def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample, read_resources):
     stop = threading.Event()
     ready = threading.Barrier(args.workspaces, timeout=45) if args.muse_echo or args.verify_overlap else None
     next_progress = started + 1800
@@ -320,7 +324,7 @@ def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
                     break
                 now = time.monotonic()
                 if now >= next_sample:
-                    current = resources(daemon.pid)
+                    current = read_resources(daemon)
                     for key in peak:
                         peak[key] = max(peak[key], current[key])
                     seconds = round(now - started, 2)
@@ -342,7 +346,7 @@ def run_cycle(args, daemon, path, fixture, peak, series, started, next_sample):
     return jobs, next_sample
 
 
-def settled_resources(daemon, path, baseline):
+def settled_resources(daemon, path, baseline, read_resources=daemon_resources):
     with connect(path) as client:
         if rpc(client, "list"):
             raise RuntimeError("test workspaces remained after shutdown")
@@ -351,7 +355,7 @@ def settled_resources(daemon, path, baseline):
     # listing connection. A slowly growing descriptor count must fail.
     deadline = time.monotonic() + 10
     while True:
-        after = resources(daemon.pid)
+        after = read_resources(daemon)
         if (daemon_children(daemon.pid) == 0
                 and after["descriptors"] <= baseline["descriptors"]
                 and after["threads"] <= baseline["threads"] + 1):
@@ -374,7 +378,7 @@ def write_muse_fixture(fixture, cli):
     return version
 
 
-def run(args, work):
+def run(args, work, *, read_resources=daemon_resources, observe_shutdown=None, daemon_env=None):
     fixture = work / "shell"
     evidence = {}
     if args.muse_echo:
@@ -393,15 +397,15 @@ done
     directory = work / "runtime"
     path = directory / "session.sock"
     with (work / "daemon.log").open("w+") as log:
-        daemon = subprocess.Popen([args.helper, "serve"], stdin=subprocess.DEVNULL,
-                                  stdout=log, stderr=log, env={**os.environ, "HOME": str(work),
-                                                               "AKITTY_WORKSPACE_DIR": str(directory)})
+        env = os.environ if daemon_env is None else daemon_env
+        daemon = subprocess.Popen([args.helper, "serve"], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                  env=dict(env, HOME=str(work), AKITTY_WORKSPACE_DIR=str(directory)))
         try:
             wait_for(lambda: path.exists() or daemon.poll() is not None)
             if daemon.poll() is not None:
                 log.seek(0)
                 raise RuntimeError(f"workspace daemon exited during startup ({daemon.returncode}): {log.read(4096)}")
-            baseline = resources(daemon.pid)
+            baseline = read_resources(daemon)
             peak = dict(baseline)
             started = time.monotonic()
             series = [{"seconds": 0, **baseline}]
@@ -410,7 +414,8 @@ done
             samples = reattachments = 0
             cycles = []
             for cycle in range(1, args.cycles + 1):
-                jobs, next_sample = run_cycle(args, daemon, path, fixture, peak, series, started, next_sample)
+                jobs, next_sample = run_cycle(args, daemon, path, fixture, peak, series, started,
+                                              next_sample, read_resources)
                 distinct = set()
                 windows = []
                 for index, job in enumerate(jobs):
@@ -432,9 +437,11 @@ done
                     evidence.update(overlap_report(windows, args.workspaces, args.seconds))
                 if args.muse_echo:
                     evidence["verified_agent_exits"] += len(distinct)
-                after = settled_resources(daemon, path, baseline)
+                after = settled_resources(daemon, path, baseline, read_resources)
                 if args.cycles > 1:
                     cycles.append({"cycle": cycle, "seconds": round(time.monotonic() - started, 2), **after})
+                    if observe_shutdown is not None:
+                        observe_shutdown(daemon, cycles[-1])
             return {
                 **evidence,
                 "elapsed_seconds": round(time.monotonic() - started, 3),
