@@ -34,6 +34,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Faster scrolling and colour updates, selection repair, and reattach after an app update | 2.7.2 | [2.7.2 notes](releases/2.7.2.md) |
 | Workspace cleanup warning and faster escape-heavy output | 2.7.3 | [2.7.3 notes](releases/2.7.3.md) |
 | Phone Remote Control, eight-pane persistent workspaces, and workspace Shortcuts | 2.8.0 | [2.8.0 notes](releases/2.8.0.md) |
+| Share up to 16 ordinary panes with a phone and reconnect after a brief drop | 2.8.1 | [2.8.1 notes](releases/2.8.1.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 

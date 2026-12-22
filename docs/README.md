@@ -4,7 +4,7 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 2.8.0 release notes](releases/2.8.0.md)
+[AkiTTY 2.8.1 release notes](releases/2.8.1.md) · [2.8.0](releases/2.8.0.md)
 
 ## Use the app
 
