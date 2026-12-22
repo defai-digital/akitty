@@ -1,5 +1,5 @@
 """Recompute workspace presentation, throughput and resource measurements."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import io
@@ -12,6 +12,7 @@ import runpy
 from statistics import median
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -21,6 +22,7 @@ validate_report = runpy.run_path(str(ROOT / "scripts/check-workspace-resources.p
 reporter = runpy.run_path(str(ROOT / "scripts/report-workspace-resources.py"))
 compare = reporter["compare"]
 frames = runpy.run_path(str(ROOT / "scripts/pair-workspace-frames.py"))
+shutdown = runpy.run_path(str(ROOT / "scripts/workspace-shutdown.py"))
 
 
 def performance_section(title):
@@ -280,10 +282,12 @@ class PairedWorkspaceReports(unittest.TestCase):
             ("background-frames-latest-stopped", "ed62246", 12, 100, 2),
             ("background-frames-late-wake", "ed62246", 12, 100, 2),
             ("background-frames-final-stopped", "ed62246", 12, 100, 2),
+            ("background-stopped-d373439", "d373439", 12, 100, 3),
         ]
         for name, revision, rounds, seconds, stop in archives:
             final = name == "background-frames-final-stopped"
-            day = 19 if final else 18
+            accounting = name == "background-stopped-d373439"
+            day = 21 if accounting else 19 if final else 18
             path = RESULTS / f"workspace-{name}-2026-12-{day}.json"
             data = json.loads(path.read_bytes())
             self.assertIn(f"(../benchmarks/results/{path.name})", text)
@@ -299,6 +303,13 @@ class PairedWorkspaceReports(unittest.TestCase):
                 self.assertEqual((failed["pair"], failed["panes"], failed["role"]), (stop, panes, role))
                 if role == "candidate":
                     self.assertIn("active sample 0 at 0.000 s, pane 1: client exited", failed["reason"])
+                if accounting:
+                    self.assertEqual(failed["reason"], "Native pipeline probe failed: workspace process accounting unavailable")
+                    self.assertNotIn("preceding", failed)
+                    endpoints = failed["partial_endpoints"]
+                    self.assertEqual((len(endpoints["idle"]), len(endpoints["active"])), (101, 88))
+                    self.assertIn("101 idle and 88 active endpoints", text)
+                    self.check_trial_launches(data, text)
                 if panes == 1:
                     tick, wake, finish, active = ((242, 127181958, 127200166, 15) if final
                                                  else (924, 138812541, 138829625, 83))
@@ -341,10 +352,16 @@ class PairedWorkspaceReports(unittest.TestCase):
         for role in ("baseline", "candidate"):
             for key in ("producer_sha256", "helper_sha256", "probe_sha256"):
                 self.assertEqual(previous["pairs"][0][role]["report"][key], data["pairs"][0][role]["report"][key])
+        self.check_trial_launches(data, text)
+
+    def check_trial_launches(self, data, text):
         failed = data["interruption"]
         expected = [(pair["pair"], pair["panes"], role, pair[role]["start"])
                     for pair in data["pairs"] for role in pair["order"]]
-        expected.extend([(2, 1, "candidate", failed["preceding"]["start"]), (2, 1, "baseline", failed["start"])])
+        if "preceding" in failed:
+            first = "candidate" if failed["role"] == "baseline" else "baseline"
+            expected.append((failed["pair"], failed["panes"], first, failed["preceding"]["start"]))
+        expected.append((failed["pair"], failed["panes"], failed["role"], failed["start"]))
         starts = data["trial_starts"]
         self.assertEqual(len(starts), len(expected))
         for entry, (pair, panes, role, start) in zip(starts, expected):
@@ -501,6 +518,136 @@ class PairedWorkspaceReports(unittest.TestCase):
                        dict(sizes=[8, 32]), dict(sizes=[8.0]), dict(sizes=[])):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 compare(dict(data, plan={**plan, **change}), allow_interrupted=True)
+
+
+class ShutdownMeasurements(unittest.TestCase):
+    def rows(self, cycles):
+        return [dict(cycle=i, rss_kib=1000000, physical_footprint_kib=1000000) for i in range(1, cycles + 1)]
+
+    def test_growth_uses_strict_unrounded_limits_and_restarts_after_each_500(self):
+        rows = self.rows(2000)
+        for row in rows[450:500]:
+            row.update(rss_kib=1100000, physical_footprint_kib=1050000)
+        for row in rows[950:1000]:
+            row.update(rss_kib=1100001, physical_footprint_kib=1050001)
+        for row in rows[1000:1100]:
+            row.update(rss_kib=2000000)
+        for row in rows[1900:]:
+            row.update(rss_kib=900000)
+        summary = shutdown["summarize"](rows)
+        self.assertEqual(summary["flags"], ["rss_kib.501-1000.growth",
+                                            "physical_footprint_kib.501-1000.footprint_review"])
+        rss = summary["series"]["rss_kib"]
+        self.assertEqual(len(rss["medians"]), 40)
+        self.assertEqual(rss["peak_kib"], 2000000)
+        self.assertEqual(rss["overall_percent"], -10)
+        self.assertEqual(rss["final_thousand_percent"], -55)
+        self.assertEqual(rss["groups"][2], dict(rises=0, change_percent=0))
+
+    def test_six_small_rises_are_independent_of_endpoint_growth(self):
+        rows = self.rows(500)
+        for i, row in enumerate(rows):
+            row["rss_kib"] += min(8, i // 50)
+            row["physical_footprint_kib"] += min(7, i // 50)
+        summary = shutdown["summarize"](rows)
+        self.assertEqual(summary["flags"], ["rss_kib.1-500.trend"])
+        self.assertEqual(summary["series"]["physical_footprint_kib"]["groups"][0]["rises"], 5)
+        for key, invalid in (("cycle", 3), ("cycle", True), ("rss_kib", 0), ("physical_footprint_kib", 1.5)):
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                shutdown["summarize"]([{**rows[0], key: invalid}] + rows[1:])
+        with self.assertRaises(ValueError):
+            shutdown["summarize"](rows[:-1])
+
+    def test_steps_between_groups_remain_visible(self):
+        rows = self.rows(2000)
+        for i, row in enumerate(rows):
+            row["rss_kib"] += i // 500 * 40000
+            row["physical_footprint_kib"] += i // 500 * 20000
+        summary = shutdown["summarize"](rows)
+        self.assertEqual(summary["flags"], ["rss_kib.overall.growth",
+                                            "physical_footprint_kib.overall.footprint_review"])
+        self.assertEqual(summary["series"]["rss_kib"]["overall_percent"], 12)
+        self.assertEqual(sum(g["rises"] for g in summary["series"]["rss_kib"]["groups"]), 0)
+
+    def test_quiet_period_and_unavailable_maps_cannot_hide_behind_stable_groups(self):
+        base = dict(rss_kib=100, physical_footprint_kib=100, descriptors=5, threads=2)
+        samples = [dict(base, cycle=i) for i in range(1, 501)]
+        idle = [dict(base, seconds=t, scheduled=t) for t in (0, 1, 10, 30, 60, 120, 300, 900)]
+        maps = [dict(cycle=i, malloc_zones=["0"] * 4 + ["890"]) for i in [1, *range(50, 501, 50)]]
+        report = dict(result="pass", cycles=500, workspaces=8, panes_per_workspace=4, cycle_samples=samples,
+                      daemon_baseline=base, idle=idle, maps=maps, vmmap=True, elapsed_includes_idle=True,
+                      seconds_per_cycle=6, interval_seconds=.5, reattach_every=3, verified_reattachments=16000,
+                      verified_output_samples=192000, input_to_snapshot_histogram_upper_ms={"10": 192000})
+        review = shutdown["review"]
+        self.assertEqual(review(report)["flags"], [])
+        for i, entry in enumerate(maps):
+            entry["malloc_zones"][4] = str(890 + i)
+        self.assertEqual(review(report)["flags"], ["allocator.trend"])
+        # Allocator observations include the first cycle. Only the initial
+        # eight-sample window has six rises in this series.
+        for i, entry in enumerate(maps):
+            entry["malloc_zones"][4] = str(890 + min(i, 6))
+        self.assertEqual(review(report)["flags"], ["allocator.trend"])
+        maps[0] = dict(cycle=1, failure="TimeoutExpired")
+        idle[-1].update(physical_footprint_kib=106, seconds=907, threads=4)
+        report["verified_reattachments"] -= 1
+        self.assertCountEqual(review(report)["flags"], ["physical_footprint_kib.idle.footprint_review",
+                                                        "cleanup", "cadence", "idle.timing", "allocator.unavailable"])
+        with self.assertRaises(ValueError):
+            review(dict(report, idle=idle[:-1]))
+        with self.assertRaises(ValueError):
+            review(dict(report, maps=maps[:-1]))
+
+    def test_two_cycles_with_no_maps_can_only_report_a_smoke_check(self):
+        base = dict(rss_kib=22240, physical_footprint_kib=12912, descriptors=5, threads=2)
+        report = dict(result="pass", cycles=2, workspaces=8, panes_per_workspace=4,
+                      cycle_samples=[dict(base, cycle=i) for i in (1, 2)], daemon_baseline=base,
+                      idle=[dict(base, seconds=i, scheduled=i) for i in (0, 1, 3)], maps=[], vmmap=False,
+                      elapsed_includes_idle=True, seconds_per_cycle=6, interval_seconds=.5, reattach_every=3,
+                      verified_reattachments=64, verified_output_samples=768,
+                      input_to_snapshot_histogram_upper_ms={"10": 768})
+        review = shutdown["review"]
+        self.assertEqual(review(report), dict(flags=[], series={}, assessment="smoke only"))
+        with self.assertRaises(ValueError):
+            review({k: v for k, v in report.items() if k != "daemon_baseline"})
+        for field in ("rss_kib", "physical_footprint_kib", "descriptors", "threads"):
+            for invalid in (True, 0, -1, 1.5, 2**40):
+                with self.subTest(field=field, invalid=invalid), self.assertRaises(ValueError):
+                    review(dict(report, daemon_baseline={**base, field: invalid}))
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                review(dict(report, daemon_baseline={k: v for k, v in base.items() if k != field}))
+        with self.assertRaises(ValueError):
+            review(dict(report, vmmap=True))
+        with self.assertRaises(ValueError):
+            review(dict(report, verified_output_samples=764))
+        incomplete = review(dict(report, verified_output_samples=764, input_to_snapshot_histogram_upper_ms={"10": 764}))
+        self.assertEqual(incomplete, dict(flags=["cadence"], series={}, assessment="inspect"))
+
+        # An inspection flag must leave both output streams readable by the caller.
+        output, journal = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(journal), self.assertRaises(SystemExit) as exit_status:
+            shutdown["write_report"](dict(report, verified_reattachments=63))
+        self.assertEqual(exit_status.exception.code, 1)
+        self.assertEqual(json.loads(journal.getvalue()), ["review", incomplete])
+        self.assertEqual(json.loads(output.getvalue())["review"], incomplete)
+
+    def test_allocator_snapshot_keeps_only_numeric_columns_and_reports_missing_data(self):
+        reader = shutdown["allocator_sample"]
+        output = ("Malloc Small (empty)   2303 386 386 0 0 0 0 9  see MALLOC ZONE table below\n"
+                  "TOTAL 25377353.50 61616.35 884.03 0 0 0 0 1942\n"
+                  "TOTAL 3419 799 799 0 895 85K 12.4M 100% 23\n")
+        daemon = SimpleNamespace(pid=102)
+        with patch("subprocess.check_output", return_value=output):
+            point = reader(daemon, 1)
+            self.assertEqual(point["malloc_zones"][4:6], ["895", "85K"])
+            self.assertEqual(point["categories"]["Malloc Small (empty)"], "2303 386 386 0 0 0 0 9".split())
+        with patch("subprocess.check_output", return_value=output.split("\n", 1)[1].replace("85K", "500B")):
+            point = reader(daemon, 1)
+            self.assertEqual(point["categories"], {})
+            self.assertEqual(point["malloc_zones"][5], "500B")
+        for text in ("", output * 2, output.replace("85K", "unavailable")):
+            with patch("subprocess.check_output", return_value=text):
+                self.assertEqual(reader(daemon, 1)["failure"], "ValueError")
 
 
 class WorkspaceBenchmarks(unittest.TestCase):
@@ -741,19 +888,419 @@ class WorkspaceBenchmarks(unittest.TestCase):
         start, end = (archive["samples"][i]["malloc_zones"] for i in (3, -1))
         self.assertEqual((start[1:3], end[1:3]), (["2129", "1232"], ["2330", "1525"]))
 
+    def check_shutdown_medians(self, data, stats, text, *, cycles=2000, include_maps=True):
+        rows = data["cycle_samples"]
+        self.assertIn(cycles, (500, 2000))
+        self.assertEqual(len(rows), cycles)
+        self.assertEqual({(s["descriptors"], s["threads"]) for s in rows + data["idle"]}, {(5, 2)})
+        self.assertEqual([s["scheduled"] for s in data["idle"]], [0, 1, 10, 30, 60, 120, 300, 900])
+        self.assertTrue(all(0 <= s["seconds"] - s["scheduled"] <= 5 for s in data["idle"]))
+        expected_maps = [1, *range(50, cycles + 1, 50)] if include_maps else []
+        self.assertEqual([m["cycle"] for m in data["maps"]], expected_maps)
+        for m in data["maps"]:
+            self.assertEqual(m["pagesize"], 16384)
+            empty = m["categories"]["Malloc Small (empty)"]
+            self.assertEqual(len(empty), 8)
+            self.assertLessEqual(int(empty[1]), int(m["malloc_zones"][1]))
+        for start in range(0, cycles, 500):
+            cells = [f"{start + 1:,}–{start + 500:,}"]
+            for key in ("rss_kib", "physical_footprint_kib"):
+                blocks = [median(row[key] for row in rows[k:k + 50]) for k in range(start + 100, start + 500, 50)]
+                rises = sum(a < b for a, b in zip(blocks, blocks[1:]))
+                pct = 100 * (blocks[-1] - blocks[0]) / blocks[0]
+                cells.extend([f"{blocks[0]:,g} → {blocks[-1]:,g}", f"{pct:+.3f}%", f"{rises}/7"])
+            self.assertIn("| " + " | ".join(cells) + " |", text)
+        for key in ("rss_kib", "physical_footprint_kib"):
+            summary = stats["series"][key]
+            self.assertEqual(summary["peak_kib"], max(s[key] for s in rows))
+            if cycles == 500:
+                self.assertNotIn("overall_percent", summary)
+                self.assertNotIn("final_thousand_percent", summary)
+                continue
+            for field, first, last in (("overall_percent", rows[100:150], rows[-50:]),
+                                       ("final_thousand_percent", rows[1000:1100], rows[-100:])):
+                pct = 100 * (median(s[key] for s in last) / median(s[key] for s in first) - 1)
+                self.assertAlmostEqual(summary[field], pct, places=5)
+
+    def test_shutdown_journal_preserves_failed_count_and_all_independent_observations(self):
+        path = RESULTS / "workspace-cleanup-d373439-2026-12-21.json"
+        text = performance_section("Daemon memory after workspace shutdown").split(
+            "### Two thousand shutdowns on one Mac daemon")[1].split("### ")[0]
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        self.assertIn("failed", text)
+        data = json.loads(path.read_bytes())
+        self.assertEqual((data["schema"], data["result"], data["reason"], data["exit_status"]),
+                         ("shutdown-journal-1", "incomplete", "output_sample_count_mismatch", 1))
+        self.assertEqual(data["source"], "d373439a028c18f49a2ef98287aaf054ee82ea2d")
+        self.assertEqual(data["helper_sha256"], "ba0941a821a8eda9f7a988b37a0a6454b70058f8667e50ae68bb962cce719ed8")
+        self.assertEqual(data["driver_sha256"], "d26ac55ef3f86ed88df5353f27b3d2a8cb81dfe29f186ebfd3fac478e2b42aba")
+        self.assertEqual(data["expected_output_samples"], 2000 * 384)
+        self.assertIsNone(data["verified_output_samples"])
+        self.assertIsNone(data["verified_reattachments"])
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            shutdown["review"](data)
+        rows = data["cycle_samples"]
+        self.assertEqual(data["memory_summary"], shutdown["summarize"](rows))
+        self.assertEqual(data["memory_summary"]["flags"], [
+            "rss_kib.501-1000.growth", "rss_kib.overall.growth", "physical_footprint_kib.501-1000.footprint_review"])
+        self.check_shutdown_medians(data, data["memory_summary"], text)
+
+        # Rebuild the exact journal. It never included cycle times or total marker counts.
+        events = []
+        for row in rows:
+            events.append(["settled", row])
+            cycle = row["cycle"]
+            if cycle == 1 or cycle % 50 == 0:
+                sample = data["maps"][cycle // 50]
+                self.assertEqual(row, dict(sample["before"], cycle=cycle))
+                self.assertEqual(sample["malloc_zones"][3:6], ["0", "890", "85K"])
+                events.append(["regions", sample])
+        events.extend(["idle", row] for row in data["idle"])
+        digest = sha256("".join(json.dumps(item) + "\n" for item in events).encode()).hexdigest()
+        self.assertEqual(digest, "acd2de0bd003a63ad00587b5110b7a2c4cebf8e63b10d64fa753f6f26e146731")
+        self.assertEqual(data["journal_sha256"], digest)
+        self.assertEqual([rows[i - 1]["rss_kib"] for i in (850, 900)], [47456, 57120])
+        empty = [m["categories"]["Malloc Small (empty)"] for m in data["maps"] if m["cycle"] in (850, 900)]
+        self.assertEqual([int(b) - int(a) for a, b in zip(empty[0][1:3], empty[1][1:3])], [601, 15])
+        self.assertEqual({(p["rss_kib"], p["physical_footprint_kib"]) for p in data["idle"]}, {(57440, 5184)})
+
+    def test_shutdown_repeat_preserves_complete_shell_counts_and_both_memory_warnings(self):
+        path = RESULTS / "workspace-cleanup-1d8619d-2026-12-21.json"
+        text = performance_section("Daemon memory after workspace shutdown").split(
+            "### Repeating 2,000 shutdowns with one counter reader")[1].split("### ")[0]
+        data = json.loads(path.read_bytes())
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        self.assertEqual(data["schema"], "workspace-shutdown-1")
+        self.assertEqual(data["source"], "1d8619d5b9e600d1adf403457141f75a9affd7cb")
+        self.assertEqual(data["helper_sha256"], "ba0941a821a8eda9f7a988b37a0a6454b70058f8667e50ae68bb962cce719ed8")
+        self.assertEqual((data["verified_output_samples"], data["verified_reattachments"]), (768000, 64000))
+        for key in ("verified_output_samples", "verified_reattachments", "elapsed_seconds"):
+            self.assertIn(f"{data[key]:,}", text)
+        self.assertEqual(shutdown["review"](data), data["review"])
+        self.assertEqual(data["review"]["assessment"], "inspect")
+        self.assertEqual(data["review"]["flags"], ["rss_kib.1-500.trend", "rss_kib.overall.growth"])
+        self.check_shutdown_medians(data, data["review"], text)
+        elapsed = datetime.fromisoformat(data["end_utc"]) - datetime.fromisoformat(data["start_utc"])
+        self.assertAlmostEqual(elapsed.total_seconds(), data["elapsed_seconds"], delta=8)
+        times = [0] + [s["seconds"] for s in data["cycle_samples"]]
+        self.assertTrue(all(round(y - x, 2) >= 6 for x, y in zip(times, times[1:])))
+        self.assertAlmostEqual(times[-1] + data["idle"][-1]["seconds"], data["elapsed_seconds"], delta=32)
+        baseline = data["daemon_baseline"]
+        self.assertEqual(data["daemon_samples"][0], dict(baseline, seconds=0))
+        self.assertEqual(data["daemon_after"], {key: data["idle"][-1][key] for key in baseline})
+        self.assertEqual({tuple(s["malloc_zones"][4:6]) for s in data["maps"]}, {("928", "91K")})
+        self.assertEqual({p["physical_footprint_kib"] for p in data["idle"]}, {5072})
+        self.assertEqual([data["idle"][i]["rss_kib"] for i in (0, -1)], [42736, 42720])
+
+    def check_signed_shutdowns(self, suffix, include_maps, flags):
+        path = RESULTS / f"workspace-cleanup-3483855-2026-12-21{suffix}.json"
+        section = performance_section("Daemon memory after workspace shutdown").split(
+            "### Five hundred shutdowns with the signed 2.8.0 helper")[1].split("\n### ")[0]
+        text = section.split("#### Allocator observations on a separate signed run")[int(include_maps)]
+        data = json.loads(path.read_bytes())
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        self.assertEqual((data["schema"], data["source"], data["cycles"], data["vmmap"]),
+                         ("workspace-shutdown-1", "34838557f34ac328f2122fc82279c28466d83a5a", 500, include_maps))
+        upgrade = json.loads((ROOT / "docs/qualification/sparkle-workspace-273-280.json").read_bytes())
+        self.assertEqual(data["helper_sha256"], upgrade["next_helper_sha256"])
+        earlier = json.loads((RESULTS / "workspace-cleanup-1d8619d-2026-12-21.json").read_bytes())
+        for field in ("driver", "observer", "retention", "counters"):
+            key = field + "_sha256"
+            self.assertEqual(data[key], earlier[key])
+        self.assertEqual((data["verified_output_samples"], data["verified_reattachments"]), (192000, 16000))
+        for key in ("verified_output_samples", "verified_reattachments", "elapsed_seconds"):
+            self.assertIn(f"{data[key]:,}", text)
+        self.assertEqual(shutdown["review"](data), data["review"])
+        self.assertEqual(data["review"]["flags"], flags)
+        self.check_shutdown_medians(data, data["review"], text, cycles=500, include_maps=include_maps)
+        self.assertEqual(data["daemon_after"], {key: data["idle"][-1][key] for key in data["daemon_baseline"]})
+        for key in ("rss_kib", "physical_footprint_kib"):
+            for index in (0, -1):
+                self.assertIn(f'{data["idle"][index][key]:,} KiB', text)
+        return data, text
+
+    def test_500_shutdowns_with_the_signed_helper(self):
+        data, _ = self.check_signed_shutdowns("", False, ["rss_kib.1-500.trend"])
+        for key in ("rss_kib", "physical_footprint_kib"):
+            self.assertEqual(data["idle"][0][key], data["idle"][-1][key])
+
+    def test_500_shutdowns_preserve_flags_and_allocator_totals_from_a_separate_signed_run(self):
+        data, text = self.check_signed_shutdowns("-allocator", True, [
+            "rss_kib.1-500.growth", "rss_kib.1-500.trend",
+            "physical_footprint_kib.1-500.growth", "physical_footprint_kib.1-500.footprint_review",
+        ])
+        self.assertEqual({tuple(m["malloc_zones"][4:6]) for m in data["maps"]}, {("932", "91K")})
+        self.assertIn("932 allocations", text)
+        rss = [data["cycle_samples"][i - 1]["rss_kib"] for i in (400, 500)]
+        pages = [int(m["categories"]["Malloc Small (empty)"][1]) for m in data["maps"] if m["cycle"] in (400, 500)]
+        self.assertEqual((rss, pages), ([43520, 95168], [1908, 5122]))
+        self.assertIn(f"{rss[1] - rss[0]:,} KiB", text)
+        self.assertIn(f"{(pages[1] - pages[0]) * 16:,} KiB", text)
+        self.assertEqual([p["rss_kib"] for p in data["idle"]], [95168] * 2 + [95152] * 6)
+        self.assertEqual({p["physical_footprint_kib"] for p in data["idle"]}, {9120})
+
+    def test_30_hz_experiments_keep_missing_timestamps_out_of_latency_percentiles(self):
+        path = RESULTS / "workspace-presentation-30hz-cd19926-2026-12-21.json"
+        report = json.loads(path.read_bytes())
+        self.assertEqual(report["schema"], "workspace-metal-30hz-1")
+        runs, builds = report["runs"], report["builds"]
+        self.assertEqual([item["revision"][:7] for item in builds], ["d5a0418"] + ["cd19926"] * 3)
+        self.assertEqual([row["build"] for row in runs], [0] * 6 + [1] * 5 + [2] * 3 + [3] * 12)
+        self.assertEqual(len({row["sha256"] for row in runs}), 26)
+        self.assertEqual(sum(row["samples_per_scene"] for row in runs), 1334)
+        self.assertEqual(report["warmups_per_scene"], 3)
+        self.assertEqual([r["trial"] for r in runs[18:]], [
+            f"confirm-{i}-1-{profile}" for i in range(1, 5)
+            for profile in (("stock", "flush") if i % 2 else ("flush", "stock"))
+        ])
+        names = ("output", "foreground_input")
+        for name in names:
+            self.assertEqual(sum(r[name]["missing"] for r in runs), 110)
+            for i, row in enumerate(runs):
+                scene = row[name]
+                count = row["samples_per_scene"]
+                self.assertEqual(scene["presented"] + scene["missing"], count)
+                if i in (10, 12, 13):
+                    self.assertEqual(scene["missing"], count)
+                    self.assertEqual(scene["latency_ms"], {})
+                    self.assertIsNone(scene["completion_to_presentation_p95_ms"])
+                    self.assertEqual(scene["invalid_including_warmup"], count + 3)
+                    continue
+                self.assertEqual(scene["missing"], 0)
+                if name == "output":
+                    self.assertGreater(scene["latency_ms"]["p95"], 50)
+                    if row["build"] > 0:
+                        self.assertGreater(scene["completion_to_presentation_p95_ms"], 50)
+                if i >= 18:
+                    self.assertEqual(count, 80)
+            stock = [r[name] for r in runs[18:] if r["trial"].endswith("-stock")]
+            flush = [r[name] for r in runs[18:] if r["trial"].endswith("-flush")]
+            medians = report["medians"][name]
+            for label, rows in (("stock", stock), ("flush", flush)):
+                self.assertAlmostEqual(medians[label], median(s["latency_ms"]["p95"] for s in rows), delta=0.00002)
+            for i, (a, b) in enumerate(zip(stock, flush)):
+                pair = report["pairs"][i][name]
+                self.assertAlmostEqual(pair["latency_difference_ms"],
+                                       b["latency_ms"]["p95"] - a["latency_ms"]["p95"], delta=0.00002)
+                for field, keys in (("host", ["host_cpu_percent"]), ("combined", ["host_cpu_percent", "daemon_cpu_percent"])):
+                    change = 100 * (sum(b[k] for k in keys) / sum(a[k] for k in keys) - 1)
+                    self.assertAlmostEqual(pair[field + "_cpu_change_percent"], change, delta=0.00001)
+            for field in ("latency_difference_ms", "host_cpu_change_percent", "combined_cpu_change_percent"):
+                self.assertAlmostEqual(medians[field], median(r[name][field] for r in report["pairs"]), delta=0.00001)
+        self.assertEqual(sum(p["foreground_input"]["combined_cpu_change_percent"] > 10 for p in report["pairs"]), 2)
+        section = performance_section("Workspace presentation by frame")
+        self.assertIn(path.name, section)
+        self.assertEqual(runs[16]["trial"], "steady-1-flush")
+        self.assertEqual(runs[17]["trial"], "steady-1-linkburst")
+        self.assertEqual(runs[16]["output"]["latency_ms"]["p95"],
+                         min(r["output"]["latency_ms"]["p95"] for r in runs[:18] if r["output"]["presented"]))
+        for i in (16, 17):
+            self.assertIn(f"{runs[i]['output']['latency_ms']['p95']:.2f} ms", section)
+        deltas = [row["output"]["latency_difference_ms"] for row in report["pairs"]]
+        self.assertEqual((sum(v < 0 for v in deltas), sum(v > 0 for v in deltas)), (2, 2))
+        self.assertIn(f"{deltas[0]:+.2f}, {deltas[1]:+.2f}, {deltas[2]:+.2f} and {deltas[3]:+.2f} ms", section)
+        self.assertIn(f"{report['medians']['foreground_input']['host_cpu_change_percent']:.2f}%", section)
+        for key, name in (("output", "Output"), ("foreground_input", "Input under load")):
+            m = report["medians"][key]
+            delta = f"{m['latency_difference_ms']:+.2f}".replace("-", "−")
+            self.assertIn(f"| {name} | {m['stock']:.2f} | {m['flush']:.2f} | {delta} |", section)
+
+    def test_fresh_and_repeated_bursts_preserve_the_control_and_individual_groups(self):
+        name = "workspace-burst-7fd74f2-2026-12-21.json"
+        d = json.loads((RESULTS / name).read_bytes())
+        self.assertEqual(d["schema"], "workspace-burst-1")
+        self.assertEqual((d["panes"], d["panes_per_workspace"], d["burst_bytes"]), (32, 1, 268800))
+        self.assertEqual(d["rss_order"], ["quiet", "busy", "settled"])
+        self.assertEqual(d["helper_sha256"]["A"], d["helper_sha256"]["D"])
+        self.assertEqual(len(set(d["helper_sha256"].values())), 6)
+        prior = json.loads((RESULTS / "pty-reader-7fd74f2-2026-12-21.json").read_bytes())
+        for arm, key in (("A", "baseline"), ("B", "candidate")):
+            self.assertEqual(d["source"][arm], prior[key]["revision"])
+            self.assertEqual(d["session_sha256"][arm], prior[key]["session_sha256"])
+            self.assertEqual(d["helper_sha256"][arm], prior[key]["executable_sha256"]["helper"])
+        text = performance_section("PTY reader allocation and shutdown")
+        self.assertIn(name, text)
+        orders = d["fresh_order"]
+        self.assertEqual(len(orders), 24)
+        self.assertEqual(len(set(orders)), 24)
+        self.assertTrue(all(sorted(item) == list("ABCD") for item in orders))
+        self.assertEqual([(r["group"], r["arm"]) for r in d["fresh"]],
+                         [(i, arm) for i, order in enumerate(orders, 1) for arm in order])
+        self.assertEqual(len({r["sha256"] for r in d["fresh"]}), 96)
+        for arm in "ABCD":
+            rows = [r for r in d["fresh"] if r["arm"] == arm]
+            line = f"| {arm} |"
+            for key in ("first_ns", "burst_ns"):
+                self.assertTrue(all(len(r[key]) == 32 and min(r[key]) > 0 for r in rows))
+                values = sorted(ns for r in rows for ns in r[key])
+                line += f" {values[math.ceil(.95 * 768) - 1] / 1e6:.4f} |"
+            if arm == "A":
+                baseline = rows
+                self.assertIn(line + " — | — | — |", text)
+                continue
+            for j in (1, 2):
+                changes = [100 * (b["rss_kib"][j] / a["rss_kib"][j] - 1) for a, b in zip(baseline, rows)]
+                line += f" {median(changes):+.3f}% |"
+            self.assertIn(line + f" {sum(x > 0 for x in changes)}/24 |", text)
+
+        self.assertEqual(d["repeat_order"], ["ABC", "CBA", "BCA", "ACB", "ABC", "CBA"])
+        self.assertEqual(d["repeat_totals"], {"cycles": 900, "markers": 57600, "shells": 28800})
+        self.assertEqual([(r["group"], r["arm"]) for r in d["repeated"]],
+                         [(i, ("i" if i > 4 else "") + a) for i, order in enumerate(d["repeat_order"], 1) for a in order])
+        for r in d["repeated"]:
+            self.assertEqual((r["cycles"], r["shells"], r["markers"]), (50, 1600, 3200))
+            self.assertEqual((r["threads"], r["descriptors"]), ([2], [5]))
+            self.assertEqual([row["scheduled"] for row in r["idle"]], [1, 30])
+            for key in ("settled_rss_kib", "settled_footprint_kib"):
+                self.assertEqual(len(r[key]), 50)
+                self.assertGreater(min(r[key]), 0)
+            if r["arm"].startswith("i"):
+                self.assertEqual(r["settled_live_bytes"], [5721] * 50)
+                self.assertEqual(r["settled_live_blocks"], [23] * 50)
+                self.assertEqual(r["settled_slots"], [0] * 50)
+            footprint = r["settled_footprint_kib"]
+            self.assertLess(median(footprint[-10:]), median(footprint[:10]))
+        for prefix, title in (("", "Standard"), ("i", "Instrumented")):
+            for arm in "ABC":
+                series = [r["settled_rss_kib"] for r in d["repeated"] if r["arm"] == prefix + arm]
+                n = len(series)
+                first = [median(s[:10]) for s in series]
+                last = [median(s[-10:]) for s in series]
+                change = [100 * (b - a) / a for a, b in zip(first, last)]
+                slopes = [median((y - x) / (j - i) for i, x in enumerate(s) for j, y in enumerate(s) if i < j)
+                          for s in series]
+                self.assertIn(f"| {title} {arm} | {median(first):,.0f} | {median(last):,.0f} | "
+                              f"{min(change):+.3f}% to {max(change):+.3f}% | "
+                              f"{sum(v > 10 for v in change)}/{n} | {sum(v > 0 for v in slopes)}/{n} |", text)
+        for group in range(1, 5):
+            medians = {r["arm"]: median(r["settled_rss_kib"][-10:]) for r in d["repeated"] if r["group"] == group}
+            self.assertLess(medians["B"], medians["A"])
+
+    def test_allocations_use_separate_instrumented_builds_and_all_eight_runs(self):
+        name = "workspace-allocation-cd19926-2026-12-21.json"
+        report = json.loads((RESULTS / name).read_bytes())
+        text = performance_section("PTY reader allocation and shutdown")
+        self.assertIn(name, text)
+        self.assertEqual(report["schema"], "workspace-allocator-1")
+        self.assertEqual(report["source"], "cd1992648ff66c21cc364518f23958988cdd812e")
+        self.assertEqual(report["order"], "ABBABAAB")
+        self.assertIn("AB, BA, BA, AB", text)
+        self.assertEqual(len(set(report["helper_sha256"].values())), 2)
+        self.assertEqual([report[key] for key in ("cycles", "workspaces", "panes_per_workspace", "active_minimum_threads")],
+                         [50, 8, 4, 74])
+        runs = report["runs"]
+        self.assertEqual(len(runs), 8)
+        self.assertEqual(len({r["sha256"] for r in runs}), 8)
+        self.assertEqual(sum(r["n"] for r in runs), 2372)
+        for i, run in enumerate(runs):
+            self.assertEqual((run["slot"], run["version"]), (i + 1, report["order"][i]))
+            self.assertEqual((run["outputs"], run["reattachments"]), (19200, 1600))
+            self.assertEqual((run["empty_samples"], run["empty_descriptors"], run["empty_threads"]), (50, 5, 2))
+            self.assertEqual((run["min_empty_bytes"], run["max_empty_bytes"]), (5722, 5722))
+            self.assertEqual(run["empty_blocks_range"], [23, 23])
+        for key in ("active_live_bytes", "active_slots", "active_physical_footprint_kib", "active_rss_kib", "empty_rss_kib"):
+            a, b = [[run[key] for run in runs if run["version"] == arm] for arm in "AB"]
+            changes = [100 * (y / x - 1) for x, y in zip(a, b)]
+            summary = report["paired"][key]
+            self.assertEqual((summary["a"], summary["b"]), (median(a), median(b)))
+            for field, fn in (("low", min), ("high", max), ("paired_change_pct", median)):
+                value = round(fn(changes), 3)
+                self.assertEqual(summary[field], value)
+                if field == "paired_change_pct" or key == "active_physical_footprint_kib":
+                    self.assertIn(f"{value:+.3f}%", text)
+            if key in ("active_live_bytes", "active_slots"):
+                self.assertIn(f"| {median(a):,.0f} | {median(b):,.0f} | {median(changes):+.3f}% |", text)
+
+    def test_pty_reader_pairs_keep_all_samples_and_the_post_burst_rss_increase(self):
+        name = "pty-reader-7fd74f2-2026-12-21.json"
+        data = json.loads((RESULTS / name).read_bytes())
+        text = performance_section("PTY reader allocation and shutdown")
+        self.assertIn(name, text)
+        self.assertEqual(data["schema"], "pty-reader-1")
+        self.assertEqual(data["host"], "Apple M3 Max, 128 GiB, macOS 27.2.1")
+        self.assertEqual(data["profile"], "cargo release, Rust 1.100.1, locked")
+        # Historical inputs stay fixed even as the reader and benchmark continue to change.
+        self.assertEqual(data["harness_sha256"], "69a387168560871dcb34ac2796d822ae2aafdb9809f8c233f2ffaf0b4da26cac")
+        for key, revision, reader in (
+            ("baseline", "cd1992648ff66c21cc364518f23958988cdd812e",
+             "0056433174ec7e88a0c7d136775f2f841411bd91651740e06bf74ee99ea3703d"),
+            ("candidate", "7fd74f2655598d5ab80095a16f2262eb1293c559",
+             "90d918916c610c7fe7f32f6d2a03eeae6655ce3c4e9924abd37ab5e2809f0977"),
+        ):
+            self.assertEqual((data[key]["revision"], data[key]["session_sha256"]), (revision, reader))
+            self.assertIn(revision[:7], text)
+            self.assertEqual(set(data[key]["executable_sha256"]), {"bench", "helper"})
+            for digest in data[key]["executable_sha256"].values():
+                self.assertRegex(digest, "^[a-f0-9]{64}$")
+        stats = data["summary"]
+
+        def in_build_order(pairs, expected):
+            self.assertEqual(len(pairs), expected)
+            self.assertTrue(all(len(pair) == 2 for pair in pairs))
+            return [pair if index % 2 == 0 else pair[::-1] for index, pair in enumerate(pairs)]
+
+        pairs = in_build_order(data["pty_sorted_ns"], 24)
+        self.assertEqual(data["pty_bytes"], {"ascii": 8388599, "ansi": 8388599, "unicode": 8388611})
+        for key, size in data["pty_bytes"].items():
+            for pair in pairs:
+                for row in pair:
+                    self.assertEqual(len(row[key]), 11)
+                    self.assertEqual(row[key], sorted(row[key]))
+                    self.assertGreater(row[key][0], 0)
+            rates = [[size * 1e9 / (1024**2 * median(row[key])) for row in pair] for pair in pairs]
+            changes = [100 * (b / a - 1) for a, b in rates]
+            a, b = map(median, zip(*rates))
+            change = round(median(changes), 3)
+            slow = sum(value < -5 for value in changes)
+            self.assertEqual(stats["paired_median_pct"][key], change)
+            self.assertEqual(stats["below_minus5"][key], slow)
+            self.assertIn(f"| {key.upper() if key != 'unicode' else 'Unicode'} | {a:.2f} | {b:.2f} | "
+                          f"{change:+.3f}% | {slow}/24 |", text)
+
+        pairs = in_build_order(data["snapshot_ns"], 12)
+        self.assertEqual(data["burst_bytes"], 268800)
+        for key in ("first", "burst"):
+            pooled = [[], []]
+            for pair in pairs:
+                for index, row in enumerate(pair):
+                    self.assertEqual(len(row[key]), 32)
+                    self.assertGreater(min(row[key]), 0)
+                    pooled[index].extend(row[key])
+            p95 = [round(sorted(arm)[math.ceil(.95 * 384) - 1] / 1e6, 4) for arm in pooled]
+            self.assertEqual(stats["p95_ms"][key], p95)
+            for value in p95:
+                self.assertIn(f"{value:.4f}", text)
+        self.assertEqual(data["rss_order"], ["quiet", "busy", "settled"])
+        for index in range(3):
+            changes = [100 * (b["rss_kib"][index] / a["rss_kib"][index] - 1) for a, b in pairs]
+            value = round(median(changes), 3)
+            self.assertEqual(stats["paired_rss_pct"][index], value)
+            self.assertIn(f"{value:+.3f}%", text)
+            if index:
+                self.assertGreater(min(changes), 0)
+
     def test_paired_pty_and_headless_workloads(self):
         first, repeat = performance_section("Workspace PTY and headless checks").split(
             "\n### Repeat after workspace transport changes\n")
         repeat, latest = repeat.split("\n### Repeat after PTY write and shutdown changes\n")
+        latest, release = latest.split("\n### Throughput at the 2.8.0 tag\n")
         previous = self.check_workloads("workspace-core-2026-12-18.json", "0ae4889", first)
-        for candidate, date, text in (("ed62246", "2026-12-19", repeat), ("9686e27", "2026-12-21", latest)):
+        for candidate, date, text in (("ed62246", "2026-12-19", repeat), ("9686e27", "2026-12-21", latest),
+                                      ("3483855", "2026-12-21", release)):
             current = self.check_workloads(f"workspace-core-{candidate}-{date}.json", candidate, text)
             for key in ("host", "configuration", "pty_bytes", "workloads", "workload_sha256",
                         "harness_sha256", "rust", "profile"):
                 self.assertEqual(previous[key], current[key], key)
             for build in ("baseline", "candidate"):
-                for key in ("source_sha256", "wasm_sha256"):
-                    self.assertEqual(previous["builds"][build][key], current["builds"][build][key])
+                if candidate == "3483855" and build == "candidate":
+                    # The tagged Cargo version changed the provenance inputs and WASM digest.
+                    self.assertEqual(current["builds"][build]["source_sha256"],
+                                     "ab8196ff07b934ea90125128af5bf6b037ca87bb61e4d7359f241b42a9865c2d")
+                    self.assertEqual(current["builds"][build]["wasm_sha256"],
+                                     "2a5605fde0ec940c8187b5540d2035d861feb3b1fa8af22e70d1dd28a4b56b76")
+                else:
+                    for key in ("source_sha256", "wasm_sha256"):
+                        self.assertEqual(previous["builds"][build][key], current["builds"][build][key])
 
     def check_workloads(self, filename, candidate, text):
         path = RESULTS / filename
@@ -788,11 +1335,19 @@ class WorkspaceBenchmarks(unittest.TestCase):
             self.assertEqual(list(run["pty"]), pty)
             for engine in ("native", "wasm"):
                 self.assertEqual(list(run[engine]), workloads)
+        comparisons = {}
         for engine in ("pty", "native", "wasm"):
             for workload in pty if engine == "pty" else workloads:
                 for op in (["feed"] if engine == "pty" else ["feed", "resize_pair"]):
                     with self.subTest(candidate=candidate, engine=engine, workload=workload, op=op):
-                        self.check_throughput(data, engine, workload, op, text)
+                        comparisons[engine, workload, op] = self.check_throughput(data, engine, workload, op, text)
+        self.assertEqual(len(comparisons), 27)
+        if candidate == "3483855":
+            slowest = min(comparisons, key=lambda case: median(comparisons[case]))
+            self.assertEqual(slowest, ("wasm", "alternate-screen", "feed"))
+            self.assertGreaterEqual(median(comparisons[slowest]), -5)
+            self.assertIn(f"{-median(comparisons[slowest]):.2f}% for WASM alternate-screen feed", text)
+            self.assertEqual(sum(v < -5 for pairs in comparisons.values() for v in pairs), 11)
         return data
 
     def check_throughput(self, data, engine, workload, op, text):
@@ -818,10 +1373,15 @@ class WorkspaceBenchmarks(unittest.TestCase):
                f" | {sum(value < -5 for value in changes)} |")
         self.assertIn(row, text)
         if (engine, workload, op) == ("native", "synchronized-screen", "feed"):
-            self.assertIn(f"{-median(changes[:8]):.2f}% median loss", text)
-            self.assertIn(f"of {-median(changes[8:]):.2f}%", text)
+            first, remaining = median(changes[:8]), median(changes[8:])
+            first_label = "loss" if first < 0 else "gain"
+            later_label = "loss" if remaining < 0 else "gain"
+            self.assertIn(f"{abs(first):.2f}% median {first_label}", text)
+            self.assertIn(f"{later_label} of {abs(remaining):.2f}%", " ".join(text.split()))
             for start, label in enumerate(("baseline", "candidate")):
-                self.assertIn(f"−{-median(changes[start::2]):.2f}% {label} first", text)
+                value = f"{median(changes[start::2]):+.2f}%".replace("-", "−")
+                self.assertIn(f"{value} {label} first", text)
+        return changes
 
     def test_presentation_samples_and_comparisons(self):
         first, second = performance_section("Persistent workspace presentation").split(

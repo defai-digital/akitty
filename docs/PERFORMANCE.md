@@ -346,6 +346,48 @@ of the resampled medians. This describes these pairs on one machine.
   pair. At 75 Hz the daemon alone used 13.43% more end RSS in the
   third input pair. No other pair exceeded 10% for daemon RSS.
 
+### Presentation experiments at 30 Hz
+
+The [26 development runs](../benchmarks/results/workspace-presentation-30hz-cd19926-2026-12-21.json)
+on an external 30 Hz display produced **no output P95 within 50 ms**.
+The window measured 1,200 × 800 points at 2× on the same M3 Max.
+The output scene used one pane. The input scene added eight busy panes.
+Other endurance tests were running. The first six trials on 18 December
+used `d5a0418`. The remaining 20 on 21 December used `cd19926` with
+per-frame timing. The experiments used private builds of the renderer
+and benchmark driver. The eight confirmation runs shared one driver
+and executable. Only those runs form matched pairs.
+
+- Limiting drawable buffers to two, presenting with a transaction,
+  disabling sync on the test layer, requesting an immediate draw or
+  presentation time, and waiting for command scheduling all missed.
+- Three display link trials returned no usable presentation timestamp
+  for 110 measured markers per scene. They have no latency percentile.
+  A different probe with repeated draws recorded 132.46 ms output P95.
+  The trials did not isolate which change produced valid timestamps.
+- The lowest initial output P95 was 59.92 ms. This path drew immediately,
+  waited for scheduling, presented inside a transaction and requested a
+  flush on the main queue. The test measured all four changes together.
+
+Four alternating pairs repeated the last comparison. Each run recorded
+80 samples per scene after three warmups. The first two numeric columns
+show medians of the four P95 values in milliseconds. The last column
+uses differences within each pair.
+
+| Scene | Stock | With flush | Median paired difference |
+| --- | ---: | ---: | ---: |
+| Output | 64.53 | 65.01 | +1.11 |
+| Input under load | 66.80 | 65.14 | −1.74 |
+
+Flush changed output P95 by +2.31, -0.09, -1.21 and +3.74 ms in run
+order. Two pairs favored each approach. The interval from GPU completion
+callback to presentation had a P95 above 50 ms in every completed
+per-frame output trial. Input improved slightly but the
+median paired increase in host CPU for that scene was 11.21%.
+Combined host and daemon CPU rose by more than 10% in two input pairs.
+We kept the existing rendering path. The result applies to this setup.
+It does not establish a minimum latency for other 30 Hz displays.
+
 ## Hidden workspace CPU and memory
 
 These local AppKit measurements compare v2.7.3 (`62e5da1`) and development
@@ -521,6 +563,22 @@ The archive includes the unpaired candidate, the baseline's 101 idle
 endpoints and 15 active endpoints. **The 12-round comparison at `ed62246`
 is inconclusive.** All three attempts remain separate and excluded from
 the completed comparisons above.
+
+On 21 December 2026, the [comparison with `d373439`](../benchmarks/results/workspace-background-stopped-d373439-2026-12-21.json)
+ran from 18:40 to 19:34 UTC on the same Mac. Seven of 36 pairs finished,
+three with one pane and two each with eight and 32 panes. One-minute
+load averages at launch ranged from 3.46 to 18.49. In the third eight-pane
+baseline trial, the probe reported that process accounting was unavailable.
+It preserved 101 idle and 88 active endpoints. The message did not identify
+the process or the failed system call. The cause is unknown. The runner
+stopped at the first failure, leaving the comparison inconclusive.
+
+A separate layout experiment used `d373439` on both sides. It compared
+one pane per workspace with groups of eight for 30 seconds per phase.
+Five of 12 pairs finished. In the next 32-workspace trial, the first
+producer reported waking 233,135,250 ns late at tick 419 after the probe
+had collected all 31 active endpoints. That trial failed the completion
+check. Neither experiment contributes to the tables above.
 
 Run `python3 scripts/report-workspace-resources.py` with an archive path
 to recompute the statistics. Add `--include-interrupted` to inspect an
@@ -727,6 +785,265 @@ category rose from 1,690 to 1,867 resident pages. These separate
 observations do not explain the 52.177% RSS increase in the first study
 or establish memory usage while the shells run continuously.
 
+### Two thousand shutdowns on one Mac daemon
+
+**The output count check failed.** On 21 December a private Mac helper
+at `d373439` completed 2,000 shutdowns. Each cycle allowed six seconds
+to start eight workspaces of four panes and verify output. The driver
+expected 768,000 samples. It stopped at the count check before writing the actual count,
+the reattachment total or the cycle timestamps. The workload can
+produce fewer samples when startup or a reattachment takes longer.
+The journal cannot identify the cause. Keep this run out of the
+successful workload totals.
+
+The [journal](../benchmarks/results/workspace-cleanup-d373439-2026-12-21.json)
+retains all 2,000 resource observations, 41 allocator readings and eight
+idle measurements. Each shutdown left no workspaces or child processes,
+five descriptors and two threads. Other endurance tests ran at the
+same time. Each row covers 500 cycles and compares median memory in
+the third and tenth 50-cycle blocks, in KiB. The rise counts cover
+all seven steps between those blocks.
+
+| Cycles | RSS | Change | Rises | Physical footprint | Change | Rises |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1–500 | 42,848 → 45,280 | +5.676% | 5/7 | 7,536 → 4,944 | -34.395% | 2/7 |
+| 501–1,000 | 45,328 → 57,136 | +26.050% | 4/7 | 4,960 → 5,248 | +5.806% | 2/7 |
+| 1,001–1,500 | 57,344 → 57,408 | +0.112% | 2/7 | 5,088 → 5,152 | +1.258% | 2/7 |
+| 1,501–2,000 | 57,408 → 57,440 | +0.056% | 1/7 | 5,152 → 5,184 | +0.621% | 1/7 |
+
+**RSS crossed the 10% threshold.** The second group of 500 also
+crossed the 5% advisory level for physical footprint. Between cycles
+850 and 900, RSS rose from 47,456 to 57,120 KiB. In the same interval,
+`vmmap` counted 2,153 then 2,754 resident pages in `Malloc Small (empty)`,
+an increase of 601 pages of 16 KiB each. Dirty pages in that category
+rose by 15. All 41 allocator samples reported 890 allocations and
+about 85 KiB allocated.
+
+From cycles 101–150 to 1,951–2,000, RSS grew 34.055% and physical
+footprint fell 31.210%. Comparing the first and last 100 cycles of the
+second half gave +0.518% and +2.208% respectively. Across eight idle
+readings over 15 minutes, RSS held at 57,440 KiB and physical footprint
+at 5,184 KiB. The smaller increases in the second half leave the earlier
+growth unexplained. These counters alone cannot establish or rule out a leak.
+
+This run used `ps` for RSS and a separate reader for physical footprint.
+The [contributor diagnostic](../CONTRIBUTING.md#check-memory-after-workspace-shutdown)
+starts a helper with a minimal environment, reads both counters with
+the same program and timestamps the final shutdown before the idle
+period. Keep its results separate.
+
+### Repeating 2,000 shutdowns with one counter reader
+
+The [repeat](../benchmarks/results/workspace-cleanup-1d8619d-2026-12-21.json)
+on 21 December used the same helper bytes from the `1d8619d` app in a
+fresh process. The diagnostic ran with `--cycles 2000 --vmmap` and
+other endurance tests were active. All 768,000 output checks and
+64,000 workspace reattachments completed. Each shutdown left five
+descriptors, two threads and no child processes. The total of
+13,774.541 seconds includes 15 minutes of idle observation.
+
+**The memory check flagged both the first 500 cycles and the overall
+increase.** The first eight medians used for comparison rose at every
+step. From cycles 101–150 to 1,951–2,000, RSS grew 11.007% and physical
+footprint fell 40.304%. The diagnostic exited with status 1. The
+`result` field describes the shell checks. See `review.flags` for the
+two memory findings. The table uses the same windows and units as above.
+
+| Cycles | RSS | Change | Rises | Physical footprint | Change | Rises |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1–500 | 38,448 → 40,944 | +6.492% | 7/7 | 8,416 → 5,280 | -37.262% | 1/7 |
+| 501–1,000 | 42,160 → 42,304 | +0.342% | 2/7 | 5,296 → 4,928 | -6.949% | 0/7 |
+| 1,001–1,500 | 42,304 → 42,576 | +0.643% | 4/7 | 4,928 → 4,960 | +0.649% | 2/7 |
+| 1,501–2,000 | 42,576 → 42,680 | +0.244% | 2/7 | 4,960 → 5,024 | +1.290% | 2/7 |
+
+Comparing cycles 1,001–1,100 with 1,901–2,000 gave +0.756% RSS and
++0.974% physical footprint. All 41 allocator readings showed 928 live
+allocations totaling about 91 KiB. During the idle interval, RSS went
+from 42,736 to 42,720 KiB and physical footprint stayed at 5,072 KiB.
+The later readings do not explain the early growth. This trial measures
+an empty daemon between groups of shells. A continuous workload with
+live shells has its own [duration checks](WORKSPACE_QUALIFICATION.md#review-a-72-hour-run).
+
+### Five hundred shutdowns with the signed 2.8.0 helper
+
+On 21 December 2026 UTC the same Mac ran [500 cycles](../benchmarks/results/workspace-cleanup-3483855-2026-12-21.json)
+using the helper from the public archive at `3483855` and the same
+counter reader as the 2,000-cycle repeat. This run omitted `--vmmap`.
+Each cycle used eight workspaces with four shells each. All 192,000
+output checks and 16,000 reattachments succeeded. After each shutdown
+the daemon had five descriptors and two threads. The run took
+4,110.462 seconds including 15 minutes idle.
+
+**RSS rose on all seven comparisons.** The diagnostic returned status 1
+with `rss_kib.1-500.trend`. The table shows the medians for cycles
+101–150 and 451–500 in KiB, and counts increases between consecutive
+50-cycle medians after the first 100 cycles.
+
+| Cycles | RSS | Change | Rises | Physical footprint | Change | Rises |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1–500 | 40,512 → 42,352 | +4.542% | 7/7 | 6,888 → 4,960 | -27.991% | 1/7 |
+
+At both ends of the idle interval, RSS was 42,352 KiB and physical
+footprint was 4,960 KiB.
+
+#### Allocator observations on a separate signed run
+
+On the same day a [second daemon](../benchmarks/results/workspace-cleanup-3483855-2026-12-21-allocator.json)
+ran the same workload with `--vmmap` enabled. All 192,000 output checks
+and 16,000 reattachments succeeded. All 500 shutdowns returned to five
+descriptors and two threads. The run took 4,128.142 seconds including
+the idle period.
+
+**Both memory measures exceeded the 10% threshold.** The diagnostic
+returned status 1 for RSS growth and trend, physical footprint growth
+and its 5% advisory. The table uses the same 50-cycle blocks as above.
+
+| Cycles | RSS | Change | Rises | Physical footprint | Change | Rises |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1–500 | 37,768 → 78,608 | +108.134% | 7/7 | 8,704 → 9,600 | +10.294% | 3/7 |
+
+Between cycles 400 and 500, RSS rose from 43,520 to 95,168 KiB, a
+difference of 51,648 KiB. The `Malloc Small (empty)` category rose
+from 1,908 to 5,122 resident pages of 16 KiB each, a difference of
+51,424 KiB. All 11 allocator samples reported 932 allocations and
+about 91 KiB allocated. Over the final 15 minutes without workspaces,
+RSS changed from 95,168 KiB to 95,152 KiB. Physical footprint held at
+9,120 KiB. The samples show where most of the resident pages were
+counted. They do not determine why the runs differed or establish a
+rate of growth for a live workspace.
+
+## PTY reader allocation and shutdown
+
+A follow-up on 21 December compared `cd19926` with the reader in
+`7fd74f2`. The baseline allocates four 64 KiB buffers per PTY up front.
+The new reader reserves the same four slots and allocates each buffer
+on first use. It also drains short final reads by byte count and finishes
+partial terminal replies within the shutdown deadline. The
+[reader tests](../crates/akitty-core/src/session.rs) exercise buffer
+reuse, fragmented reads, blocked writes and expiry separately.
+
+The [individual timings and process samples](../benchmarks/results/pty-reader-7fd74f2-2026-12-21.json)
+came from optimized builds on the same Apple M3 Max with 128 GiB of
+memory, macOS 27.2.1 and Rust 1.100.1. We measured the candidate before
+committing and compared the reader and harness hashes with the committed
+files. Other long-running workspace tests continued on this Mac.
+These results apply to development builds after 2.8.0.
+
+For each of 24 pairs we ran the same `pty_throughput` test in both
+builds. The first build alternated each round. Each workload contributed
+11 measured durations per run after three warmups, for 1,584 timings.
+Each run reports the sorted durations. The change column uses
+the median of the paired throughput changes. The last column counts
+individual pairs where throughput fell by more than 5%.
+
+| Workload | Baseline MiB/s | Candidate MiB/s | Change | Slower pairs over 5% |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII | 228.09 | 231.96 | +1.313% | 1/24 |
+| ANSI | 208.91 | 211.53 | +1.487% | 0/24 |
+| Unicode | 227.29 | 225.43 | -0.616% | 3/24 |
+
+A second check started 32 quiet shells per build in each of 12
+alternating pairs. We timed input to a matching marker in a workspace
+snapshot, first with a short line and then with a 268,800-byte burst
+in each shell. The driver checked each marker against its original
+shell during the run. The timing record omits process IDs. The pooled
+nearest-rank P95 across 384 observations per build changed from
+4.3721 to 4.1523 ms for the first marker and from 201.1915 to
+203.3290 ms for the burst. The measurement ends before presentation.
+
+The daemon's median paired RSS change was -0.167% before the first
+marker, +3.466% just after the burst and +3.894% after ending the
+workspaces. The burst and shutdown samples were higher in all 12
+pairs. Allocating fewer buffers does not guarantee lower resident
+memory. The small timing differences do not show a repeatable speedup.
+These short samples cannot establish a long-term trend.
+
+### Allocation counters during repeated shutdown
+
+A [separate experiment](../benchmarks/results/workspace-allocation-cd19926-2026-12-21.json)
+compared two instrumented copies of `cd19926`. Only the second allocated
+read buffers on demand. Neither included the later shutdown changes.
+Both counted allocation requests and frees in the Rust helper. The
+65,536-byte count includes requests from any allocation site.
+
+The run order was AB, BA, BA, AB. A allocated all four buffers at
+startup and B grew on demand. Each fresh helper completed 50 cycles
+with 32 shells in eight workspaces and six seconds of output
+per cycle. All 153,600 output markers and 12,800 reattachments passed.
+For each run we took the median of samples with at least 74 threads
+as the active value. This included 2,372 samples in total. The change
+column uses the median percentage change within pairs.
+
+| Active measure | Up front | On demand | Change |
+| --- | ---: | ---: | ---: |
+| Live requested bytes | 17,467,306 | 11,302,378 | -35.269% |
+| Outstanding 65,536-byte allocations | 128 | 33 | -74.219% |
+
+Active RSS changed by -21.771% and physical footprint by -3.906%.
+Footprint changes ranged from -20.415% to +4.191% across pairs.
+After closing all panes, all 400 samples had five descriptors, two
+threads and 23 live Rust allocations requesting 5,722 bytes in total.
+Median paired RSS after close changed by -23.292%. These longer cycles
+and the large single bursts above used different workloads and builds.
+Neither comparison establishes the absence of a leak.
+
+### Fresh daemons and repeated bursts
+
+A [follow-up experiment](../benchmarks/results/workspace-burst-7fd74f2-2026-12-21.json)
+placed the 32 shells in separate workspaces. A was the original reader
+at `cd19926`. B was `7fd74f2`. C was a private copy of B that allocated
+one buffer per pane up front. D was a byte-identical copy of A. The
+24 groups used every order of A, B, C and D once. The same Mac was
+running other endurance checks.
+
+Each fresh daemon handled one short line and one 268,800-byte burst
+per shell. Times are pooled P95s in milliseconds for 768 snapshots per
+arm. RSS changes are medians of the 24 differences relative to A. The
+last column counts groups with higher RSS after closing all shells.
+
+| Reader | First line | Burst | RSS after burst | RSS after close | Higher after close |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 4.2764 | 191.9853 | — | — | — |
+| B | 4.5825 | 199.1230 | +2.679% | +3.038% | 23/24 |
+| C | 4.5150 | 195.3572 | +3.079% | +3.460% | 21/24 |
+| D | 4.3022 | 194.5224 | +0.198% | +0.279% | 13/24 |
+
+B took 0.31 ms longer than A at P95 for the first line, reversing the
+direction of the earlier comparison. Both series found higher RSS
+after a single burst. Preallocating one buffer did not remove that
+increase. We kept C out of the product.
+
+We then repeated the same work for 50 cycles per daemon. Four groups
+used the standard A, B and C helpers. Two more groups added allocation
+counters to each helper. These 18 daemons completed 900 cycles with
+28,800 shell starts and 57,600 verified markers. Before recording
+each cycle, the [driver](../scripts/workspace-soak.py) required an empty
+workspace list and no remaining children. Every sample after close
+had five descriptors and two threads.
+
+The table shows the median across runs of the first ten and last ten
+post-close RSS medians, in KiB. The range uses each run's own percentage
+change. A positive slope means the median of the RSS slopes between all
+pairs of cycles was positive.
+
+| Reader | Cycles 1–10 | Cycles 41–50 | Change range | Above 10% | Positive slope |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Standard A | 37,144 | 46,820 | +21.160% to +34.606% | 4/4 | 4/4 |
+| Standard B | 34,524 | 37,904 | +7.747% to +11.655% | 2/4 | 4/4 |
+| Standard C | 35,792 | 39,128 | +3.668% to +15.950% | 2/4 | 4/4 |
+| Instrumented A | 38,640 | 47,480 | +16.998% to +29.282% | 2/2 | 2/2 |
+| Instrumented B | 33,148 | 38,664 | +12.782% to +20.639% | 2/2 | 2/2 |
+| Instrumented C | 34,052 | 42,944 | +23.577% to +28.749% | 2/2 | 2/2 |
+
+B used less RSS than A in the last ten cycles of all four standard
+groups. B still exceeded the 10% growth threshold twice. Physical
+footprint fell between the same windows in all 18 runs. Each of the
+300 instrumented cycles ended with 23 live Rust allocations requesting
+5,721 bytes and no remaining requests of 65,536 bytes. This comparison
+used a different fixture from the periodic output workload above.
+Keep the RSS increases under review. These counts cannot establish
+the cause of the resident memory changes.
+
 ## Workspace PTY and headless checks
 
 On 18 December 2026 UTC the same M3 Max compared clean optimized builds
@@ -895,6 +1212,61 @@ not isolate the effect of the write changes.
 | WASM resize | long-lines | 617.07 | 605.95 | -2.07% | -3.08 to -0.97 | -4.71 to +2.82 | 0 |
 | WASM resize | alternate-screen | 576.64 | 576.81 | +0.37% | -1.52 to +0.79 | -3.19 to +1.91 | 0 |
 | WASM resize | synchronized-screen | 17,266.32 | 17,316.02 | +0.61% | -1.66 to +2.05 | -7.31 to +7.56 | 2 |
+
+### Throughput at the 2.8.0 tag
+
+On 21 December 2026 UTC, the same M3 Max ran [24 alternating pairs](../benchmarks/results/workspace-core-3483855-2026-12-21.json)
+of clean release builds from 2.7.3 (`62e5da1`) and 2.8.0 (`3483855`).
+The [procedure](../benchmarks/README.md#paired-workspace-throughput)
+measures the core, PTY and WebAssembly workloads. Six other endurance
+runs with live PTYs, two AppKit reattachment runs, a moving-window test
+and a shutdown test continued in the background. The 48 runs agreed on
+the terminal state across native and WASM for every workload. Between
+`9686e27` and `3483855`, the only changed inputs in the
+[VT manifest](https://github.com/defai-digital/akitty/blob/v2.8.0/packages/akitty-web/wasm-provenance.json)
+were the workspace Cargo manifest and lockfile. The WASM digest also changed.
+
+**No median paired loss exceeded 5%** across 27 comparisons. The largest
+decline was 2.56% for WASM alternate-screen feed. Eleven individual
+comparisons out of 648 lost more than 5%. PTY results varied widely.
+For example, Unicode pairs ranged from −43.09% to +90.39% with a median
+change of +0.54%. These samples do not establish a speedup in the app.
+
+Native synchronized-screen feed had a 0.86% median loss in the first
+eight pairs and a gain of 0.41% in the final sixteen. By order the
+medians were +0.25% baseline first and −0.69% candidate first. Across
+all 24 pairs the median change was −0.66%, with no loss over 5%.
+The table uses MiB/s for feed and pairs/s for resize.
+
+| Operation | Workload | Baseline | Candidate | Change | Middle 12 | Range | Losses >5% |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PTY feed | ascii | 219.27 | 221.58 | +1.75% | -0.34 to +4.29 | -37.39 to +22.48 | 1 |
+| PTY feed | ansi | 199.92 | 201.16 | +0.05% | -1.05 to +2.52 | -9.08 to +103.15 | 2 |
+| PTY feed | unicode | 216.89 | 219.80 | +0.54% | -1.76 to +2.39 | -43.09 to +90.39 | 1 |
+| Native feed | ascii | 999.84 | 987.48 | -1.54% | -2.25 to +0.58 | -4.22 to +59.97 | 0 |
+| Native feed | ansi | 546.53 | 536.35 | -1.83% | -2.65 to -1.16 | -5.81 to +23.57 | 1 |
+| Native feed | unicode | 171.11 | 170.60 | +0.17% | -0.56 to +0.76 | -3.30 to +31.32 | 0 |
+| Native feed | long-lines | 817.78 | 812.86 | -1.40% | -2.46 to +0.11 | -6.39 to +7.80 | 1 |
+| Native feed | alternate-screen | 201.50 | 199.27 | -0.83% | -1.98 to -0.11 | -4.54 to +3.12 | 0 |
+| Native feed | synchronized-screen | 1,250.15 | 1,248.15 | -0.66% | -2.10 to +2.09 | -4.70 to +7.52 | 0 |
+| Native resize | ascii | 747.84 | 746.75 | +0.11% | -1.54 to +1.49 | -3.11 to +34.10 | 0 |
+| Native resize | ansi | 710.51 | 710.52 | -0.61% | -1.54 to +1.25 | -2.73 to +23.85 | 0 |
+| Native resize | unicode | 687.55 | 693.76 | +0.95% | -0.46 to +2.18 | -3.78 to +35.68 | 0 |
+| Native resize | long-lines | 745.84 | 747.98 | +0.32% | -0.95 to +1.56 | -4.73 to +11.83 | 0 |
+| Native resize | alternate-screen | 660.05 | 657.74 | -0.82% | -1.84 to +1.26 | -6.40 to +6.57 | 1 |
+| Native resize | synchronized-screen | 21,798.62 | 21,563.41 | -1.07% | -3.25 to +1.01 | -7.40 to +7.73 | 2 |
+| WASM feed | ascii | 554.15 | 553.65 | +0.10% | -0.52 to +1.18 | -3.81 to +4.26 | 0 |
+| WASM feed | ansi | 301.51 | 293.60 | -2.49% | -3.00 to -1.87 | -5.47 to +0.03 | 1 |
+| WASM feed | unicode | 87.71 | 86.92 | -1.25% | -1.64 to -0.01 | -4.42 to +1.21 | 0 |
+| WASM feed | long-lines | 442.31 | 444.10 | +0.42% | -1.09 to +1.16 | -2.93 to +12.57 | 0 |
+| WASM feed | alternate-screen | 131.39 | 127.91 | -2.56% | -3.09 to -0.80 | -4.88 to +24.02 | 0 |
+| WASM feed | synchronized-screen | 732.27 | 729.14 | -0.41% | -1.30 to +0.79 | -3.60 to +22.86 | 0 |
+| WASM resize | ascii | 611.26 | 610.49 | -0.06% | -1.10 to +0.23 | -2.94 to +1.44 | 0 |
+| WASM resize | ansi | 589.01 | 588.85 | -0.06% | -0.54 to +0.79 | -3.18 to +2.71 | 0 |
+| WASM resize | unicode | 569.38 | 570.94 | +0.55% | -0.65 to +0.91 | -2.20 to +3.11 | 0 |
+| WASM resize | long-lines | 616.26 | 600.52 | -2.02% | -3.10 to -1.37 | -4.48 to +12.26 | 0 |
+| WASM resize | alternate-screen | 577.55 | 576.29 | -0.39% | -0.66 to +0.37 | -3.52 to +26.32 | 0 |
+| WASM resize | synchronized-screen | 17,136.84 | 17,259.98 | +2.34% | -0.44 to +3.18 | -7.68 to +16.69 | 1 |
 
 ## First throughput pass
 

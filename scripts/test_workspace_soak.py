@@ -339,6 +339,35 @@ def on_hangup(*_):
                     mock.patch("time.monotonic", side_effect=[0, 11]), self.assertRaises(TimeoutError):
                 shutdown(SimpleNamespace(pid=555), None, 0, before, None, {987})
 
+    def test_failed_shutdown_measurement_still_reaps_the_private_daemon(self):
+        soak = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))
+        run = soak["run"]
+        observed, readings = [], []
+
+        def read(daemon):
+            readings.append(daemon)
+            return dict(soak["resources"](daemon.pid), reading=len(readings))
+
+        def fail(daemon, point):
+            observed.append(daemon)
+            self.assertEqual(point["cycle"], 1)
+            self.assertGreater(point["rss_kib"], 0)
+            self.assertGreaterEqual(len(readings), 3)  # Baseline, live and settled.
+            self.assertEqual(point["reading"], len(readings))
+            self.assertTrue(all(item is daemon for item in readings))
+            raise RuntimeError("measurement unavailable")
+
+        args = SimpleNamespace(helper=COMMAND[-1], workspaces=1, panes=1, cycles=2, seconds=1,
+                               interval=.25, reattach_every=3, muse_echo=None, verify_overlap=False)
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            with mock.patch("subprocess.Popen", wraps=subprocess.Popen) as popen:
+                with self.assertRaisesRegex(RuntimeError, "measurement unavailable"):
+                    run(args, Path(tmp), read_resources=read, observe_shutdown=fail, daemon_env={"PATH": "/bin:/usr/bin"})
+                env = popen.call_args_list[0].kwargs["env"]
+                self.assertEqual(env, dict(PATH="/bin:/usr/bin", HOME=tmp, AKITTY_WORKSPACE_DIR=tmp + "/runtime"))
+        self.assertEqual(len(observed), 1)
+        self.assertIsNotNone(observed[0].returncode)
+
     def test_repeated_open_close_compares_every_cycle_to_the_original_daemon(self):
         output = subprocess.check_output(
             [*COMMAND, "--workspaces", "2", "--panes", "2", "--seconds", "2", "--cycles", "3",

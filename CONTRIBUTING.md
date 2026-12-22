@@ -377,6 +377,46 @@ They allow for warm-up and AppKit's worker pools. Inspect the full
 series before drawing conclusions about leaks. For nonzero holds the
 check also reports aggregate CPU during the ready-to-mounted intervals.
 
+#### Check memory after workspace shutdown
+
+The macOS [shutdown diagnostic](scripts/workspace-shutdown.py) also
+compares the daemon's resident memory with the physical footprint after
+all workspaces have closed. Start with a two-cycle smoke check in a
+private daemon. Use the helper built above or pass the packaged helper
+from `build/Akitty.app/Contents/MacOS/akitty-workspace`.
+
+```sh
+python3 -IB scripts/workspace-shutdown.py --helper target/release/akitty-workspace \
+  --vmmap > build/shutdown.json 2> build/shutdown.log
+```
+
+Add `--cycles 500` or `--cycles 2000` for roughly 70 minutes or four
+hours respectively. Keep the same helper and source files throughout.
+Each cycle creates eight workspaces with four shells each, checks output
+for six seconds and reattaches after every third batch. The log preserves
+completed observations even if the test stops. The JSON includes the
+input hashes, individual samples and a final idle period of three seconds
+for the smoke check or 15 minutes for the longer runs. The final
+`cycle_samples` entry describes the daemon immediately after cleanup.
+`daemon_after` covers the end of the idle period. Optional `--vmmap`
+samples allocator totals on the first shutdown and every 50 after that
+(both shutdowns in the smoke check). Keep runs with and without it separate.
+
+Check the exit status, `cycles` and `review.assessment`. Two clean cycles
+return `smoke only`. A completed shell workload can have `result: pass`
+with a nonzero exit and observations to inspect in `review.flags`.
+For each 500 cycles, compare the last eight 50-cycle medians. Review
+growth over 10%, six or more increases, or a physical footprint increase
+over 5%. The longer run also compares cycles
+101–150 with 1,951–2,000 and 1,001–1,100 with 1,901–2,000. The same
+growth thresholds apply to the idle endpoints. Inspect timing, cleanup
+and allocator flags separately. The allocator check includes startup.
+It flags six or more rises in live counts across any eight consecutive
+map samples. A cadence flag means the run differed from the expected
+384 markers and 32 group reattachments per cycle.
+Slow startup alone can change these counts even with complete cleanup.
+These checks alone cannot establish a leak or qualify continuous use.
+
 #### Check system sleep and wake
 
 Use a Mac you can put to sleep without interrupting other work or timed

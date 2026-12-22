@@ -136,6 +136,13 @@ def run(args, root, daemon, reader, path, listing):
                 before=before, after=after, samples=samples, elapsed_seconds=round(time.monotonic() - started, 6))
 
 
+def build_reader(root):
+    reader = root / "resources"
+    subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", reader,
+                    HERE.parent / "benchmarks/workspace-retained.c"], check=True, timeout=60)
+    return reader
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--helper", type=Path, required=True)
@@ -149,9 +156,7 @@ def main():
     digest = hashlib.sha256(args.helper.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(dir="/private/tmp", prefix="ak-rows-") as name:
         root = Path(name)
-        reader = root / "resources"
-        subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", reader,
-                        HERE.parent / "benchmarks/workspace-retained.c"], check=True, timeout=60)
+        reader = build_reader(root)
         directory = root / "runtime"
         daemon = subprocess.Popen([args.helper, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   env=dict(PATH="/bin:/usr/bin", HOME=name, AKITTY_WORKSPACE_DIR=str(directory)))

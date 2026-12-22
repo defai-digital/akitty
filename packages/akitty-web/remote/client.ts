@@ -66,6 +66,7 @@ const RECONNECT_BACKOFF = [1000, 2000, 4000, 8000, 8000] as const;
 const WAKE_PING_TIMEOUT = 3000;
 const NOTICE_DURATION = 4000;
 const HISTORY_TIMEOUT = 5000;
+const HISTORY_TIMEOUT_NOTICE = 'Could not load history. Try again.';
 const HISTORY_COOLDOWN = 2000;
 const CLIPBOARD_TIMEOUT = 10000;
 const MAX_FONT_SIZE = 40;
@@ -458,7 +459,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const zoomByPane = new Map<string, number>();
   let fitSize = 0;
   let lastCols = 0;
-  let historyPending = false;
+  let historySequence = 0;
+  let historyPending: number | undefined;
+  let historyNotice = false;
   let historyTimer: ReturnType<typeof setTimeout> | undefined;
   let historyCoolingDown = false;
   let historyCooldownTimer: ReturnType<typeof setTimeout> | undefined;
@@ -481,7 +484,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let pinchPadTop = 0;
 
   const clearHistoryPending = (): void => {
-    historyPending = false;
+    historyPending = undefined;
     if (historyTimer !== undefined) {
       clearTimeout(historyTimer);
       historyTimer = undefined;
@@ -507,6 +510,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       historyButton.disabled = false;
     }, HISTORY_COOLDOWN);
   };
+  const finishHistoryRequest = (historyId: number | undefined): boolean => {
+    if (historyPending === undefined || historyId !== historyPending) return false;
+    clearHistoryPending();
+    startHistoryCooldown();
+    return true;
+  };
   const cancelClipboardRead = (): void => {
     pasteAttempt++;
     if (clipboardTimer !== undefined) {
@@ -514,21 +523,15 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       clipboardTimer = undefined;
     }
   };
-  const showNotice = (text: string): void => {
-    if (text.startsWith('History ')) {
-      clearHistoryPending();
-      startHistoryCooldown();
-    }
+  const showNotice = (text: string, fromHistory = false): void => {
+    historyNotice = fromHistory;
     notice.textContent = text;
     notice.hidden = false;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => {
-      noticeTimer = undefined;
-      notice.textContent = '';
-      notice.hidden = true;
-    }, NOTICE_DURATION);
+    noticeTimer = setTimeout(hideNotice, NOTICE_DURATION);
   };
   const hideNotice = (): void => {
+    historyNotice = false;
     if (noticeTimer !== undefined) clearTimeout(noticeTimer);
     noticeTimer = undefined;
     notice.textContent = '';
@@ -679,7 +682,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   copyAllButton.addEventListener('click', () => { void copyHistory(); });
-  doneButton.addEventListener('click', closeHistory);
+  doneButton.addEventListener('click', () => {
+    // The toolbar allows another request while the previous snapshot is visible.
+    finishHistoryRequest(historyPending);
+    closeHistory();
+  });
   pasteButton.addEventListener('click', () => { void pasteFromClipboard(); });
   sendPasteButton.addEventListener('click', () => {
     const text = pasteInput.value;
@@ -687,15 +694,18 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   });
   cancelPasteButton.addEventListener('click', closePasteSheet);
   historyButton.addEventListener('click', () => {
-    if (historyPending || historyCoolingDown || ended || disposed || reconnecting || activePane === null) return;
-    historyPending = true;
+    if (historyPending !== undefined || historyCoolingDown || ended || disposed || reconnecting || activePane === null) return;
+    if (historyNotice) hideNotice();
+    const historyId = ++historySequence;
+    historyPending = historyId;
     historyButton.textContent = 'Loading…';
     historyButton.disabled = true;
     historyTimer = setTimeout(() => {
+      if (historyPending !== historyId) return;
       clearHistoryPending();
-      showNotice('Could not load history. Try again.');
+      showNotice(HISTORY_TIMEOUT_NOTICE, true);
     }, HISTORY_TIMEOUT);
-    sendMessage({ t: 'history', pane: activePane });
+    sendMessage({ t: 'history', pane: activePane, historyId });
   });
 
   const ctrlButton = document.createElement('button');
@@ -1136,6 +1146,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     renderer.clear();
     clearHistory();
     clearHistoryPending();
+    if (historyNotice) hideNotice();
     closePasteSheet();
     cancelClipboardRead();
     setCtrl(false);
@@ -1413,16 +1424,16 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       case 'pending': showPending(message.code); break;
       case 'screen': handleScreen(message); break;
       case 'panes': handlePanes(message); break;
-      case 'notice': showNotice(message.text); break;
+      case 'notice':
+        if (message.historyId === undefined) showNotice(message.text);
+        else if (finishHistoryRequest(message.historyId)) showNotice(message.text, true);
+        break;
       case 'pong': handlePong(); break;
       case 'resume': handleResumeToken(message.token); break;
       case 'resumed': handleResumed(); break;
       case 'end': handleEnd(message.reason); break;
       case 'history':
-        if (message.pane !== activePane) break;
-        clearHistoryPending();
-        startHistoryCooldown();
-        openHistory(message.text);
+        if (message.pane === activePane && finishHistoryRequest(message.historyId)) openHistory(message.text);
         break;
     }
   };

@@ -1,0 +1,344 @@
+{
+  "verified_overlap_ns": 60352482666,
+  "workspace_windows": [
+    {
+      "first_complete_ns": 3343375,
+      "released_ns": 7291833,
+      "first_live_send_ns": 10409125,
+      "final_send_ns": 60409496125,
+      "max_send_gap_ns": 1013751417,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2962125,
+      "released_ns": 7403083,
+      "first_live_send_ns": 9665333,
+      "final_send_ns": 60448421000,
+      "max_send_gap_ns": 1014706083,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3866083,
+      "released_ns": 7410458,
+      "first_live_send_ns": 10474375,
+      "final_send_ns": 60448992333,
+      "max_send_gap_ns": 1014827625,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 0,
+      "released_ns": 7254750,
+      "first_live_send_ns": 11025833,
+      "final_send_ns": 60415532833,
+      "max_send_gap_ns": 1013643917,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2686541,
+      "released_ns": 7280458,
+      "first_live_send_ns": 10211750,
+      "final_send_ns": 60422900291,
+      "max_send_gap_ns": 1013574417,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3945083,
+      "released_ns": 7315208,
+      "first_live_send_ns": 10049458,
+      "final_send_ns": 60451090083,
+      "max_send_gap_ns": 1017365250,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 1584916,
+      "released_ns": 7453208,
+      "first_live_send_ns": 11647583,
+      "final_send_ns": 60359122541,
+      "max_send_gap_ns": 1010931583,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2313458,
+      "released_ns": 7492166,
+      "first_live_send_ns": 12459083,
+      "final_send_ns": 60381600500,
+      "max_send_gap_ns": 1015163875,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 4271500,
+      "released_ns": 7306541,
+      "first_live_send_ns": 9926416,
+      "final_send_ns": 60408002958,
+      "max_send_gap_ns": 1012679292,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 6428750,
+      "released_ns": 7243250,
+      "first_live_send_ns": 11716583,
+      "final_send_ns": 60423496708,
+      "max_send_gap_ns": 1015222458,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3737083,
+      "released_ns": 7655375,
+      "first_live_send_ns": 11833000,
+      "final_send_ns": 60414385291,
+      "max_send_gap_ns": 1015771708,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 4172333,
+      "released_ns": 7385083,
+      "first_live_send_ns": 11879791,
+      "final_send_ns": 60417437833,
+      "max_send_gap_ns": 1014412875,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 1679125,
+      "released_ns": 7262458,
+      "first_live_send_ns": 10654541,
+      "final_send_ns": 60422227458,
+      "max_send_gap_ns": 1012754625,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 6639875,
+      "released_ns": 7418666,
+      "first_live_send_ns": 12425375,
+      "final_send_ns": 60448980500,
+      "max_send_gap_ns": 1014261666,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3979458,
+      "released_ns": 7662625,
+      "first_live_send_ns": 10964500,
+      "final_send_ns": 60450527875,
+      "max_send_gap_ns": 1016383833,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 4483083,
+      "released_ns": 7463458,
+      "first_live_send_ns": 13102208,
+      "final_send_ns": 60382211333,
+      "max_send_gap_ns": 1011492958,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 4212458,
+      "released_ns": 7487791,
+      "first_live_send_ns": 12449291,
+      "final_send_ns": 60448473125,
+      "max_send_gap_ns": 1015108916,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 836166,
+      "released_ns": 7415208,
+      "first_live_send_ns": 11569208,
+      "final_send_ns": 60447548416,
+      "max_send_gap_ns": 1015260958,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 1957125,
+      "released_ns": 7570791,
+      "first_live_send_ns": 11337958,
+      "final_send_ns": 60449013333,
+      "max_send_gap_ns": 1013006792,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3259125,
+      "released_ns": 7666083,
+      "first_live_send_ns": 12935083,
+      "final_send_ns": 60417863583,
+      "max_send_gap_ns": 1014266792,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3077041,
+      "released_ns": 7735166,
+      "first_live_send_ns": 12193458,
+      "final_send_ns": 60388787791,
+      "max_send_gap_ns": 1013662333,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2729666,
+      "released_ns": 7378916,
+      "first_live_send_ns": 12677250,
+      "final_send_ns": 60450513708,
+      "max_send_gap_ns": 1014722083,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3699208,
+      "released_ns": 7499208,
+      "first_live_send_ns": 11660000,
+      "final_send_ns": 60448446541,
+      "max_send_gap_ns": 1015134833,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 3905166,
+      "released_ns": 7531041,
+      "first_live_send_ns": 10641958,
+      "final_send_ns": 60424058500,
+      "max_send_gap_ns": 1012319375,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2583750,
+      "released_ns": 7424416,
+      "first_live_send_ns": 12305625,
+      "final_send_ns": 60423991500,
+      "max_send_gap_ns": 1015203666,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2812458,
+      "released_ns": 7628000,
+      "first_live_send_ns": 10456166,
+      "final_send_ns": 60451105166,
+      "max_send_gap_ns": 1016729209,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 567041,
+      "released_ns": 8149541,
+      "first_live_send_ns": 12044000,
+      "final_send_ns": 60434880458,
+      "max_send_gap_ns": 1015226208,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 4386000,
+      "released_ns": 7391250,
+      "first_live_send_ns": 10254833,
+      "final_send_ns": 60447517875,
+      "max_send_gap_ns": 1016278375,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 1900666,
+      "released_ns": 7268958,
+      "first_live_send_ns": 10137291,
+      "final_send_ns": 60424021333,
+      "max_send_gap_ns": 1014060959,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 1754000,
+      "released_ns": 7547125,
+      "first_live_send_ns": 10691583,
+      "final_send_ns": 60451071583,
+      "max_send_gap_ns": 1014686125,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 1839625,
+      "released_ns": 7319833,
+      "first_live_send_ns": 10715166,
+      "final_send_ns": 60415368541,
+      "max_send_gap_ns": 1012479000,
+      "rounds": 62,
+      "reattachments": 61
+    },
+    {
+      "first_complete_ns": 2510666,
+      "released_ns": 7299666,
+      "first_live_send_ns": 11069000,
+      "final_send_ns": 60415517500,
+      "max_send_gap_ns": 1012865125,
+      "rounds": 62,
+      "reattachments": 61
+    }
+  ],
+  "elapsed_seconds": 60.812,
+  "workspaces": 32,
+  "panes_per_workspace": 1,
+  "verified_output_samples": 1984,
+  "verified_reattachments": 1952,
+  "input_to_snapshot_histogram_upper_ms": {
+    "250": 32,
+    "5": 83,
+    "2": 108,
+    "1": 1753,
+    "25": 3,
+    "10": 5
+  },
+  "daemon_baseline": {
+    "rss_kib": 6000,
+    "descriptors": 5,
+    "threads": 1
+  },
+  "daemon_peak": {
+    "rss_kib": 28272,
+    "descriptors": 389,
+    "threads": 130
+  },
+  "daemon_after": {
+    "rss_kib": 25744,
+    "descriptors": 5,
+    "threads": 2
+  },
+  "daemon_samples": [
+    {
+      "seconds": 0,
+      "rss_kib": 6000,
+      "descriptors": 5,
+      "threads": 1
+    },
+    {
+      "seconds": 30.67,
+      "rss_kib": 25072,
+      "descriptors": 389,
+      "threads": 130
+    }
+  ],
+  "result": "pass",
+  "schema": 1,
+  "helper_sha256": "9f81fa5dc30150ee7e9b6b6c3d365d2f9607cf4efef19492bfffce2ed61eeb90",
+  "platform": "Darwin",
+  "os_release": "27.2.0",
+  "architecture": "arm64",
+  "requested_seconds": 60,
+  "interval_seconds": 1.0,
+  "reattach_every": 1
+}

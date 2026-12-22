@@ -293,6 +293,18 @@ describe('parseServerMessage', () => {
     });
   });
 
+  test('history replies and notices preserve only valid positive request numbers', () => {
+    for (const message of [{ t: 'history', pane: '1' }, { t: 'notice' }]) {
+      for (const historyId of [1, 2, Number.MAX_SAFE_INTEGER]) {
+        const row = { ...message, historyId, text: 'reply' };
+        expect(parse(row)).toEqual(row);
+      }
+      for (const historyId of [0, -1, 1.5, true, null, '2', [], {}, Number.MAX_SAFE_INTEGER + 1]) {
+        expect(parse({ ...message, historyId, text: 'invalid' })).toBeNull();
+      }
+    }
+  });
+
   test('rejects malformed or oversized history messages', () => {
     expect(parse({ t: 'history' })).toBeNull();
     expect(parse({ t: 'history', pane: '1' })).toBeNull();

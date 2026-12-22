@@ -1186,6 +1186,84 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(session.state, .live)
     }
 
+    func testHistoryNumbersFollowRepliesAndNoticesWithoutChangingTheRateLimit() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        var calls = 0
+        let (session, _, socket, _, _) = try await connectLive(now: { clock.now }, history: {
+            calls += 1
+            return calls == 1 ? "current" : nil
+        })
+        defer { session.stop() }
+        try await socket.sendText(#"{"t":"history","historyId":1}"#)
+        let first = try await readJSON(socket)
+        XCTAssertEqual(first["historyId"] as? Int, 1)
+        XCTAssertEqual(first["pane"] as? String, "1")
+        XCTAssertEqual(first["text"] as? String, "current")
+        try await socket.sendText(#"{"t":"history","historyId":2}"#)
+        let limited = try await readJSON(socket)
+        XCTAssertEqual(limited["t"] as? String, "notice")
+        XCTAssertEqual(limited["historyId"] as? Int, 2)
+        XCTAssertEqual(limited["text"] as? String, "History is limited to one request every 2 seconds.")
+        XCTAssertEqual(calls, 1)
+        clock.advance(2)
+        try await socket.sendText(#"{"t":"history","historyId":9007199254740991}"#)
+        let unavailable = try await readJSON(socket)
+        XCTAssertEqual(unavailable["t"] as? String, "notice")
+        XCTAssertEqual(unavailable["historyId"] as? Int, 9_007_199_254_740_991)
+        XCTAssertEqual(unavailable["text"] as? String, "History is not available.")
+        XCTAssertEqual(calls, 2)
+    }
+
+    func testHistoryNumbersCoalesceAStalledBurstToTheLastWaitingRetry() async throws {
+        try requireLoopbackBind()
+        var calls = 0
+        let (session, _, socket, _, _) = try await connectLive(history: {
+            calls += 1
+            return "initial"
+        })
+        defer { session.stop() }
+        // A stalled connection can deliver several five-second retries together.
+        for id in 1...4 {
+            try await socket.sendText(#"{"t":"history","historyId":\#(id)}"#)
+        }
+        let first = try await readJSON(socket)
+        XCTAssertEqual(first["historyId"] as? Int, 1)
+        XCTAssertEqual(first["t"] as? String, "history")
+        let limited = try await readJSON(socket)
+        XCTAssertEqual(limited["historyId"] as? Int, 2)
+        let recent = try await readJSON(socket)
+        XCTAssertEqual(recent["t"] as? String, "notice")
+        XCTAssertEqual(recent["historyId"] as? Int, 4)
+        XCTAssertEqual(recent["text"] as? String, "History is limited to one request every 2 seconds.")
+        XCTAssertEqual(calls, 1)
+        try await socket.sendText(#"{"t":"ping"}"#)
+        let next = try await readJSON(socket)
+        XCTAssertEqual(next["t"] as? String, "pong")
+    }
+
+    func testInvalidHistoryNumbersDoNotReadHistoryOrConsumeTheNextRequest() async throws {
+        try requireLoopbackBind()
+        var calls = 0
+        let (session, _, socket, _, _) = try await connectLive(history: {
+            calls += 1
+            return "legacy"
+        })
+        defer { session.stop() }
+        for invalid in ["null", "true", "0", "-1", "1.5", #""2""#, "[]", "{}", "9007199254740992"] {
+            try await socket.sendText(#"{"t":"history","historyId":\#(invalid)}"#)
+        }
+        try await socket.sendText(#"{"t":"ping"}"#)
+        let pong = try await readJSON(socket)
+        XCTAssertEqual(pong["t"] as? String, "pong")
+        XCTAssertEqual(calls, 0)
+        try await socket.sendText(#"{"t":"history"}"#)
+        let legacy = try await readJSON(socket)
+        XCTAssertEqual(legacy["t"] as? String, "history")
+        XCTAssertNil(legacy["historyId"])
+        XCTAssertEqual(legacy["text"] as? String, "legacy")
+    }
+
     func testRapidHistoryRequestsAreRateLimitedNotMalformed() async throws {
         try requireLoopbackBind()
         let clock = TestClock()

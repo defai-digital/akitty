@@ -1,0 +1,32 @@
+{
+  "started": "2026-12-21T17:24:10+00:00",
+  "previous_helper_sha256": "83e97c9c9b72dac3aa4efce641115ad130b16c566b224b8d2987fe866450c5a1",
+  "from": "2.7.3",
+  "to": "2.8.0",
+  "shells": 1,
+  "same_daemon": true,
+  "same_socket": true,
+  "same_shell": true,
+  "restored_markers": [
+    "before",
+    "detached",
+    "installed"
+  ],
+  "fresh_input": true,
+  "empty_registry_after_end": true,
+  "no_children_after_end": true,
+  "next_helper_sha256": "9f81fa5dc30150ee7e9b6b6c3d365d2f9607cf4efef19492bfffce2ed61eeb90",
+  "sparkle": [
+    "host",
+    "checking",
+    "found",
+    "downloading",
+    "download_length",
+    "extracting",
+    "ready_to_install",
+    "dismissed",
+    "test_host_exit"
+  ],
+  "result": "pass",
+  "finished": "2026-12-21T17:24:12+00:00"
+}

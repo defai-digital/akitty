@@ -167,8 +167,13 @@ key or switching panes stops the repeat.
 
 Tap **History** to see up to the last 200 lines of the selected pane, as plain
 text without colours (at most 16 KB). Long-press to select and copy part of
-it, or tap **Copy All**. Tap **Done** to return to the live screen. History
-can be fetched at most once every 2 seconds across all shared panes.
+it, or tap **Copy All**. Tap **History** again to refresh the text, at most
+once every 2 seconds across all shared panes. **Done** returns to the live screen and stops waiting for
+any refresh in progress.
+
+If nothing arrives within 5 seconds, tap **History** again to retry.
+The phone ignores replies and errors from earlier requests, including
+refreshes you dismissed with **Done**.
 
 ### Paste
 

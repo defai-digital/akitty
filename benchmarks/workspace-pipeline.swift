@@ -17,9 +17,15 @@ import QuartzCore
         init(pid: Int32) throws {
             var info = proc_taskinfo(), clock = mach_timebase_info_data_t()
             let size = Int32(MemoryLayout<proc_taskinfo>.size)
-            guard pid > 0, proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size) == size,
-                  mach_timebase_info(&clock) == KERN_SUCCESS, clock.denom > 0 else {
-                throw AkittyError.core("workspace process accounting unavailable")
+            guard pid > 0 else { throw AkittyError.core("invalid workspace process identifier") }
+            let bytes = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, size)
+            guard bytes == size else {
+                let detail = bytes <= 0 ? " (errno \(errno))" : ""
+                throw AkittyError.core("proc_pidinfo returned \(bytes) of \(size) bytes\(detail)")
+            }
+            let status = mach_timebase_info(&clock)
+            guard status == KERN_SUCCESS, clock.denom > 0 else {
+                throw AkittyError.core("invalid Mach timebase (status \(status), denominator \(clock.denom))")
             }
             rss = info.pti_resident_size
             cpu = Double(info.pti_total_user + info.pti_total_system) * Double(clock.numer) / Double(clock.denom) / 1e9

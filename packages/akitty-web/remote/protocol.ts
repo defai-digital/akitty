@@ -50,6 +50,7 @@ export interface ScreenMessage {
 export interface NoticeMessage {
   t: 'notice';
   text: string;
+  historyId?: number;
 }
 
 export interface PongMessage {
@@ -74,6 +75,7 @@ export interface HistoryMessage {
   t: 'history';
   pane: string;
   text: string;
+  historyId?: number;
 }
 
 export interface RemotePaneItem {
@@ -110,7 +112,7 @@ export type ClientMessage =
   | { t: 'ack'; seq: number }
   | { t: 'resync' }
   | { t: 'ping' }
-  | { t: 'history'; pane?: string }
+  | { t: 'history'; pane: string; historyId: number }
   | { t: 'paste'; data: string; pane?: string }
   | { t: 'select'; pane: string };
 
@@ -253,8 +255,15 @@ export function parseServerMessage(text: string): ServerMessage | null {
     case 'panes':
       return parsePanes(raw);
     case 'notice':
-      if (!isString(raw.text) || raw.text.length > MAX_NOTICE) return null;
-      return { t: 'notice', text: raw.text };
+    case 'history': {
+      if (!isString(raw.text) || raw.text.length > (raw.t === 'notice' ? MAX_NOTICE : MAX_HISTORY)) return null;
+      const historyId = raw.historyId;
+      if (historyId !== undefined && !isInteger(historyId, 1, Number.MAX_SAFE_INTEGER)) return null;
+      const fields = historyId === undefined ? { text: raw.text } : { text: raw.text, historyId };
+      if (raw.t === 'notice') return { t: 'notice', ...fields };
+      if (!isPaneID(raw.pane)) return null;
+      return { t: 'history', pane: raw.pane, ...fields };
+    }
     case 'pong':
       return { t: 'pong' };
     case 'resume':
@@ -265,12 +274,6 @@ export function parseServerMessage(text: string): ServerMessage | null {
     case 'end':
       if (!isString(raw.reason) || !isEndReason(raw.reason)) return null;
       return { t: 'end', reason: raw.reason };
-    case 'history': {
-      const pane = raw.pane;
-      if (!isPaneID(pane)) return null;
-      if (!isString(raw.text) || raw.text.length > MAX_HISTORY) return null;
-      return { t: 'history', pane, text: raw.text };
-    }
     default:
       return null;
   }

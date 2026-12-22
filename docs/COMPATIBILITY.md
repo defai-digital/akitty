@@ -176,6 +176,33 @@ These runs used a temporary renderer archive and the real host component.
 They did not exercise a host PTY or the complete Desktop app, change
 Desktop's tracked Web dependency or authorize registry publication.
 
+### Web 0.6.33 with the phone page built separately
+
+On 21 December 2026 UTC the isolated Desktop checkout at `ab1a73d` used
+the same local resize fix. Its pinned Web 0.6.12 and each Web 0.6.33
+import below passed the Chromium, Firefox, WebKit and three Electron
+checks above. The trial kept Desktop's dependency pin and installation
+unchanged. Select both the Web version and the AkiTTY commit when
+[reproducing an import](../packages/akitty-web/README.md#reproduce-a-desktop-source-import).
+
+| AkiTTY commit | Imported files | SOURCE.json SHA-256 |
+| --- | ---: | --- |
+| `41b10192abe2f013730452cdaca5b3d94d30af46` | 64 | `6c0382ee57115ad29b37f24b07d659a4da0681548f8102a118f92b8143b2be89` |
+| `34838557f34ac328f2122fc82279c28466d83a5a` | 64 | `a45b957ccb6ff2d06ab36d009e13e54d24bf67b609cf00927ca5bdb1826dfdb2` |
+
+The Desktop verification hook and TypeScript 5.9.3 accepted each staged
+import. Each passed 733 Web tests with two skips. The Mac phone page
+remained outside both exports.
+
+- At `41b1019`, the Mac app's phone JavaScript, standalone ES module
+  and WASM each matched the corresponding bytes from `906fc12`. The
+  AkiTTY checkout passed 102 phone page tests. The standalone manifest
+  SHA-256 was `a7a70001f07871f7666d4947f86b6b33a0d9a0f77e537a02a7838731509cb09d`.
+- At `3483855`, only the WASM and two provenance files changed among
+  the 64 files. The 80 shared VT fixtures passed at every byte boundary
+  and 106 phone page tests passed. The standalone manifest SHA-256 was
+  `bd791d4b63ec6f32482b83aa01bf447e02af6c1d6a071aef018c57b3e2e7741d`.
+
 ## macOS deployment target checks
 
 The installed app requires **Apple Silicon and macOS 27.2 or later**.
@@ -405,8 +432,10 @@ v2.7.3 daemon. The run checked the same PID, retained output, expired
 pane references and delayed output with the polling fallback. The
 published helper SHA-256 was
 `83e97c9c9b72dac3aa4efce641115ad130b16c566b224b8d2987fe866450c5a1`.
-This check does not exercise Sparkle installation or a pair of signed
-applications with approvals enabled.
+A separate [signed Sparkle upgrade](WORKSPACE_QUALIFICATION.md#signed-280-installation-and-upgrade)
+from v2.7.3 to v2.8.0 preserved the original daemon, socket and shell
+in a terminal-only workspace. A signed upgrade with approvals enabled
+still needs a dedicated run.
 
 The [native approval tests](../macos/Tests/AkittyKitTests/WorkspaceApprovalTests.swift)
 replace an ad hoc app bundle while its daemon runs. They check shell continuity,

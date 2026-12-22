@@ -1013,7 +1013,8 @@ struct Ring {
     space: Condvar,
 }
 struct RingShared {
-    free: Vec<Box<[u8]>>,
+    // Reserve a slot for backpressure before its first read needs storage.
+    free: Vec<Option<Box<[u8]>>>,
     ready: VecDeque<(Box<[u8]>, usize)>,
     /// Slots the parser took but has not returned, so `idle` cannot claim they were applied.
     in_flight: usize,
@@ -1036,7 +1037,7 @@ impl Ring {
         Ok(Self::build(Some(Wake::new()?)))
     }
     fn build(idle: Option<Wake>) -> Self {
-        let free = (0..RING_SLOTS).map(|_| vec![0u8; SLOT_BYTES].into_boxed_slice()).collect();
+        let free = vec![None; RING_SLOTS];
         Self {
             shared: Mutex::new(RingShared {
                 free, ready: VecDeque::with_capacity(RING_SLOTS), in_flight: 0, end: None, bridging: false,
@@ -1070,16 +1071,25 @@ impl Ring {
     fn lock(&self) -> std::sync::MutexGuard<'_, RingShared> {
         self.shared.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+    // Materialize outside the lock. Recycled slots retain the full read
+    // buffer, so a busy reader never allocates more than the fixed ring.
+    fn buffer(slot: Option<Box<[u8]>>) -> Box<[u8]> {
+        slot.unwrap_or_else(|| vec![0; SLOT_BYTES].into_boxed_slice())
+    }
     /// Take a free slot, or `None` when the parser still holds every one of them.
     fn checkout(&self) -> Option<Box<[u8]>> {
-        self.lock().free.pop()
+        let slot = self.lock().free.pop()?;
+        Some(Self::buffer(slot))
     }
     /// Wait up to `within` for a free slot. Bounded so a drain can never outlive its window.
     fn checkout_within(&self, within: Duration) -> Option<Box<[u8]>> {
         let deadline = Instant::now() + within;
         let mut shared = self.lock();
         loop {
-            if let Some(slot) = shared.free.pop() { return Some(slot); }
+            if let Some(slot) = shared.free.pop() {
+                drop(shared);
+                return Some(Self::buffer(slot));
+            }
             let now = Instant::now();
             if now >= deadline { return None; }
             shared = self.space.wait_timeout(shared, deadline - now).unwrap_or_else(|poisoned| poisoned.into_inner()).0;
@@ -1094,7 +1104,7 @@ impl Ring {
     /// counting it here would let `idle` claim a slot another thread is still parsing was applied.
     fn recycle(&self, slot: Box<[u8]>) {
         let mut shared = self.lock();
-        shared.free.push(slot);
+        shared.free.push(Some(slot));
         shared.in_flight = shared.in_flight.saturating_sub(1);
         // The parser just ran dry while the reader bridges: interrupt its poll so it publishes now.
         let idle = shared.bridging && shared.in_flight == 0 && shared.ready.is_empty();
@@ -1107,7 +1117,7 @@ impl Ring {
     /// list changes; the parser's outstanding slots keep their count.
     fn release(&self, slot: Box<[u8]>) {
         let mut shared = self.lock();
-        shared.free.push(slot);
+        shared.free.push(Some(slot));
         drop(shared);
         self.space.notify_one();
     }
@@ -1131,14 +1141,15 @@ impl Ring {
     }
     /// Wait until the parser has applied everything published, so a reply still reaches the
     /// program before the post-exit drain decides it is finished. Bounded by `within`.
-    fn wait_parsed(&self, within: Duration) {
+    fn wait_parsed(&self, within: Duration) -> bool {
         let deadline = Instant::now() + within;
         let mut shared = self.lock();
         while !shared.ready.is_empty() || shared.in_flight > 0 {
             let now = Instant::now();
-            if now >= deadline { return; }
+            if now >= deadline { return false; }
             shared = self.space.wait_timeout(shared, deadline - now).unwrap_or_else(|poisoned| poisoned.into_inner()).0;
         }
+        true
     }
     /// Wait for a published slot or the reader's end, bounded by `within`.
     fn wait_ready(&self, within: Duration) {
@@ -1317,8 +1328,11 @@ struct ReaderControl {
     wake: Wake,
 }
 impl ReaderControl {
+    fn closing(&self) -> bool {
+        self.stop.load(Ordering::SeqCst) || self.abandon.load(Ordering::SeqCst)
+    }
     fn stopping(&self) -> bool {
-        self.stop.load(Ordering::SeqCst) || self.finish.load(Ordering::SeqCst) || self.abandon.load(Ordering::SeqCst)
+        self.closing() || self.finish.load(Ordering::SeqCst)
     }
     fn signal(&self) {
         self.wake.signal();
@@ -1344,7 +1358,7 @@ fn read_loop(fd: i32, ring: &Ring, control: &ReaderControl, wake: &Wake, deliver
             return;
         }
         if control.finish.load(Ordering::SeqCst) {
-            ring.end(drain_after_exit(fd, ring, wake, delivered, &control.abandon));
+            ring.end(drain_after_exit(fd, ring, wake, delivered, || control.closing()));
             return;
         }
         let mut poll = [
@@ -1392,7 +1406,7 @@ fn read_loop(fd: i32, ring: &Ring, control: &ReaderControl, wake: &Wake, deliver
                 // that just died may still have output in flight. Run the same bounded post-exit
                 // drain the child-exit path uses, so a trailing query is published and answered
                 // instead of ending the ring on the first empty read.
-                ring.end(drain_after_exit(fd, ring, wake, delivered, &control.abandon));
+                ring.end(drain_after_exit(fd, ring, wake, delivered, || control.closing()));
                 return;
             }
             Err(error) => {
@@ -1446,12 +1460,13 @@ impl Drop for ReaderThread {
 /// One value keeps the pass small and every write in its original order.
 struct Pump<'a> {
     model: &'a Arc<Mutex<Model>>,
+    stop: &'a AtomicBool,
     ring: &'a Ring,
     output: VecDeque<(Vec<u8>, usize, bool)>,
     response_pending: usize,
     pending: Arc<AtomicUsize>,
-    /// Set once a reply byte actually reached the PTY, so the reader's exit drain can keep the
-    /// master open long enough for a descendant to read the answer.
+    /// The reader consumes this signal in the exit drain. A new delivery
+    /// starts a fresh settle window for a descendant to read its answer.
     delivered: Arc<AtomicBool>,
     fd: i32,
 }
@@ -1471,7 +1486,9 @@ impl Pump<'_> {
     /// Consume ready slots for one pass, up to the per-pass budget. Returns whether any byte was
     /// applied, so the worker wakes the host once for the whole batch instead of once per chunk.
     fn parse_pass(&mut self) -> bool {
-        let mut budget = MAX_PARSE_PER_PASS;
+        self.parse_up_to(MAX_PARSE_PER_PASS)
+    }
+    fn parse_up_to(&mut self, mut budget: usize) -> bool {
         let mut fed = false;
         while let Some((slot, len)) = self.ring.take_ready_up_to(budget) {
             self.feed(&slot[..len]);
@@ -1489,22 +1506,36 @@ impl Pump<'_> {
         Ok(wrote)
     }
     /// Best-effort bounded delivery of the replies still queued (see [`flush_replies`]).
-    fn flush(&mut self) -> bool {
-        let delivered = flush_replies(self.fd, &mut self.output, &mut self.response_pending, &self.pending);
-        if delivered { self.delivered.store(true, Ordering::SeqCst); }
-        delivered
+    fn flush(&mut self, deadline: Instant) {
+        if flush_replies(self.fd, &mut self.output, &mut self.response_pending, &self.pending, self.stop, deadline) {
+            self.delivered.store(true, Ordering::SeqCst);
+        }
     }
     /// Apply published slots until the reader reports its end. Used once the live loop is done: a
     /// post-exit query still reaches the model, and a closing pane still applies the prompt its
     /// shell was writing. With `flush`, each batch is also written, which preserves the old
     /// post-exit behavior where a reply reached the program before the master closed.
     ///
-    /// Returns whether the reader really ended. `deadline` is a last-resort safety valve only: the
-    /// reader's own drains are bounded, so a healthy reader always ends first. That ordering is
-    /// what keeps the final flush from racing a slot that is still being published.
-    fn drain_until_end(&mut self, flush: bool, deadline: Instant) -> bool {
+    /// Returns whether the reader really ended. All reply writes and waits
+    /// share one deadline, including the final flush after the reader joins.
+    fn drain_until_end(&mut self, flush: bool, deadline: Instant, signal_reader: impl FnOnce()) -> bool {
+        // The live pass may have parsed a query without reaching POLLOUT.
+        // Its sender can be waiting for that answer before it writes again.
+        if flush && !self.output.is_empty() { self.flush(deadline); }
+        signal_reader();
         loop {
-            if self.parse_pass() && flush { self.flush(); }
+            if flush {
+                // Keep one slot in flight until this batch's replies have
+                // been written. Recycling the last slot wakes the reader.
+                if let Some((slot, len)) = self.ring.take_ready_up_to(MAX_PARSE_PER_PASS) {
+                    self.feed(&slot[..len]);
+                    self.parse_up_to(MAX_PARSE_PER_PASS - len);
+                    self.flush(deadline);
+                    self.ring.recycle(slot);
+                }
+            } else {
+                self.parse_pass();
+            }
             if self.ring.idle() { return true; }
             let now = Instant::now();
             if now >= deadline { return false; }
@@ -1570,10 +1601,10 @@ fn write_front(
     Err(error.to_string())
 }
 
-/// A blocked reply flush waits only a bounded number of consecutive polls. Successful writes
-/// reset that budget, so every already queued reply can be delivered without a fixed count cap.
+/// Check close during a blocked write. A descriptor that continually
+/// reports writable without accepting a byte must not spin until timeout.
 const FLUSH_POLL_MS: libc::c_int = 5;
-const FLUSH_BLOCKED_PASSES: usize = 20;
+const FLUSH_SPURIOUS_LIMIT: usize = 20;
 
 /// How long the post-exit drain waits for a still-attached descendant, and how many windows it
 /// may wait. The short window catches a query written just after the shell exits; once a reply
@@ -1589,7 +1620,7 @@ const DRAIN_IDLE_WAITS: usize = 2;
 /// polls, under this hard cap for a descendant that keeps writing.
 const CLOSE_QUIET_MS: libc::c_int = 5;
 const CLOSE_QUIET_POLLS: usize = 2;
-const CLOSE_DRAIN_MS: u128 = 100;
+const CLOSE_DRAIN_MS: u64 = 100;
 
 /// Best-effort bounded delivery of the parser replies still queued when the worker stops.
 /// User input queued before the child exited is stale and never reaches a process that has
@@ -1601,8 +1632,10 @@ fn flush_replies(
     output: &mut VecDeque<(Vec<u8>, usize, bool)>,
     response_pending: &mut usize,
     pending: &AtomicUsize,
+    stop: &AtomicBool,
+    deadline: Instant,
 ) -> bool {
-    let mut blocked = 0usize;
+    let mut spurious = 0;
     let mut delivered = false;
     loop {
         // Release the backpressure reservation of input the exited child can never read.
@@ -1613,36 +1646,41 @@ fn flush_replies(
             pending.fetch_sub(stale, Ordering::SeqCst);
             output.pop_front();
         }
-        if output.is_empty() {
+        if output.is_empty() || stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
             return delivered;
         }
         match write_front(fd, output, response_pending, pending) {
             Ok(true) => {
                 delivered = true;
-                blocked = 0;
+                spurious = 0;
             }
             Ok(false) => {
-                blocked += 1;
-                if blocked > FLUSH_BLOCKED_PASSES {
-                    return delivered;
-                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let wait = remaining.as_millis().min(FLUSH_POLL_MS as u128) as libc::c_int;
+                if wait == 0 || stop.load(Ordering::SeqCst) { return delivered; }
                 let mut poll = libc::pollfd { fd, events: libc::POLLOUT, revents: 0 };
                 // SAFETY: poll references one valid pollfd for the owned master descriptor.
-                if unsafe { libc::poll(&mut poll, 1, FLUSH_POLL_MS) } < 0
-                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                {
+                let ready = unsafe { libc::poll(&mut poll, 1, wait) };
+                if ready < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
                     return delivered;
                 }
-                // A timeout spends one blocked pass, not the entire remaining budget.
-                // This lets a scheduled reader resume before the bounded flush gives up.
+                if ready > 0 {
+                    spurious += 1;
+                    if poll.revents & libc::POLLOUT == 0 || spurious > FLUSH_SPURIOUS_LIMIT { return delivered; }
+                } else {
+                    spurious = 0;
+                }
             }
             Err(_) => return delivered,
         }
     }
 }
 
-/// Longest the post-exit drain waits for a free slot before it gives up on publishing more.
-const DRAIN_SLOT_MS: u64 = 100;
+/// Recheck close or abandon during a blocked checkout or a settle window.
+const DRAIN_CHECK_MS: u64 = 20;
+/// Preserve the original upper bound of 32 full reads even on a PTY
+/// that delivers a long write in many small fragments.
+const POST_EXIT_BYTES: usize = 32 * SLOT_BYTES;
 /// Absolute reader budget, leaving the worker time to apply its final published slots.
 const POST_EXIT_DRAIN_MS: u64 = 450;
 /// Longest the close drain waits for a free slot between reads.
@@ -1653,16 +1691,24 @@ const CLOSE_SLOT_MS: u64 = 50;
 /// still contains. `Err` is an IO failure to record. A descendant that keeps the slave open can
 /// never make this run past its bounds, and every published batch is applied before the next
 /// idle window starts, so an answer still reaches the program while the master is open.
-fn drain_after_exit(fd: i32, ring: &Ring, wake: &Wake, delivered: &AtomicBool, abandon: &AtomicBool) -> Result<(), String> {
+fn drain_after_exit(fd: i32, ring: &Ring, wake: &Wake, delivered: &AtomicBool, cancelled: impl Fn() -> bool) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_millis(POST_EXIT_DRAIN_MS);
-    drain_after_exit_with(ring, wake, delivered, deadline, || abandon.load(Ordering::SeqCst), |slot| read_pty(fd, slot, true), |wait| {
+    drain_after_exit_with(ring, wake, delivered, deadline, &cancelled, |slot| read_pty(fd, slot, true), |wait| {
+        let until = deadline.min(Instant::now() + Duration::from_millis(wait as u64));
         let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        // SAFETY: poll references one valid pollfd for this owned master.
-        let ready = unsafe { libc::poll(&mut poll, 1, wait) };
-        if ready >= 0 { return Ok(()); }
-        let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::Interrupted { return Ok(()); }
-        Err(format!("PTY drain poll failed: {error}"))
+        while !cancelled() {
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() { break; }
+            let ms = remaining.as_nanos().div_ceil(1_000_000).min(DRAIN_CHECK_MS as u128);
+            // SAFETY: poll references one valid pollfd for this owned master.
+            let ready = unsafe { libc::poll(&mut poll, 1, ms as libc::c_int) };
+            if ready > 0 { break; }
+            if ready < 0 {
+                let error = std::io::Error::last_os_error();
+                if error.kind() != std::io::ErrorKind::Interrupted { return Err(format!("PTY drain poll failed: {error}")); }
+            }
+        }
+        Ok(())
     })
 }
 
@@ -1676,11 +1722,18 @@ where
     P: FnMut(libc::c_int) -> Result<(), String>,
 {
     let mut idle_waits = 0;
-    for _ in 0..32 {
+    let mut settling = false;
+    let mut budget = POST_EXIT_BYTES;
+    while budget > 0 {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() || cancelled() { return Ok(()); }
-        let Some(mut slot) = ring.checkout_within(remaining.min(Duration::from_millis(DRAIN_SLOT_MS))) else { return Ok(()) };
-        match read(&mut slot[..]) {
+        let Some(mut slot) = ring.checkout_within(remaining.min(Duration::from_millis(DRAIN_CHECK_MS))) else { continue };
+        if Instant::now() >= deadline || cancelled() {
+            ring.release(slot);
+            return Ok(());
+        }
+        let limit = budget.min(slot.len());
+        match read(&mut slot[..limit]) {
             Ok(Some(0)) => {
                 ring.release(slot);
                 return Ok(());
@@ -1691,20 +1744,26 @@ where
                 // on the first empty read. Once a reply has been delivered the descendant needs
                 // a longer window to read it before the master disappears with the answer.
                 ring.release(slot);
-                idle_waits += 1;
-                if idle_waits > DRAIN_IDLE_WAITS { return Ok(()); }
-                let wait = if delivered.load(Ordering::SeqCst) { DRAIN_SETTLE_MS } else { DRAIN_IDLE_MS };
-                // Let the parser apply and answer what was published first: its reply is written
-                // in the same pass, so `delivered` reflects this drain rather than a previous one.
-                let window = Duration::from_millis(wait as u64);
-                ring.wait_parsed(window.min(deadline.saturating_duration_since(Instant::now())));
                 let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() || cancelled() { return Ok(()); }
-                // A quiet poll spends one window, rather than bypassing the remaining idle budget.
-                // Re-read after either result: readiness can race and a late writer may now have data.
-                probe(wait.min(remaining.as_millis() as libc::c_int))?;
+                let slice = Duration::from_millis(DRAIN_IDLE_MS as u64).min(remaining);
+                if !ring.wait_parsed(slice) { continue; }
+                // A reply may arrive during the last poll or while the parser
+                // holds a slot. Grant it both intervals within the same deadline.
+                if delivered.swap(false, Ordering::SeqCst) {
+                    settling = true;
+                    idle_waits = 0;
+                }
+                if idle_waits >= DRAIN_IDLE_WAITS { return Ok(()); }
+                idle_waits += 1;
+                let wait = if settling { DRAIN_SETTLE_MS } else { DRAIN_IDLE_MS };
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                let poll_ms = remaining.as_millis().min(wait as u128) as libc::c_int;
+                if poll_ms == 0 || cancelled() { return Ok(()); }
+                // Re-read after either result. A late writer may now have data.
+                probe(poll_ms)?;
             }
             Ok(Some(count)) => {
+                budget -= count;
                 idle_waits = 0;
                 ring.publish(slot, count);
                 wake.signal();
@@ -1727,10 +1786,11 @@ fn drain_to_quiet(fd: i32, ring: &Ring, wake: &Wake) {
     drain_to_quiet_with(
         ring,
         wake,
-        || {
+        Instant::now() + Duration::from_millis(CLOSE_DRAIN_MS),
+        |wait| {
             let mut probe = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
             // SAFETY: poll references one valid pollfd for this owned master.
-            if unsafe { libc::poll(&mut probe, 1, CLOSE_QUIET_MS) } <= 0 { return None; }
+            if unsafe { libc::poll(&mut probe, 1, wait) } <= 0 { return None; }
             Some(probe.revents & libc::POLLHUP != 0)
         },
         |buffer, hung_up| read_pty(fd, buffer, hung_up),
@@ -1740,22 +1800,27 @@ fn drain_to_quiet(fd: i32, ring: &Ring, wake: &Wake) {
 /// The close drain's policy, separated from the descriptor so a test can drive the exact poll and
 /// read sequence. A quiet poll spends one window; a would-block read is not quiet, so the drain
 /// polls again and keeps whatever the shell writes next.
-fn drain_to_quiet_with<P, R>(ring: &Ring, wake: &Wake, mut probe: P, mut read: R)
+fn drain_to_quiet_with<P, R>(ring: &Ring, wake: &Wake, deadline: Instant, mut probe: P, mut read: R)
 where
-    P: FnMut() -> Option<bool>,
+    P: FnMut(libc::c_int) -> Option<bool>,
     R: FnMut(&mut [u8], bool) -> Result<Option<usize>, String>,
 {
-    let started = Instant::now();
     let mut quiet = 0usize;
-    while started.elapsed().as_millis() < CLOSE_DRAIN_MS {
-        let Some(hung_up) = probe() else {
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let wait = remaining.as_millis().min(CLOSE_QUIET_MS as u128) as libc::c_int;
+        if wait == 0 { return; }
+        let Some(hung_up) = probe(wait) else {
             quiet += 1;
             if quiet >= CLOSE_QUIET_POLLS { return; }
             continue;
         };
         quiet = 0;
         for _ in 0..RING_SLOTS {
-            let Some(mut slot) = ring.checkout_within(Duration::from_millis(CLOSE_SLOT_MS)) else { return };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() { return; }
+            let Some(mut slot) = ring.checkout_within(remaining.min(Duration::from_millis(CLOSE_SLOT_MS))) else { break };
+            if Instant::now() >= deadline { ring.release(slot); return; }
             match read(&mut slot[..], hung_up) {
                 Ok(Some(count)) => {
                     if count == 0 {
@@ -1851,6 +1916,7 @@ fn run(
     let reader = pty.reader;
     let mut pump = Pump {
         model: &model,
+        stop: &stop,
         ring: &ring,
         output: VecDeque::new(),
         response_pending: 0,
@@ -1958,19 +2024,17 @@ fn run(
     // Keep applying slots while the reader drains, so it cannot get stuck waiting for a free slot.
     // A natural exit also delivers replies while the master is still open for descendants.
     let closing = stop.load(Ordering::SeqCst);
-    let wait = if closing {
-        CLOSE_WAIT_MS
-    } else {
-        reader.control.finish.store(true, Ordering::SeqCst);
-        POST_EXIT_WAIT_MS
-    };
-    reader.signal();
-    let drained = pump.drain_until_end(!closing, Instant::now() + Duration::from_millis(wait));
+    let wait = if closing { CLOSE_WAIT_MS } else { POST_EXIT_WAIT_MS };
+    let deadline = Instant::now() + Duration::from_millis(wait);
+    let drained = pump.drain_until_end(!closing, deadline, || {
+        if !closing { reader.control.finish.store(true, Ordering::SeqCst); }
+        reader.signal();
+    });
     // Join before inspecting the final error or closing the descriptor. If the worker timed out,
     // apply the at most one ring's worth the reader could still publish on its way out.
     drop(reader);
     if !drained { pump.parse_pass(); }
-    if !closing { pump.flush(); }
+    if !closing { pump.flush(deadline); }
     let read_error = ring.end_error();
     let cleanup_error = if closing {
         // A shell can print from its HUP trap after the quiet drain. On
@@ -3144,6 +3208,7 @@ mod reply_tests {
         let delivered = Arc::new(AtomicBool::new(false));
         let pump = Pump {
             model: &session.model,
+            stop: &session.stop,
             ring,
             output: VecDeque::new(),
             response_pending: 0,
@@ -3212,6 +3277,33 @@ mod reply_tests {
     }
 
     #[test]
+    fn a_quiet_reader_reuses_one_buffer_until_output_overlaps_parsing() {
+        let ring = Ring::with_idle_wake().unwrap();
+        let unused = || ring.lock().free.iter().filter(|slot| slot.is_none()).count();
+        assert_eq!(unused(), RING_SLOTS);
+        let first = ring.checkout_within(Duration::ZERO).unwrap();
+        assert_eq!(first.len(), SLOT_BYTES);
+        let storage = first.as_ptr();
+        ring.release(first);
+        assert_eq!(unused(), RING_SLOTS - 1);
+        for _ in 0..8 {
+            let slot = ring.checkout().unwrap();
+            assert_eq!(slot.as_ptr(), storage);
+            ring.publish(slot, 1);
+            let (slot, _) = ring.take_ready_up_to(1).unwrap();
+            ring.recycle(slot);
+        }
+        assert_eq!(unused(), RING_SLOTS - 1);
+        let held = ring.checkout().unwrap();
+        let second = ring.checkout_within(Duration::ZERO).unwrap();
+        assert_ne!(held.as_ptr(), second.as_ptr());
+        assert_eq!(second.len(), SLOT_BYTES);
+        ring.release(second);
+        ring.release(held);
+        assert_eq!(unused(), RING_SLOTS - 2);
+    }
+
+    #[test]
     fn a_slot_is_handed_out_again_only_after_the_parser_returns_it() {
         let ring = Ring::new();
         let held: Vec<_> = std::iter::from_fn(|| ring.checkout()).collect();
@@ -3219,16 +3311,25 @@ mod reply_tests {
         // Backpressure is a bounded wait, never a new allocation.
         assert!(ring.checkout().is_none());
         assert!(ring.checkout_within(Duration::from_millis(1)).is_none());
-        for slot in held {
+        for (i, mut slot) in held.into_iter().enumerate() {
+            slot[0] = i as u8;
             ring.publish(slot, 1);
         }
         let (slot, len) = ring.take_ready_up_to(usize::MAX).expect("the first published slot");
-        assert_eq!(len, 1);
+        assert_eq!(&slot[..len], &[0]);
         // A slot the parser holds is still not free, so a stalled parse cannot grow the backlog.
         assert!(ring.checkout().is_none());
+        let storage = slot.as_ptr();
         ring.recycle(slot);
-        assert!(ring.checkout().is_some(), "recycling a parsed slot releases the reader");
-        assert!(ring.take_ready_up_to(usize::MAX).is_some(), "published slots keep their order");
+        let reused = ring.checkout().expect("recycling a parsed slot releases the reader");
+        assert_eq!(reused.as_ptr(), storage);
+        ring.release(reused);
+        for i in 1..RING_SLOTS {
+            let (slot, len) = ring.take_ready_up_to(usize::MAX).unwrap();
+            assert_eq!(&slot[..len], &[i as u8]);
+            ring.recycle(slot);
+        }
+        assert_eq!(ring.lock().free.iter().flatten().count(), RING_SLOTS);
     }
 
     #[test]
@@ -3561,10 +3662,10 @@ mod reply_tests {
         let ring = Ring::new();
         let wake = Wake::new().unwrap();
         let delivered = AtomicBool::new(false);
-        let failure = drain_after_exit(master, &ring, &wake, &delivered, &AtomicBool::new(false));
+        let failure = drain_after_exit(master, &ring, &wake, &delivered, || false);
         ring.end(failure);
         let (mut pump, delivered) = pump_for(&session, &ring, master);
-        pump.drain_until_end(true, Instant::now() + Duration::from_millis(200));
+        pump.drain_until_end(true, Instant::now() + Duration::from_millis(200), || {});
         // The answer must be written back, not merely left queued for a parser that never runs.
         let mut received = [0u8; 16];
         // SAFETY: reading into a valid buffer from a descriptor this test owns.
@@ -3588,7 +3689,8 @@ mod reply_tests {
         output.push_back((b"stale input\r".to_vec(), 0, true));
         output.push_back((b"\x1b[1;1R".to_vec(), 0, false));
         output.push_back((b"\x1b[?62;22c".to_vec(), 0, false));
-        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending);
+        let deadline = Instant::now() + Duration::from_millis(POST_EXIT_WAIT_MS);
+        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending, &AtomicBool::new(false), deadline);
         assert!(delivered, "queued replies must actually be written");
         assert!(output.is_empty(), "the flush must drain the queue: {output:?}");
         assert_eq!(response_pending, 0, "delivered replies leave the backlog");
@@ -3611,7 +3713,8 @@ mod reply_tests {
         let mut response_pending = replies.len();
         let mut output: VecDeque<(Vec<u8>, usize, bool)> =
             replies.iter().map(|byte| (vec![*byte], 0, false)).collect();
-        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending);
+        let deadline = Instant::now() + Duration::from_millis(POST_EXIT_WAIT_MS);
+        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending, &AtomicBool::new(false), deadline);
         assert!(delivered, "queued replies must actually be written");
         assert!(output.is_empty(), "the flush must drain the whole queue: {output:?}");
         assert_eq!(response_pending, 0, "every delivered reply leaves the backlog");
@@ -3625,7 +3728,7 @@ mod reply_tests {
     }
 
     #[test]
-    fn final_flush_resets_the_blocked_budget_after_every_written_reply() {
+    fn final_flush_preserves_partial_progress_across_blocked_writes() {
         // A pipe behaves like the PTY output queue here: writing into a full queue blocks until
         // the program end reads, so progress and blocking alternate.
         let mut fds = [0i32; 2];
@@ -3685,7 +3788,8 @@ mod reply_tests {
             .chunks(1024)
             .map(|chunk| (chunk.to_vec(), 0, false))
             .collect();
-        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending);
+        let deadline = Instant::now() + Duration::from_millis(POST_EXIT_WAIT_MS);
+        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending, &AtomicBool::new(false), deadline);
         stop.store(true, Ordering::SeqCst);
         let seen = pump.join().unwrap();
         assert!(delivered, "a live reader must not end the flush on the first blocked attempt");
@@ -3720,7 +3824,8 @@ mod reply_tests {
         drain_to_quiet_with(
             &ring,
             &wake,
-            || probes.next().expect("the drain polls at most twice per window"),
+            Instant::now() + Duration::from_secs(2),
+            |_| probes.next().expect("the drain polls at most twice per window"),
             |buffer, _hung_up| {
                 let step = reads.next().expect("the drain reads only while readable");
                 if let Ok(Some(count)) = step {
@@ -3737,6 +3842,8 @@ mod reply_tests {
         assert_eq!(seen, 12, "the drain kept reading after a would-block: {seen} of 12 bytes");
         assert!(!ring.pending());
         assert_eq!(ring.in_flight(), 0, "an empty read never counts as a parsed slot");
+        // Two queued writes plus a would-block probe use three of the four slots.
+        assert_eq!(ring.lock().free.iter().flatten().count(), 3);
     }
 
     #[test]
@@ -3762,7 +3869,7 @@ mod reply_tests {
         assert!(ring.ended(), "EOF ends the reader");
         let session = Session::new(20, 3, None, None, true, 5000, None).unwrap();
         let (mut pump, _) = pump_for(&session, &ring, master);
-        assert!(pump.drain_until_end(true, Instant::now() + Duration::from_millis(500)), "the reader ended");
+        assert!(pump.drain_until_end(true, Instant::now() + Duration::from_millis(500), || {}), "the reader ended");
         let mut received = [0u8; 16];
         // SAFETY: reading into a valid buffer from a descriptor this test owns.
         let count = unsafe { libc::read(program, received.as_mut_ptr().cast(), received.len()) };
@@ -3770,6 +3877,214 @@ mod reply_tests {
         assert_eq!(&received[..count as usize], b"\x1b[1;1R");
         // SAFETY: closing descriptors this test created.
         unsafe { libc::close(master); libc::close(program) };
+    }
+
+    #[test]
+    fn post_exit_drain_keeps_short_reads_in_order_and_bounds_the_total_bytes() {
+        // Consume the previous read before producing the next. This gives
+        // the reader space without relying on a race with a parser thread.
+        for (chunk, tail) in [(1024, 40 * 1024 + 3), (SLOT_BYTES - 11, 33 * SLOT_BYTES)] {
+            let ring = Ring::new();
+            let wake = Wake::new().unwrap();
+            let mut sent = 0usize;
+            let mut received = 0usize;
+            let consume = |received: &mut usize| {
+                while let Some((slot, len)) = ring.take_ready_up_to(usize::MAX) {
+                    assert!(slot[..len].iter().enumerate().all(|(i, &b)| b == ((*received + i) % 251) as u8));
+                    *received += len;
+                    ring.recycle(slot);
+                }
+            };
+            drain_after_exit_with(&ring, &wake, &AtomicBool::new(false), Instant::now() + Duration::from_secs(2),
+                || false, |buffer| {
+                    consume(&mut received);
+                    let n = chunk.min(tail - sent).min(buffer.len());
+                    for (i, byte) in buffer[..n].iter_mut().enumerate() { *byte = ((sent + i) % 251) as u8; }
+                    sent += n;
+                    Ok(Some(n))
+                }, |_| panic!("a readable stream should not need an idle poll")).unwrap();
+            consume(&mut received);
+            assert_eq!(received, tail.min(32 * SLOT_BYTES));
+            assert_eq!(sent, received);
+            assert_eq!(ring.lock().free.len(), RING_SLOTS);
+        }
+    }
+
+    #[test]
+    fn post_exit_drain_resumes_only_the_unwritten_suffix_after_a_long_block() {
+        use std::io::{ErrorKind, Read, Write};
+        use std::os::fd::AsRawFd;
+        let (mut master, mut peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        master.set_nonblocking(true).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut filled = 0;
+        loop {
+            match master.write(&[b'x'; 4096]) {
+                Ok(0) => panic!("peer closed"),
+                Ok(n) => { filled += n; assert!(filled <= 8 * 1024 * 1024); }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                Err(e) => panic!("cannot fill socket: {e}"),
+            }
+        }
+        let session = Session::new(20, 3, None, None, true, 5000, None).unwrap();
+        let ring = Ring::new();
+        let (mut pump, _) = pump_for(&session, &ring, master.as_raw_fd());
+        // The program already received the two-byte prefix before it stopped reading.
+        pump.output.push_back((b"\x1b[1;1R".to_vec(), 2, false));
+        pump.response_pending = 4;
+        ring.end(Ok(()));
+        let read = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(180));
+            let mut bytes = Vec::new();
+            peer.read_to_end(&mut bytes).unwrap();
+            bytes
+        });
+        assert!(pump.drain_until_end(true, Instant::now() + Duration::from_millis(POST_EXIT_WAIT_MS), || {}));
+        drop(master);
+        let bytes = read.join().unwrap();
+        assert_eq!(&bytes[filled..], b"1;1R");
+        assert!(pump.output.is_empty());
+        assert_eq!(pump.response_pending, 0);
+    }
+
+    #[test]
+    fn post_exit_drain_does_not_write_on_expiry_or_after_close() {
+        use std::os::fd::AsRawFd;
+        for closing in [false, true] {
+            let (master, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+            let session = Session::new(20, 3, None, None, true, 5000, None).unwrap();
+            let ring = Ring::new();
+            let (mut pump, delivered) = pump_for(&session, &ring, master.as_raw_fd());
+            publish(&ring, b"\x1b[6n");
+            ring.end(Ok(()));
+            let deadline = if closing {
+                session.request_stop();
+                Instant::now() + Duration::from_millis(POST_EXIT_WAIT_MS)
+            } else {
+                Instant::now()
+            };
+            assert!(pump.drain_until_end(true, deadline, || {}));
+            assert!(!delivered.load(Ordering::SeqCst), "unexpected reply, closing={closing}");
+        }
+    }
+
+    #[test]
+    fn post_exit_drain_delivers_a_previously_parsed_query_before_waiting_for_more_output() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let (master, mut program) = std::os::unix::net::UnixStream::pair().unwrap();
+        program.set_nonblocking(true).unwrap();
+        let session = Session::new(20, 3, None, None, true, 5000, None).unwrap();
+        let ring = Ring::new();
+        let (mut pump, delivered) = pump_for(&session, &ring, master.as_raw_fd());
+        publish(&ring, b"\x1b[6n");
+        assert!(pump.parse_pass());
+        assert!(!pump.output.is_empty());
+        // The reader is waiting for the program's next write with no new slot.
+        assert!(!pump.drain_until_end(true, Instant::now() + Duration::from_millis(5), || {
+            assert!(delivered.load(Ordering::SeqCst), "the reader starts its quiet polls after delivery");
+        }));
+        let mut answer = [0; 6];
+        program.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"\x1b[1;1R");
+        assert_eq!(pump.response_pending, 0);
+    }
+
+    #[test]
+    fn post_exit_drain_gives_a_new_reply_its_own_quiet_windows() {
+        let ring = Ring::new();
+        let wake = Wake::new().unwrap();
+        let delivered = AtomicBool::new(true);
+        let mut waits = Vec::new();
+        drain_after_exit_with(&ring, &wake, &delivered, Instant::now() + Duration::from_secs(2),
+            || false, |_| Ok(None), |wait| {
+                waits.push(wait);
+                if waits.len() == DRAIN_IDLE_WAITS { delivered.store(true, Ordering::SeqCst); }
+                Ok(())
+            }).unwrap();
+        assert_eq!(waits, [DRAIN_SETTLE_MS; 2 * DRAIN_IDLE_WAITS]);
+    }
+
+    #[test]
+    fn post_exit_drain_settles_a_reply_delivered_during_the_last_quiet_poll() {
+        let ring = Ring::new();
+        let wake = Wake::new().unwrap();
+        let delivered = AtomicBool::new(false);
+        let mut waits = Vec::new();
+        drain_after_exit_with(&ring, &wake, &delivered, Instant::now() + Duration::from_secs(2),
+            || false, |_| Ok(None), |wait| {
+                waits.push(wait);
+                if waits.len() == DRAIN_IDLE_WAITS { delivered.store(true, Ordering::SeqCst); }
+                Ok(())
+            }).unwrap();
+        assert_eq!(waits, [DRAIN_IDLE_MS, DRAIN_IDLE_MS, DRAIN_SETTLE_MS, DRAIN_SETTLE_MS]);
+    }
+
+    #[test]
+    fn post_exit_drain_can_resume_after_backpressure_without_exceeding_the_deadline() {
+        let ring = Ring::new();
+        let wake = Wake::new().unwrap();
+        let held: Vec<_> = std::iter::from_fn(|| ring.checkout()).collect();
+        for slot in held { ring.publish(slot, 1); }
+        let polls = std::cell::Cell::new(0);
+        let mut read = false;
+        // Simulate the parser returning one slot on the next stop check.
+        drain_after_exit_with(&ring, &wake, &AtomicBool::new(false), Instant::now() + Duration::from_secs(2), || {
+            polls.set(polls.get() + 1);
+            if polls.get() == 2 {
+                let (slot, _) = ring.take_ready_up_to(1).unwrap();
+                ring.recycle(slot);
+            }
+            false
+        }, |_| { read = true; Ok(Some(0)) }, |_| panic!("EOF needs no idle poll")).unwrap();
+        assert!(read, "one checkout timeout should not discard the remaining drain budget");
+        let unreachable = |_: &mut [u8]| -> Result<Option<usize>, String> { panic!("read after stop") };
+        for cancelled in [true, false] {
+            let deadline = if cancelled { Instant::now() + Duration::from_secs(2) } else { Instant::now() };
+            drain_after_exit_with(&ring, &wake, &AtomicBool::new(false), deadline, || cancelled, unreachable,
+                |_| panic!("poll after stop")).unwrap();
+        }
+    }
+
+    #[test]
+    fn post_exit_drain_does_not_spend_quiet_polls_while_the_parser_is_busy() {
+        let ring = Ring::new();
+        let wake = Wake::new().unwrap();
+        let delivered = AtomicBool::new(false);
+        publish(&ring, b"\x1b[6n");
+        let mut held = Some(ring.take_ready_up_to(4).unwrap().0);
+        let mut waits = Vec::new();
+        let mut reads = 0;
+        drain_after_exit_with(&ring, &wake, &delivered, Instant::now() + Duration::from_secs(2),
+            || false, |_| {
+                reads += 1;
+                if reads == 4 {
+                    delivered.store(true, Ordering::SeqCst);
+                    ring.recycle(held.take().unwrap());
+                }
+                Ok(None)
+            }, |wait| { waits.push(wait); Ok(()) }).unwrap();
+        assert_eq!(waits, [DRAIN_SETTLE_MS, DRAIN_SETTLE_MS]);
+        assert_eq!(ring.in_flight(), 0);
+    }
+
+    #[test]
+    fn the_close_drain_retries_when_the_parser_frees_a_slot_before_close() {
+        let ring = Ring::new();
+        let wake = Wake::new().unwrap();
+        for _ in 0..RING_SLOTS { publish(&ring, b"a"); }
+        let mut attempts = 0;
+        let mut read = false;
+        drain_to_quiet_with(&ring, &wake, Instant::now() + Duration::from_secs(2), |_| {
+            attempts += 1;
+            if attempts == 2 {
+                let (slot, _) = ring.take_ready_up_to(1).unwrap();
+                ring.recycle(slot);
+            }
+            Some(false)
+        }, |_, _| { read = true; Ok(Some(0)) });
+        assert!(read);
+        assert_eq!(attempts, 2);
     }
 
     #[test]
@@ -3781,6 +4096,11 @@ mod reply_tests {
         let mut polls = 0;
         drain_after_exit_with(&ring, &wake, &delivered, Instant::now() + Duration::from_secs(2), || false, |buffer| {
             reads += 1;
+            if reads == 3 {
+                let (slot, len) = ring.take_ready_up_to(usize::MAX).expect("the late query was published");
+                assert_eq!(&slot[..len], b"\x1b[6n");
+                ring.recycle(slot);
+            }
             if reads == 2 {
                 buffer[..4].copy_from_slice(b"\x1b[6n");
                 Ok(Some(4))
@@ -3791,9 +4111,6 @@ mod reply_tests {
             polls += 1;
             Ok(())
         }).unwrap();
-        let (slot, len) = ring.take_ready_up_to(usize::MAX).expect("the late query was published");
-        assert_eq!(&slot[..len], b"\x1b[6n");
-        ring.recycle(slot);
         assert_eq!(polls, 3, "the published burst resets the two-window idle budget");
         assert_eq!(reads, 5, "the drain still ends when its idle budget is spent");
     }
@@ -3805,7 +4122,9 @@ mod reply_tests {
         let failure = drain_after_exit_with(&ring, &wake, &AtomicBool::new(false), Instant::now() + Duration::from_secs(2), || false, |_| Ok(None),
             |_| Err("PTY drain poll failed: test failure".into()));
         assert_eq!(failure.unwrap_err(), "PTY drain poll failed: test failure");
-        assert_eq!(ring.lock().free.len(), RING_SLOTS);
+        let state = ring.lock();
+        assert_eq!(state.free.len(), RING_SLOTS);
+        assert_eq!(state.free.iter().flatten().count(), 1, "return the buffer after a failed drain");
     }
 
     #[test]
@@ -3844,8 +4163,9 @@ mod reply_tests {
         // master is still open. A flush that ran before the drain finished would drop this answer.
         let session = Session::new(20, 3, None, None, true, 5000, None).unwrap();
         let (mut pump, pump_delivered) = pump_for(&session, &ring, master);
-        assert!(pump.drain_until_end(true, Instant::now() + Duration::from_millis(500)));
-        pump.flush();
+        let deadline = Instant::now() + Duration::from_millis(500);
+        assert!(pump.drain_until_end(true, deadline, || {}));
+        pump.flush(deadline);
         assert!(pump_delivered.load(Ordering::SeqCst), "the final flush wrote the answer");
         let mut received = [0u8; 16];
         // SAFETY: reading into a valid buffer from a descriptor this test owns.
@@ -3878,7 +4198,7 @@ mod reply_tests {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let (mut pump, _) = pump_for(&session, &ring, master);
-                pump.drain_until_end(true, Instant::now() + Duration::from_secs(2));
+                pump.drain_until_end(true, Instant::now() + Duration::from_secs(2), || {});
             });
             let mut bursts = 0;
             let failure = drain_after_exit_with(&ring, &wake, &delivered, Instant::now() + Duration::from_secs(2), || false,
@@ -3913,7 +4233,8 @@ mod reply_tests {
         let mut output = VecDeque::from([(b"\x1b[1;1R".to_vec(), 0, false)]);
         // Best effort: a reply nobody can read must not turn a clean exit into a session error,
         // and must not panic on the broken pipe.
-        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending);
+        let deadline = Instant::now() + Duration::from_millis(POST_EXIT_WAIT_MS);
+        let delivered = flush_replies(master, &mut output, &mut response_pending, &pending, &AtomicBool::new(false), deadline);
         assert!(!delivered, "nothing can be delivered to a vanished program");
         // SAFETY: closing the remaining descriptor this test owns.
         unsafe { libc::close(master) };

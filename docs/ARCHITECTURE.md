@@ -149,11 +149,13 @@ Rust owns PTY lifecycle, input backpressure, grid, and terminal protocol events.
 Each PTY is a bounded two-stage pipeline. A reader thread owns every `read(2)`
 and a worker thread owns the model, replies, writes, resize and child status, so
 no read runs with the terminal state held and no parse waits on the kernel.
-Reads move through a fixed ring of four 64 KiB slots whose ownership passes
-between the stages, so a read is never copied and a parser that falls behind
-stops the reader instead of growing memory. Every read that is available at once
-fills one slot up to its full size, which is published when it is full and
-otherwise on would-block, EOF or a read error. macOS hands a PTY master at most
+Each PTY has four read slots. The reader reserves a slot under the ring lock,
+then allocates its 64 KiB buffer outside the lock on first use. Returned slots
+keep their buffers for reuse. A quiet pane can use one buffer, and a sustained
+burst can use all four. Ownership moves between stages without copying the
+read. When the parser falls behind, the reader waits for a free slot.
+The reader fills a slot with the bytes currently available. It publishes
+the slot when full or on would-block, EOF or a read error. macOS hands a PTY master at most
 1 KiB per read, so a slot holding less than 1 KiB is published on its first
 would-block: a prompt, bell or query still arrives with the reads that produced
 it. A saturated stream instead bridges the writer's refill gaps: 16 immediate
@@ -185,8 +187,19 @@ idle wait interruptible. A readiness event without data returns the
 worker to a timed sleep, so a hung-up descriptor cannot keep it busy.
 After eight consecutive reads the worker pauses for 1 ms to bound CPU
 use. A refill wait of at least 1 ms ends the burst. Both waits use the
-remaining grace period. Natural
-exits keep the normal final output drain. If macOS delays reaping, one shared reaper retains
+remaining grace period.
+
+On natural exit the reader drains up to 2 MiB within 450 ms. Short reads
+consume only the bytes they return. A busy parser can delay a read within
+that deadline. The reader waits for two quiet intervals of 20 ms each,
+allowing 100 ms per interval after a terminal reply reaches the PTY. Each
+new reply resets the quiet count. The parser holds a read slot until it
+finishes flushing that batch of replies. All final writes and waits share
+the worker's 500 ms budget. A partial write resumes at the first unwritten
+byte of the reply. The worker discards queued user input. Explicit close
+stops further replies and has a separate 100 ms drain before child cleanup.
+
+If macOS delays reaping, one shared reaper retains
 ownership, with a 64-child limit including pending cleanup. Swift marks a
 session closed before calling Rust cleanup and releases its lock, so late UI
 events cannot block the main thread behind child termination. Repeated view
@@ -790,7 +803,14 @@ phone always sends it. `ack`, `resync` and
 with `history` and receives a `history` reply (with its required `pane` id)
 at most once every 2 seconds across all panes: the last 200 lines and 16 KiB
 of the core's recent text, trimmed from the start at a character boundary so
-the newest text survives. It can also send `paste` with up to 16 KiB of text
+the newest text survives. The bundled page sends a positive safe integer
+`historyId`, which the Mac echoes on the reply or notice. Only the current
+number can complete a request. Timeout, dismissal, pane switching and
+disconnect clear it. If a stalled link delivers several retries together,
+the Mac sends the first rate notice immediately and keeps at most one delayed
+notice for the newest numbered retry. It never repeats a History read
+automatically. Requests that omit the field receive unnumbered responses.
+The phone can also send `paste` with up to 16 KiB of text
 and no NUL; paste uses bracketed paste through the pane, shares the input
 rate limit, is further limited to 2 pastes per second and is refused while an
 agent controls the pane. The phone checks that an encoded paste stays under

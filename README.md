@@ -163,14 +163,14 @@ from Claude Code and Codex in one selected SSH pane.
 [Agent approvals](docs/AGENT_NATIVE.md) ·
 [Workspace test results](docs/WORKSPACE_QUALIFICATION.md)
 
-In separate development tests, 32 shells stayed available through repeated
-reattachments for 22 hours 48 minutes on macOS and 22.5 hours on Linux.
+In separate [72-hour development tests](docs/WORKSPACE_QUALIFICATION.md#three-days-with-the-original-32-shells),
+macOS and Linux each kept the original 32 shells through repeated
+reattachments. A small upward trend in Linux memory use needs review.
 One five-shell project kept its original shells through 100 forced exits of
 the test host over 48 hours. A
 [19-hour test](docs/WORKSPACE_QUALIFICATION.md#concurrent-agent-sessions)
-ran 32 Muse Code processes with local echo responses. The 72-hour target
-is still open. The results include memory samples for the agents and the
-workspace daemon.
+ran 32 Muse Code processes with local echo responses and recorded memory
+use for the agents and the workspace daemon.
 
 ## Siri and Shortcuts
 

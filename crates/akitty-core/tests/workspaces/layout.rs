@@ -149,8 +149,8 @@ fn stacked_columns_require_an_aware_client_and_keep_each_original_shell() {
     }
     let mut pids = Vec::new();
     for id in 1..=4 {
-        data.pane_call(id, json!({"op":"input","text":"printf '\\nPID=%s\\n' \"$$\"\r"}));
-        let pid = wait(|| line_with(&data.pane_screen(id), "PID=")?.parse::<u32>().ok());
+        data.pane_call(id, json!({"op":"input","text":"printf '\\nPID=%s.\\n' \"$$\"\r"}));
+        let pid = wait(|| shell_pid(&data.pane_screen(id), "PID="));
         assert!(!pids.contains(&pid));
         pids.push(pid);
     }
@@ -170,8 +170,8 @@ fn stacked_columns_require_an_aware_client_and_keep_each_original_shell() {
     request["supports_stacks"] = json!(true);
     assert_eq!(ok(picker.rpc(request))["layout"], layout);
     for id in 1..=4 {
-        picker.pane_call(id, json!({"op":"input","text":"printf '\\nAFTER=%s\\n' \"$$\"\r"}));
-        let pid = wait(|| line_with(&picker.pane_screen(id), "AFTER=")?.parse::<u32>().ok());
+        picker.pane_call(id, json!({"op":"input","text":"printf '\\nAFTER=%s.\\n' \"$$\"\r"}));
+        let pid = wait(|| shell_pid(&picker.pane_screen(id), "AFTER="));
         assert_eq!(pid, pids[id as usize - 1]);
     }
     let flat = ok(picker.rpc(json!({"op":"end_panes","panes":[3,4]})));
@@ -246,8 +246,8 @@ fn starter_is_one_creation_and_retains_every_shell_after_a_lost_reply() {
     assert!(opened.get("controls").is_none());
     let mut ids = std::collections::BTreeSet::new();
     for pane in 1..=5 {
-        picker.pane_call(pane, json!({"op":"input","text":"printf '\\nPID=%s\\n' \"$$\"\r"}));
-        let pid = wait(|| line_with(&picker.pane_screen(pane), "PID=")?.parse::<u32>().ok());
+        picker.pane_call(pane, json!({"op":"input","text":"printf '\\nPID=%s.\\n' \"$$\"\r"}));
+        let pid = wait(|| shell_pid(&picker.pane_screen(pane), "PID="));
         assert!(ids.insert(pid));
     }
     assert_eq!(picker.add(5, "split")["pane"], 6);
@@ -310,9 +310,9 @@ fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually(
     for id in 1..=3 {
         // macOS sh can restore the launch geometry during startup. Wait for
         // a real shell response before testing resize ordering and retention.
-        data.pane_call(id, json!({"op":"input","text":format!("printf '\\nPID-{id}=%s\\n' \"$$\"\r")}));
+        data.pane_call(id, json!({"op":"input","text":format!("printf '\\nPID-{id}=%s.\\n' \"$$\"\r")}));
         let label = format!("PID-{id}=");
-        let pid = wait(|| line_with(&data.pane_screen(id), &label)?.parse::<u32>().ok());
+        let pid = wait(|| shell_pid(&data.pane_screen(id), &label));
         assert!(!pids.contains(&pid));
         pids.push(pid);
 
@@ -344,7 +344,7 @@ fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually(
         let snapshot = data.pane_screen(id);
         assert_eq!(snapshot["cols"], 60 + id);
         assert_eq!(snapshot["rows"], 20 + id);
-        assert_eq!(line_with(&snapshot, &format!("PID-{id}=")).unwrap().parse::<u32>().unwrap(), pids[id as usize - 1]);
+        assert_eq!(shell_pid(&snapshot, &format!("PID-{id}=")).unwrap(), pids[id as usize - 1]);
         assert!(line_with(&snapshot, &format!("PID-{}=", id % 3 + 1)).is_none());
     }
     let mut ended = data.watch(&daemon, 1);
@@ -354,9 +354,9 @@ fn tabs_splits_sizes_pids_and_output_survive_detach_then_panes_end_individually(
     assert_eq!(state["layout"]["tabs"][0]["panes"], json!([2]));
     assert_eq!(ended.0.read(&mut [0]).unwrap(), 0);
     assert_eq!(data.rpc(json!({"op":"pane_call","pane":1,"request":{"op":"snapshot","id":0}}))["ok"], false);
-    data.pane_call(2, json!({"op":"input","text":"printf '\\nalive=%s\\n' \"$$\"\r"}));
+    data.pane_call(2, json!({"op":"input","text":"printf '\\nalive=%s.\\n' \"$$\"\r"}));
     assert_eq!(ok(kept.rpc(json!({"op":"wait_update"})))["changed"], true);
-    let pid = wait(|| line_with(&data.pane_screen(2), "alive=")?.parse::<u32>().ok());
+    let pid = wait(|| shell_pid(&data.pane_screen(2), "alive="));
     assert_eq!(pid, pids[1]);
     assert_eq!(data.add(2, "tab")["pane"], 4);
     ok(data.rpc(json!({"op":"end"})));
@@ -396,7 +396,7 @@ fn end_drains_hangup_messages_only_for_selected_panes_and_keeps_natural_exit_out
     // complete. Killing a blocked writer must not count as a graceful exit.
     fs::write(&script, r#"#!/bin/sh
 trap 'echo start >>"closed-$$"; printf "%32768s\n" goodbye && echo done >>"closed-$$"; exit 0' HUP
-echo "ready=$$"
+echo "ready=$$."
 read -r value
 echo "result=$value"
 exit 7
@@ -406,7 +406,7 @@ exit 7
     ok(data.rpc(json!({"op":"create_layout","name":"group","shell":script,"cwd":daemon.path})));
     for id in 1..4 { data.add(id, "split"); }
     let closed = (1..=4).map(|id| {
-        let pid = wait(|| line_with(&data.pane_screen(id), "ready=")?.parse::<u32>().ok());
+        let pid = wait(|| shell_pid(&data.pane_screen(id), "ready="));
         daemon.path.join(format!("closed-{pid}"))
     }).collect::<Vec<_>>();
     let response = ok(data.rpc(json!({"op":"end_panes","panes":[1,3]})));
@@ -543,8 +543,8 @@ fn reduced_file_table_only_advertises_panes_that_can_start() {
         } else {
             assert_eq!(ok(second)["pane"], 2);
             let _watch = data.watch(&daemon, 2);
-            data.pane_call(2, json!({"op":"input","text":"printf '\\nREADY=%s\\n' \"$$\"\r"}));
-            wait(|| line_with(&data.pane_screen(2), "READY=")?.parse::<u32>().ok());
+            data.pane_call(2, json!({"op":"input","text":"printf '\\nREADY=%s.\\n' \"$$\"\r"}));
+            wait(|| shell_pid(&data.pane_screen(2), "READY="));
         }
         assert_eq!(ok(data.rpc(json!({"op":"list"})))[0]["pane_count"], count);
         assert_eq!(ok(data.rpc(json!({"op":"end"}))), json!({}));
@@ -596,8 +596,8 @@ fn fd_limit_pane_capacity_is_explicit_and_returns_after_end() {
     let initial = opened["layout"].clone();
     let watchers: Vec<_> = (1..=5).map(|id| data.watch(&daemon, id)).collect();
     assert_eq!(ok(data.rpc(json!({"op":"list"})))[0]["pane_count"], 5);
-    data.pane_call(1, json!({"op":"input","text":"printf '\\nBEFORE=%s\\n' \"$$\"\r"}));
-    let pid = wait(|| line_with(&data.pane_screen(1), "BEFORE=")?.parse::<u32>().ok());
+    data.pane_call(1, json!({"op":"input","text":"printf '\\nBEFORE=%s.\\n' \"$$\"\r"}));
+    let pid = wait(|| shell_pid(&data.pane_screen(1), "BEFORE="));
 
     let assert_limit = |response: Value| {
         assert_eq!(response["ok"], false, "{response}");
@@ -616,8 +616,8 @@ fn fd_limit_pane_capacity_is_explicit_and_returns_after_end() {
 
     let (mut data, current) = reattach(&daemon);
     assert_eq!(current, initial);
-    data.pane_call(1, json!({"op":"input","text":"printf '\\nAFTER=%s\\n' \"$$\"\r"}));
-    let after = wait(|| line_with(&data.pane_screen(1), "AFTER=")?.parse::<u32>().ok());
+    data.pane_call(1, json!({"op":"input","text":"printf '\\nAFTER=%s.\\n' \"$$\"\r"}));
+    let after = wait(|| shell_pid(&data.pane_screen(1), "AFTER="));
     assert_eq!(after, pid);
     ok(data.rpc(json!({"op":"end"})));
 

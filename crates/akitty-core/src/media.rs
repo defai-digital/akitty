@@ -198,16 +198,16 @@ mod tests {
 
     static SEED: AtomicU32 = AtomicU32::new(0);
 
+    fn fixture_name(tag: &str) -> String {
+        format!("akitty-{tag}-{}-{}", std::process::id(), SEED.fetch_add(1, Ordering::Relaxed))
+    }
     /// A unique marker-named path in the real temp directory.
     fn marker_path(tag: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "tty-graphics-protocol-akitty-{tag}-{}-{}",
-            std::process::id(),
-            SEED.fetch_add(1, Ordering::Relaxed)
-        ))
+        std::env::temp_dir().join(format!("tty-graphics-protocol-{}", fixture_name(tag)))
     }
     fn write_new(path: &Path, bytes: &[u8]) {
-        std::fs::write(path, bytes).unwrap();
+        use std::io::Write;
+        std::fs::File::create_new(path).unwrap().write_all(bytes).unwrap();
         assert!(path.exists());
     }
 
@@ -271,15 +271,32 @@ mod tests {
 
     #[test]
     fn refused_paths_are_not_deleted() {
-        // Outside every temp root: the working directory of the test process.
-        let outside = std::env::current_dir().unwrap().join("tty-graphics-protocol-akitty-outside");
+        // A checkout can itself be under /tmp. Use a private directory
+        // outside the accepted roots even when HOME is also temporary.
+        use std::os::unix::fs::DirBuilderExt;
+        struct Fixture(PathBuf);
+        impl Drop for Fixture {
+            fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+        }
+        let fixture = [PathBuf::from("/var/tmp"), std::env::current_dir().unwrap(), PathBuf::from("/dev/shm")]
+            .into_iter()
+            .filter_map(|dir| dir.canonicalize().ok())
+            .filter(|dir| !under_temp_dirs(dir))
+            .map(|dir| dir.join(fixture_name("outside")))
+            .find_map(|path| std::fs::DirBuilder::new().mode(0o700).create(&path).ok().map(|_| Fixture(path)))
+            .expect("a writable directory outside the accepted temp roots");
+        let outside = fixture.0.join("tty-graphics-protocol-target");
         write_new(&outside, &[1u8; 8]);
-        assert!(read_temp_file(outside.as_os_str().as_encoded_bytes(), 0, 0, 64).is_err());
-        assert!(outside.exists(), "unaccepted paths keep their file");
-        std::fs::remove_file(&outside).unwrap();
+        let link = marker_path("link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        let direct = read_temp_file(outside.as_os_str().as_encoded_bytes(), 0, 0, 64);
+        let linked = read_temp_file(link.as_os_str().as_encoded_bytes(), 0, 0, 64);
+        std::fs::remove_file(&link).unwrap();
+        assert!(direct.is_err() && linked.is_err());
+        assert_eq!(std::fs::read(&outside).unwrap(), [1u8; 8]);
 
         // Inside the temp root but missing the marker name.
-        let plain = std::env::temp_dir().join("akitty-plain-name");
+        let plain = std::env::temp_dir().join(fixture_name("plain"));
         write_new(&plain, &[1u8; 8]);
         assert!(read_temp_file(plain.as_os_str().as_encoded_bytes(), 0, 0, 64).is_err());
         assert!(plain.exists());
@@ -289,17 +306,6 @@ mod tests {
         assert!(read_temp_file(b"tty-graphics-protocol", 0, 0, 64).is_err());
         assert!(read_temp_file(b"\xff\xfe", 0, 0, 64).is_err());
         assert!(read_temp_file(b"/tmp/\0tty-graphics-protocol", 0, 0, 64).is_err());
-
-        // A symlink inside temp that resolves elsewhere fails the canonical check,
-        // and the target survives untouched.
-        let target = std::env::current_dir().unwrap().join("tty-graphics-protocol-akitty-target");
-        write_new(&target, &[2u8; 8]);
-        let link = marker_path("link");
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert!(read_temp_file(link.as_os_str().as_encoded_bytes(), 0, 0, 64).is_err());
-        assert!(target.exists() && link.exists());
-        std::fs::remove_file(&link).unwrap();
-        std::fs::remove_file(&target).unwrap();
     }
 
     #[test]

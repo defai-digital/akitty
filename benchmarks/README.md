@@ -45,7 +45,9 @@ the feed and the narrow/restore pair.
 For the [24 pairs from 18 December](../docs/PERFORMANCE.md#workspace-pty-and-headless-checks),
 use separate clean checkouts at `62e5da1` and `0ae4889`. For the
 [19 December repeat](../docs/PERFORMANCE.md#repeat-after-workspace-transport-changes),
-keep `62e5da1` and use `ed62246` as the candidate. Keep Node
+keep `62e5da1` and use `ed62246` as the candidate. The later comparisons
+used `9686e27` and [the 2.8.0 tag](../docs/PERFORMANCE.md#throughput-at-the-280-tag)
+at `3483855` against the same baseline. Keep Node
 22.24.0 on PATH and use the candidate's `scripts/rust-toolchain.sh`
 for both builds. Its loader setup lets Rust 1.100.1 find the matching
 LLVM library when stripping binaries on macOS. In Bash, set `BASE` and
@@ -79,8 +81,9 @@ done
 Build both versions before timing. Check the PTY logs for all three
 payloads and the JSON for state agreement. Keep the entire series.
 The archives for [18 December](results/workspace-core-2026-12-18.json),
-[19 December](results/workspace-core-ed62246-2026-12-19.json) and
-[21 December](results/workspace-core-9686e27-2026-12-21.json) group repeated
+[19 December](results/workspace-core-ed62246-2026-12-19.json),
+[21 December](results/workspace-core-9686e27-2026-12-21.json) and the
+[release tags](results/workspace-core-3483855-2026-12-21.json) group repeated
 build and workload metadata once per series.
 `python3 scripts/test_workspace_benchmarks.py` recomputes each comparison
 and checks that the bytes per workload and final state digests match.
@@ -525,6 +528,12 @@ does not use them. When preserving an interrupted measurement, include
 this object as `interruption.partial_endpoints` alongside its reason.
 The reporter checks these rows against the planned workload and prints
 the excluded sample counts. An exit without a status leaves the cause unknown.
+If process accounting fails, the diagnostic names the phase, sample,
+elapsed time, process role and counter or system call. A child number
+is its one-based position among the sorted process IDs for its role.
+It cannot identify a pane. Keep the failing sample out of the report
+even when some roles have already returned counters.
+
 The synthetic client uses these exit codes for failed runs.
 
 | Code | Observation |

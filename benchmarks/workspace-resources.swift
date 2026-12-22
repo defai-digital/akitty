@@ -51,10 +51,16 @@ import Darwin
         return result
     }
 
-    private func totals(_ pids: [Int32]) throws -> [String: Any] {
+    private func totals(_ role: String, _ pids: [Int32]) throws -> [String: Any] {
         var cpu = 0.0, rss: UInt64 = 0, footprint: UInt64 = 0
-        for pid in pids {
-            let sample = try Resources(pid: pid)
+        for (index, pid) in pids.enumerated() {
+            // Child PIDs are sorted independently of the pane order.
+            func failure(_ reason: String) -> AkittyError {
+                .core("\(role) \(index + 1) of \(pids.count): \(reason)")
+            }
+            let sample: Resources
+            do { sample = try Resources(pid: pid) }
+            catch { throw failure(error.localizedDescription) }
             // The kernel writes the structure selected by the flavor.
             var usage = rusage_info_v2()
             let status = withUnsafeMutablePointer(to: &usage) { pointer in
@@ -62,13 +68,12 @@ import Darwin
                     proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
                 }
             }
-            guard status == 0, usage.ri_phys_footprint > 0, usage.ri_proc_start_abstime > 0 else {
-                throw AkittyError.core("process memory footprint unavailable")
-            }
+            guard status == 0 else { throw failure("proc_pid_rusage failed (errno \(errno))") }
+            guard usage.ri_phys_footprint > 0 else { throw failure("missing physical footprint") }
+            guard usage.ri_proc_start_abstime > 0 else { throw failure("missing process start time") }
             if let previous = processes[pid] {
-                guard previous.start == usage.ri_proc_start_abstime, previous.cpu <= sample.cpu else {
-                    throw AkittyError.core("process lifetime or CPU counter changed unexpectedly")
-                }
+                guard previous.start == usage.ri_proc_start_abstime else { throw failure("process start time changed") }
+                guard previous.cpu <= sample.cpu else { throw failure("CPU counter decreased") }
             }
             processes[pid] = (usage.ri_proc_start_abstime, sample.cpu)
             footprint += usage.ri_phys_footprint
@@ -110,8 +115,11 @@ import Darwin
             if active, i > 0, advancing != views.count {
                 throw failure("no fresh output", pane: current.indices.first { current[$0] <= last[$0] })
             }
-            rows.append(["seconds": elapsed, "advancing": advancing, "snapshots": snapshots, "host": try totals([getpid()]),
-                         "daemon": try totals([daemon]), "relays": try totals(relays), "producers": try totals(producers)])
+            do {
+                rows.append(["seconds": elapsed, "advancing": advancing, "snapshots": snapshots,
+                             "host": try totals("host", [getpid()]), "daemon": try totals("daemon", [daemon]),
+                             "relays": try totals("relay", relays), "producers": try totals("producer", producers)])
+            } catch { throw failure(error.localizedDescription) }
             last = current
         }
     }

@@ -237,7 +237,7 @@ class WorkspaceReports(unittest.TestCase):
     def test_native_intents_used_the_same_linux_clients_and_all_seven_turns(self):
         self.check_native_ssh("fcdc8de", "100")
         for source in ("5cc46ac", "6bd4a64", "19f1522", "b04a815", "ed62246", "13e24d2", "8acf561", "25ee3b2",
-                       "f8ffd84", "52ec221"):
+                       "f8ffd84", "52ec221", "3483855"):
             with self.subTest(source=source):
                 self.check_native_ssh(source, "0ae4889")
 
@@ -439,7 +439,7 @@ class WorkspaceReports(unittest.TestCase):
     def test_appkit_recovery_accounts_for_every_interrupted_host(self):
         self.check_recovery("e74733e", "appkit-recovery-100.json")
         for source in ("19f1522", "ed62246", "e034fb3", "10e7a69", "8acf561", "25ee3b2",
-                       "8f40f57", "f8ffd84", "52ec221", "2b453d0"):
+                       "8f40f57", "f8ffd84", "52ec221", "2b453d0", "3483855"):
             with self.subTest(source=source):
                 self.check_recovery(source, f"appkit-recovery-100-{source}.json")
 
@@ -472,6 +472,49 @@ class WorkspaceReports(unittest.TestCase):
         self.assertIn(f"{min(shutdown)*1000:.0f}–{max(shutdown)*1000:.0f} ms", text)
         self.check_settled(data["daemon_before"], data["daemon_after"])
 
+    def test_sparkle_replacement_kept_the_old_daemon_and_shell_until_explicit_end(self):
+        name = "qualification/sparkle-workspace-273-280.json"
+        report = json.loads((DOCS / name).read_bytes())
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        self.assertIn(f"({name})", text)
+        self.assertEqual((report["from"], report["to"], report["result"], report["shells"]),
+                         ("2.7.3", "2.8.0", "pass", 1))
+        self.assertEqual(report["restored_markers"], ["before", "detached", "installed"])
+        for item in ("same_socket", "same_daemon", "same_shell", "fresh_input",
+                     "empty_registry_after_end", "no_children_after_end"):
+            self.assertIs(report[item], True)
+        events = report["sparkle"]
+        self.assertEqual([event for event in events if event in {"found", "downloading", "extracting", "ready_to_install"}],
+                         ["found", "downloading", "extracting", "ready_to_install"])
+        self.assertTrue(set(events).isdisjoint({"error", "timeout", "unexpected_permission_request"}))
+        self.assertNotEqual(report["previous_helper_sha256"], report["next_helper_sha256"])
+        self.assertIn(report["previous_helper_sha256"], (DOCS / "COMPATIBILITY.md").read_text())
+        self.assertIn(report["next_helper_sha256"], text)
+
+    def test_signed_helper_reattachment_and_cleanup_in_three_layouts(self):
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        upgrade = json.loads((DOCS / "qualification/sparkle-workspace-273-280.json").read_bytes())
+        for variant, groups, cycles, interval, step in (
+            ("grouped", 8, 1, .5, 3), ("single", 32, 1, 1, 1), ("churn", 4, 100, .5, 3)
+        ):
+            with self.subTest(workload=variant):
+                path = DOCS / "qualification" / f"workspace-macos-signed-280-{variant}.json"
+                data = json.loads(path.read_bytes())
+                self.assertEqual(data["helper_sha256"], upgrade["next_helper_sha256"])
+                self.assertEqual((data["workspaces"], data["panes_per_workspace"], data.get("cycles", 1)),
+                                 (groups, 32 // groups, cycles))
+                self.assertEqual((data["interval_seconds"], data["reattach_every"]), (interval, step))
+                self.assertEqual(data["verified_output_samples"], sum(data["input_to_snapshot_histogram_upper_ms"].values()))
+                if cycles == 1:
+                    self.assertGreaterEqual(data["verified_reattachments"], 1000)
+                    self.assertGreaterEqual(data["verified_overlap_ns"], (60 if groups == 32 else 300) * 10**9)
+                else:
+                    self.assertEqual(data["seconds_per_cycle"], 2)
+                    self.assertEqual([p["cycle"] for p in data["cycle_samples"]], list(range(1, cycles + 1)))
+                    self.assertEqual({(p["descriptors"], p["threads"]) for p in data["cycle_samples"]}, {(5, 2)})
+                    for index in (0, 9, 99):
+                        self.assertIn(f'{data["cycle_samples"][index]["rss_kib"]:,} KiB', text)
+
     def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
@@ -486,6 +529,28 @@ class WorkspaceReports(unittest.TestCase):
             "appkit-remount-stacks.json", 1000, 8, 36, source="10647a8", schema=4,
             helper="8f4b4dd94a099b1ef41b6b3fa48414d61afc9fbbbc508ecea712a83d5e12544a")
         self.assertEqual(data["verified_host_mounts"], 32000)
+
+    def test_72_hours_of_stacked_splits_keep_both_memory_checks(self):
+        data = self.check_remount(
+            "appkit-remount-stacks72.json", 1200, 8, 216, source="ed62246", schema=4,
+            helper="384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd",
+            flags=("host.rss_kib",))
+        self.assertEqual(data["verified_host_mounts"], 38400)
+        self.assertEqual(data["rounds"] * data["hold_seconds"], 72 * 3600)
+        result = duration["analyze"](data)
+        self.assertEqual(result["assessment"], "inspect")
+        self.assertEqual(result["remount"]["flags"], ["host.rss_kib"])
+        self.assertEqual(result["flags"], ["mounted.host.rss_kib.trend", "detached.host.rss_kib.trend"])
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        for phase, timing in (("mounted", "before"), ("detached", "after")):
+            for who in ("host", "helper"):
+                values = [s[phase][who]["rss_kib"] for s in data["samples"]]
+                blocks = [median(values[i:i + 100]) for i in range(0, len(values), 100)]
+                self.assertEqual(result[f"{phase}.{who}"]["rss_kib"]["medians"], blocks)
+                change = 100 * (blocks[-1] / blocks[4] - 1)
+                rises = sum(b > a for a, b in zip(blocks[4:], blocks[5:]))
+                self.assertIn(f"| {who.title()} {timing} detach | {blocks[4]:,.0f} → {blocks[-1]:,.0f} | "
+                              f"{change:+.3f}% | {rises}/7 |", text)
 
     def test_long_mixed_starters_restore_all_four_pairs_of_projects(self):
         helper = "2661dbc9345a3605abeb2c6544d303574e4418fba692e1f679a79dd3c50bfce2"
@@ -882,6 +947,47 @@ class WorkspaceReports(unittest.TestCase):
         self.assertLessEqual(after["descriptors"], baseline["descriptors"])
         self.assertLessEqual(after["threads"], baseline["threads"] + 1)
 
+    def test_continuous_runs_check_concurrent_time_resource_windows_and_cleanup_per_host(self):
+        section = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text().split(
+            "### Three days with the original 32 shells", 1)[1].split("\n##", 1)[0]
+        for host, platform, label, groups, period, every in (
+            ("linux", "Linux", "Linux", 32, 4, 15), ("macos", "Darwin", "Mac", 8, 3, 10)
+        ):
+            name = f"workspace-{host}-72h-ed62246.json"
+            data = json.loads((DOCS / "qualification" / name).read_bytes())
+            self.assertEqual((data["platform"], data["workspaces"], data["panes_per_workspace"]),
+                             (platform, groups, 32 // groups))
+            self.assertEqual((data["interval_seconds"], data["reattach_every"]), (period, every))
+            windows = data["workspace_windows"]
+            latest = max(w["first_complete_ns"] for w in windows)
+            earliest = min(w["final_send_ns"] for w in windows)
+            self.assertGreaterEqual(earliest - latest, 259200 * 10**9)
+            self.assertEqual(data["verified_overlap_ns"], earliest - latest)
+            result = duration["analyze"](data)
+            self.assertEqual(result["flags"], ["daemon.rss_kib.trend"] if host == "linux" else [])
+            self.assertEqual(result["assessment"], "inspect" if host == "linux" else "within budget")
+            series = result["daemon"]
+            self.assertEqual(series["rss_kib"]["increases"], 6 if host == "linux" else 1)
+            self.assertEqual(len(series["counts"]), 12)
+            self.assertIn(f"| {label} `ed62246` | {groups} × {32 // groups} | {period} / {every} | "
+                          f"{earliest - latest:,} | {result['max_startup_wait_ns']:,} | {result['max_send_gap_ns']:,} |",
+                          section)
+            readings = data["daemon_samples"][1:]
+            cells = [label + " `ed62246`", f"{len(readings):,}", f"{series['largest_gap_seconds']:.3f}"]
+            for field in ("rss_kib", "descriptors", "threads"):
+                medians = [median(p[field] for p in readings if n * 3600 <= p["seconds"] < (n + 6) * 3600)
+                           for n in (24, 66)]
+                self.assertEqual(medians, [series[field]["medians"][i] for i in (4, 11)])
+                cells.append(f"{medians[0]:,g} → {medians[1]:,g}")
+                if field == "rss_kib":
+                    cells.append(f"{series[field]['change_percent']:+.3f}%")
+            self.assertIn("| " + " | ".join(cells) + " |", section)
+            limits = [" / ".join(f"{data[sample][key]:,}" for key in ("rss_kib", "descriptors", "threads"))
+                      for sample in ("daemon_baseline", "daemon_peak", "daemon_after")]
+            self.assertIn(f"| {label} `ed62246` | " + " | ".join(limits) + " |", section)
+            for flag in result["flags"]:
+                self.assertIn(f"`{flag}`", section)
+
     def test_twenty_hour_grouped_shell_runs_keep_each_workload_and_cleanup_separate(self):
         linux = json.loads((DOCS / "qualification/workspace-linux-20h-e74733e.json").read_bytes())
         mac = json.loads((DOCS / "qualification/workspace-macos-cycles-20h-e74733e.json").read_bytes())
@@ -1079,6 +1185,8 @@ class WorkspaceReports(unittest.TestCase):
                               cycles["helper_sha256"])
         self.check_reconnects("52ec221132beb7faaa04e1e7ffb67bda45f264c2", 600,
                               "AppKit SSH at `52ec221`, five minutes away", cycles["helper_sha256"], suffix="-long")
+        self.check_reconnects("34838557f34ac328f2122fc82279c28466d83a5a", 6, "AppKit SSH at `3483855`",
+                              "192d571fa6f697c1d0242659fc6f48205816062bf85fd4bc3192b04d270ca66a")
 
     def check_reconnects(self, source, hold, label, helper, *, suffix=""):
         filename = f"qualification/appkit-ssh-reconnects-{source[:7]}{suffix}.json"

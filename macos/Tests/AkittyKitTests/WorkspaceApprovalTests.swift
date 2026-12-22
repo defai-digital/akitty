@@ -1,4 +1,4 @@
-import AgentIPC
+@testable import AgentIPC
 import AppKit
 import AppIntents
 import XCTest
@@ -74,7 +74,8 @@ import XCTest
                 daemon.arguments = ["serve"]
             }
             daemon.environment = environment
-            try daemon.run()
+            do { try daemon.run() }
+            catch { throw AkittyError.core("Starting the test workspace daemon failed. \(error)") }
         }
 
         func shutdown() {
@@ -95,25 +96,55 @@ import XCTest
             try FileManager.default.removeItem(at: prior)
         }
 
+        // Cancel a stalled list at the readiness deadline. Only the read-only
+        // catalog may be retried, never the create or attach that follows.
+        private func waitForWorkspace(instance: String?, within: Duration) async throws {
+            let client = app.workspaceClient, name = target.name
+            let deadline = ContinuousClock.now + within
+            let timeout = AkittyError.core("Workspace readiness timed out for \(name).")
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                defer { group.cancelAll() }
+                group.addTask {
+                    try await Task.sleep(until: deadline, clock: .continuous)
+                    throw timeout
+                }
+                group.addTask {
+                    while ContinuousClock.now < deadline {
+                        try Task.checkCancellation()
+                        let catalog: WorkspaceCatalog
+                        do { catalog = try await client.catalog(host: nil, existingLocalOnly: true) }
+                        catch {
+                            // A replacement helper can inherit a stale socket path
+                            // until it finishes starting. Keep the last error visible.
+                            try Task.checkCancellation()
+                            if ContinuousClock.now + .milliseconds(20) >= deadline { throw error }
+                            try await Task.sleep(for: .milliseconds(20))
+                            continue
+                        }
+                        let entry = catalog.entries.first { $0.name == name }
+                        let ready = instance.map { entry?.approval_instance == $0 && entry?.attached == false } ?? (entry == nil)
+                        if ready && ContinuousClock.now < deadline { return }
+                        try await Task.sleep(for: .milliseconds(20))
+                    }
+                    throw timeout
+                }
+                try await group.next()
+            }
+        }
+
         func open(instance: String? = nil, allowRequests: Bool = true, shell: String = "/bin/bash",
-                  layouts: Bool = false) async throws -> TerminalView {
+                  layouts: Bool = false, readiness: Duration = .seconds(5)) async throws -> TerminalView {
             let target = target, environment = environment, helper = helper, root = root
-            let session = try await Task.detached {
+            try await waitForWorkspace(instance: instance, within: readiness)
+            try Task.checkCancellation()
+            let session = try await LocalSocket.blocking {
                 var prefs = TerminalPreferences()
                 prefs.shell = shell
                 prefs.folderHistory = false
-                let socket = root.appendingPathComponent("daemon/session.sock").path
-                for _ in 0..<250 {
-                    if FileManager.default.fileExists(atPath: socket),
-                       let probe = try? WorkspaceConnection(localSocket: socket, helper: helper),
-                       let list = try? JSONDecoder().decode([WorkspaceListing].self, from: probe.payload(["op": "list"])),
-                       list.first?.attached != true { break }
-                    try await Task.sleep(nanoseconds: 20_000_000)
-                }
                 return try WorkspaceApproval.open(target, instance: instance, allowRequests: allowRequests,
                                                   preferences: prefs, directory: root.path, helper: helper,
                                                   environment: environment, layouts: layouts)
-            }.value
+            }
             try app.showWorkspaceTerminal(session)
             let pane = try XCTUnwrap(app.windows.last?.active)
             try await wait { pane.poll(); return pane.snapshot?.shell?.ready == true }
@@ -164,10 +195,8 @@ import XCTest
             let path = socket
             // Multiple synchronous test clients can wait for the same human
             // decision. Never occupy the cooperative executor while waiting.
-            let reply: Data = try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    continuation.resume(with: Result { try LocalSocket.request(data, path: path, timeout: timeout) })
-                }
+            let reply = try await LocalSocket.blocking {
+                try LocalSocket.request(data, path: path, timeout: timeout)
             }
             return try XCTUnwrap(JSONSerialization.jsonObject(with: reply) as? [String: Any])
         }
@@ -1916,6 +1945,43 @@ import XCTest
         XCTAssertNil(restored.window?.attachedSheet)
         XCTAssertEqual(service.historyRows().count, 5)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file("wrong").path))
+    }
+
+    func testStalledCatalogCannotStartReviewAndOtherWritersDoNotBlockTheNamedWorkspace() async throws {
+        let fixture = try Fixture()
+        defer { fixture.shutdown() }
+        let client = fixture.app.workspaceClient
+        let socket = fixture.root.appendingPathComponent("daemon/session.sock").path
+        try await fixture.wait { FileManager.default.fileExists(atPath: socket) }
+        _ = try await client.catalog(host: nil, existingLocalOnly: true)
+        let daemon = fixture.daemon
+        do {
+            guard daemon.suspend() else { throw AkittyError.core("Could not pause the private daemon") }
+            defer { _ = daemon.resume() }
+            let start = ContinuousClock.now
+            do {
+                _ = try await fixture.open(layouts: true, readiness: .milliseconds(150))
+                XCTFail("Opened a workspace without a current catalog")
+            } catch AkittyError.core(let message) {
+                XCTAssertTrue(message.contains("readiness"), message)
+                XCTAssertTrue(message.contains(fixture.target.name), message)
+            }
+            XCTAssertLessThan(start.duration(to: .now), .seconds(2))
+        }
+        XCTAssertTrue(fixture.app.windows.isEmpty)
+        let after = try await client.catalog(host: nil, existingLocalOnly: true)
+        XCTAssertTrue(after.entries.isEmpty)
+
+        let other = WorkspaceTarget(host: nil, name: "aaa-unrelated")
+        let sibling = try await client.open(other, create: true, directory: fixture.root.path, instance: nil,
+                                            allowRequests: false, preferences: .init())
+        defer { sibling.discard() }
+        let target = try await fixture.open(layouts: true)
+        let approval = try XCTUnwrap(target.session.workspaceApproval)
+        let rows = try await client.catalog(host: nil, existingLocalOnly: true).entries
+        XCTAssertEqual(rows.first { $0.name == fixture.target.name }?.approval_instance, approval.instance)
+        XCTAssertEqual(Set(rows.filter(\.attached).map(\.name)), [other.name, fixture.target.name])
+        XCTAssertNil(rows.first { $0.name == other.name }?.approval_instance)
     }
 
     func testUnselectedReviewTabExpiresOrDetachesWithoutTakingFocusOrInput() async throws {
