@@ -286,6 +286,50 @@ final class RemoteMultiShareTests: XCTestCase {
 
     // MARK: Failed shares and pane ownership
 
+    @MainActor func testStartingAnotherPanePreservesRetryWhenNoShareIsActive() throws {
+        _ = NSApplication.shared
+        let terminals = try makeTerminals(2)
+        var available = false
+        let controller = makeController(candidates: { terminals }, supply: TunnelSupply(),
+                                        assets: { _ in available ? Data("test".utf8) : nil })
+        defer { controller.stop(); terminals.forEach { $0.shutdown() } }
+
+        controller.start(for: terminals[0], anchor: nil)
+        let failed = try XCTUnwrap(controller.shares.first)
+        XCTAssertTrue(failed.isFailed)
+        available = true
+        controller.start(for: terminals[1], anchor: nil)
+        XCTAssertTrue(controller.isSharing(terminals[1]))
+        XCTAssertTrue(failed.isPanelVisible)
+        let panel = try XCTUnwrap(visiblePanel(number: failed.number))
+        try XCTUnwrap(button(titled: "Retry", in: panel)).performClick(nil)
+        XCTAssertTrue(controller.share(for: terminals[0]) === failed)
+        XCTAssertEqual(controller.activeShares.count, 2)
+    }
+
+    @MainActor func testReclaimingAFailedPaneAtCapacityPreservesUnrelatedRetry() throws {
+        _ = NSApplication.shared
+        let terminals = try makeTerminals(4)
+        var available = true
+        let controller = makeController(candidates: { terminals }, supply: TunnelSupply(),
+                                        assets: { _ in available ? Data("test".utf8) : nil })
+        defer { controller.stop(); terminals.forEach { $0.shutdown() } }
+
+        controller.start(for: terminals[0], anchor: nil)
+        available = false
+        controller.startAnother(for: terminals[1], anchor: nil)
+        let unrelated = try XCTUnwrap(controller.shares.last)
+        controller.startAnother(for: terminals[2], anchor: nil)
+        available = true
+        controller.startAnother(for: terminals[3], anchor: nil)
+        XCTAssertEqual(controller.shares.count, 4)
+        controller.startAnother(for: terminals[2], anchor: nil)
+        XCTAssertTrue(unrelated.isFailed && unrelated.isPanelVisible)
+        XCTAssertTrue(unrelated.holds(terminals[1]))
+        XCTAssertEqual(controller.share(for: terminals[2])?.number, 3)
+        XCTAssertEqual(controller.activeShares.count, 3)
+    }
+
     @MainActor func testFailedSharePaneClaimedByAnotherShareKeepsNewCallbacksAfterClose() throws {
         _ = NSApplication.shared
         let terminals = try makeTerminals(2)

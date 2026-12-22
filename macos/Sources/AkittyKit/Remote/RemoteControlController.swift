@@ -115,9 +115,14 @@ extension Notification.Name {
 
     /// Starts a share for this pane alongside the active shares.
     func startAnother(for terminal: TerminalView, anchor window: NSWindow?) {
-        guard canStartAnother(terminal), let number = allocateNumber() else { return }
+        guard canStartAnother(terminal) else { return }
+        beginShare(for: terminal, anchor: window)
+    }
+
+    private func beginShare(for terminal: TerminalView, anchor window: NSWindow?) {
+        // Reclaiming a failed share's last pane frees its slot before we consider evicting another panel.
+        guard claimTerminal(terminal, for: nil), let number = allocateNumber() else { return }
         let share = makeShare(number: number)
-        guard claimTerminal(terminal, for: share) else { return }
         shares.append(share)
         shares.sort { $0.number < $1.number }
         share.begin(with: terminal, anchor: window)
@@ -133,13 +138,8 @@ extension Notification.Name {
                 return
             }
             guard !terminal.isShutdown else { return }
-            for share in Array(shares) { share.stop() }
-            guard let number = allocateNumber() else { return }
-            let share = makeShare(number: number)
-            guard claimTerminal(terminal, for: share) else { return }
-            shares.append(share)
-            shares.sort { $0.number < $1.number }
-            share.begin(with: terminal, anchor: window)
+            for share in shares where !share.isFailed { share.stop() }
+            beginShare(for: terminal, anchor: window)
             return
         }
         if let owner = share(for: terminal) {
@@ -220,12 +220,12 @@ extension Notification.Name {
         )
     }
 
-    /// Lowest free number in 1...maxShares, discarding the lowest-numbered inactive share
-    /// first when every number is taken.
+    /// At capacity, reuse an ended panel before discarding a failed share's Retry option.
     private func allocateNumber() -> Int? {
         var used = Set(shares.map(\.number))
         if let free = (1...Self.maxShares).first(where: { !used.contains($0) }) { return free }
-        guard let victim = shares.filter({ !$0.isActive }).min(by: { $0.number < $1.number }) else { return nil }
+        let inactive = shares.filter { !$0.isActive }
+        guard let victim = inactive.first(where: { !$0.isFailed }) ?? inactive.first else { return nil }
         stop(victim)
         used = Set(shares.map(\.number))
         return (1...Self.maxShares).first(where: { !used.contains($0) })
@@ -233,7 +233,7 @@ extension Notification.Name {
 
     /// Makes `terminal` available to `share`: refuses when another active share owns it and
     /// releases it from every inactive share. An inactive failed share left without panes is discarded.
-    private func claimTerminal(_ terminal: TerminalView, for share: RemoteShare) -> Bool {
+    private func claimTerminal(_ terminal: TerminalView, for share: RemoteShare?) -> Bool {
         if shares.contains(where: { $0 !== share && $0.isActive && $0.contains(terminal) }) { return false }
         let others = shares.filter { $0 !== share && !$0.isActive }
         for other in others where other.holds(terminal) {

@@ -136,6 +136,11 @@ open, so a keypress cannot approve the wrong phone. With one phone the panel
 reads **Allow** and **Deny**, and Return still approves. Panels open slightly
 offset from each other so you can see them all.
 
+If a share fails, its panel keeps **Retry** for the panes it still holds.
+Sharing its last pane elsewhere closes that panel. When all four phone
+numbers are taken, a new share reuses an ended panel first. If only failed
+panels are available, it replaces the lowest-numbered one.
+
 Use **Shared panes** in the panel to choose which ordinary panes that phone can
 see, up to 16. Each pane has a checkbox labelled with its current title
 (**Terminal** when it has none). Tick a pane to add it to the share; untick it
