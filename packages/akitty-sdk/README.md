@@ -160,7 +160,7 @@ await host.release(receipt.lease)
 
 The native `AgentCommandHost` offers the same policy boundary; the Mac view's
 `runAgentCommand` presents a confirmation sheet. One exclusive agent lease blocks
-human typing/paste/drop until release or **Edit → Reclaim Terminal Control**.
+human typing/paste/drop until release or **Agent → Reclaim Terminal Control**.
 Approvals bind the exact command, session lease and displayed directory, expire
 after 30 seconds and can be consumed only once. An integrated, unedited local
 bash/zsh prompt is required. Shell completion never grants another approval.

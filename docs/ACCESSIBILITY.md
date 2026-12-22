@@ -8,36 +8,35 @@ including when hidden. **VoiceOver user validation remains in progress.**
 
 ## Agent Overview
 
-Open **Window → Agent Overview (⌥⌘A)**. Focus starts in the table. Use arrow keys to
-select a terminal and Return or **Show Terminal** to focus it. Tab moves to available
-actions; macOS Keyboard Navigation settings may affect standard Tab behavior.
-When a pane disappears, its selection clears and actions are disabled until another
-pane is selected. Status updates preserve existing cell objects.
+Open **Agent → Agent Overview (⌥⌘A)**. Focus starts in the table. Use arrow keys
+to select a terminal and Return or **Show Terminal** to focus it. Tab moves to
+available actions; macOS Keyboard Navigation settings may affect standard Tab
+behavior. When a pane disappears, its selection clears and actions are disabled
+until another pane is selected. Status updates preserve existing cell objects.
 
 **Local Workspaces…** opens a list on this Mac. The selected row explains
 when another client has the workspace attached. In that case **Attach**
 is disabled. **Show Window** returns to a workspace already open in this
 app. For an exited workspace you can still attach to read its output.
 
-For a persistent pane on a current helper, use **Shell → Label Workspace
-Pane…**. The text field explains invalid labels and **Save Label** stays
-disabled until the text is valid. The label appears in the tab's accessible
-name, the workspace bar's pane description and the Terminal column of
-Agent Overview. Search by label or by the actual pane number. The
-**Remember this label on this Mac** checkbox starts off for new labels.
-Its help explains storage and expiry. **Shell → Clear Saved Pane Labels…**
-defaults to **Cancel**.
-Workspace creation and the search fields in Find, Agent Overview and
-Request History expose their names while the text editor is active.
-The **Starting layout** pop-up announces the shell and tab counts.
-It defaults to one shell. Changing layouts clears the separate review
-checkbox. A helper compatibility error returns focus to the pop-up.
+For a persistent pane on a current helper, use **Shell → Current Workspace →
+Label Workspace Pane…**. The text field explains invalid labels and **Save
+Label** stays disabled until the text is valid. The label appears in the tab's
+accessible name, the workspace bar's pane description and the Terminal column of
+Agent Overview. Search by label or by the actual pane number. The **Remember
+this label on this Mac** checkbox starts off for new labels. Its help explains
+storage and expiry. **Shell → Current Workspace → Clear Saved Pane Labels…**
+defaults to **Cancel**. Workspace creation and the search fields in Find, Agent
+Overview and Request History expose their names while the text editor is active.
+The **Starting layout** pop-up announces the shell and tab counts. It defaults
+to one shell. Changing layouts clears the separate review checkbox. A helper
+compatibility error returns focus to the pop-up.
 
-In a persistent workspace, **Shell → Split Workspace Pane Below** adds
-a shell directly below the focused pane. Next Pane reads down a column
-and then moves to the top of the next column. Previous Pane reverses
-that order. If you switch tabs or start typing in Find while waiting
-for the new shell, the new pane opens without taking keyboard focus.
+In a persistent workspace, **Shell → Current Workspace → Split Workspace Pane
+Below** adds a shell directly below the focused pane. Next Pane reads down a
+column and then moves to the top of the next column. Previous Pane reverses that
+order. If you switch tabs or start typing in Find while waiting for the new
+shell, the new pane opens without taking keyboard focus.
 
 The **Control (host)** column describes enforced input ownership. **Program reports
 (unverified)** and **Shell directory (unverified)** are information supplied by terminal
@@ -96,7 +95,7 @@ The live approval sheet keeps its own **Deny** button.
 
 ## Agents settings
 
-Open **AkiTTY → Agent Integrations…** to find CLI status, integration controls
+Open **Agent → Agent Integrations…** to find CLI status, integration controls
 and the **Turn on when AkiTTY starts** switch. The switch has an explicit
 accessible name and defaults to off. **Quick Start** names its agent picker
 **Agent**.
@@ -124,7 +123,7 @@ number. Return selects **Cancel** by default.
 A pane's status capsule names its source to assistive technology: program reports
 are read as "Program reports, unverified", and AkiTTY's own input-lease and error
 states as "AkiTTY". **Reclaim Input** in the capsule is a button with the same effect as
-**Edit → Reclaim Terminal Control**. In narrow panes the button shows
+**Agent → Reclaim Terminal Control**. In narrow panes the button shows
 **Reclaim** or a raised hand. Its accessibility label stays **Reclaim
 terminal control**. Widening the pane keeps keyboard focus on the same
 button. If the agent gives up control while the button has focus, focus

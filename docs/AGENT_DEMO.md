@@ -1,9 +1,9 @@
 # Reproducible local agent approval demo
 
-Build the app (`bash scripts/build-app.sh debug`) and open it. Choose **AkiTTY → Enable Local Agent Requests**,
-then leave a local integrated bash/zsh pane at an unedited prompt. The menu
-switch is off again after a restart unless **Settings → Agents → Turn on when
-AkiTTY starts** is on.
+Build the app (`bash scripts/build-app.sh debug`) and open it. Choose **Agent →
+Enable Local Agent Requests**, then leave a local integrated bash/zsh pane at an
+unedited prompt. The menu switch is off again after a restart unless **Settings
+→ Agents → Turn on when AkiTTY starts** is on.
 
 Find the target explicitly:
 
@@ -29,12 +29,15 @@ generated `printf` command writing a random marker inside a private temporary di
 | `completion: unverified` | A shell completion or general execution guarantee was not established. |
 | `reclaim_required: true` | Input remains leased until an explicit human reclaim or trusted-host release. |
 
-Choose **Edit → Reclaim Terminal Control** afterward. Reclaim changes input ownership; it does not kill a process.
-`event_session`, `after_command_id` and `command_sha256` support correlation without turning program reports into proof.
-The generated marker is cleaned up at the end. A queued receipt without the expected effect is a failing demo,
-not success. Malformed responses, lost transport and uncertain dispatches are never retried automatically.
-Marker reads use nonblocking, no-follow opens and verify an owned, single-link regular file before reading.
-Symlinks, hard links and FIFOs cannot establish the expected effect or turn the observation into a blocking pipe read.
+Choose **Agent → Reclaim Terminal Control** afterward. Reclaim changes input
+ownership; it does not kill a process. `event_session`, `after_command_id` and
+`command_sha256` support correlation without turning program reports into proof.
+The generated marker is cleaned up at the end. A queued receipt without the
+expected effect is a failing demo, not success. Malformed responses, lost
+transport and uncertain dispatches are never retried automatically. Marker reads
+use nonblocking, no-follow opens and verify an owned, single-link regular file
+before reading. Symlinks, hard links and FIFOs cannot establish the expected
+effect or turn the observation into a blocking pipe read.
 
 The companion can target a separate test instance with `--socket`; pass that path to the demo as well.
 This is a local observer demonstration, not tamper-resistant execution attestation or interception of the agent's

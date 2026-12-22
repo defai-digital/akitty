@@ -57,6 +57,11 @@ it at
 and then starts sharing. It checks the signature again before every launch.
 If the download fails, click **Retry download**.
 
+To prepare before you share, open **Settings → Remote Control**. It shows which
+copy AkiTTY will use, with its source, path and version, and can download it.
+**Remove Downloaded Copy** deletes only AkiTTY's own copy, including older
+versions. It is unavailable while a share uses that copy.
+
 **Option B: install it with Homebrew.** A Homebrew copy is used before the
 downloaded one, and Homebrew keeps it up to date. **Copy** in the panel copies
 this command; run it in a terminal, then click **Retry**.
@@ -68,8 +73,8 @@ brew install cloudflared
 ## Share a pane
 
 1. Click in the terminal pane you want to use from the phone.
-2. Press **⇧⌘P** to open the command palette, type `remote` (or `phone`, `qr`
-   or `cloudflare`), and choose **Remote Control…**.
+2. Choose **Shell → Share Pane to Phone…**. You can also press **⇧⌘P**, type
+   `remote` (or `phone`, `qr` or `cloudflare`), and choose **Remote Control…**.
 3. Wait for the QR code. The panel shows **Starting a Cloudflare tunnel… This
    can take up to a minute.** AkiTTY shows the QR code only after the new
    tunnel address resolves and answers, so a scanned code opens right away.
@@ -93,10 +98,25 @@ is disabled; use **Stop Sharing** to end the share instead. When 16 panes are
 shared, unchecked boxes are disabled. The phone starts on the first pane you
 added and receives the screen of the selected pane only.
 
-If you start Remote Control in another pane while a share is active, AkiTTY
-adds that pane to the share (if fewer than 16 are shared) and opens the panel.
-If the pane is already shared, AkiTTY just opens the panel. There is no
-separate **Stop and Share** prompt. Persistent workspaces are still refused.
+While a share is active, the Shell menu changes:
+
+- **Add Pane to Phone Share** gives the phone the focused pane. It is disabled
+  if the pane is already shared, 16 panes are shared, or the pane belongs to a
+  persistent workspace. The command palette has the same command.
+- **Show Remote Control…** opens the panel and never adds a pane. The palette's
+  **Remote Control…** does the same during a share.
+- **Stop Sharing** ends the share.
+
+### See what is shared
+
+Closing the panel hides it; **sharing continues**. While a share is active:
+
+- A phone icon stays in the menu bar. Its menu shows the state and the number
+  of shared panes, and has **Show Remote Control…** and **Stop Sharing**.
+- Each shared pane has a phone mark in its top-left corner, and its tab has a
+  phone badge. VoiceOver reads both.
+- The panel opens again by itself when a phone waits for your approval or the
+  share fails. Closing it while a phone waits is the same as **Deny**.
 
 ## Use the pane on your phone
 
@@ -226,8 +246,10 @@ for a new QR code.
 Sharing stops, and the tunnel and `cloudflared` are shut down, when any of
 these happens:
 
-- You click **Stop Sharing** or close the Remote Control panel.
-- You click **Deny**.
+- You choose **Stop Sharing** in the panel, the Shell menu or the menu bar icon,
+  or **Stop Remote Control** in the Dock menu. Closing the panel does not stop
+  sharing.
+- You click **Deny**, or close the panel while a phone waits for approval.
 - The last shared pane closes or its shell exits. Closing one shared pane
   removes it from the share; sharing ends only when none remain.
 - The Mac sleeps, its display sleeps, the screen locks, or you switch users.

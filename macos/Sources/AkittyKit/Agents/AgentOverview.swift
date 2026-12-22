@@ -462,7 +462,7 @@ struct AgentOverviewRow: Equatable {
         onShow(window, terminal)
         refresh()
     }
-    /// The same human gesture as Edit → Reclaim Terminal Control. It revokes the lease and any grant; the process keeps running.
+    /// The same human gesture as Agent → Reclaim Terminal Control. It revokes the lease and any grant; the process keeps running.
     /// Resumes the selected pane's restored conversation; the pane is shown so the human sees what starts.
     @objc func resumeSelected(_ sender: Any?) {
         guard let entry = selectedEntry, let window = entry.window, let terminal = entry.terminal, canResume(terminal) else { return }

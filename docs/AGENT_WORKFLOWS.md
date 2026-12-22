@@ -202,7 +202,7 @@ from the stdout status SDK and from the read-only Web tools.
 5. Read history and output after the receipt's `after_command_id`. Shell
    completion is untrusted and does not release control or authorize the next
    command. Release the lease explicitly after reviewing results.
-   **Edit → Reclaim Terminal Control** revokes the agent lease and any
+   **Agent → Reclaim Terminal Control** revokes the agent lease and any
    outstanding grant; it does not kill the running process.
 
 The C ABI is a trusted embedding boundary, not an authentication endpoint. Do
@@ -228,7 +228,7 @@ and [accessibility](ACCESSIBILITY.md#agent-overview).
 
 ## Quick Terminal and drops
 
-**Shell → Toggle Quick Terminal** shows or hides a persistent terminal window.
+**Window → Toggle Quick Terminal** shows or hides a persistent terminal window.
 Settings → Keyboard offers three global shortcut combinations; a registration
 conflict is shown in Settings and the existing shortcut stays registered. The
 window appears in the current Space on the display under the pointer, including

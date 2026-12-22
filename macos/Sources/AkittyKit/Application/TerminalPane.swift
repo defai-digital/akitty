@@ -326,12 +326,55 @@ struct PaneTitleSchedule {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// Marks a pane the phone can see. It floats in the top-left corner, opposite the status capsule,
+/// and passes every click and drag through to the terminal.
+@MainActor final class PaneSharedMark: NSView {
+    private static let symbol = NSImage(systemSymbolName: "iphone.radiowaves.left.and.right", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.labelColor])))
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+        setAccessibilityElement(true); setAccessibilityRole(.image)
+        setAccessibilityLabel("Shared with phone"); setAccessibilityIdentifier("shared-with-phone")
+    }
+    required init?(coder: NSCoder) { nil }
+    override var acceptsFirstResponder: Bool { false }
+    override var canBecomeKeyView: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    func refresh() { needsDisplay = true }
+    override func draw(_ dirtyRect: NSRect) {
+        // A solid badge in system colours stays legible over any terminal theme, in both appearances
+        // and with Increase Contrast, where the border becomes stronger.
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+            NSColor.windowBackgroundColor.setFill(); path.fill()
+            (contrast ? NSColor.labelColor : NSColor.separatorColor).setStroke()
+            path.lineWidth = contrast ? 2 : 1
+            path.stroke()
+            Self.symbol?.draw(in: bounds.insetBy(dx: 4, dy: 4), from: .zero, operation: .sourceOver, fraction: 1)
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
 @MainActor final class TerminalPane: NSView {
     private var terminalStorage: TerminalView?
     var terminal: TerminalView { terminalStorage! }
     let capsule = PaneStatusCapsule()
     private lazy var capsuleEdge = capsule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8)
     let veil = PaneFocusVeil()
+    let sharedMark = PaneSharedMark()
+    /// Set by the window while the app's Remote Control controller shares this pane.
+    var sharedWithPhone = false {
+        didSet {
+            guard sharedWithPhone != oldValue else { return }
+            sharedMark.isHidden = !sharedWithPhone
+        }
+    }
     /// The latest status text, kept even while the capsule is hidden.
     var status: NSTextField { capsule.label }
     /// Directory passed at creation. Nil means the Settings directory.
@@ -351,12 +394,15 @@ struct PaneTitleSchedule {
         launchDirectory = directory
         super.init(frame: .zero)
         terminalStorage = try TerminalView(headless: headless, directory: directory, profile: profile, restoredText: restoredText, workspaceSession: workspaceSession)
-        for view in [terminal, veil, capsule] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        for view in [terminal, veil, sharedMark, capsule] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         NSLayoutConstraint.activate([
             terminal.topAnchor.constraint(equalTo: topAnchor), terminal.leadingAnchor.constraint(equalTo: leadingAnchor),
             terminal.trailingAnchor.constraint(equalTo: trailingAnchor), terminal.bottomAnchor.constraint(equalTo: bottomAnchor),
             veil.topAnchor.constraint(equalTo: topAnchor), veil.leadingAnchor.constraint(equalTo: leadingAnchor),
             veil.trailingAnchor.constraint(equalTo: trailingAnchor), veil.bottomAnchor.constraint(equalTo: bottomAnchor),
+            sharedMark.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            sharedMark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            sharedMark.widthAnchor.constraint(equalToConstant: 20), sharedMark.heightAnchor.constraint(equalToConstant: 20),
             capsule.topAnchor.constraint(equalTo: topAnchor, constant: 6), capsuleEdge,
             capsule.heightAnchor.constraint(equalToConstant: 24)
         ])
@@ -405,8 +451,8 @@ struct PaneTitleSchedule {
         }
         RunLoop.main.add(timer, forMode: .common); titleTimer = timer
     }
-    /// Increase Contrast or Reduce Transparency changed: restyle the veil and the capsule for the new options.
-    func accessibilityDisplayChanged() { veil.refresh(); renderStatus() }
+    /// Increase Contrast or Reduce Transparency changed: restyle the veil, the shared mark and the capsule.
+    func accessibilityDisplayChanged() { veil.refresh(); sharedMark.refresh(); renderStatus() }
     func receive(_ status: PaneStatus) {
         schedule.receive(status, now: clock())
         renderStatus()

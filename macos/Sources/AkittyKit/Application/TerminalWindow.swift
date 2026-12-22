@@ -177,6 +177,8 @@ import AppKit
         window.contentView = content
         layoutTitlebar()
         NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged), name: .terminalPreferencesChanged, object: nil)
+        // Only the app's own controller marks shared panes and tabs in this window.
+        NotificationCenter.default.addObserver(self, selector: #selector(remoteControlChanged), name: .remoteControlChanged, object: app.remoteControl)
         // Increase Contrast and Reduce Transparency change the veil and capsule styles without changing appearance.
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(accessibilityDisplayChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
         if createInitialTab { try newTab(profile: profile, restoredText: restoredText, workspaceSession: workspaceSession) }
@@ -464,6 +466,22 @@ import AppKit
             }
             self?.refreshPaneFocus()
         }
+        if let app { pane.sharedWithPhone = app.remoteControl.isSharing(pane.terminal) }
+    }
+    @objc private func remoteControlChanged() { refreshRemoteControlMarkers() }
+    /// Keeps pane corners and tab badges in step with the app's Remote Control share. Unchanged
+    /// panes and chips ignore the assignment, so unshared tabs are not laid out or redrawn.
+    private func refreshRemoteControlMarkers() {
+        let controller = app?.remoteControl
+        let active = controller?.isActive == true
+        for pane in panes {
+            pane.sharedWithPhone = active && (controller?.isSharing(pane.terminal) == true)
+        }
+        for (chip, item) in zip(tabChips, tabs.tabViewItems) {
+            let split = item.view as? NSSplitView
+            let shared = active && (split?.terminalPanes.contains { controller?.isSharing($0.terminal) == true } ?? false)
+            chip.sharedWithPhone = shared
+        }
     }
     /// Split the tab holding `terminal` (or the active pane) and return the new
     /// pane. Unlike the key command, a full tab reports why instead of doing nothing.
@@ -601,6 +619,7 @@ import AppKit
             chip.onClose = { [weak self, weak item] in if let item { self?.closeTab(item) } }
             chip.contextMenu = { [weak self, weak item] in self.flatMap { owner in item.map(owner.tabMenu) } ?? NSMenu() }
         }
+        refreshRemoteControlMarkers()
         refreshWindowTitle()
         refreshPaneFocus()
     }
@@ -995,6 +1014,7 @@ import AppKit
             case .resumeAgent: if let terminal { app?.resumeAgent(in: terminal) }
             case .toggleFullScreen: window?.toggleFullScreen(nil)
             case .remoteControl: if let terminal { app?.remoteControl.start(for: terminal, anchor: window) }
+            case .addToPhoneShare: if let terminal { app?.remoteControl.add(terminal, anchor: window) }
             case .settings, .soundSettings, .quickTerminal, .saveLayout, .agentIntegrations, .agentTimeline, .checkUpdates:
                 app?.performAppCommand(command, anchor: self)
             }
@@ -1004,7 +1024,11 @@ import AppKit
         guard let window, window.attachedSheet == nil else { return }
         if palette?.isPresented == true { palette?.dismiss(restoreFocus: true); return }
         let target = commandTarget, selected = tabs.selectedTabViewItem
-        palette = PaletteController(available: { [weak self, weak selected] command in
+        palette = PaletteController(available: { [weak self, weak selected, weak target] command in
+            if command == .addToPhoneShare {
+                guard let self, let target else { return false }
+                return self.app?.remoteControl.canAdd(target) == true
+            }
             guard command.tabMove != nil else { return true }
             guard let self, let selected, self.tabs.selectedTabViewItem === selected else { return false }
             return self.canMoveSelectedTab(command)
@@ -1494,6 +1518,7 @@ import AppKit
         return false
     }
     func windowWillClose(_ notification: Notification) {
+        NotificationCenter.default.removeObserver(self, name: .remoteControlChanged, object: nil)
         workspaceBar?.cancelAttach()
         prepareWorkspaceDetach()
         closing = true; tabChips.forEach { $0.cancelDrag() }; cancelTabDrag()

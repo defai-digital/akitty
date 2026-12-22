@@ -15,7 +15,7 @@ read-only WebMCP adapter is separate and does not expose native macOS panes.
 AkiTTY bundles the MCP companion with the macOS app. The examples use
 its approval queue, request IDs and request status.
 
-1. Launch AkiTTY and choose **AkiTTY → Enable Local Agent Requests**. This grant
+1. Launch AkiTTY and choose **Agent → Enable Local Agent Requests**. This grant
    is off again on every app launch unless you turn on **Turn on when AkiTTY
    starts** in **Settings → Agents**.
 2. Configure your agent to launch the bundled companion with the `mcp` argument.

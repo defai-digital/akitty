@@ -192,6 +192,23 @@ enum TabTitle {
     }
 }
 
+/// The chip's phone badge for a tab that holds a pane shared with Remote Control. It is only
+/// visual; the chip's accessibility label names the state so narrow tabs can hide the badge.
+@MainActor final class TabSharedMark: NSView {
+    private static let symbol = NSImage(systemSymbolName: "iphone.radiowaves.left.and.right", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold).applying(.init(paletteColors: [.labelColor])))
+    init() {
+        super.init(frame: .zero)
+        isHidden = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        Self.symbol?.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
+    }
+}
+
 /// One tab in the bar, laid out like a native macOS tab (Ghostty's): a close button on the left, the centred title,
 /// and the ⌘-number that selects it on the right. The close button shows on the selected tab and on hover; clicking
 /// anywhere else selects the tab, and dragging sideways reorders it.
@@ -206,9 +223,18 @@ enum TabTitle {
     private let title = NSTextField(labelWithString: "")
     private let shortcutLabel = NSTextField(labelWithString: "")
     let activityMark = TabActivityMark()
+    let sharedMark = TabSharedMark()
     private lazy var titleEnd = title.trailingAnchor.constraint(equalTo: activityMark.leadingAnchor, constant: -4)
     private lazy var activityEnd = activityMark.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28)
     private(set) var workspaceMark: WorkspaceTabMark?
+    /// True when any pane in this tab is shared. An unchanged value leaves the chip alone, and
+    /// narrow tabs keep the badge hidden while VoiceOver still hears the state.
+    var sharedWithPhone = false {
+        didSet {
+            guard sharedWithPhone != oldValue else { return }
+            refresh()
+        }
+    }
     var workspaceSummary: WorkspaceTabSummary? {
         didSet {
             guard workspaceSummary != oldValue else { return }
@@ -288,7 +314,7 @@ enum TabTitle {
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         shortcutLabel.font = .systemFont(ofSize: 11); shortcutLabel.textColor = .tertiaryLabelColor; shortcutLabel.alignment = .right
         shortcutLabel.setAccessibilityElement(false)
-        for view in [closeButton, title, activityMark, shortcutLabel] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
+        for view in [closeButton, title, sharedMark, activityMark, shortcutLabel] { view.translatesAutoresizingMaskIntoConstraints = false; addSubview(view) }
         // The label can run out of space before a very narrow tab does.
         // Leave the gap to the mark flexible in that case.
         titleEnd.priority = .init(999)
@@ -300,6 +326,9 @@ enum TabTitle {
             title.centerYAnchor.constraint(equalTo: centerYAnchor),
             activityEnd, activityMark.centerYAnchor.constraint(equalTo: centerYAnchor),
             activityMark.widthAnchor.constraint(equalToConstant: 14), activityMark.heightAnchor.constraint(equalToConstant: 14),
+            sharedMark.leadingAnchor.constraint(equalTo: activityMark.trailingAnchor, constant: 2),
+            sharedMark.centerYAnchor.constraint(equalTo: centerYAnchor),
+            sharedMark.widthAnchor.constraint(equalToConstant: 14), sharedMark.heightAnchor.constraint(equalToConstant: 14),
             shortcutLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6), shortcutLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             shortcutLabel.widthAnchor.constraint(equalToConstant: 20)
         ])
@@ -311,6 +340,13 @@ enum TabTitle {
         closeButton.alphaValue = (isSelected && !isSole) || hovering ? 1 : 0
         // A narrow tab gives its room to the title first.
         shortcutLabel.isHidden = bounds.width < 120
+        let showsShared = sharedWithPhone && bounds.width >= 64 && workspacePaneNumber == nil && workspaceMark == nil
+        if sharedMark.isHidden != !showsShared { sharedMark.isHidden = !showsShared }
+        if workspacePaneNumber == nil && workspaceMark == nil {
+            // Beside a ⌘-number the badge pushes the activity mark left; on compact tabs it takes the number's space.
+            let inset: CGFloat = showsShared && !shortcutLabel.isHidden ? -46 : -28
+            if activityEnd.constant != inset { activityEnd.constant = inset }
+        }
         if workspacePaneNumber != nil || workspaceMark != nil {
             // Use the shortcut's space on compact tabs. Wider tabs show both.
             let wide = !shortcutLabel.isHidden && workspaceSummary != nil
@@ -337,8 +373,9 @@ enum TabTitle {
         title.isHidden = workspaceSummary != nil && bounds.width < 78
         title.textColor = isSelected ? .labelColor : .secondaryLabelColor
         let state = activity.accessibilityName.map { ", \($0.lowercased())" } ?? ""
+        let shared = sharedWithPhone ? ", shared with phone" : ""
         let hint = workspaceSummary.map { ". " + $0.detail } ?? ""
-        setAccessibilityLabel(label + state + hint); setAccessibilityValue(isSelected)
+        setAccessibilityLabel(label + state + shared + hint); setAccessibilityValue(isSelected)
         refreshHelp()
         needsDisplay = true
     }

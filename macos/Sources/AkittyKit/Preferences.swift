@@ -246,7 +246,7 @@ struct PreferencesDraft {
     }
 }
 
-enum SettingsTab: Hashable { case appearance, profiles, sessions, sound, keyboard, agents, updates }
+enum SettingsTab: Hashable { case appearance, profiles, sessions, sound, keyboard, agents, remoteControl, updates }
 /// Lets the app open Settings on a given tab (Edit Profiles… in the profile menus).
 @MainActor final class SettingsNavigation: ObservableObject { @Published var tab = SettingsTab.appearance }
 
@@ -455,6 +455,8 @@ struct SettingsFontChoices {
                     .tabItem { Text("Keyboard") }.tag(SettingsTab.keyboard)
                 AgentIntegrationsView(defaults: defaults)
                     .tabItem { Text("Agents") }.tag(SettingsTab.agents)
+                RemoteControlSettingsView()
+                    .tabItem { Text("Remote Control") }.tag(SettingsTab.remoteControl)
                 Form {
                     Section("Updates") {
                         Toggle("Check for updates automatically", isOn: $state.automaticChecks)
@@ -463,7 +465,11 @@ struct SettingsFontChoices {
                     }
                 }.formStyle(.grouped)
                     .tabItem { Text("Updates") }.tag(SettingsTab.updates)
-            }.padding([.top, .horizontal])
+            }
+                // The default style puts equal-width tabs in the title bar, which collapses all of them
+                // into an overflow button at this window's usual size. Grouped tabs stay visible.
+                .tabViewStyle(.grouped)
+                .padding([.top, .horizontal])
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             HStack {
                 Text(error).foregroundStyle(.red).font(.caption).accessibilityIdentifier("settings-error")
@@ -479,7 +485,7 @@ struct SettingsFontChoices {
                     .disabled(!hasChanges)
                     .accessibilityIdentifier("apply-preferences")
             }.padding()
-        }.frame(minWidth: 640, minHeight: 420)
+        }.frame(minWidth: 740, minHeight: 420) // Eight tab titles fit in 740 points.
             .onReceive(NotificationCenter.default.publisher(for: .terminalPreferencesChanged)) { _ in
                 let current = TerminalPreferences.load(from: defaults)
                 state.mergePasteConfirmation(current.confirmPaste)
@@ -492,12 +498,12 @@ struct SettingsFontChoices {
     private let navigation = SettingsNavigation()
     func select(_ tab: SettingsTab) { navigation.tab = tab }
     init(updater: UpdateController, defaults: UserDefaults = .standard, fonts: SettingsFontChoices? = nil) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Settings"; window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 640, height: 420)
+        window.contentMinSize = NSSize(width: 740, height: 420)
         let host = NSHostingController(rootView: PreferencesView(updater: updater, defaults: defaults, navigation: navigation, fonts: fonts))
         // Prefer the window's content size so Forms receive a bounded height and scroll, instead of
-        // growing to their ideal size and clipping in the fixed 640×500 window.
+        // growing to their ideal size and clipping in the window.
         host.sizingOptions = [.minSize]
         window.contentViewController = host
         window.center(); super.init(window: window)

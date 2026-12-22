@@ -1,6 +1,6 @@
 import AppKit
 
-/// Bind a choice to the pane and neighbours shown when Shell opened.
+/// Bind a choice to the pane and neighbours shown when Current Workspace opened.
 /// While the menu is tracking, a review can change focus or a layout edit can finish.
 @MainActor final class WorkspacePaneMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     let item = NSMenuItem(title: "Move Workspace Pane", action: nil, keyEquivalent: "")

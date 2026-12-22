@@ -1814,6 +1814,47 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertTrue(controllerSessionIsNil(controller), "closing the last pane after a failure finishes the session")
     }
 
+    func testPhoneWaitingForApprovalReopensAClosedPanelWithoutTakingTheKeyboard() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let tunnel = FakeTunnel(), assets = bundledAssets
+        let controller = RemoteControlController(makeTunnel: { tunnel }, assets: { assets[$0] },
+                                                 makeReadiness: { ImmediateReadiness() })
+        defer { controller.stop(); terminal.shutdown() }
+        controller.start(for: terminal, anchor: nil)
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
+        }
+        var qrURL: URL?
+        try await waitUntil {
+            if case .waitingForScan(let url)? = controller.activeState { qrURL = url }
+            return qrURL != nil
+        }
+        let token = try XCTUnwrap(qrURL?.fragment)
+        let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? RemoteControlPanel }.last { $0.isVisible })
+        let requests = panel.keyboardRequests
+        XCTAssertEqual(requests, 1, "starting a share takes the keyboard")
+        panel.performClose(nil)
+        try await waitUntil { !controller.isPanelVisible }
+        XCTAssertTrue(controller.isActive, "closing the panel keeps the share")
+        let port = try XCTUnwrap(tunnel.port)
+        let paired = try await pairPhone(port: port, token: token)
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        try await waitUntil { controller.isPanelVisible }
+        XCTAssertEqual(controller.activeState, .awaitingApproval(code: connected.code))
+        XCTAssertTrue(controller.isPanelVisible)
+        // Return is Allow's shortcut, so a panel that opens by itself must not be key.
+        XCTAssertEqual(panel.keyboardRequests, requests)
+        // Closing the panel on the approval question declines the phone instead of hiding the question.
+        panel.performClose(nil)
+        try await waitUntil { !controller.isActive }
+        XCTAssertFalse(controller.isActive)
+        XCTAssertFalse(controller.isPanelVisible)
+        XCTAssertEqual(tunnel.stops, 1)
+    }
+
     func testRetryOrdersPaneIDsNumerically() {
         let sorted = ["10", "2", "1", "3"].sorted(by: RemoteControlController.paneIDComesBefore)
         XCTAssertEqual(sorted, ["1", "2", "3", "10"])

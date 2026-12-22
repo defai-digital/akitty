@@ -47,7 +47,11 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private var eventMenuItem: NSMenuItem?
     private var requestsMenuItem: NSMenuItem?
     private var windowLayoutsMenu: NSMenu?
+    private var shellMenu: NSMenu?
     private var workspacePaneMenu: WorkspacePaneMenu?
+    private var remoteShareItem: NSMenuItem?
+    private var showRemoteItem: NSMenuItem?
+    private var stopRemoteItem: NSMenuItem?
     var taskOperationInProgress = false
     var taskReview: AgentTaskReviewController?
     private(set) lazy var agentRequests: AgentRequests = {
@@ -229,6 +233,52 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
             .flatMap { $0.panes.map(\.terminal) }
             .filter { !$0.isShutdown }
     })
+    /// The menu bar item for the share above; it only exists while a share is active.
+    private var remoteControlStatus: RemoteControlStatusItem?
+    /// Updates the Shell menu's Remote Control titles and visibility from the controller's state.
+    private func updateRemoteControlItems() {
+        guard let share = remoteShareItem, let show = showRemoteItem, let stop = stopRemoteItem else { return }
+        let active = remoteControl.isActive
+        share.title = active ? NativeCommand.addToPhoneShare.title : "Share Pane to Phone…"
+        share.representedObject = active ? "add" : "share"
+        show.isHidden = !active
+        stop.isHidden = !active
+    }
+    /// Tests inject a window because a background test process cannot assume it owns macOS focus.
+    var keyTerminalWindow: () -> TerminalWindow? = { NSApp.keyWindow?.windowController as? TerminalWindow }
+    /// The Remote Control panel is key right after a share starts; the pane behind it is still the one meant.
+    private func remoteMenuWindow() -> TerminalWindow? {
+        keyTerminalWindow() ?? (NSApp.keyWindow is RemoteControlPanel ? NSApp.mainWindow?.windowController as? TerminalWindow : nil)
+    }
+    private func remoteMenuTarget() -> TerminalView? { remoteMenuWindow()?.focusedTerminal }
+    private func shareablePane(_ terminal: TerminalView?) -> Bool {
+        guard let terminal else { return false }
+        return !terminal.isShutdown && terminal.session.workspace == nil
+    }
+    private func remoteShareDisabledReason(_ terminal: TerminalView?) -> String {
+        guard let terminal else { return "Click a terminal pane to share it with the phone." }
+        if terminal.isShutdown { return "This terminal pane has closed." }
+        if terminal.session.workspace != nil { return "Remote Control does not support persistent workspaces yet." }
+        if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
+        if remoteControl.sharedPaneCount >= RemoteShareSession.maxPanes { return "The phone share already has the maximum number of panes." }
+        return "This pane cannot be added to the phone share."
+    }
+    @objc func sharePaneToPhone(_ sender: NSMenuItem) {
+        let target = remoteMenuWindow()
+        let window = target?.window ?? NSApp.keyWindow
+        let terminal = target?.focusedTerminal
+        if sender.representedObject as? String == "add" {
+            // The item promised Add when it opened: an ended share must not start a new one.
+            guard remoteControl.isActive, let terminal else { return }
+            remoteControl.add(terminal, anchor: window)
+        } else if let terminal {
+            // start only shows the panel during a share, so a stale Share choice can never add a pane.
+            remoteControl.start(for: terminal, anchor: window)
+        }
+    }
+    @objc func showRemoteControl(_ sender: Any?) { remoteControl.show(anchor: NSApp.keyWindow) }
+    @objc func stopRemoteControl(_ sender: Any?) { remoteControl.stop() }
+    @objc func stopRemoteControlFromDock(_ sender: Any?) { remoteControl.stop() }
     private var settingsWindow: PreferencesWindow?
     private(set) var shortcutsGuide: ShortcutsGuideWindow?
     /// Reads the current handler for a type. Tests replace this; the menu action still changes the real handler.
@@ -312,6 +362,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         updates.onReminderChanged = { [weak self] version in self?.windows.forEach { $0.refreshUpdateReminder(version) } }
         makeMenu()
         startWorkspaceAutosave()
+        remoteControlStatus = RemoteControlStatusItem(controller: remoteControl)
         // Only when the person chose it in Settings → Agents; otherwise requests start off, as before.
         if AgentRequestsLaunchSetting.isOn() {
             do { try setAgentRequests(true) } catch { NSAlert(error: error).runModal() }
@@ -529,6 +580,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         menu.addItem(.separator())
         let quick = menu.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminalFromDock(_:)), keyEquivalent: "")
         quick.target = self
+        if remoteControl.isActive {
+            let stop = menu.addItem(withTitle: "Stop Remote Control", action: #selector(stopRemoteControlFromDock(_:)), keyEquivalent: "")
+            stop.target = self
+        }
         let pending = agentRequests.pendingApprovalCount
         if pending > 0 {
             let approval = menu.addItem(withTitle: "Show Pending Approval", action: #selector(showPendingAgentApproval(_:)), keyEquivalent: "")
@@ -766,12 +821,12 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         case .newTab, .split, .closePane, .copy, .paste, .find, .findNext, .findPrevious, .fontIncrease, .fontDecrease,
              .fontReset, .nextTab, .previousTab, .moveTabLeft, .moveTabRight, .nextPane, .previousPane,
              .restartTerminal, .reclaimControl, .resumeAgent,
-             .toggleFullScreen, .remoteControl:
+             .toggleFullScreen, .remoteControl, .addToPhoneShare:
             return false
         }
         return true
     }
-    @objc private func selectTab(_ sender: NSMenuItem) { (NSApp.keyWindow?.windowController as? TerminalWindow)?.selectTab(at: sender.tag) }
+    @objc private func selectTab(_ sender: NSMenuItem) { keyTerminalWindow()?.selectTab(at: sender.tag) }
     @objc private func restartTerminal(_ sender: Any?) { (NSApp.keyWindow?.windowController as? TerminalWindow)?.restartFocusedPane() }
     /// The palette is key while it shows, so the same shortcut closes it from there.
     @objc private func palette(_ sender: Any?) {
@@ -785,6 +840,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         guide.window?.deminiaturize(sender)
         guide.showWindow(sender)
     }
+    @objc func openUserGuide(_ sender: Any?) { NSWorkspace.shared.open(HelpLinks.userGuide) }
+    @objc func openRemoteControlGuide(_ sender: Any?) { NSWorkspace.shared.open(HelpLinks.remoteControl) }
     /// Sets this app as the handler for Unix executables and Terminal shell scripts.
     /// macOS asks the user to confirm each change.
     /// Only types another app still handles are changed. The item is disabled while a change is in progress.
@@ -828,6 +885,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private var alertHost: NSWindow? { NSApp.keyWindow ?? windows.first?.window }
     /// Rebuilt every time the submenu opens so it always reflects the store, including layouts saved or deleted here.
     public func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === shellMenu { updateRemoteControlItems(); return }
         guard menu === windowLayoutsMenu else { return }
         menu.removeAllItems(); menu.autoenablesItems = false
         let save = menu.addItem(withTitle: "Save Windows as Layout…", action: #selector(saveLayoutFromMenu(_:)), keyEquivalent: "")
@@ -937,79 +995,115 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     func makeMenu() {
         let bar = NSMenu(); NSApp.mainMenu = bar
         func menu(_ title: String) -> NSMenu { let item = NSMenuItem(); let submenu = NSMenu(title: title); item.submenu = submenu; bar.addItem(item); return submenu }
-        let app = menu("AkiTTY")
-        app.addItem(withTitle: "About AkiTTY", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
-        let settings = app.addItem(withTitle: "Settings…", action: #selector(self.settings(_:)), keyEquivalent: ","); settings.target = self
-        let sound = app.addItem(withTitle: "Sound Settings…", action: #selector(showSoundSettings(_:)), keyEquivalent: ""); sound.target = self
-        let update = app.addItem(withTitle: "Check for Updates…", action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: ""); update.target = updates
-        let requests = app.addItem(withTitle: "Enable Local Agent Requests", action: #selector(toggleAgentRequests(_:)), keyEquivalent: ""); requests.target = self
-        requestsMenuItem = requests
-        let timeline = app.addItem(withTitle: "Agent Event Timeline…", action: #selector(showAgentTimeline(_:)), keyEquivalent: ""); timeline.target = self
-        let history = app.addItem(withTitle: "Agent Request History…", action: #selector(showRequestHistory(_:)), keyEquivalent: ""); history.target = self
-        let integrations = app.addItem(withTitle: "Agent Integrations…", action: #selector(showAgentIntegrations(_:)), keyEquivalent: ""); integrations.target = self
-        eventMenuItem = timeline
-        let export = app.addItem(withTitle: "Export Agent Events…", action: #selector(exportAgentEvents(_:)), keyEquivalent: ""); export.target = self
-        let defaultTerminal = app.addItem(withTitle: "Make AkiTTY the Default Terminal", action: #selector(setAsDefaultTerminal(_:)), keyEquivalent: "")
-        defaultTerminal.target = self
-        app.addItem(.separator()); app.addItem(withTitle: "Quit AkiTTY", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        let file = menu("Shell"), edit = menu("Edit"), view = menu("View")
         func add(_ command: NativeCommand, key: String, modifiers: NSEvent.ModifierFlags = [.command], to menu: NSMenu) {
             let item = menu.addItem(withTitle: command.title, action: #selector(self.command(_:)), keyEquivalent: key)
             item.keyEquivalentModifierMask = modifiers; item.target = self; item.representedObject = command.rawValue
         }
-        let quick = file.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)), keyEquivalent: ""); quick.target = self
-        add(.newWindow,key: "n",to: file); add(.newTab,key: "t",to: file); add(.split,key: "d",to: file); add(.closePane,key: "w",to: file)
-        file.addItem(.separator())
-        for (title, action) in [("New Workspace…", #selector(newPersistentWorkspace(_:))),
-                                ("Attach Workspace…", #selector(attachPersistentWorkspace(_:))),
-                                ("Label Workspace Pane…", #selector(labelWorkspacePane(_:))),
-                                ("Clear Saved Pane Labels…", #selector(clearSavedPaneLabels(_:))),
-                                (Self.sshReviewTitle, #selector(toggleSSHReview(_:))),
-                                ("Export Workspace Diagnostics…", #selector(exportWorkspaceDiagnostics(_:))),
-                                ("Detach Workspace", #selector(detachPersistentWorkspace(_:))),
-                                ("End Workspace…", #selector(endPersistentWorkspace(_:)))] {
-            file.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
-            if action == #selector(attachPersistentWorkspace(_:)) {
-                let moves = WorkspacePaneMenu { NSApp.keyWindow?.windowController as? TerminalWindow }
-                workspacePaneMenu = moves; file.delegate = moves
-                file.addItem(moves.splitBelow); file.addItem(moves.item)
-            }
-        }
-        file.addItem(.separator())
-        let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")
-        restart.keyEquivalentModifierMask = [.command, .shift]; restart.target = self
-        let resume = file.addItem(withTitle: "Resume Agent Conversation", action: #selector(resumeAgentConversation(_:)), keyEquivalent: ""); resume.target = self
-        let newTask = file.addItem(withTitle: "New Agent Task…", action: #selector(newAgentTask(_:)), keyEquivalent: ""); newTask.target = self
-        let reviewTask = file.addItem(withTitle: "Review Agent Task…", action: #selector(reviewAgentTask(_:)), keyEquivalent: ""); reviewTask.target = self
-        let layouts = NSMenuItem(title: "Window Layouts", action: nil, keyEquivalent: "")
-        let layoutsMenu = NSMenu(title: "Window Layouts"); layoutsMenu.delegate = self
-        layouts.submenu = layoutsMenu; file.addItem(layouts); windowLayoutsMenu = layoutsMenu
-        file.addItem(.separator())
+        let app = menu("AkiTTY")
+        app.addItem(withTitle: "About AkiTTY", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        let update = app.addItem(withTitle: "Check for Updates…", action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: ""); update.target = updates
+        app.addItem(.separator())
+        let settings = app.addItem(withTitle: "Settings…", action: #selector(self.settings(_:)), keyEquivalent: ","); settings.keyEquivalentModifierMask = [.command]; settings.target = self
+        let defaultTerminal = app.addItem(withTitle: "Make AkiTTY the Default Terminal", action: #selector(setAsDefaultTerminal(_:)), keyEquivalent: "")
+        defaultTerminal.target = self
+        app.addItem(.separator())
+        let services = app.addItem(withTitle: "Services", action: nil, keyEquivalent: "")
+        let servicesMenu = NSMenu(title: "Services"); services.submenu = servicesMenu; NSApp.servicesMenu = servicesMenu
+        app.addItem(.separator())
+        let hide = app.addItem(withTitle: "Hide AkiTTY", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"); hide.keyEquivalentModifierMask = [.command]
+        let hideOthers = app.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h"); hideOthers.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        let quit = app.addItem(withTitle: "Quit AkiTTY", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"); quit.keyEquivalentModifierMask = [.command]
+
+        let file = menu("Shell"); shellMenu = file; file.delegate = self
+        add(.newWindow, key: "n", to: file); add(.newTab, key: "t", to: file)
         for (title, kind) in [("New Window with Profile", ProfileMenu.Kind.window), ("New Tab with Profile", .tab)] {
             let item = file.addItem(withTitle: title, action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: title), owner = ProfileMenu(app: self, kind: kind)
             submenu.delegate = owner; profileMenus.append(owner); item.submenu = submenu
         }
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        file.addItem(.separator())
+        add(.split, key: "d", to: file); add(.closePane, key: "w", to: file)
+        let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")
+        restart.keyEquivalentModifierMask = [.command, .shift]; restart.target = self
+        file.addItem(.separator())
+        let share = file.addItem(withTitle: "Share Pane to Phone…", action: #selector(sharePaneToPhone(_:)), keyEquivalent: "")
+        share.target = self; share.representedObject = "share"
+        let showRemote = file.addItem(withTitle: "Show Remote Control…", action: #selector(showRemoteControl(_:)), keyEquivalent: "")
+        showRemote.target = self; showRemote.isHidden = true
+        let stopRemote = file.addItem(withTitle: "Stop Sharing", action: #selector(stopRemoteControl(_:)), keyEquivalent: "")
+        stopRemote.target = self; stopRemote.isHidden = true
+        remoteShareItem = share; showRemoteItem = showRemote; stopRemoteItem = stopRemote
+        file.addItem(.separator())
+        let newWorkspace = file.addItem(withTitle: "New Workspace…", action: #selector(newPersistentWorkspace(_:)), keyEquivalent: ""); newWorkspace.target = self
+        let attach = file.addItem(withTitle: "Attach Workspace…", action: #selector(attachPersistentWorkspace(_:)), keyEquivalent: ""); attach.target = self
+        let current = AlwaysEnabledMenuItem(title: "Current Workspace", action: nil, keyEquivalent: "")
+        let currentMenu = NSMenu(title: "Current Workspace")
+        let moves = WorkspacePaneMenu { NSApp.keyWindow?.windowController as? TerminalWindow }
+        workspacePaneMenu = moves; currentMenu.delegate = moves
+        currentMenu.addItem(moves.splitBelow); currentMenu.addItem(moves.item)
+        let label = currentMenu.addItem(withTitle: "Label Workspace Pane…", action: #selector(labelWorkspacePane(_:)), keyEquivalent: ""); label.target = self
+        let clearLabels = currentMenu.addItem(withTitle: "Clear Saved Pane Labels…", action: #selector(clearSavedPaneLabels(_:)), keyEquivalent: ""); clearLabels.target = self
+        currentMenu.addItem(.separator())
+        let exportWorkspace = currentMenu.addItem(withTitle: "Export Workspace Diagnostics…", action: #selector(exportWorkspaceDiagnostics(_:)), keyEquivalent: ""); exportWorkspace.target = self
+        currentMenu.addItem(.separator())
+        let detach = currentMenu.addItem(withTitle: "Detach Workspace", action: #selector(detachPersistentWorkspace(_:)), keyEquivalent: ""); detach.target = self
+        let end = currentMenu.addItem(withTitle: "End Workspace…", action: #selector(endPersistentWorkspace(_:)), keyEquivalent: ""); end.target = self
+        current.submenu = currentMenu; file.addItem(current)
+
+        let edit = menu("Edit")
+        let undo = edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z"); undo.keyEquivalentModifierMask = [.command]
+        let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z"); redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        let cut = edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"); cut.keyEquivalentModifierMask = [.command]
         // Standard editing actions follow the focused responder, including terminal panes, fields and sheets.
         // Routing these through the app's key-window command handler can lose a paste during focus changes.
-        edit.addItem(withTitle: NativeCommand.copy.title, action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: NativeCommand.paste.title, action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        let reclaim = edit.addItem(withTitle: "Reclaim Terminal Control", action: #selector(TerminalView.reclaimAgentControl(_:)), keyEquivalent: "")
-        reclaim.target = nil
-        edit.addItem(.separator()); add(.find,key: "f",to: edit)
-        add(.findNext,key: "g",to: edit); add(.findPrevious,key: "g",modifiers: [.command, .shift],to: edit)
+        let copy = edit.addItem(withTitle: NativeCommand.copy.title, action: #selector(NSText.copy(_:)), keyEquivalent: "c"); copy.keyEquivalentModifierMask = [.command]
+        let paste = edit.addItem(withTitle: NativeCommand.paste.title, action: #selector(NSText.paste(_:)), keyEquivalent: "v"); paste.keyEquivalentModifierMask = [.command]
+        let selectAll = edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"); selectAll.keyEquivalentModifierMask = [.command]
+        edit.addItem(.separator())
+        add(.find, key: "f", to: edit)
+        add(.findNext, key: "g", to: edit); add(.findPrevious, key: "g", modifiers: [.command, .shift], to: edit)
         add(.findAll, key: "f", modifiers: [.command, .option], to: edit)
-        let paletteItem = view.addItem(withTitle: "Command Palette…", action: #selector(palette(_:)), keyEquivalent: "p"); paletteItem.keyEquivalentModifierMask = [.command,.shift]; paletteItem.target = self
-        add(.fontIncrease,key: "+",to: view); add(.fontDecrease,key: "-",to: view); add(.fontReset,key: "0",to: view)
-        let window = menu("Window"); NSApp.windowsMenu = window
-        window.addItem(withTitle: "Minimize",action: #selector(NSWindow.performMiniaturize(_:)),keyEquivalent: "m")
-        let fullScreen = window.addItem(withTitle: "Enter Full Screen",action: #selector(NSWindow.toggleFullScreen(_:)),keyEquivalent: "f")
+
+        let view = menu("View")
+        let paletteItem = view.addItem(withTitle: "Command Palette…", action: #selector(palette(_:)), keyEquivalent: "p")
+        paletteItem.keyEquivalentModifierMask = [.command, .shift]; paletteItem.target = self
+        view.addItem(.separator())
+        add(.fontIncrease, key: "+", to: view); add(.fontDecrease, key: "-", to: view); add(.fontReset, key: "0", to: view)
+        view.addItem(.separator())
+        let fullScreen = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.control, .command]
-        add(.agentOverview, key: "a", modifiers: [.command, .option], to: window)
-        let nextAgent = window.addItem(withTitle: "Next Agent Needing Attention", action: #selector(showNextAgentAttention(_:)), keyEquivalent: "a")
+
+        let agent = menu("Agent")
+        add(.agentOverview, key: "a", modifiers: [.command, .option], to: agent)
+        let nextAgent = agent.addItem(withTitle: "Next Agent Needing Attention", action: #selector(showNextAgentAttention(_:)), keyEquivalent: "a")
         nextAgent.keyEquivalentModifierMask = [.command, .option, .shift]; nextAgent.target = self
+        agent.addItem(.separator())
+        let newTask = agent.addItem(withTitle: "New Agent Task…", action: #selector(newAgentTask(_:)), keyEquivalent: ""); newTask.target = self
+        let reviewTask = agent.addItem(withTitle: "Review Agent Task…", action: #selector(reviewAgentTask(_:)), keyEquivalent: ""); reviewTask.target = self
+        let resume = agent.addItem(withTitle: "Resume Agent Conversation", action: #selector(resumeAgentConversation(_:)), keyEquivalent: ""); resume.target = self
+        let reclaim = agent.addItem(withTitle: "Reclaim Terminal Control", action: #selector(TerminalView.reclaimAgentControl(_:)), keyEquivalent: "")
+        reclaim.target = nil
+        agent.addItem(.separator())
+        let requests = agent.addItem(withTitle: "Enable Local Agent Requests", action: #selector(toggleAgentRequests(_:)), keyEquivalent: ""); requests.target = self
+        requestsMenuItem = requests
+        let sshReview = agent.addItem(withTitle: Self.sshReviewTitle, action: #selector(toggleSSHReview(_:)), keyEquivalent: ""); sshReview.target = self
+        agent.addItem(.separator())
+        let timeline = agent.addItem(withTitle: "Agent Event Timeline…", action: #selector(showAgentTimeline(_:)), keyEquivalent: ""); timeline.target = self
+        eventMenuItem = timeline
+        let history = agent.addItem(withTitle: "Agent Request History…", action: #selector(showRequestHistory(_:)), keyEquivalent: ""); history.target = self
+        let exportEvents = agent.addItem(withTitle: "Export Agent Events…", action: #selector(exportAgentEvents(_:)), keyEquivalent: ""); exportEvents.target = self
+        agent.addItem(.separator())
+        let integrations = agent.addItem(withTitle: "Agent Integrations…", action: #selector(showAgentIntegrations(_:)), keyEquivalent: ""); integrations.target = self
+
+        let window = menu("Window"); NSApp.windowsMenu = window
+        let minimize = window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"); minimize.keyEquivalentModifierMask = [.command]
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        let quick = window.addItem(withTitle: "Toggle Quick Terminal", action: #selector(toggleQuickTerminal(_:)), keyEquivalent: ""); quick.target = self
         window.addItem(.separator())
         // ⇧⌘[ and ⇧⌘] arrive as "{" and "}"; matching the typed character also works where they need no Shift.
         add(.previousTab, key: "{", to: window); add(.nextTab, key: "}", to: window)
@@ -1017,10 +1111,24 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         add(.previousPane, key: Self.arrowKey(NSLeftArrowFunctionKey), modifiers: [.command, .option], to: window)
         add(.nextPane, key: Self.arrowKey(NSRightArrowFunctionKey), modifiers: [.command, .option], to: window)
         window.addItem(.separator())
-        for index in 0..<9 { let item = window.addItem(withTitle: index == 8 ? "Show Last Tab" : "Show Tab \(index + 1)", action: #selector(selectTab(_:)), keyEquivalent: "\(index + 1)"); item.tag = index; item.target = self }
+        let layouts = NSMenuItem(title: "Window Layouts", action: nil, keyEquivalent: "")
+        let layoutsMenu = NSMenu(title: "Window Layouts"); layoutsMenu.delegate = self
+        layouts.submenu = layoutsMenu; window.addItem(layouts); windowLayoutsMenu = layoutsMenu
+        window.addItem(.separator())
+        window.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        for index in 0..<9 {
+            let item = window.addItem(withTitle: index == 8 ? "Show Last Tab" : "Show Tab \(index + 1)", action: #selector(selectTab(_:)), keyEquivalent: "\(index + 1)")
+            item.keyEquivalentModifierMask = [.command]; item.tag = index; item.target = self
+            item.isHidden = true; item.allowsKeyEquivalentWhenHidden = true
+        }
+
         let help = menu("Help")
+        let userGuide = help.addItem(withTitle: "AkiTTY User Guide", action: #selector(openUserGuide(_:)), keyEquivalent: ""); userGuide.target = self
+        let remoteGuide = help.addItem(withTitle: "Remote Control Guide", action: #selector(openRemoteControlGuide(_:)), keyEquivalent: ""); remoteGuide.target = self
+        help.addItem(.separator())
         help.addItem(withTitle: "Siri and Shortcuts…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
+        updateRemoteControlItems()
     }
 }
 
@@ -1063,7 +1171,31 @@ extension AkittyApplication: NSMenuItemValidation {
         if item.action == #selector(reviewAgentTask(_:)) {
             return (NSApp.keyWindow?.windowController as? TerminalWindow)?.active?.agentTask != nil
         }
+        if item.action == #selector(sharePaneToPhone(_:)) {
+            updateRemoteControlItems()
+            let terminal = remoteMenuTarget()
+            if remoteControl.isActive {
+                let canAdd = terminal.map { remoteControl.canAdd($0) } ?? false
+                item.toolTip = canAdd ? nil : remoteShareDisabledReason(terminal)
+                return canAdd
+            }
+            let canShare = shareablePane(terminal)
+            item.toolTip = canShare ? nil : remoteShareDisabledReason(terminal)
+            return canShare
+        }
+        if item.action == #selector(showRemoteControl(_:)) || item.action == #selector(stopRemoteControl(_:)) {
+            updateRemoteControlItems()
+            return true
+        }
         return item.isEnabled
+    }
+}
+
+/// A submenu parent that stays enabled even while every command inside it is unavailable.
+final class AlwaysEnabledMenuItem: NSMenuItem {
+    override var isEnabled: Bool {
+        get { true }
+        set { }
     }
 }
 

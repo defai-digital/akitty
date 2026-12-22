@@ -46,6 +46,7 @@ const COMMANDS: &[Command] = &[
     Command { id: "check-updates", title: "Check for Updates…", shortcut: "", keywords: &["update", "version", "upgrade"] },
     Command { id: "toggle-full-screen", title: "Toggle Full Screen", shortcut: "⌃⌘F", keywords: &["fullscreen", "window", "maximize"] },
     Command { id: "remote-control", title: "Remote Control…", shortcut: "", keywords: &["phone", "mobile", "qr", "share", "tunnel", "cloudflare"] },
+    Command { id: "add-to-phone-share", title: "Add Pane to Phone Share", shortcut: "", keywords: &["phone", "share", "remote", "pane"] },
 ];
 
 pub fn search(input: &str) -> Result<Value, String> {
@@ -112,7 +113,7 @@ mod tests {
     fn empty_query_returns_the_complete_catalog_in_declaration_order() {
         let result = search("").unwrap();
         assert_eq!(result["version"], 1);
-        assert_eq!(result["commands"].as_array().unwrap().len(), 32);
+        assert_eq!(result["commands"].as_array().unwrap().len(), 33);
         assert_eq!(ids("").first().map(String::as_str), Some("new-window"));
         assert_eq!(result["commands"][7]["shortcut"], "⌘G");
         assert_eq!(result["commands"][8]["shortcut"], "⌘⇧G");
@@ -141,9 +142,12 @@ mod tests {
     }
 
     #[test]
-    fn phone_keyword_ranks_remote_control_first() {
-        assert_eq!(ids("phone").first().map(String::as_str), Some("remote-control"));
+    fn phone_queries_find_both_remote_commands() {
+        // The app hides Add Pane to Phone Share unless a share can take the pane.
+        assert_eq!(ids("phone")[..2], ["add-to-phone-share", "remote-control"]);
+        assert_eq!(ids("remote").first().map(String::as_str), Some("remote-control"));
         assert_eq!(ids("cloudflare").first().map(String::as_str), Some("remote-control"));
+        assert_eq!(ids("add pane").first().map(String::as_str), Some("add-to-phone-share"));
     }
 
     #[test]

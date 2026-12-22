@@ -10,7 +10,7 @@ struct RemotePaneItem {
 }
 
 /// Floating panel for one Remote Control share. It only renders state and forwards button
-/// actions; the controller owns the session and stops sharing when the panel closes.
+/// actions; the controller owns the session. Closing the panel during a share only hides it.
 @MainActor final class RemoteControlPanel: NSPanel, NSWindowDelegate {
     enum DownloadState: Equatable {
         case idle
@@ -164,6 +164,13 @@ struct RemotePaneItem {
         fit()
     }
 
+    /// How often the panel asked for the keyboard. A background test process cannot observe real key status.
+    private(set) var keyboardRequests = 0
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        keyboardRequests += 1
+        super.makeKeyAndOrderFront(sender)
+    }
+
     override func becomeKey() {
         super.becomeKey()
         onRefreshPanes?()
@@ -221,7 +228,7 @@ struct RemotePaneItem {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !closingFromUser else { return true }
         closingFromUser = true
-        // Stop after the close finishes so the controller can tear down the panel without re-entering.
+        // Report after the close finishes so the controller can tear down an ended share without re-entering.
         DispatchQueue.main.async { [weak self] in
             self?.closingFromUser = false
             self?.onClose?()

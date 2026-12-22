@@ -6,23 +6,23 @@ offer to resume a reported conversation when you reopen your workspace.
 
 ## Set up an agent
 
-1. Open **AkiTTY → Agent Integrations… → Quick Start**. Choose the CLI.
+1. Open **Agent → Agent Integrations… → Quick Start**. Choose the CLI.
    **Enable Requests and Open** sets up that CLI's hooks or MCP server,
    enables Local Agent Requests for this launch, and opens a terminal. If the
    CLI is missing, open its install link and choose **Check Again**. A single
    row still has **Install**, **Reinstall**, and **Install Instructions…**.
-2. Choose **AkiTTY → Enable Local Agent Requests** or click **Turn On**
+2. Choose **Agent → Enable Local Agent Requests** or click **Turn On**
    in **Settings → Agents** when Quick Start has not already enabled them.
    To enable them on future launches, select **Turn on when AkiTTY starts**.
 3. Start a new agent session in an AkiTTY pane. For Codex, run `/hooks`
    and trust the installed hooks first.
-4. Open **Window → Agent Overview** (**⌥⌘A**) to see the pane's reported
+4. Open **Agent → Agent Overview** (**⌥⌘A**) to see the pane's reported
    conversation, its input owner, and its approval queue. Filter for
    **Needs Input**, **Failed**, **Completed**, or **Unread Only**. Select the
    pane and choose **Show Terminal** to see its output. **⌥⇧⌘A** jumps to the
    next pane that needs attention.
 
-**Shell → New Agent Task…**, or **New Worktree Task…** in Quick Start, opens
+**Agent → New Agent Task…**, or **New Worktree Task…** in Quick Start, opens
 Agent, Tests, and Logs panes for a Git worktree. Review and feedback are in
 the [user guide](USER_GUIDE.md#run-and-review-an-agent-task).
 
@@ -37,7 +37,7 @@ the [user guide](USER_GUIDE.md#run-and-review-an-agent-task).
 
 Review the command and target in the sheet. **Deny** is the default. After
 **Run Command**, check the terminal for the result and click **Reclaim Input**
-in the pane's **Agent controls input** capsule. **Edit → Reclaim Terminal
+in the pane's **Agent controls input** capsule. **Agent → Reclaim Terminal
 Control** does the same. A command already running keeps going. Ordinary agent subprocesses and file tools use the
 agent's existing permissions. [Client-specific setup](#agent-integrations) ·
 [Local request scope](#local-request-protocol-and-trust-boundary)
@@ -200,7 +200,7 @@ The pane reports work for five seconds, then reports completion.
 
 ## Request a command from a local agent
 
-1. In the running native app, choose **AkiTTY → Enable Local Agent Requests**.
+1. In the running native app, choose **Agent → Enable Local Agent Requests**.
    This is off at every app launch unless you choose **Turn on when AkiTTY
    starts** in **Settings → Agents** (off by default).
 2. Use the bundled companion to list panes:
@@ -384,11 +384,12 @@ before the subcommand selects a different local test/instance endpoint.
 
 ## Agent integrations
 
-**Settings → Agents** (**AkiTTY → Agent Integrations…**) lists Claude Code, Codex,
-AX Code, Grok, Muse Code, Kimi Code and AGY. For each it shows where the CLI was found (the inherited PATH, then
-the usual install folders such as `~/.local/bin` and `/opt/homebrew/bin`), the
-version when available, and the workflows available for that agent.
-A missing CLI links to its install instructions.
+**Settings → Agents** (**Agent → Agent Integrations…**) lists Claude Code,
+Codex, AX Code, Grok, Muse Code, Kimi Code and AGY. For each it shows where the
+CLI was found (the inherited PATH, then the usual install folders such as
+`~/.local/bin` and `/opt/homebrew/bin`), the version when available, and the
+workflows available for that agent. A missing CLI links to its install
+instructions.
 
 AkiTTY runs each detected CLI with `--version` when its row appears.
 It reads up to 4 KiB, shows the first line and gives up after five
@@ -484,7 +485,7 @@ permission rules; AkiTTY returns only allow or deny and never types into the pan
 or takes its input lease. This uses Claude Code's documented `PermissionRequest`,
 `SessionStart` and `SessionEnd` hooks.
 
-1. In **Settings → Agents** (**AkiTTY → Agent Integrations…**), choose
+1. In **Settings → Agents** (**Agent → Agent Integrations…**), choose
    **Install** under Claude Code, or run
    `akitty-agent claude-hooks install`. This adds hooks that run
    `akitty-agent claude-hook` to `~/.claude/settings.json`: PermissionRequest,
@@ -573,7 +574,7 @@ exercises it end to end with trusted hooks isolated to that test run.
 
 ## Reopen windows and resume agent conversations
 
-**Shell → Window Layouts → Reopen Windows and Agent Conversations at Launch**
+**Window → Window Layouts → Reopen Windows and Agent Conversations at Launch**
 (off by default) saves the open windows, tabs, splits and each pane's folder,
 plus the last conversation ID an agent reported in that pane. AkiTTY saves when
 an agent reports a conversation, every 30 seconds, and when you quit, so a crash
@@ -584,7 +585,7 @@ off, so the next autosave cannot write it back.
 
 At the next launch the windows reopen with fresh shells. Each pane that had a
 conversation shows a line naming it, and Agent Overview marks it
-**(can resume)**. Nothing starts on its own. Choose **Shell → Resume Agent
+**(can resume)**. Nothing starts on its own. Choose **Agent → Resume Agent
 Conversation** for the focused pane, or **Resume Conversation** in Agent
 Overview, and AkiTTY clears the line (Ctrl-U) and types the agent's resume command
 with that ID at the pane's prompt. The shell must be at an empty, idle integrated prompt
@@ -682,7 +683,7 @@ receipt is specifically an input-dispatch receipt, not execution attestation.
 
 ## Timeline, storage and export
 
-Choose **AkiTTY → Agent Event Timeline** to inspect retained local events, or
+Choose **Agent → Agent Event Timeline** to inspect retained local events, or
 **Export Agent Events** for JSONL. Recording runs locally while the app runs, even
 when local requests are disabled. It never makes the PTY session persistent.
 

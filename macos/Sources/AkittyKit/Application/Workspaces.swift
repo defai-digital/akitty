@@ -45,7 +45,7 @@ extension AkittyApplication {
             prompt.informativeText = """
                 Shells start in the same folder and run their usual startup files. Optional labels are temporary names only. AkiTTY sends no commands. Use ⌘D to split or ⌘T for a tab. Closing the window keeps shells running.
 
-                Local review applies to all panes and requires integrated bash or zsh and Local Agent Requests. For SSH, choose Shell → \(AkittyApplication.sshReviewTitle) after connecting.
+                Local review applies to all panes and requires integrated bash or zsh and Local Agent Requests. For SSH, choose Agent → \(AkittyApplication.sshReviewTitle) after connecting.
                 """
             AkittyApplication.workspaceFields([name, host, localRow, remoteFolder, layoutRow, approval], in: prompt)
             prompt.window.initialFirstResponder = name
@@ -141,7 +141,7 @@ extension AkittyApplication {
                         // A manual edit may have used the final slots while the helper opened the shells.
                         let alert = NSAlert()
                         alert.messageText = "Workspace \(choice.target.name) opened without automatic labels."
-                        alert.informativeText = "\(error.localizedDescription) Your shells are already open. Use Shell → Label Workspace Pane… to edit individual names."
+                        alert.informativeText = "\(error.localizedDescription) Your shells are already open. Use Shell → Current Workspace → Label Workspace Pane… to edit individual names."
                         alert.runModal()
                     }
                 }

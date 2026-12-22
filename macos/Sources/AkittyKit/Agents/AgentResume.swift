@@ -58,6 +58,6 @@ enum WorkspaceStore {
     /// The line shown in a restored pane before its fresh shell starts.
     static func notice(for conversation: AgentConversation) -> String {
         let name = AgentRequests.agentNames[conversation.agent] ?? conversation.agent
-        return "AkiTTY: this pane had \(name) conversation \(conversation.sessionID). Choose Shell ▸ Resume Agent Conversation to continue it.\n"
+        return "AkiTTY: this pane had \(name) conversation \(conversation.sessionID). Choose Agent ▸ Resume Agent Conversation to continue it.\n"
     }
 }

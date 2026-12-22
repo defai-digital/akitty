@@ -669,7 +669,10 @@ final class CalmChromeTests: XCTestCase {
             XCTAssertEqual(item.representedObject as? String, command.rawValue)
             XCTAssertEqual(item.keyEquivalent, "")
         }
-        XCTAssertEqual(window.items.first { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }?.keyEquivalentModifierMask, [.control, .command])
+        let view = try XCTUnwrap(menu.items.compactMap(\.submenu).first { $0.title == "View" })
+        XCTAssertEqual(view.items.first { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }?.keyEquivalentModifierMask, [.control, .command])
+        let fullScreens = menu.items.compactMap(\.submenu).flatMap(\.items).filter { $0.action == #selector(NSWindow.toggleFullScreen(_:)) }
+        XCTAssertEqual(fullScreens.count, 1)
     }
 
     @MainActor func testPaletteFloatsOverItsWindowAndStepsAsideForSheets() async throws {

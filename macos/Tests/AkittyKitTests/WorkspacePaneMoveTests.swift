@@ -157,9 +157,10 @@ extension WorkspaceTests {
         defer { NSApp.mainMenu = previous; app.windows.forEach { $0.window?.close() } }
         app.makeMenu()
         let shell = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Shell" })
-        let installed = try XCTUnwrap(shell.delegate as? WorkspacePaneMenu)
-        XCTAssertTrue(shell.item(withTitle: "Move Workspace Pane") === installed.item)
-        XCTAssertTrue(shell.item(withTitle: "Split Workspace Pane Below") === installed.splitBelow)
+        let current = try XCTUnwrap(shell.item(withTitle: "Current Workspace")?.submenu)
+        let installed = try XCTUnwrap(current.delegate as? WorkspacePaneMenu)
+        XCTAssertTrue(current.item(withTitle: "Move Workspace Pane") === installed.item)
+        XCTAssertTrue(current.item(withTitle: "Split Workspace Pane Below") === installed.splitBelow)
         let window = try XCTUnwrap(app.windows.last)
         try await waitForLayout(window, count: 1)
         // A background test process cannot assume it owns macOS keyboard focus.

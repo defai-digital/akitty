@@ -497,16 +497,16 @@ across multiple siblings. During restoration each divider temporarily
 lowers the holding priority of its two neighbors. The split reinstates
 their original priorities before the user can drag a divider again.
 
-Moving a pane between tabs uses the same layout save as a divider edit.
-The Shell menu captures the focused view and ordered groups of pane IDs.
+Moving a pane between tabs uses the same layout save as a divider edit. The
+Current Workspace menu captures the focused view and ordered groups of pane IDs.
 Dispatch rechecks both, the writer, any modal review and any structural edit.
-The main actor moves the existing pane and rebinds its tab callbacks.
-The pane keeps its session, command lease, review channel and Find target.
-A new tab appears immediately after the source. A receiving split appends
-the pane with the nearest mean share. A nonempty source focuses the next
-neighbour, falling back to the previous one. The helper still requires
-the exact set of existing pane IDs. A crash before the save commits can
-leave the previous grouping intact.
+The main actor moves the existing pane and rebinds its tab callbacks. The pane
+keeps its session, command lease, review channel and Find target. A new tab
+appears immediately after the source. A receiving split appends the pane with
+the nearest mean share. A nonempty source focuses the next neighbour, falling
+back to the previous one. The helper still requires the exact set of existing
+pane IDs. A crash before the save commits can leave the previous grouping
+intact.
 
 A definite refusal of a new pane leaves the current writer in place.
 An invalid creation reply or an unexpected placement ends the attachment.
@@ -659,40 +659,42 @@ requests. See [Siri and Shortcuts](SIRI.md).
 
 ## Remote Control
 
-Choose **Remote Control…** in the command palette to share up to 16 ordinary
-terminal panes with a phone through one Cloudflare quick tunnel, one pairing
-and one phone session. Persistent workspaces are refused, and only one
-share runs at a time app-wide. Each shared pane has an id assigned in
-insertion order (`1`, `2`, …, never reused within the share, at most 16).
-Exactly one selected pane streams `screen` frames; it starts as the first
-pane added. Nothing about the panes is sent before the Mac user clicks
-**Allow**. The Mac controller offers every ordinary terminal pane (windows
-with `workspace == nil`, excluding `isShutdown` views) as a checkbox under
-**Shared panes**: ticking adds a pane, unticking removes it and revokes
-access immediately, the checkbox of the only remaining pane is disabled, and
-when 16 panes are shared unchecked boxes are disabled. The section appears
-while starting the tunnel, waiting for the scan, awaiting approval, live
-and reconnecting, and is hidden when the share fails or ends. While
-reconnecting it shows **Phone disconnected. Waiting up to 2 minutes for it
-to reconnect.**, with **Stop Sharing** and the **Shared panes** list still
-available; after resume it returns to the normal live text. The list is
-rebuilt when the panel is shown, becomes key, or a pane is added or removed.
-Starting Remote Control from a pane already in an active share adds it to
-that share (if fewer than 16 are shared) and shows the panel; starting from
-a shared pane just shows the panel.
+Choose **Shell → Share Pane to Phone…** or the palette's **Remote Control…** to
+share up to 16 ordinary terminal panes with a phone through one Cloudflare quick
+tunnel, one pairing and one phone session. Persistent workspaces are refused,
+and only one share runs at a time app-wide. Each shared pane has an id assigned
+in insertion order (`1`, `2`, …, never reused within the share, at most 16).
+Exactly one selected pane streams `screen` frames; it starts as the first pane
+added. Nothing about the panes is sent before the Mac user clicks **Allow**. The
+Mac controller offers every ordinary terminal pane (windows with `workspace ==
+nil`, excluding `isShutdown` views) as a checkbox under **Shared panes**:
+ticking adds a pane, unticking removes it and revokes access immediately, the
+checkbox of the only remaining pane is disabled, and when 16 panes are shared
+unchecked boxes are disabled. The section appears while starting the tunnel,
+waiting for the scan, awaiting approval, live and reconnecting, and is hidden
+when the share fails or ends. While reconnecting it shows **Phone disconnected.
+Waiting up to 2 minutes for it to reconnect.**, with **Stop Sharing** and the
+**Shared panes** list still available; after resume it returns to the normal
+live text. The list is rebuilt when the panel is shown, becomes key, or a pane
+is added or removed. Only an explicit action adds a pane to an active share: its
+checkbox, or **Add Pane to Phone Share** in the Shell menu or palette. Starting
+Remote Control during a share just shows the panel. Closing the panel hides it
+and keeps the share. `RemoteControlController` posts `remoteControlChanged` when
+the phase or the shared panes change; the menu bar status item, the pane markers
+and the tab badges follow it. The panel returns by itself when a phone waits for
+approval or the share fails.
 
 The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while a share is
-active, including while `.reconnecting`. It closes when sharing stops, the
-panel closes, the last shared pane shuts down, the Mac sleeps or its screens
-lock, the session resigns active, or the app quits. The listener accepts at
-most 16 connections, times out plain HTTP connections after 10 seconds, and
-serves one request per connection. Every request must name the
-assigned `*.trycloudflare.com` host in `Host`; `POST` and WebSocket upgrades
-must also carry the exact `https://` origin. `GET /ready` is the readiness
-probe: it requires only the Host match, no origin or cookie, and answers
-`204 No Content` with an empty body and the same headers. Responses carry
-no-store and restrictive CSP headers; requests that fail the allowlist receive
-a generic 403.
+active, including while `.reconnecting`. It closes when sharing stops, the last
+shared pane shuts down, the Mac sleeps or its screens lock, the session resigns
+active, or the app quits. The listener accepts at most 16 connections, times out
+plain HTTP connections after 10 seconds, and serves one request per connection.
+Every request must name the assigned `*.trycloudflare.com` host in `Host`;
+`POST` and WebSocket upgrades must also carry the exact `https://` origin. `GET
+/ready` is the readiness probe: it requires only the Host match, no origin or
+cookie, and answers `204 No Content` with an empty body and the same headers.
+Responses carry no-store and restrictive CSP headers; requests that fail the
+allowlist receive a generic 403.
 
 The QR code contains a one-use pairing token valid for 5 minutes. `POST /pair`
 redeems it for an HttpOnly, Secure, SameSite=Strict cookie, a single-use
@@ -1194,6 +1196,7 @@ succeeds. macOS asks for confirmation. Declining a prompt ends the change.
 
 The Dock menu adds **New Window**, **New Tab**, **New Window with Profile**,
 **Toggle Quick Terminal**, and **Agent Overview** above the system window list.
+During a phone share it also has **Stop Remote Control**.
 The Dock badge reports how many approvals are waiting.
 **New Tab** uses the frontmost visible terminal, including a visible Quick
 Terminal. If no terminal is visible, it uses the frontmost regular terminal
@@ -1216,11 +1219,12 @@ field's text editing.
 
 ## Named window layouts
 
-**Shell → Window Layouts → Save Windows as Layout…** stores every open window, its
-tabs and vertical splits, each pane's folder and profile, and the split proportions.
-The shell's reported directory is saved while that path still exists; otherwise the
-folder the pane started with is kept. Reopening starts fresh shells. At most 20
-named layouts are stored, and the whole store is capped at 4 MiB.
+**Window → Window Layouts → Save Windows as Layout…** stores every open window,
+its tabs and vertical splits, each pane's folder and profile, and the split
+proportions. The shell's reported directory is saved while that path still
+exists; otherwise the folder the pane started with is kept. Reopening starts
+fresh shells. At most 20 named layouts are stored, and the whole store is capped
+at 4 MiB.
 
 **Include recent scrollback** is unchecked in the save dialog. The text can contain
 sensitive output. Capture reads at most 200 rows and 16 KiB per pane without
@@ -1285,13 +1289,18 @@ keys consumed by a host handler do not leak release events to the terminal. Rele
 reported key identity even if a layout modifier was released first. AltGraph text and Ctrl+Alt chords remain
 terminal input rather than being mistaken for clipboard shortcuts.
 
-Native clipboard shortcuts run before enhanced keyboard encoding, so Command-V remains a paste even when a
-foreground TUI asks for all keys as escape codes. Edit menu Copy/Paste use standard responder-chain actions;
-the command palette retains its explicit pane target. Multiline/control text requires confirmation by default.
-The warning's Don't ask again checkbox persists only when Paste is chosen; Settings can re-enable it for open
-terminals. Additional pastes wait for the current dialog to finish. Bracketed paste strips escape characters
-that could terminate its delimiters. Actual-PTY regressions check Unicode payloads, both shortcut paths,
-approval/cancellation and the disabled-confirmation path.
+A terminal pane claims Command-Z and Shift-Command-Z before the Edit menu, whose
+disabled items would swallow them, so programs using the enhanced keyboard
+protocol still receive both. Native clipboard shortcuts run before enhanced
+keyboard encoding, so Command-V remains a paste even when a foreground TUI asks
+for all keys as escape codes. Edit menu Copy/Paste use standard responder-chain
+actions; the command palette retains its explicit pane target. Multiline/control
+text requires confirmation by default. The warning's Don't ask again checkbox
+persists only when Paste is chosen; Settings can re-enable it for open
+terminals. Additional pastes wait for the current dialog to finish. Bracketed
+paste strips escape characters that could terminate its delimiters. Actual-PTY
+regressions check Unicode payloads, both shortcut paths, approval/cancellation
+and the disabled-confirmation path.
 
 Double-click selects a word and triple-click selects a line, including wide and combining text.
 Program mouse reporting keeps priority; Option selects locally. Alternate-screen wheel input sends

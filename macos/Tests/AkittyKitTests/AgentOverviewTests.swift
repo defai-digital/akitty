@@ -345,7 +345,7 @@ final class AgentOverviewTests: XCTestCase {
         controller.perform(.agentOverview)
         XCTAssertTrue(app.agentOverview === overview, "reopening reuses the one overview window")
         app.makeMenu()
-        let item = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Window" }?.items.first { $0.title == "Agent Overview" }
+        let item = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Agent" }?.items.first { $0.title == "Agent Overview" }
         XCTAssertEqual(item?.keyEquivalent, "a")
         XCTAssertEqual(item?.keyEquivalentModifierMask, [.command, .option])
     }

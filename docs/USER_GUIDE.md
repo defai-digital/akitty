@@ -4,7 +4,7 @@ AkiTTY is a terminal for Apple Silicon Macs running macOS 27.2 or later.
 Open the app and start with your usual shell. Use **⌘T** for a tab, **⌘D**
 for a split, and **⌘,** for Settings. To keep shells running after you close
 the window, use **Shell → New Workspace…**. To type in the focused ordinary
-pane from a phone, choose **Remote Control…** in the command palette.
+pane from a phone, use **Shell → Share Pane to Phone…**.
 [Install AkiTTY](../README.md#quick-start)
 
 ## Open folders and programs
@@ -101,13 +101,13 @@ Named layouts restore regular windows, tabs, and splits. They start fresh
 shells. To keep the same shell running after you close the window, use a
 [persistent workspace](#keep-a-workspace-running) instead.
 
-| To… | Choose this under **Shell → Window Layouts** | What opens |
+| To… | Choose this under **Window → Window Layouts** | What opens |
 | --- | --- | --- |
 | Save an arrangement by name | **Save Windows as Layout…**, then choose the saved name from the same menu | The saved regular windows, tabs, and splits with fresh shells and the recorded folders and profiles. You can select **Include recent scrollback** when saving to keep a short text excerpt. |
 | Reopen your windows automatically | **Reopen Windows and Agent Conversations at Launch** | The last saved regular windows with fresh shells. Each pane that has a reported conversation can offer to resume it. Persistent workspaces are not included. |
 
 To continue a reported conversation, focus its pane at an empty integrated
-shell prompt and choose **Shell → Resume Agent Conversation**, or select
+shell prompt and choose **Agent → Resume Agent Conversation**, or select
 that pane in **Agent Overview** and choose **Resume Conversation**.
 The agent starts a new process using its saved conversation ID.
 AkiTTY stores at most 20 named layouts. **Remove Stored Scrollback** clears
@@ -147,9 +147,9 @@ panes in Agent Overview. Each tab shows the focused pane's name in brackets.
 | 5 | Agent 1 and Agent 2 | Agent 3 and Tests | Logs |
 
 All panes open as shells. Start your agents, tests and logs yourself. A name
-does not identify a running process or grant permission. To change or keep
-one name after quitting, use **Shell → Label Workspace Pane…**. If you run
-out of temporary labels, you can still choose the plain layout.
+does not identify a running process or grant permission. To change or keep one
+name after quitting, use **Shell → Current Workspace → Label Workspace Pane…**.
+If you run out of temporary labels, you can still choose the plain layout.
 
 The helper checks capacity for the whole layout before opening a shell.
 If an older helper cannot create that layout, choose **1 shell** and
@@ -185,12 +185,12 @@ existing columns keep their relative widths.
 For example, adding a third pane to a 30% and 70% pair leaves that pair
 in the same ratio and gives the new pane about a third of the row.
 
-**Stack panes in a column.** Focus a pane and choose **Shell → Split
-Workspace Pane Below**. The new shell appears just below it. Drag the
-horizontal divider to change their heights. You can stack panes in
-any column, for example to put tests above logs and keep an editor
-beside both. Next Pane and Previous Pane travel down one column before
-moving to the next. Both widths and heights return when you reattach.
+**Stack panes in a column.** Focus a pane and choose **Shell → Current Workspace
+→ Split Workspace Pane Below**. The new shell appears just below it. Drag the
+horizontal divider to change their heights. You can stack panes in any column,
+for example to put tests above logs and keep an editor beside both. Next Pane
+and Previous Pane travel down one column before moving to the next. Both widths
+and heights return when you reattach.
 
 This command requires a helper with stacked panes on the workspace host.
 An older app cannot attach while the workspace has stacked panes.
@@ -198,12 +198,12 @@ To go back to side-by-side panes, attach with a current app and move
 each extra row to a separate tab. You can then move it back to the
 adjacent tab as a column. This keeps the shell running.
 
-**Move a running pane.** Focus the pane and choose **Shell → Move
-Workspace Pane**. **To New Tab** takes one pane out of a split and
-opens it in a tab immediately to the right. **To Tab on Left** and
-**To Tab on Right** place the pane at the right edge of the adjacent
-tab. If the source tab becomes empty, it disappears. The remaining
-columns and rows keep their relative widths and heights.
+**Move a running pane.** Focus the pane and choose **Shell → Current Workspace →
+Move Workspace Pane**. **To New Tab** takes one pane out of a split and opens it
+in a tab immediately to the right. **To Tab on Left** and **To Tab on Right**
+place the pane at the right edge of the adjacent tab. If the source tab becomes
+empty, it disappears. The remaining columns and rows keep their relative widths
+and heights.
 
 The same shell, output, label and review setting follow the pane.
 A request waiting in the destination tab may now be visible for review.
@@ -220,12 +220,12 @@ even after you change directories in a pane. Opening a pane starts no
 agent and grants no approval. You can [check a new layout after
 reattaching](#check-a-local-project-after-reattaching) before starting work.
 
-**Label a pane.** With a current helper, focus the pane and choose
-**Shell → Label Workspace Pane…**. Enter a short label such as **API tests**
-or **Server logs**. The tab shows the focused pane's label in brackets.
-Hover over the tab for the full title or search in **Agent Overview**.
-Searching for **Pane 1** selects the actual pane number. Use **[Pane 1]**
-to find a label with that name. A label never replaces a review target.
+**Label a pane.** With a current helper, focus the pane and choose **Shell →
+Current Workspace → Label Workspace Pane…**. Enter a short label such as **API
+tests** or **Server logs**. The tab shows the focused pane's label in brackets.
+Hover over the tab for the full title or search in **Agent Overview**. Searching
+for **Pane 1** selects the actual pane number. Use **[Pane 1]** to find a label
+with that name. A label never replaces a review target.
 
 Leave the field blank to clear a label. Labels can contain up to 24
 characters (96 UTF-8 bytes) after trimming spaces. By default, up to
@@ -240,13 +240,13 @@ when you attach the same workspace instance on the same host. A replacement
 workspace gets fresh labels even if it reuses the name. The app can save
 up to 256 labels for local and SSH workspaces combined.
 
-Saved labels expire 30 days after each save. Reading a label does not
-extend its lifetime. Ending a pane or workspace from AkiTTY removes the
-corresponding labels. Uncheck **Remember** and save to keep a temporary
-label instead, or choose **Shell → Clear Saved Pane Labels…** to remove
-every saved label. If the label file is unavailable, this menu also lets
-you retry loading it. AkiTTY waits briefly for pending edits before it
-quits. If an edit stalls, AkiTTY cancels the quit and leaves the panes open.
+Saved labels expire 30 days after each save. Reading a label does not extend its
+lifetime. Ending a pane or workspace from AkiTTY removes the corresponding
+labels. Uncheck **Remember** and save to keep a temporary label instead, or
+choose **Shell → Current Workspace → Clear Saved Pane Labels…** to remove every
+saved label. If the label file is unavailable, this menu also lets you retry
+loading it. AkiTTY waits briefly for pending edits before it quits. If an edit
+stalls, AkiTTY cancels the quit and leaves the panes open.
 
 The bottom bar identifies **Local** or **SSH**, the workspace and the
 focused pane. For example, **2/8** means this workspace holds two of its
@@ -319,7 +319,7 @@ and host before attaching.
 | The same layout after a disconnect | Choose **Reattach…** on the last screen or **Shell → Attach Workspace…** from any window. The app restores tab order, split widths and focus. Only one client can attach at a time. |
 | Only the other panes | Use **⌘W** on a pane or close a tab. If other panes remain, review the pane numbers and confirm **End Pane** or **End Panes**. This stops the selected shells and removes their output. Cancel keeps them. |
 | Output from a shell that exited | Reattach and resize the pane to review it. The shell stays stopped. |
-| Nothing in that workspace | Choose **End…** or **Shell → End Workspace…**. Check the host, name and number of shells in the confirmation. Ending removes the workspace and its output. AkiTTY shows a warning if cleanup needs more time. |
+| Nothing in that workspace | Choose **End…** or **Shell → Current Workspace → End Workspace…**. Check the host, name and number of shells in the confirmation. Ending removes the workspace and its output. AkiTTY shows a warning if cleanup needs more time. |
 
 Ending a pane asks the shell and its foreground job to stop. If the shell
 doesn't exit promptly, AkiTTY forces the shell and the current foreground
@@ -331,13 +331,13 @@ Scrollback comes from **Settings → Sessions** at creation, with a default of
 5,000 lines and a range of 0–20,000 per pane. Exited panes count toward the
 limits until removed.
 
-For a local troubleshooting report, choose **Shell → Export Workspace
-Diagnostics…**. The JSON file records local or SSH mode, tab and pane
-counts, display states, software rendering fallbacks, notification and
-timer counts, snapshot replies and failures, and queue rejections. Counts
-cover the remaining panes since this attachment began. AkiTTY omits
-names, addresses, IDs, paths, commands and terminal content. You choose
-where to save it. AkiTTY does not send the file anywhere.
+For a local troubleshooting report, choose **Shell → Current Workspace → Export
+Workspace Diagnostics…**. The JSON file records local or SSH mode, tab and pane
+counts, display states, software rendering fallbacks, notification and timer
+counts, snapshot replies and failures, and queue rejections. Counts cover the
+remaining panes since this attachment began. AkiTTY omits names, addresses, IDs,
+paths, commands and terminal content. You choose where to save it. AkiTTY does
+not send the file anywhere.
 
 AkiTTY 2.7.3 and older helpers support a single pane per workspace. The
 current app can still attach to these helpers. For multiple panes, update
@@ -360,7 +360,7 @@ Use AkiTTY 2.8.0 or later on this Mac. No agent or SSH host is required.
    screen is stale or disconnected, check the connection before sending
    input. In the same pane, run the first command again. The shell number
    should be the same before detaching, in the completion line and now.
-4. To check the pane states, choose **Shell → Export Workspace Diagnostics…**
+4. To check the pane states, choose **Shell → Current Workspace → Export Workspace Diagnostics…**
    after the screens appear. This example assumes you saved the file in
    Downloads. From the root of this repository, use Python 3 and replace
    the quoted path with your saved file's path. For the five-shell layout
@@ -391,12 +391,12 @@ Starting in AkiTTY 2.7.0, you can review requests in a new workspace on this Mac
 The option is off by default.
 
 1. Use the signed Mac app. In **Settings → Sessions**, enable shell integration
-   and use bash or zsh. Choose **AkiTTY → Enable Local Agent Requests**.
+   and use bash or zsh. Choose **Agent → Enable Local Agent Requests**.
 2. In **Shell → New Workspace…**, leave the host blank and select **Review
    local agent requests while attached**. The checkbox starts off. Enabling
    requests for the app alone leaves existing workspaces unchanged.
 3. Start a configured agent there, or select the workspace by name and pane ID
-   in `akitty-agent list`. **Window → Agent Overview** shows current activity,
+   in `akitty-agent list`. **Agent → Agent Overview** shows current activity,
    requests waiting for a decision and who has input.
    A request for another tab waits without switching tabs or taking input.
    Choose the pending count in the workspace bar, select the pane and
@@ -406,7 +406,7 @@ The option is off by default.
    Claude Code or Codex permission prompt returns your answer to that agent,
    which runs the tool itself. **Deny** is the default. Saved approvals and
    trusted client tokens cannot authorize workspace commands.
-5. Choose **Edit → Reclaim Terminal Control** to type again. Reclaiming or
+5. Choose **Agent → Reclaim Terminal Control** to type again. Reclaiming or
    closing the window cancels pending reviews. A job already running continues.
 
 On **Attach Workspace…** or **Reattach…**, look for **local approvals**.
@@ -501,7 +501,7 @@ it on a trusted host and account.
    if the helper is outside the agent's PATH. Allow at least 60 seconds for
    the hook. The app leaves your remote configuration untouched.
 2. Attach to the SSH workspace. Select the pane where the agent will run.
-   Choose **Shell → Review SSH Agent Requests (Preview)…** and check the destination,
+   Choose **Agent → Review SSH Agent Requests (Preview)…** and check the destination,
    workspace and pane number before choosing **Review This Pane**. Press
    Escape to cancel. Return alone leaves review off. Agent
    Overview shows **SSH permission review (Preview)** when the connection is ready.
@@ -509,7 +509,7 @@ it on a trusted host and account.
    **Deny** is the default. **Allow Once** returns a single answer to the
    agent. AkiTTY never types the command. The agent name, directory and
    reason are reported by the remote host.
-4. To stop, choose **Shell → Stop Reviewing SSH Agent Requests** or **Stop
+4. To stop, choose **Agent → Stop Reviewing SSH Agent Requests** or **Stop
    SSH Review** in Agent Overview. Detach, reclaim and disconnect also stop
    reviews. Start again explicitly after reconnecting.
 
@@ -526,7 +526,7 @@ sent the answer. Check the agent's result before taking further action.
 
 ## Keep a shell within reach
 
-Choose **Shell → Toggle Quick Terminal** to show or hide a separate terminal
+Choose **Window → Toggle Quick Terminal** to show or hide a separate terminal
 window. To toggle it from any app, open **Settings → Keyboard**, turn on
 **Enable global quick terminal**, select a shortcut, then click **Apply**.
 The window appears on the display under the pointer. Hiding it keeps its
@@ -537,14 +537,15 @@ shells, tabs, and scrollback available next time you show it.
 The [Remote Control manual](REMOTE_CONTROL.md) walks through setup, the phone
 controls and troubleshooting step by step.
 
-Open the command palette (**⌘⇧P**) and choose **Remote Control…** to share
-an ordinary terminal pane. Persistent workspaces are not supported. If
-`cloudflared` is not installed, the panel offers two choices. Click
-**Download cloudflared** to fetch Cloudflare's signed cloudflared 2026.12.2
-(about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and Cloudflare
-signature before installing it at
-`~/Library/Application Support/Akitty/cloudflared/2026.12.2/cloudflared`, then
-tries again automatically. Or install it with Homebrew:
+Choose **Shell → Share Pane to Phone…**, or **Remote Control…** in the command
+palette (**⇧⌘P**), to share an ordinary terminal pane. Persistent workspaces are
+not supported. If `cloudflared` is not installed, the panel offers two choices.
+Click **Download cloudflared** to fetch Cloudflare's signed cloudflared
+2026.12.2 (about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and
+Cloudflare signature before installing it at `~/Library/Application
+Support/Akitty/cloudflared/2026.12.2/cloudflared`, then tries again
+automatically. To set it up before you share, use **Settings → Remote Control**.
+Or install it with Homebrew:
 
 ```sh
 brew install cloudflared
@@ -563,9 +564,11 @@ Use **Shared panes** in the panel to choose up to 16 ordinary panes. Each
 checkbox is labelled with the pane's current title (**Terminal** when it has
 none). Ticking adds the pane; unticking removes it and revokes access
 immediately. The checkbox of the only remaining shared pane is disabled, and
-unchecked boxes are disabled when 16 panes are shared. Starting Remote Control
-in another pane while a share is active adds that pane to the share and opens
-the panel. The phone starts on the first pane added and receives the screen of
+unchecked boxes are disabled when 16 panes are shared. **Shell → Add Pane to
+Phone Share** adds the focused pane. **Show Remote Control…** only opens the
+panel. Closing the panel does not stop sharing: a phone icon stays in the menu
+bar, and shared panes and their tabs are marked, until you choose **Stop
+Sharing**. The phone starts on the first pane added and receives the screen of
 the selected pane only.
 
 On the phone, the page fits the selected pane to the phone's width with sharp
@@ -636,7 +639,7 @@ shared pane removes it, and sharing ends when the last shared pane closes.
 | Default font, CJK font, size, colours, and cursor | **Settings → Appearance**. **Match System** uses AkiTTY Light or Dark to follow macOS. Use **⌘+**, **⌘−**, and **⌘0** for the current pane's zoom. |
 | Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals**. Scrollback is 0–20,000 lines. |
 | Shell integration and folder-aware command suggestions | **Settings → Sessions → New Terminals**. Shell integration supports bash and zsh. |
-| Bell and error sounds (all off by default) | **Settings → Sound**, **AkiTTY → Sound Settings…**, or type `sound`, `bell` or `beep` in the command palette |
+| Bell and error sounds (all off by default) | **Settings → Sound**, or type `sound`, `bell` or `beep` in the command palette |
 | Clipboard prompts | **Settings → Sessions → Clipboard** |
 | Option-as-Alt and status messages from programs | **Settings → Keyboard** |
 | Update reminders | **Settings → Updates**, or **AkiTTY → Check for Updates…** for a manual check. |
@@ -645,8 +648,8 @@ shared pane removes it, and sharing ends when the last shared pane closes.
 
 AkiTTY is silent by default. Tabs that ring the bell while out of view still
 show a bell indicator until you view them, and errors still appear in the status
-capsule. To hear sounds, open **Settings → Sound** (also **AkiTTY → Sound
-Settings…**), then turn on either or both:
+capsule. To hear sounds, open **Settings → Sound**, then
+turn on either or both:
 
 - **Play a sound when a program rings the bell**: the terminal bell (`BEL`), at
   most once a second.
@@ -675,7 +678,7 @@ a command and press **Tab**. Matches from this folder come first. Use
 
 ## Work with an agent
 
-Open **AkiTTY → Agent Integrations… → Quick Start** and choose your CLI.
+Open **Agent → Agent Integrations… → Quick Start** and choose your CLI.
 **Enable Requests and Open** configures AkiTTY's hooks or MCP server, enables
 Local Agent Requests across AkiTTY for this app launch, and opens a fresh terminal. If the CLI
 is missing, open its install instructions and then choose **Check Again**.
@@ -698,7 +701,7 @@ approval uses its existing approval sheet.
 
 ### Find a request and check its receipt
 
-Choose **Request History** in Agent Overview or **AkiTTY → Agent Request
+Choose **Request History** in Agent Overview or **Agent → Agent Request
 History** to find a command or a permission request by ID, terminal, pane or
 workspace. Combine a status with the last hour, 24 hours or seven days
 from receipt. The agent menu selects permission requests by the name
@@ -767,7 +770,7 @@ dispatched can still run. Trust expires when AkiTTY quits.
 
 ### Run and review an agent task
 
-1. From a terminal in a local Git repository, choose **Shell → New Agent Task…**.
+1. From a terminal in a local Git repository, choose **Agent → New Agent Task…**.
    Enter a new branch name and a review base such as `HEAD` or `main`, or choose
    an existing worktree in the same repository. Choose an installed CLI or
    **Shell only**, plus a profile. Select the integration checkbox to set up the
@@ -777,7 +780,7 @@ dispatched can still run. Trust expires when AkiTTY quits.
    usual test and log commands there. New worktrees are under
    `~/Library/Application Support/Akitty/Worktrees`. Closing a task leaves its
    worktree and branch on disk.
-3. Use **Shell → Review Agent Task…**, or **Review Task** in Agent Overview,
+3. Use **Agent → Review Agent Task…**, or **Review Task** in Agent Overview,
    to inspect tracked changes against the commit resolved at task creation.
    When the Git index differs from the working tree, review shows both snapshots
    against that commit. Untracked files are listed by name. **Tests** shows retained command

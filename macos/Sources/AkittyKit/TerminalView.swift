@@ -1227,8 +1227,19 @@ struct RenderReuse: Equatable {
         default: return false
         }
     }
+    /// ⌘Z and ⇧⌘Z belong to the pane while it has the keyboard, including for programs using the
+    /// Kitty keyboard protocol. The Edit menu's Undo and Redo must not swallow them first.
+    private func performTerminalUndoShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown, window?.attachedSheet == nil else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        guard modifiers == [.command] || modifiers == [.command, .shift],
+              event.charactersIgnoringModifiers?.lowercased() == "z" else { return false }
+        keyDown(with: event)
+        return true
+    }
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if window?.firstResponder === self, performEditingShortcut(event) { return true }
+        if window?.firstResponder === self, performTerminalUndoShortcut(event) { return true }
         return super.performKeyEquivalent(with: event)
     }
     public override func keyDown(with event: NSEvent) {

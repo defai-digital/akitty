@@ -53,9 +53,9 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 | Open a shell with project settings | Save a profile with its own font, font size, colours, cursor, shell, starting folder, and scrollback under **Settings → Profiles**. |
 | Leave shells running after you close a window | **Shell → New Workspace…** starts a named workspace on this Mac or on a Linux host over SSH. On this Mac, start with one, three, or five shells. Over SSH, start with one. With a current helper, add tabs and side-by-side or stacked splits, up to eight panes. Close the window to detach. **Attach Workspace…** restores the same processes, tab order, divider positions, and focus. Older helpers keep one pane per workspace. [Keep a workspace running](docs/USER_GUIDE.md#keep-a-workspace-running) |
 | Review requests in a persistent local shell | Enable **Local Agent Requests** and select **Review local agent requests while attached** when creating a workspace on this Mac. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
-| Return to a window arrangement | Save named window layouts with **Shell → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
+| Return to a window arrangement | Save named window layouts with **Window → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
-| Use the focused pane from your phone | Choose **Remote Control…** in the command palette (**⇧⌘P**) and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
+| Use the focused pane from your phone | Choose **Shell → Share Pane to Phone…** and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
 | Open Unix executables from Finder | Choose **AkiTTY → Make AkiTTY the Default Terminal**. AkiTTY asks before it runs a program. [Open folders and programs](docs/USER_GUIDE.md#open-folders-and-programs) |
 | Find an app command | Press **⇧⌘P** and search by name or keyword. For example, `zoom` finds the font size commands. |
@@ -74,7 +74,7 @@ confirmation are on by default. [Compatibility and test coverage](docs/COMPATIBI
 **Remote Control** lets you keep working in a terminal pane from your phone's
 browser, even when the phone is on a different network.
 
-1. Click in the pane, press **⇧⌘P**, and choose **Remote Control…**.
+1. Click in the pane and choose **Shell → Share Pane to Phone…**.
    If `cloudflared` is missing, click **Download cloudflared** or run
    `brew install cloudflared`.
 2. Scan the QR code with your phone's camera. It works once, for 5 minutes.
@@ -86,7 +86,8 @@ title or swipe the top bar on your phone to switch. Pinch to zoom, hold an
 arrow to repeat it, tap **History** for up to 200 lines, or **Paste** to
 send the clipboard. If the connection drops after approval, the phone has
 up to 2 minutes to reconnect. Sharing ends when you click **Stop Sharing**,
-the Mac sleeps or locks, or AkiTTY quits.
+the Mac sleeps or locks, or AkiTTY quits. A phone icon stays in the menu bar
+while sharing is active.
 
 The connection goes through a temporary Cloudflare quick tunnel, so no port is
 opened on your Mac, but Cloudflare can read the session while it is shared.
@@ -100,7 +101,7 @@ Persistent workspaces cannot be shared yet.
 
 ## Work with AI agents
 
-Run your usual agent CLI inside an AkiTTY pane. **AkiTTY → Agent Integrations…**
+Run your usual agent CLI inside an AkiTTY pane. **Agent → Agent Integrations…**
 shows which CLIs it found and installs the integration for each one.
 
 | Agent | What AkiTTY can show or approve |
@@ -109,11 +110,11 @@ shows which CLIs it found and installs the integration for each one.
 | AX Code, Grok, Muse Code, Kimi Code, and AGY | Reported conversations and MCP requests to run a command in an AkiTTY pane. **Run Command** queues the approved command in that pane's shell. |
 | Any other MCP client or script | Commands requested through the [local MCP bridge](docs/MCP.md) or the bundled `akitty-agent` companion. |
 
-1. **Connect.** Open **AkiTTY → Agent Integrations… → Quick Start**, choose
+1. **Connect.** Open **Agent → Agent Integrations… → Quick Start**, choose
    the CLI, and set it up. You can also install one row and choose
-   **AkiTTY → Enable Local Agent Requests**. Restart the agent after a
+   **Agent → Enable Local Agent Requests**. Restart the agent after a
    configuration change.
-2. **Observe.** Open **Window → Agent Overview** (**⌥⌘A**) to see reported
+2. **Observe.** Open **Agent → Agent Overview** (**⌥⌘A**) to see reported
    activity, who controls each pane's input, and queued approvals. Filter
    for **Needs Input** (a waiting approval or a waiting agent), **Failed**,
    or **Completed**, or turn on **Unread Only**.
@@ -127,10 +128,10 @@ shows which CLIs it found and installs the integration for each one.
    Codex Bash prompt can offer **Always Allow** for that agent, exact
    command, and reported directory.
 4. **Reclaim.** After **Run Command** or **Run Once**, check the terminal for the result and
-   choose **Edit → Reclaim Terminal Control** to type in the pane again.
+   choose **Agent → Reclaim Terminal Control** to type in the pane again.
    Running commands continue.
 
-From a Git checkout, **Shell → New Agent Task…** opens Agent, Tests, and Logs
+From a Git checkout, **Agent → New Agent Task…** opens Agent, Tests, and Logs
 panes for one task. **Review Agent Task…** shows the tracked changes and
 observed test output, then copies feedback back to the agent.
 

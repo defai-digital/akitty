@@ -1,9 +1,15 @@
 import AppKit
+import Combine
 
 private func loadRemoteAsset(_ name: String) -> Data? {
     guard name == "index.html" || name == "remote.js" else { return nil }
     guard let base = Bundle.main.resourceURL?.appendingPathComponent("remote", isDirectory: true) else { return nil }
     return try? Data(contentsOf: base.appendingPathComponent(name))
+}
+
+extension Notification.Name {
+    /// Posted on the main thread after the share's phase or its set of shared panes changes.
+    static let remoteControlChanged = Notification.Name("AkittyRemoteControlChanged")
 }
 
 /// Owns the app's single Remote Control share: starts a session for one or more panes, forwards
@@ -25,23 +31,79 @@ private func loadRemoteAsset(_ name: String) -> Data? {
     private var panel: RemoteControlPanel?
     private var anchoredWindow: NSWindow?
     private var observers: [NSObjectProtocol] = []
-    private var installer: CloudflaredInstaller?
-    private var isInstalling = false
+    private let cloudflared: CloudflaredManager
+    private var downloadObserver: AnyCancellable?
+    /// The cloudflared copy the current session was started with.
+    private var launchedPath: String?
 
-    init(candidates: @escaping () -> [TerminalView] = { [] }) {
+    private let makeTunnel: () -> any RemoteTunnel
+    private let assets: (String) -> Data?
+    private let makeReadiness: () -> any RemoteTunnelReadiness
+
+    init(candidates: @escaping () -> [TerminalView] = { [] },
+         makeTunnel: @escaping () -> any RemoteTunnel = { CloudflaredTunnel() },
+         assets: ((String) -> Data?)? = nil,
+         makeReadiness: @escaping () -> any RemoteTunnelReadiness = { RemoteTunnelProbe() },
+         cloudflared: CloudflaredManager? = nil) {
         self.candidates = candidates
+        self.makeTunnel = makeTunnel
+        self.assets = assets ?? loadRemoteAsset
+        self.makeReadiness = makeReadiness
+        let cloudflared = cloudflared ?? .shared
+        self.cloudflared = cloudflared
+        cloudflared.pathInUse = { [weak self] in self?.isActive == true ? self?.launchedPath : nil }
+        downloadObserver = cloudflared.$download.sink { [weak self] state in
+            guard let self, let panel = self.panel else { return }
+            switch state {
+            case .downloading(let progress):
+                panel.renderDownload(.downloading(progress: progress))
+            case .failed(let message):
+                panel.renderDownload(.failed(message))
+            case .idle:
+                // A download started in Settings still retries this panel if it is still showing
+                // the not-installed state.
+                if self.panel === panel, case .failed(let message)? = self.session?.state,
+                   message == RemoteTunnelError.notInstalledMessage,
+                   self.cloudflared.installation != nil {
+                    self.retry()
+                }
+            }
+        }
     }
 
+    /// True from the start of a share until it ends or fails.
+    var isActive: Bool { hasActiveShare }
+    /// The active share's state, or nil when nothing is shared.
+    var activeState: RemoteShareSession.State? { hasActiveShare ? session?.state : nil }
+    var sharedPaneCount: Int { hasActiveShare ? session?.paneIDs.count ?? 0 : 0 }
+    var isPanelVisible: Bool { panel?.isVisible == true }
+
+    func isSharing(_ terminal: TerminalView) -> Bool { hasActiveShare && isShared(terminal) }
+
+    /// Whether an explicit Add would share this pane with the phone.
+    func canAdd(_ terminal: TerminalView) -> Bool {
+        hasActiveShare && !terminal.isShutdown && terminal.session.workspace == nil && !isShared(terminal)
+            && (session?.paneIDs.count ?? 0) < RemoteShareSession.maxPanes
+    }
+
+    /// Adds a pane to the active share, at the user's explicit request, and shows the panel.
+    func add(_ terminal: TerminalView, anchor window: NSWindow?) {
+        guard canAdd(terminal), addSharedPane(terminal) else { return }
+        showPanel(anchor: window)
+    }
+
+    /// Brings the panel forward. Never changes which panes are shared.
+    func show(anchor window: NSWindow?) { showPanel(anchor: window) }
+
+    /// Starts a share of this pane. During a share it only shows the panel: giving the phone
+    /// another pane takes an explicit `add`.
     func start(for terminal: TerminalView, anchor window: NSWindow?) {
-        guard terminal.session.workspace == nil else {
-            presentAlert("Remote Control does not support persistent workspaces yet.", in: window)
+        if hasActiveShare {
+            showPanel(anchor: window)
             return
         }
-        if hasActiveShare {
-            if !isShared(terminal), (session?.paneIDs.count ?? 0) < RemoteShareSession.maxPanes {
-                addSharedPane(terminal)
-            }
-            showPanel(anchor: window)
+        guard terminal.session.workspace == nil else {
+            presentAlert("Remote Control does not support persistent workspaces yet.", in: window)
             return
         }
         begin(for: terminal, anchor: window)
@@ -92,11 +154,11 @@ private func loadRemoteAsset(_ name: String) -> Data? {
             assignments.append((id: id, terminal: terminal))
         }
         let session = RemoteShareSession(
-            tunnel: CloudflaredTunnel(),
-            assets: loadRemoteAsset,
+            tunnel: makeTunnel(),
+            assets: assets,
             panes: panes,
             now: Date.init,
-            readiness: RemoteTunnelProbe()
+            readiness: makeReadiness()
         )
         self.session = session
         for assignment in assignments {
@@ -109,7 +171,7 @@ private func loadRemoteAsset(_ name: String) -> Data? {
         panel.onStop = { [weak self] in self?.stop() }
         panel.onRetry = { [weak self] in self?.retry() }
         panel.onDownload = { [weak self] in self?.downloadCloudflared() }
-        panel.onClose = { [weak self] in self?.stop() }
+        panel.onClose = { [weak self] in self?.panelClosed() }
         panel.onTogglePane = { [weak self] identifier, share in self?.togglePane(identifier, share: share) }
         panel.onRefreshPanes = { [weak self] in self?.refreshPanelPanes() }
         self.panel = panel
@@ -124,7 +186,21 @@ private func loadRemoteAsset(_ name: String) -> Data? {
         refreshPanelPanes()
         showPanel(anchor: window)
         panel.render(session.state)
+        launchedPath = cloudflared.locate()
         session.start()
+        notifyChange()
+    }
+
+    private func notifyChange() {
+        NotificationCenter.default.post(name: .remoteControlChanged, object: self)
+    }
+
+    /// Closing the panel hides an active share, which the menu bar status item keeps visible.
+    /// Closing it on the approval question declines the phone, which must not be left waiting unseen.
+    /// Once the share has ended or failed there is nothing left to hide, so it is torn down.
+    private func panelClosed() {
+        if case .awaitingApproval? = session?.state { session?.deny() }
+        if !hasActiveShare { stop() }
     }
 
     private func allocatePaneID() -> String {
@@ -186,40 +262,48 @@ private func loadRemoteAsset(_ name: String) -> Data? {
     /// running download is not cancelled by Stop; it simply finishes installing and leaves
     /// the ended session alone.
     private func downloadCloudflared() {
-        guard !isInstalling, let panel else { return }
-        isInstalling = true
-        let installer = CloudflaredInstaller()
-        self.installer = installer
-        panel.renderDownload(.downloading(progress: 0))
-        installer.install(progress: { [weak self, weak panel] value in
-            guard let self, self.isInstalling, let panel, self.panel === panel else { return }
-            panel.renderDownload(.downloading(progress: value))
-        }, completion: { [weak self, weak panel] result in
-            guard let self else { return }
-            self.isInstalling = false
-            self.installer = nil
+        guard let panel else { return }
+        if case .downloading(let progress) = cloudflared.download {
+            panel.renderDownload(.downloading(progress: progress))
+        } else {
+            panel.renderDownload(.downloading(progress: 0))
+        }
+        cloudflared.install { [weak self, weak panel] result in
+            guard let self, let panel, self.panel === panel else { return }
             switch result {
             case .success:
-                if let panel, self.panel === panel, case .failed(let message)? = self.session?.state,
+                if case .failed(let message)? = self.session?.state,
                    message == RemoteTunnelError.notInstalledMessage {
                     self.retry()
                 }
             case .failure(let error):
-                if let panel, self.panel === panel {
-                    panel.renderDownload(.failed(error.errorDescription ?? "Could not install cloudflared."))
-                }
+                panel.renderDownload(.failed(error.errorDescription ?? "Could not install cloudflared."))
             }
-        })
+        }
     }
 
     private func render(_ state: RemoteShareSession.State) {
         panel?.render(state)
-        if case .ended(let reason) = state {
-            if reason == .stopped {
+        // A download started earlier, here or in Settings, may still be running.
+        if case .failed(RemoteTunnelError.notInstalledMessage) = state, case .downloading(let progress) = cloudflared.download {
+            panel?.renderDownload(.downloading(progress: progress))
+        }
+        switch state {
+        case .ended(let reason):
+            // A hidden panel has nobody to explain the end to; keeping it would leak it.
+            if reason == .stopped || !isPanelVisible {
                 finishSession()
             } else {
                 detachEndedSession()
             }
+        case .awaitingApproval, .failed:
+            // Both need the user, who may have closed the panel after scanning.
+            // Never take the keyboard here: Return is the panel's Allow button, and a Return typed
+            // into a terminal just as a phone connects must not approve it.
+            if !isPanelVisible { showPanel(anchor: anchoredWindow, takingKeyboard: false) }
+            notifyChange()
+        default:
+            notifyChange()
         }
     }
 
@@ -232,9 +316,10 @@ private func loadRemoteAsset(_ name: String) -> Data? {
         session = nil
         anchoredWindow = nil
         nextPaneNumber = 1
+        notifyChange()
     }
 
-    private func showPanel(anchor window: NSWindow? = nil) {
+    private func showPanel(anchor window: NSWindow? = nil, takingKeyboard: Bool = true) {
         guard let panel else { return }
         refreshPanelPanes()
         if let window, window.isVisible {
@@ -244,7 +329,7 @@ private func loadRemoteAsset(_ name: String) -> Data? {
         } else {
             panel.center()
         }
-        panel.makeKeyAndOrderFront(nil)
+        if takingKeyboard { panel.makeKeyAndOrderFront(nil) } else { panel.orderFrontRegardless() }
     }
 
     private func finishSession() {
@@ -268,6 +353,7 @@ private func loadRemoteAsset(_ name: String) -> Data? {
             panel.close()
         }
         panel = nil
+        notifyChange()
     }
 
     private func clearPaneCallbacks() {
@@ -342,6 +428,7 @@ private func loadRemoteAsset(_ name: String) -> Data? {
             session.updateScreen(snapshot, appearance: terminal.renderAppearance, pane: id)
         }
         refreshPanelPanes()
+        notifyChange()
         return true
     }
 
@@ -354,6 +441,7 @@ private func loadRemoteAsset(_ name: String) -> Data? {
         paneTerminals.removeValue(forKey: id)
         session.removePane(id: id)
         refreshPanelPanes()
+        notifyChange()
     }
 
     private func paneShutdown(id: String) {
@@ -368,6 +456,7 @@ private func loadRemoteAsset(_ name: String) -> Data? {
             stop()
         } else {
             refreshPanelPanes()
+            notifyChange()
         }
     }
 
