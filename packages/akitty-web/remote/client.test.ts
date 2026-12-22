@@ -1,6 +1,13 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { startRemoteClient } from './client';
-import type { RemoteClientHandle } from './client';
+import type { RemoteClientHandle, RemoteStorage } from './client';
+
+const remoteHtml = readFileSync(
+  resolve(process.cwd(), '../../macos/Sources/AkittyKit/Resources/remote/index.html'),
+  'utf8'
+);
 
 class FakeSocket {
   static instances: FakeSocket[] = [];
@@ -10,7 +17,7 @@ class FakeSocket {
   closed = false;
   onopen: (() => void) | null = null;
   onmessage: ((event: { data?: unknown }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event?: unknown) => void) | null = null;
   onerror: (() => void) | null = null;
 
   constructor(url: string) {
@@ -38,14 +45,39 @@ class FakeSocket {
     this.onmessage?.({ data });
   }
 
-  closeFromServer(): void {
+  closeFromServer(event?: unknown): void {
     this.readyState = 3;
-    this.onclose?.();
+    this.onclose?.(event);
   }
 }
 
+interface FakeStorage extends RemoteStorage {
+  data: Map<string, string>;
+}
+
+const memoryStorage = (initial: Record<string, string> = {}): FakeStorage => {
+  const data = new Map<string, string>(Object.entries(initial));
+  return {
+    data,
+    getItem: (key) => data.get(key) ?? null,
+    setItem: (key, value) => { data.set(key, value); },
+    removeItem: (key) => { data.delete(key); },
+  };
+};
+
+const throwingStorage = (): FakeStorage => ({
+  data: new Map(),
+  getItem: () => { throw new Error('storage blocked'); },
+  setItem: () => { throw new Error('storage blocked'); },
+  removeItem: () => { throw new Error('storage blocked'); },
+});
+
 interface SetupOptions {
   token?: string;
+  noHash?: boolean;
+  resumeToken?: string;
+  storage?: FakeStorage;
+  storageThrows?: boolean;
   ok?: boolean;
   status?: number;
   body?: unknown;
@@ -88,8 +120,12 @@ const setup = (options: SetupOptions = {}) => {
   document.body.appendChild(root);
   const calls: string[] = [];
   const historyCalls: unknown[][] = [];
+  const storage: FakeStorage = options.storage
+    ?? (options.storageThrows
+      ? throwingStorage()
+      : memoryStorage(options.resumeToken ? { 'akitty-remote-resume': options.resumeToken } : {}));
   const location = {
-    hash: `#${options.token ?? 'a'.repeat(43)}`,
+    hash: options.noHash ? '' : `#${options.token ?? 'a'.repeat(43)}`,
     pathname: '/',
     host: 'phone.trycloudflare.com',
   };
@@ -110,13 +146,14 @@ const setup = (options: SetupOptions = {}) => {
       json: async () => options.body ?? { ticket: 't'.repeat(43), code: '123456' },
     };
   };
-  const handle = startRemoteClient(root, { location, history, fetch, WebSocket: FakeSocket as never });
+  const handle = startRemoteClient(root, { location, history, fetch, WebSocket: FakeSocket as never, storage });
   handles.push(handle);
-  return { root, calls, historyCalls, fetchCalls, handle, location };
+  return { root, calls, historyCalls, fetchCalls, handle, location, storage };
 };
 
 const screenMessage = (overrides: Record<string, unknown> = {}) => ({
   t: 'screen',
+  pane: '1',
   seq: 7,
   cols: 4,
   rows: 2,
@@ -132,21 +169,80 @@ const screenMessage = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const panesMessage = (overrides: Record<string, unknown> = {}) => ({
+  t: 'panes',
+  active: '1',
+  items: [{ id: '1', title: 'shell', agent: false, exited: false }],
+  ...overrides,
+});
+
 const actionButton = (root: HTMLElement, action: string): HTMLButtonElement => {
   const found = root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
   if (!found) throw new Error(`missing action ${action}`);
   return found;
 };
 
+const keyButton = (root: HTMLElement, key: string): HTMLButtonElement => {
+  const found = root.querySelector<HTMLButtonElement>(`.remote-keybar [data-key="${key}"]`);
+  if (!found) throw new Error(`missing key ${key}`);
+  return found;
+};
+
+const pointerEvent = (type: string, clientX: number, clientY: number, pointerId = 1): Event => {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clientX', { value: clientX });
+  Object.defineProperty(event, 'clientY', { value: clientY });
+  Object.defineProperty(event, 'pointerId', { value: pointerId });
+  Object.defineProperty(event, 'button', { value: 0 });
+  return event;
+};
+
+const touchSwipeEvent = (type: string, points: Array<[number, number]>): Event => {
+  const touches = points.map(([clientX, clientY]) => ({ clientX, clientY }));
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : touches });
+  Object.defineProperty(event, 'changedTouches', { value: type === 'touchend' ? touches : [] });
+  return event;
+};
+
+const fireBeforeInput = (textarea: HTMLTextAreaElement, inputType: string, data: string | null): void => {
+  const event = new Event('beforeinput');
+  Object.defineProperty(event, 'inputType', { value: inputType });
+  Object.defineProperty(event, 'data', { value: data });
+  textarea.dispatchEvent(event);
+};
+
 const parsedMessages = (socket: FakeSocket) => socket.sent.map((data) => JSON.parse(data));
 
-const goLive = async () => {
-  const instance = setup();
+const openPaneSheet = (root: HTMLElement, socket: FakeSocket): HTMLElement => {
+  socket.message(panesMessage({
+    items: [
+      { id: '1', title: 'shell', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ],
+  }));
+  root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+  const sheet = root.querySelector<HTMLElement>('.remote-panes')!;
+  expect(sheet.hidden).toBe(false);
+  return sheet;
+};
+
+const RESUME_TOKEN = 'r'.repeat(43);
+
+const goLive = async (options: SetupOptions = {}) => {
+  const instance = setup(options);
   await flush();
   const socket = FakeSocket.instances[0];
   socket.open();
+  socket.message(panesMessage());
   socket.message(screenMessage());
+  socket.message({ t: 'resume', token: RESUME_TOKEN });
   return { ...instance, socket };
+};
+
+const wakeVisible = async (): Promise<void> => {
+  document.dispatchEvent(new Event('visibilitychange'));
+  await flush();
 };
 
 afterEach(() => {
@@ -190,7 +286,7 @@ describe('startRemoteClient', () => {
     socket.open();
     socket.open();
     const hello = socket.sent.map((data) => JSON.parse(data)).filter((message) => message.t === 'hello');
-    expect(hello).toEqual([{ t: 'hello', ticket: 't'.repeat(43) }]);
+    expect(hello).toEqual([{ t: 'hello', ticket: 't'.repeat(43), v: 2 }]);
 
     socket.message({ t: 'pending', code: '654321' });
     expect(root.textContent).toContain('Confirm on your Mac: 654321');
@@ -201,6 +297,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     socket.message(screenMessage());
 
     expect(socket.sent.map((data) => JSON.parse(data))).toContainEqual({ t: 'ack', seq: 7 });
@@ -217,6 +314,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     socket.message(screenMessage({ base: 0 }));
     expect(socket.sent.map((data) => JSON.parse(data))).toContainEqual({ t: 'ack', seq: 7 });
 
@@ -237,6 +335,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     socket.message(screenMessage({ base: 0 }));
     socket.message(screenMessage({
       seq: 8,
@@ -292,10 +391,12 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    const paneSheet = openPaneSheet(root, socket);
     socket.closeFromServer();
     expect(root.textContent).toContain('Session ended');
     expect(root.textContent).toContain('closed');
     expect(root.dataset.state).toBe('ended');
+    expect(paneSheet.hidden).toBe(true);
     await flush();
     expect(FakeSocket.instances).toHaveLength(1);
   });
@@ -348,6 +449,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     const messages = () => socket.sent.map((data) => JSON.parse(data));
     const button = (label: string): HTMLButtonElement => {
       const found = Array.from(root.querySelectorAll('button')).find((item) => item.textContent === label);
@@ -360,19 +462,19 @@ describe('startRemoteClient', () => {
     expect(document.activeElement).toBe(textarea);
 
     button('Esc').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\x1b' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x1b', pane: '1' });
     button('Tab').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\t' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\t', pane: '1' });
     button('↑').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[A' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[A', pane: '1' });
     button('↓').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[B' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[B', pane: '1' });
     button('→').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[C' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[C', pane: '1' });
     button('←').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[D' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x1b[D', pane: '1' });
     button('^C').click();
-    expect(messages()).toContainEqual({ t: 'input', data: '\x03' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x03', pane: '1' });
 
     const fireBeforeInput = (inputType: string, data: string | null): void => {
       const event = new Event('beforeinput');
@@ -381,19 +483,19 @@ describe('startRemoteClient', () => {
       textarea.dispatchEvent(event);
     };
     fireBeforeInput('insertText', 'l');
-    expect(messages()).toContainEqual({ t: 'input', data: 'l' });
+    expect(messages()).toContainEqual({ t: 'input', data: 'l', pane: '1' });
     fireBeforeInput('insertLineBreak', null);
-    expect(messages()).toContainEqual({ t: 'input', data: '\r' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\r', pane: '1' });
     fireBeforeInput('deleteContentBackward', null);
-    expect(messages()).toContainEqual({ t: 'input', data: '\x7f' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x7f', pane: '1' });
 
     button('Ctrl').click();
     expect(button('Ctrl').getAttribute('aria-pressed')).toBe('true');
     fireBeforeInput('insertText', 'c');
-    expect(messages()).toContainEqual({ t: 'input', data: '\x03' });
+    expect(messages()).toContainEqual({ t: 'input', data: '\x03', pane: '1' });
     expect(button('Ctrl').getAttribute('aria-pressed')).toBe('false');
     fireBeforeInput('insertText', 'x');
-    expect(messages()).toContainEqual({ t: 'input', data: 'x' });
+    expect(messages()).toContainEqual({ t: 'input', data: 'x', pane: '1' });
 
     const sentBeforeOversize = socket.sent.length;
     fireBeforeInput('insertText', 'x'.repeat(5000));
@@ -405,6 +507,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     const textarea = root.querySelector('textarea')!;
     const inputs = () => socket.sent.map((data) => JSON.parse(data)).filter((message) => message.t === 'input');
     const ctrl = Array.from(root.querySelectorAll('button')).find((item) => item.textContent === 'Ctrl');
@@ -423,7 +526,7 @@ describe('startRemoteClient', () => {
     Object.defineProperty(commit, 'data', { value: 'c' });
     textarea.dispatchEvent(commit);
 
-    expect(inputs()).toEqual([{ t: 'input', data: '\x03' }]);
+    expect(inputs()).toEqual([{ t: 'input', data: '\x03', pane: '1' }]);
     expect(ctrl.getAttribute('aria-pressed')).toBe('false');
     expect(textarea.value).toBe('');
   });
@@ -439,7 +542,7 @@ describe('startRemoteClient', () => {
     textarea.dispatchEvent(commit);
 
     expect(parsedMessages(socket).filter((message) => message.t === 'input')).toEqual([
-      { t: 'input', data: '中文' },
+      { t: 'input', data: '中文', pane: '1' },
     ]);
     expect(ctrl.getAttribute('aria-pressed')).toBe('false');
   });
@@ -451,7 +554,7 @@ describe('startRemoteClient', () => {
     root.querySelector<HTMLButtonElement>('[data-key="up"]')!.click();
 
     expect(parsedMessages(socket).filter((message) => message.t === 'input')).toEqual([
-      { t: 'input', data: '\x1b[A' },
+      { t: 'input', data: '\x1b[A', pane: '1' },
     ]);
     expect(ctrl.getAttribute('aria-pressed')).toBe('false');
   });
@@ -471,6 +574,24 @@ describe('startRemoteClient', () => {
     expect(textarea.value).toBe('');
   });
 
+  test('a composition open across a drop is discarded on compositionend', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const textarea = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    textarea.dispatchEvent(new Event('compositionstart'));
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const resumedSocket = FakeSocket.instances[1];
+    resumedSocket.open();
+    resumedSocket.message({ t: 'resumed' });
+    const before = resumedSocket.sent.length;
+    const commit = new Event('compositionend');
+    Object.defineProperty(commit, 'data', { value: '中文' });
+    textarea.dispatchEvent(commit);
+    expect(resumedSocket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([]);
+    expect(textarea.value).toBe('');
+  });
+
   test('top bar is hidden before live, shows the title and disables Fit at zoom 1', async () => {
     const { root } = setup();
     await flush();
@@ -478,9 +599,14 @@ describe('startRemoteClient', () => {
     expect(topbar.hidden).toBe(true);
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage({ items: [{ id: '1', title: 'my shell', agent: false, exited: false }] }));
     socket.message(screenMessage({ title: 'my shell' }));
     expect(topbar.hidden).toBe(false);
-    expect(root.querySelector('.remote-title')!.textContent).toBe('my shell');
+    const titleButton = root.querySelector<HTMLButtonElement>('.remote-title')!;
+    expect(titleButton.tagName).toBe('BUTTON');
+    expect(titleButton.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(titleButton.textContent).toBe('my shell');
+    expect(titleButton.disabled).toBe(true);
     for (const name of ['fit', 'paste', 'history']) {
       expect(actionButton(root, name).type).toBe('button');
     }
@@ -495,6 +621,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     const stage = root.querySelector<HTMLElement>('.remote-stage')!;
     setStageSize(stage, 1000);
     stage.style.paddingLeft = '12px';
@@ -516,6 +643,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     const stage = root.querySelector<HTMLElement>('.remote-stage')!;
     const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
     setStageSize(stage, 1000);
@@ -545,6 +673,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     const stage = root.querySelector<HTMLElement>('.remote-stage')!;
     const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
     setStageSize(stage, 20);
@@ -580,6 +709,7 @@ describe('startRemoteClient', () => {
     await flush();
     const socket = FakeSocket.instances[0];
     socket.open();
+    socket.message(panesMessage());
     const stage = root.querySelector<HTMLElement>('.remote-stage')!;
     const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
     const topbar = root.querySelector<HTMLElement>('.remote-topbar')!;
@@ -627,7 +757,7 @@ describe('startRemoteClient', () => {
     expect(history.textContent).toBe('Loading…');
     expect(history.disabled).toBe(true);
     history.click();
-    expect(requests()).toEqual([{ t: 'history', historyId: 1 }]);
+    expect(requests()).toEqual([{ t: 'history', pane: '1', historyId: 1 }]);
     socket.message({ t: 'notice', text: 'An agent controls this terminal; input was not sent.' });
     history.click();
     expect(requests()).toHaveLength(1);
@@ -650,13 +780,13 @@ describe('startRemoteClient', () => {
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const notice = root.querySelector<HTMLElement>('.remote-notice')!;
 
-    socket.message({ t: 'history', text: 'unsolicited' });
+    socket.message({ t: 'history', pane: '1', text: 'unsolicited' });
     expect(overlay.hidden).toBe(true);
     expect(pre.textContent).toBe('');
     expect(history.disabled).toBe(false);
     history.click();
     await vi.advanceTimersByTimeAsync(5000);
-    socket.message({ t: 'history', historyId: 1, text: 'late' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'late' });
     socket.message({ t: 'notice', historyId: 1, text: 'History is not available.' });
     expect(overlay.hidden).toBe(true);
     expect(pre.textContent).toBe('');
@@ -666,13 +796,13 @@ describe('startRemoteClient', () => {
     history.click();
     expect(notice.hidden).toBe(true);
     expect(parsedMessages(socket).filter((m) => m.t === 'history')).toHaveLength(2);
-    socket.message({ t: 'history', historyId: 2, text: 'requested' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'requested' });
     expect(overlay.hidden).toBe(false);
     expect(pre.textContent).toBe('requested');
-    socket.message({ t: 'history', historyId: 2, text: 'duplicate' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'duplicate' });
     expect(pre.textContent).toBe('requested');
     actionButton(root, 'done').click();
-    socket.message({ t: 'history', historyId: 2, text: 'extra' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'extra' });
     expect(overlay.hidden).toBe(true);
     expect(pre.textContent).toBe('requested');
   });
@@ -683,7 +813,7 @@ describe('startRemoteClient', () => {
     const history = actionButton(root, 'history');
     const overlay = root.querySelector<HTMLElement>('.remote-history')!;
     history.click();
-    socket.message({ t: 'history', historyId: 1, text: 'shown' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'shown' });
     await vi.advanceTimersByTimeAsync(2000);
     history.click();
     expect(history.textContent).toBe('Loading…');
@@ -692,7 +822,7 @@ describe('startRemoteClient', () => {
     expect(history.textContent).toBe('History');
     expect(history.disabled).toBe(true);
 
-    socket.message({ t: 'history', historyId: 2, text: 'late refresh' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'late refresh' });
     socket.message({ t: 'notice', historyId: 2, text: 'History is not available.' });
     expect(overlay.hidden).toBe(true);
     expect(root.querySelector('.remote-history-text')?.textContent).toBe('shown');
@@ -702,10 +832,10 @@ describe('startRemoteClient', () => {
     expect(root.querySelector<HTMLElement>('.remote-notice')?.hidden).toBe(true);
 
     history.click();
-    socket.message({ t: 'history', historyId: 2, text: 'cancelled refresh' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'cancelled refresh' });
     expect(overlay.hidden).toBe(true);
     expect(history.textContent).toBe('Loading…');
-    socket.message({ t: 'history', historyId: 3, text: 'new' });
+    socket.message({ t: 'history', pane: '1', historyId: 3, text: 'new' });
     expect(overlay.hidden).toBe(false);
     expect(root.querySelector('.remote-history-text')?.textContent).toBe('new');
   });
@@ -719,16 +849,16 @@ describe('startRemoteClient', () => {
     history.click();
     await vi.advanceTimersByTimeAsync(5000);
     history.click();
-    socket.message({ t: 'history', historyId: 1, text: 'previous' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'previous' });
     socket.message({ t: 'notice', historyId: 1, text: 'History is not available.' });
-    socket.message({ t: 'history', text: 'untagged' });
+    socket.message({ t: 'history', pane: '1', text: 'untagged' });
     expect(overlay.hidden).toBe(true);
     expect(notice.hidden).toBe(true);
     expect(history.textContent).toBe('Loading…');
     expect(parsedMessages(socket).filter((m) => m.t === 'history')).toEqual([
-      { t: 'history', historyId: 1 }, { t: 'history', historyId: 2 },
+      { t: 'history', pane: '1', historyId: 1 }, { t: 'history', pane: '1', historyId: 2 },
     ]);
-    socket.message({ t: 'history', historyId: 2, text: 'fresh' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'fresh' });
     expect(overlay.hidden).toBe(false);
     expect(root.querySelector('.remote-history-text')?.textContent).toBe('fresh');
     await vi.advanceTimersByTimeAsync(5000);
@@ -792,7 +922,7 @@ describe('startRemoteClient', () => {
     expect(requests()).toHaveLength(2);
     expect(notice.hidden).toBe(true);
 
-    socket.message({ t: 'history', historyId: 2, text: 'one' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'one' });
     expect(history.disabled).toBe(true);
     history.click();
     expect(requests()).toHaveLength(2);
@@ -809,7 +939,7 @@ describe('startRemoteClient', () => {
     const { root, socket } = await goLive();
     const history = actionButton(root, 'history');
     history.click();
-    socket.message({ t: 'history', historyId: 1, text: 'one' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'one' });
     expect(history.disabled).toBe(true);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     socket.message({ t: 'end', reason: 'stopped' });
@@ -822,7 +952,7 @@ describe('startRemoteClient', () => {
     const { root, socket, handle } = await goLive();
     const history = actionButton(root, 'history');
     history.click();
-    socket.message({ t: 'history', historyId: 1, text: 'one' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'one' });
     expect(history.disabled).toBe(true);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
     handle.dispose();
@@ -835,7 +965,7 @@ describe('startRemoteClient', () => {
     const { root, socket } = await goLive();
     const history = actionButton(root, 'history');
     history.click();
-    socket.message({ t: 'history', historyId: 1, text: 'one' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'one' });
     history.click();
     expect(parsedMessages(socket).filter((message) => message.t === 'history')).toHaveLength(1);
     expect(history.disabled).toBe(true);
@@ -850,7 +980,7 @@ describe('startRemoteClient', () => {
     const { root, socket } = await goLive();
     actionButton(root, 'history').click();
     const text = '<img src=x onerror=alert(1)>\nsecond line';
-    socket.message({ t: 'history', historyId: 1, text });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text });
     const overlay = root.querySelector<HTMLElement>('.remote-history')!;
     expect(overlay.hidden).toBe(false);
     expect(overlay.getAttribute('role')).toBe('dialog');
@@ -876,7 +1006,7 @@ describe('startRemoteClient', () => {
 
     await vi.advanceTimersByTimeAsync(2000);
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 2, text: 'again' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'again' });
     expect(overlay.hidden).toBe(false);
     socket.message({ t: 'end', reason: 'stopped' });
     expect(overlay.hidden).toBe(true);
@@ -888,7 +1018,7 @@ describe('startRemoteClient', () => {
     const { root, socket } = await goLive();
     actionButton(root, 'history').click();
     const text = 'history text\nsecond line';
-    socket.message({ t: 'history', historyId: 1, text });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text });
     actionButton(root, 'copy-all').click();
     await flush();
     expect(writeText).toHaveBeenCalledWith(text);
@@ -900,7 +1030,7 @@ describe('startRemoteClient', () => {
     setClipboard({ writeText });
     const { root, socket } = await goLive();
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'abc' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'abc' });
     actionButton(root, 'copy-all').click();
     await flush();
     expect(root.textContent).toContain('Select text and choose Copy');
@@ -918,7 +1048,7 @@ describe('startRemoteClient', () => {
     setClipboard({ writeText });
     const { root, socket } = await goLive();
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'abc' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'abc' });
     actionButton(root, 'copy-all').click();
     socket.message({ t: 'end', reason: 'stopped' });
     resolveWrite();
@@ -934,7 +1064,7 @@ describe('startRemoteClient', () => {
     setClipboard({ writeText });
     const { root, handle, socket } = await goLive();
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'abc' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'abc' });
     actionButton(root, 'copy-all').click();
     handle.dispose();
     resolveWrite();
@@ -950,7 +1080,7 @@ describe('startRemoteClient', () => {
     setClipboard({ writeText });
     const { root, socket } = await goLive();
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'abc' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'abc' });
     actionButton(root, 'copy-all').click();
     socket.message({ t: 'end', reason: 'stopped' });
     rejectWrite(new Error('denied'));
@@ -967,7 +1097,7 @@ describe('startRemoteClient', () => {
     actionButton(root, 'paste').click();
     await flush();
     expect(readText).toHaveBeenCalledTimes(1);
-    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'ls -la' });
+    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'ls -la', pane: '1' });
   });
 
   test('multi-line paste asks for confirmation and sends only when accepted', async () => {
@@ -984,7 +1114,7 @@ describe('startRemoteClient', () => {
     confirm.mockReturnValue(true);
     actionButton(root, 'paste').click();
     await flush();
-    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'echo one\nrm -rf /' });
+    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'echo one\nrm -rf /', pane: '1' });
   });
 
   test('paste strips NUL bytes and allows tabs without confirmation', async () => {
@@ -996,7 +1126,7 @@ describe('startRemoteClient', () => {
     actionButton(root, 'paste').click();
     await flush();
     expect(confirm).not.toHaveBeenCalled();
-    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'ab\tc' });
+    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'ab\tc', pane: '1' });
   });
 
   test('oversize paste shows a notice and sends nothing', async () => {
@@ -1090,7 +1220,7 @@ describe('startRemoteClient', () => {
     area.value = 'pwd';
     actionButton(root, 'send-paste').click();
     expect(sheet.hidden).toBe(true);
-    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'pwd' });
+    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'pwd', pane: '1' });
 
     actionButton(root, 'paste').click();
     await flush();
@@ -1122,7 +1252,7 @@ describe('startRemoteClient', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(sheet.hidden).toBe(true);
     expect(area.value).toBe('');
-    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'echo one\necho two' });
+    expect(parsedMessages(socket)).toContainEqual({ t: 'paste', data: 'echo one\necho two', pane: '1' });
   });
 
   test('top-bar Paste does nothing while the paste sheet is open', async () => {
@@ -1164,7 +1294,7 @@ describe('startRemoteClient', () => {
     textarea.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     const sent = parsedMessages(socket);
-    expect(sent).toContainEqual({ t: 'paste', data: 'echo hi' });
+    expect(sent).toContainEqual({ t: 'paste', data: 'echo hi', pane: '1' });
     expect(sent.filter((message) => message.t === 'input')).toEqual([]);
   });
 
@@ -1184,7 +1314,7 @@ describe('startRemoteClient', () => {
     textarea.dispatchEvent(beforeInput);
     expect(beforeInput.defaultPrevented).toBe(true);
     expect(parsedMessages(socket).filter((message) => message.t === 'paste')).toEqual([
-      { t: 'paste', data: 'echo hi' },
+      { t: 'paste', data: 'echo hi', pane: '1' },
     ]);
   });
 
@@ -1197,7 +1327,7 @@ describe('startRemoteClient', () => {
     textarea.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     const sent = parsedMessages(socket);
-    expect(sent).toContainEqual({ t: 'paste', data: 'echo yo' });
+    expect(sent).toContainEqual({ t: 'paste', data: 'echo yo', pane: '1' });
     expect(sent.filter((message) => message.t === 'input')).toEqual([]);
   });
 
@@ -1215,7 +1345,7 @@ describe('startRemoteClient', () => {
     Object.defineProperty(beforeInput, 'data', { value: 'echo hi' });
     textarea.dispatchEvent(beforeInput);
     expect(beforeInput.defaultPrevented).toBe(true);
-    expect(parsedMessages(socket).filter((message) => message.t === 'paste')).toEqual([{ t: 'paste', data: 'echo hi' }]);
+    expect(parsedMessages(socket).filter((message) => message.t === 'paste')).toEqual([{ t: 'paste', data: 'echo hi', pane: '1' }]);
 
     await vi.advanceTimersByTimeAsync(0);
     const later = new Event('beforeinput', { cancelable: true });
@@ -1223,8 +1353,8 @@ describe('startRemoteClient', () => {
     Object.defineProperty(later, 'data', { value: 'echo yo' });
     textarea.dispatchEvent(later);
     expect(parsedMessages(socket).filter((message) => message.t === 'paste')).toEqual([
-      { t: 'paste', data: 'echo hi' },
-      { t: 'paste', data: 'echo yo' },
+      { t: 'paste', data: 'echo hi', pane: '1' },
+      { t: 'paste', data: 'echo yo', pane: '1' },
     ]);
   });
 
@@ -1308,12 +1438,13 @@ describe('startRemoteClient', () => {
   test('end closes and clears the history overlay and paste sheet', async () => {
     setClipboard(undefined);
     const { root, socket } = await goLive();
+    const paneSheet = openPaneSheet(root, socket);
     const overlay = root.querySelector<HTMLElement>('.remote-history')!;
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const sheet = root.querySelector<HTMLElement>('.remote-paste')!;
     const area = root.querySelector<HTMLTextAreaElement>('.remote-paste-text')!;
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'history text' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'history text' });
     expect(overlay.hidden).toBe(false);
     actionButton(root, 'paste').click();
     await flush();
@@ -1323,35 +1454,40 @@ describe('startRemoteClient', () => {
     expect(overlay.hidden).toBe(true);
     expect(pre.textContent).toBe('');
     expect(sheet.hidden).toBe(true);
+    expect(paneSheet.hidden).toBe(true);
     expect(area.value).toBe('');
   });
 
   test('a socket error closes and clears the history overlay and paste sheet', async () => {
     setClipboard(undefined);
     const { root, socket } = await goLive();
+    const paneSheet = openPaneSheet(root, socket);
     const overlay = root.querySelector<HTMLElement>('.remote-history')!;
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const sheet = root.querySelector<HTMLElement>('.remote-paste')!;
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'history text' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'history text' });
     actionButton(root, 'paste').click();
     await flush();
     socket.onerror?.();
-    expect(root.dataset.state).toBe('error');
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(root.textContent).toContain('Reconnecting…');
     expect(overlay.hidden).toBe(true);
     expect(pre.textContent).toBe('');
     expect(sheet.hidden).toBe(true);
+    expect(paneSheet.hidden).toBe(true);
   });
 
   test('dispose closes and clears the history overlay and paste sheet', async () => {
     setClipboard(undefined);
     const { root, socket, handle } = await goLive();
+    const paneSheet = openPaneSheet(root, socket);
     const overlay = root.querySelector<HTMLElement>('.remote-history')!;
     const pre = root.querySelector<HTMLElement>('.remote-history-text')!;
     const sheet = root.querySelector<HTMLElement>('.remote-paste')!;
     const area = root.querySelector<HTMLTextAreaElement>('.remote-paste-text')!;
     actionButton(root, 'history').click();
-    socket.message({ t: 'history', historyId: 1, text: 'history text' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'history text' });
     actionButton(root, 'paste').click();
     await flush();
     area.value = 'draft';
@@ -1359,6 +1495,1072 @@ describe('startRemoteClient', () => {
     expect(overlay.hidden).toBe(true);
     expect(pre.textContent).toBe('');
     expect(sheet.hidden).toBe(true);
+    expect(paneSheet.hidden).toBe(true);
     expect(area.value).toBe('');
+  });
+
+  test('shows the pane count in the title and lists panes in the sheet', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: '', agent: true, exited: true },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    const title = root.querySelector<HTMLButtonElement>('.remote-title')!;
+    expect(title.textContent).toBe('zsh ▾ 1/2');
+    expect(title.disabled).toBe(false);
+    title.click();
+    const sheet = root.querySelector<HTMLElement>('.remote-panes')!;
+    expect(sheet.hidden).toBe(false);
+    expect(sheet.getAttribute('role')).toBe('dialog');
+    expect(sheet.getAttribute('aria-label')).toBe('Panes');
+    const buttons = Array.from(sheet.querySelectorAll<HTMLButtonElement>('button[data-pane]'));
+    expect(buttons.map((button) => button.dataset.pane)).toEqual(['1', '2']);
+    expect(buttons[0].getAttribute('aria-current')).toBe('true');
+    expect(buttons[1].getAttribute('aria-current')).toBeNull();
+    expect(buttons[0].textContent).toContain('zsh');
+    expect(buttons[1].textContent).toContain('Terminal 2');
+    expect(buttons[1].textContent).toContain('Agent');
+    expect(buttons[1].textContent).toContain('Exited');
+    actionButton(root, 'close-panes').click();
+    expect(sheet.hidden).toBe(true);
+  });
+
+  test('picking a pane in the sheet selects it and routes input and history to that pane', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    const sheet = root.querySelector<HTMLElement>('.remote-panes')!;
+    expect(sheet.hidden).toBe(false);
+    sheet.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    expect(sheet.hidden).toBe(true);
+    expect(parsedMessages(socket)).toContainEqual({ t: 'select', pane: '2' });
+    expect(root.querySelector('.remote-title')!.textContent).toBe('build ▾ 2/2');
+
+    const textarea = root.querySelector('textarea')!;
+    textarea.dispatchEvent(new Event('compositionstart'));
+    const commit = new Event('compositionend');
+    Object.defineProperty(commit, 'data', { value: 'x' });
+    textarea.dispatchEvent(commit);
+    expect(parsedMessages(socket).filter((message) => message.t === 'input')).toEqual([
+      { t: 'input', data: 'x', pane: '2' },
+    ]);
+
+    actionButton(root, 'history').click();
+    expect(parsedMessages(socket).filter((message) => message.t === 'history')).toEqual([
+      { t: 'history', pane: '2', historyId: 1 },
+    ]);
+  });
+
+  test('picking the already active pane in the sheet only closes the sheet', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    const sheet = root.querySelector<HTMLElement>('.remote-panes')!;
+    expect(sheet.hidden).toBe(false);
+    const selectsBefore = parsedMessages(socket).filter((message) => message.t === 'select').length;
+    sheet.querySelector<HTMLButtonElement>('button[data-pane="1"]')!.click();
+    expect(sheet.hidden).toBe(true);
+    expect(parsedMessages(socket).filter((message) => message.t === 'select')).toHaveLength(selectsBefore);
+  });
+
+  test('switching panes clears the canvas before the new pane frame arrives', async () => {
+    let context: any = null;
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, type: string, options?: any) {
+      const result = (originalGetContext as any).call(this, type, options);
+      if (type === '2d' && this.className === 'remote-canvas') context = result;
+      return result;
+    } as any);
+    const { root, socket } = await goLive();
+    expect(context).not.toBeNull();
+    const clearRect = vi.spyOn(context, 'clearRect');
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    clearRect.mockClear();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    expect(clearRect).toHaveBeenCalled();
+  });
+
+  test('ignores screens for the old pane after a switch until the new pane frame arrives', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    const before = socket.sent.length;
+    socket.message(screenMessage({ pane: '1', seq: 8, base: 0 }));
+    expect(socket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([]);
+    expect(root.dataset.state).toBe('live');
+    socket.message(screenMessage({ pane: '2', seq: 9, base: 0 }));
+    expect(parsedMessages(socket)).toContainEqual({ t: 'ack', seq: 9 });
+  });
+
+  test('a panes active change resets the buffer and renders the next full frame', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    const selectBefore = parsedMessages(socket).filter((message) => message.t === 'select');
+    socket.message(panesMessage({ active: '2', items }));
+    expect(parsedMessages(socket).filter((message) => message.t === 'select')).toEqual(selectBefore);
+    expect(root.querySelector('.remote-title')!.textContent).toBe('build ▾ 2/2');
+
+    const before = socket.sent.length;
+    socket.message(screenMessage({
+      pane: '2',
+      seq: 8,
+      base: 7,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Z', 0xffffff, 0x000000, 0]],
+    }));
+    expect(socket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([{ t: 'resync' }]);
+
+    const afterResync = socket.sent.length;
+    socket.message(screenMessage({
+      pane: '2',
+      seq: 9,
+      base: 0,
+      cols: 3,
+      rows: 1,
+      title: 'build',
+      cursor: { row: 0, col: 2, visible: true },
+      lines: [],
+      cells: [[0, 0, 'B', 0xffffff, 0x000000, 0]],
+    }));
+    expect(socket.sent.slice(afterResync).map((data) => JSON.parse(data))).toEqual([{ t: 'ack', seq: 9 }]);
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
+    expect(canvas.width).toBeGreaterThan(0);
+  });
+
+  test('ignores history for a previous request or a different pane after switching', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    const history = actionButton(root, 'history');
+    history.click();
+    socket.message(panesMessage({ active: '2', items }));
+    history.click();
+    expect(parsedMessages(socket).filter((message) => message.t === 'history')).toEqual([
+      { t: 'history', pane: '1', historyId: 1 },
+      { t: 'history', pane: '2', historyId: 2 },
+    ]);
+    socket.message({ t: 'notice', historyId: 1, text: 'History is not available.' });
+    socket.message({ t: 'history', pane: '1', historyId: 1, text: 'old request' });
+    socket.message({ t: 'history', pane: '1', historyId: 2, text: 'wrong pane' });
+    const overlay = root.querySelector<HTMLElement>('.remote-history')!;
+    expect(overlay.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('.remote-notice')?.hidden).toBe(true);
+    expect(history.textContent).toBe('Loading…');
+    socket.message({ t: 'history', pane: '2', historyId: 2, text: 'new pane' });
+    expect(overlay.hidden).toBe(false);
+    expect(root.querySelector('.remote-history-text')!.textContent).toBe('new pane');
+    expect(history.textContent).toBe('History');
+  });
+
+  test('remembers each pane zoom and restores it when switching back', async () => {
+    const instance = setup();
+    await flush();
+    const root = instance.root;
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    setStageSize(stage, 1000);
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    socket.message(screenMessage());
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
+    const heightAtFit = canvas.style.height;
+    stage.scrollLeft = 0;
+    stage.scrollTop = 0;
+    stage.dispatchEvent(touchEvent('touchstart', [[50, 100], [150, 100]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[0, 100], [200, 100]]));
+    await nextFrame();
+    expect(actionButton(root, 'fit').disabled).toBe(false);
+    const zoomedHeight = canvas.style.height;
+    expect(zoomedHeight).not.toBe(heightAtFit);
+
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0, title: 'build' }));
+    expect(actionButton(root, 'fit').disabled).toBe(true);
+    expect(canvas.style.height).toBe(heightAtFit);
+
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="1"]')!.click();
+    socket.message(screenMessage({ pane: '1', seq: 9, base: 0 }));
+    expect(actionButton(root, 'fit').disabled).toBe(false);
+    expect(canvas.style.height).toBe(zoomedHeight);
+  });
+
+  test('pane step buttons appear only with multiple panes and wrap around in list order', async () => {
+    const { root, socket } = await goLive();
+    const prev = root.querySelector<HTMLButtonElement>('.remote-pane-step[data-action="prev-pane"]')!;
+    const next = root.querySelector<HTMLButtonElement>('.remote-pane-step[data-action="next-pane"]')!;
+    expect(prev.className).toBe('remote-key remote-pane-step');
+    expect(next.className).toBe('remote-key remote-pane-step');
+    expect(prev.getAttribute('aria-label')).toBe('Previous pane');
+    expect(next.getAttribute('aria-label')).toBe('Next pane');
+    expect(prev.textContent).toBe('\u2039');
+    expect(next.textContent).toBe('\u203a');
+    expect(prev.hidden).toBe(true);
+    expect(next.hidden).toBe(true);
+
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+      { id: '3', title: 'logs', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    expect(prev.hidden).toBe(false);
+    expect(next.hidden).toBe(false);
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+
+    next.click();
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
+    expect(root.querySelector('.remote-title')!.textContent).toBe('build \u25be 2/3');
+    next.click();
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }, { t: 'select', pane: '3' }]);
+    next.click();
+    expect(selects()).toEqual([
+      { t: 'select', pane: '2' },
+      { t: 'select', pane: '3' },
+      { t: 'select', pane: '1' },
+    ]);
+    prev.click();
+    expect(selects().at(-1)).toEqual({ t: 'select', pane: '3' });
+
+    socket.message(panesMessage({
+      active: '3',
+      items: [{ id: '3', title: 'logs', agent: false, exited: false }],
+    }));
+    expect(prev.hidden).toBe(true);
+    expect(next.hidden).toBe(true);
+  });
+
+  test('a horizontal swipe on the top bar switches panes and ignores other gestures', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    const topbar = root.querySelector<HTMLElement>('.remote-topbar')!;
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const swipe = (target: EventTarget, x1: number, y1: number, x2: number, y2: number): void => {
+      target.dispatchEvent(pointerEvent('pointerdown', x1, y1));
+      target.dispatchEvent(pointerEvent('pointerup', x2, y2));
+    };
+
+    swipe(topbar, 220, 20, 160, 22);
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
+    topbar.dispatchEvent(touchSwipeEvent('touchstart', [[80, 20]]));
+    topbar.dispatchEvent(touchSwipeEvent('touchend', [[160, 20]]));
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }, { t: 'select', pane: '1' }]);
+    swipe(topbar, 120, 20, 80, 20);
+    expect(selects()).toEqual([
+      { t: 'select', pane: '2' },
+      { t: 'select', pane: '1' },
+      { t: 'select', pane: '2' },
+    ]);
+
+    const before = selects().length;
+    swipe(topbar, 100, 20, 129, 20);
+    swipe(topbar, 100, 20, 160, 90);
+    swipe(topbar, 100, 20, 140, 60);
+    for (const action of ['fit', 'paste', 'history']) {
+      const button = actionButton(root, action);
+      button.dispatchEvent(pointerEvent('pointerdown', 220, 20));
+      topbar.dispatchEvent(pointerEvent('pointerup', 100, 20));
+    }
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    swipe(stage, 220, 100, 100, 100);
+    expect(selects()).toHaveLength(before);
+  });
+
+  test('a top-bar swipe suppresses the click it ends on', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+      { id: '3', title: 'logs', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    const topbar = root.querySelector<HTMLElement>('.remote-topbar')!;
+    const title = root.querySelector<HTMLButtonElement>('.remote-title')!;
+    const next = actionButton(root, 'next-pane');
+    const sheet = root.querySelector<HTMLElement>('.remote-panes')!;
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+
+    title.dispatchEvent(pointerEvent('pointerdown', 220, 20));
+    topbar.dispatchEvent(pointerEvent('pointerup', 160, 20));
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
+    title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(sheet.hidden).toBe(true);
+    expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
+
+    title.dispatchEvent(pointerEvent('pointerdown', 220, 20));
+    next.dispatchEvent(pointerEvent('pointerup', 160, 20));
+    next.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(selects()).toEqual([
+      { t: 'select', pane: '2' },
+      { t: 'select', pane: '3' },
+    ]);
+  });
+
+  test('a stale top-bar swipe is replaced by the next pointerdown or touchstart', async () => {
+    const { root, socket } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+      { id: '3', title: 'logs', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    const topbar = root.querySelector<HTMLElement>('.remote-topbar')!;
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+
+    topbar.dispatchEvent(pointerEvent('pointerdown', 220, 20));
+    stage.dispatchEvent(pointerEvent('pointerup', 220, 20));
+    expect(selects()).toHaveLength(0);
+
+    topbar.dispatchEvent(pointerEvent('pointerdown', 100, 20));
+    topbar.dispatchEvent(pointerEvent('pointerup', 160, 20));
+    expect(selects()).toEqual([{ t: 'select', pane: '3' }]);
+
+    topbar.dispatchEvent(touchSwipeEvent('touchstart', [[220, 20]]));
+    stage.dispatchEvent(touchSwipeEvent('touchend', [[220, 20]]));
+    topbar.dispatchEvent(touchSwipeEvent('touchstart', [[100, 20]]));
+    topbar.dispatchEvent(touchSwipeEvent('touchend', [[160, 20]]));
+    expect(selects()).toEqual([
+      { t: 'select', pane: '3' },
+      { t: 'select', pane: '2' },
+    ]);
+  });
+
+  test('the agent banner follows the active pane and live state', async () => {
+    const { root } = setup();
+    await flush();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    const banner = root.querySelector<HTMLElement>('.remote-agent')!;
+    expect(banner.getAttribute('role')).toBe('status');
+    expect(banner.textContent).toBe('An agent controls this pane. Typing is paused; approve on the Mac.');
+    expect(banner.hidden).toBe(true);
+    expect(banner.nextElementSibling?.className).toBe('remote-notice');
+
+    const items = [
+      { id: '1', title: 'zsh', agent: true, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    expect(banner.hidden).toBe(true);
+    socket.message(screenMessage({ agent: true }));
+    expect(root.dataset.state).toBe('live');
+    expect(banner.hidden).toBe(false);
+
+    socket.message(screenMessage({
+      seq: 8,
+      base: 7,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Z', 0xffffff, 0x000000, 0]],
+      agent: false,
+    }));
+    expect(banner.hidden).toBe(true);
+    socket.message(screenMessage({
+      seq: 9,
+      base: 8,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Y', 0xffffff, 0x000000, 0]],
+      agent: true,
+    }));
+    expect(banner.hidden).toBe(false);
+
+    socket.message(panesMessage({ active: '2', items }));
+    expect(banner.hidden).toBe(true);
+    socket.message(screenMessage({ pane: '2', seq: 1, base: 0, agent: true }));
+    expect(banner.hidden).toBe(false);
+    socket.message({ t: 'end', reason: 'stopped' });
+    expect(banner.hidden).toBe(true);
+  });
+
+  test('the agent banner reserves a CSS inset while visible and resets it to 0px when hidden', async () => {
+    const { root, socket } = await goLive();
+    const banner = root.querySelector<HTMLElement>('.remote-agent')!;
+    vi.spyOn(banner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 34));
+    expect(root.style.getPropertyValue('--agent-inset')).toBe('0px');
+
+    socket.message(screenMessage({
+      seq: 8,
+      base: 7,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Z', 0xffffff, 0x000000, 0]],
+      agent: true,
+    }));
+    expect(banner.hidden).toBe(false);
+    expect(root.style.getPropertyValue('--agent-inset')).toBe('34px');
+    expect(document.documentElement.style.getPropertyValue('--agent-inset')).toBe('34px');
+
+    socket.message(screenMessage({
+      seq: 9,
+      base: 8,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Y', 0xffffff, 0x000000, 0]],
+      agent: false,
+    }));
+    expect(banner.hidden).toBe(true);
+    expect(root.style.getPropertyValue('--agent-inset')).toBe('0px');
+    expect(document.documentElement.style.getPropertyValue('--agent-inset')).toBe('0px');
+  });
+
+  test('ending, closing, failing or disposing clears the Ctrl and Alt latches', async () => {
+    const paths: Array<[string, (socket: FakeSocket, handle: RemoteClientHandle) => void]> = [
+      ['end', (socket) => socket.message({ t: 'end', reason: 'stopped' })],
+      ['close', (socket) => socket.closeFromServer()],
+      ['error', (socket) => socket.onerror?.()],
+      ['dispose', (_socket, handle) => handle.dispose()],
+    ];
+    for (const [name, trigger] of paths) {
+      FakeSocket.instances = [];
+      const { root, handle } = await goLive();
+      const socket = FakeSocket.instances[0];
+      const ctrl = keyButton(root, 'ctrl');
+      const alt = keyButton(root, 'alt');
+      ctrl.click();
+      alt.click();
+      expect(ctrl.getAttribute('aria-pressed'), name).toBe('true');
+      expect(alt.getAttribute('aria-pressed'), name).toBe('true');
+      trigger(socket, handle);
+      expect(ctrl.getAttribute('aria-pressed'), name).toBe('false');
+      expect(alt.getAttribute('aria-pressed'), name).toBe('false');
+      handle.dispose();
+    }
+  });
+
+  test('a stale arrow hold suppression does not swallow the next keyboard or pointer activation', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+
+    up.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toEqual([{ t: 'input', data: '\x1b[A', pane: '1' }]);
+    up.dispatchEvent(new Event('pointerleave'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(1);
+
+    up.dispatchEvent(new Event('keydown'));
+    up.dispatchEvent(new Event('click'));
+    expect(inputs()).toHaveLength(2);
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b[A', pane: '1' });
+
+    up.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(3);
+    up.dispatchEvent(new Event('pointerleave'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(3);
+
+    up.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    up.dispatchEvent(new Event('pointerup'));
+    up.dispatchEvent(new Event('click'));
+    expect(inputs()).toHaveLength(4);
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b[A', pane: '1' });
+  });
+
+  test('the key bar lists the extended keys in order and sends their bytes', async () => {
+    const { root, socket } = await goLive();
+    const keys = Array.from(root.querySelectorAll<HTMLButtonElement>('.remote-keybar .remote-key'));
+    expect(keys.map((button) => button.dataset.key)).toEqual([
+      'esc', 'tab', 'ctrl', 'alt', 'up', 'down', 'left', 'right', 'ctrl-c',
+      'home', 'end', 'pgup', 'pgdn', 'pipe', 'tilde', 'slash', 'dash',
+    ]);
+    expect(keys.map((button) => button.textContent)).toEqual([
+      'Esc', 'Tab', 'Ctrl', 'Alt', '\u2191', '\u2193', '\u2190', '\u2192', '^C',
+      'Home', 'End', 'PgUp', 'PgDn', '|', '~', '/', '-',
+    ]);
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+    for (const key of ['home', 'end', 'pgup', 'pgdn', 'pipe', 'tilde', 'slash', 'dash']) {
+      keyButton(root, key).click();
+    }
+    expect(inputs()).toEqual([
+      { t: 'input', data: '\x1b[H', pane: '1' },
+      { t: 'input', data: '\x1b[F', pane: '1' },
+      { t: 'input', data: '\x1b[5~', pane: '1' },
+      { t: 'input', data: '\x1b[6~', pane: '1' },
+      { t: 'input', data: '|', pane: '1' },
+      { t: 'input', data: '~', pane: '1' },
+      { t: 'input', data: '/', pane: '1' },
+      { t: 'input', data: '-', pane: '1' },
+    ]);
+  });
+
+  test('Alt latches, prefixes ESC, combines with Ctrl and clears after one use', async () => {
+    const { root, socket } = await goLive();
+    const textarea = root.querySelector('textarea')!;
+    const alt = keyButton(root, 'alt');
+    const ctrl = keyButton(root, 'ctrl');
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+
+    alt.click();
+    expect(alt.getAttribute('aria-pressed')).toBe('true');
+    expect(alt.classList.contains('active')).toBe(true);
+    fireBeforeInput(textarea, 'insertText', 'x');
+    expect(inputs()).toEqual([{ t: 'input', data: '\x1bx', pane: '1' }]);
+    expect(alt.getAttribute('aria-pressed')).toBe('false');
+    expect(alt.classList.contains('active')).toBe(false);
+    fireBeforeInput(textarea, 'insertText', 'y');
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: 'y', pane: '1' });
+
+    ctrl.click();
+    alt.click();
+    fireBeforeInput(textarea, 'insertText', 'c');
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b\x03', pane: '1' });
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
+    expect(alt.getAttribute('aria-pressed')).toBe('false');
+
+    alt.click();
+    keyButton(root, 'tilde').click();
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b~', pane: '1' });
+    expect(alt.getAttribute('aria-pressed')).toBe('false');
+
+    alt.click();
+    keyButton(root, 'up').click();
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b\x1b[A', pane: '1' });
+    expect(alt.getAttribute('aria-pressed')).toBe('false');
+
+    ctrl.click();
+    keyButton(root, 'pipe').click();
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '|', pane: '1' });
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  test('switching panes clears the Ctrl and Alt latches', async () => {
+    const { root, socket } = await goLive();
+    socket.message(panesMessage({
+      active: '1',
+      items: [
+        { id: '1', title: 'zsh', agent: false, exited: false },
+        { id: '2', title: 'build', agent: false, exited: false },
+      ],
+    }));
+    const ctrl = keyButton(root, 'ctrl');
+    const alt = keyButton(root, 'alt');
+    ctrl.click();
+    alt.click();
+    expect(ctrl.getAttribute('aria-pressed')).toBe('true');
+    expect(alt.getAttribute('aria-pressed')).toBe('true');
+    actionButton(root, 'next-pane').click();
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
+    expect(alt.getAttribute('aria-pressed')).toBe('false');
+    fireBeforeInput(root.querySelector('textarea')!, 'insertText', 'z');
+    expect(parsedMessages(socket).filter((message) => message.t === 'input')).toEqual([
+      { t: 'input', data: 'z', pane: '2' },
+    ]);
+  });
+
+  test('holding an arrow key repeats after 400 ms then every 80 ms and suppresses the following click', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+
+    up.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    expect(inputs()).toHaveLength(0);
+    vi.advanceTimersByTime(399);
+    expect(inputs()).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(inputs()).toEqual([{ t: 'input', data: '\x1b[A', pane: '1' }]);
+    vi.advanceTimersByTime(79);
+    expect(inputs()).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(inputs()).toHaveLength(2);
+    vi.advanceTimersByTime(160);
+    expect(inputs()).toHaveLength(4);
+
+    up.dispatchEvent(new Event('pointerup'));
+    up.dispatchEvent(new Event('click'));
+    expect(inputs()).toHaveLength(4);
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(4);
+    up.click();
+    expect(inputs()).toHaveLength(5);
+  });
+
+  test('only the four arrow keys repeat on hold', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+    const home = keyButton(root, 'home');
+    home.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    expect(inputs()).toHaveLength(0);
+    home.click();
+    expect(inputs()).toEqual([{ t: 'input', data: '\x1b[H', pane: '1' }]);
+
+    const arrows: Array<[string, string]> = [
+      ['up', '\x1b[A'],
+      ['down', '\x1b[B'],
+      ['left', '\x1b[D'],
+      ['right', '\x1b[C'],
+    ];
+    for (const [name, bytes] of arrows) {
+      const button = keyButton(root, name);
+      const before = inputs().length;
+      button.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+      expect(inputs().slice(before)).toHaveLength(0);
+      vi.advanceTimersByTime(400);
+      expect(inputs().slice(before)).toEqual([{ t: 'input', data: bytes, pane: '1' }]);
+      button.dispatchEvent(new Event('pointerup'));
+      vi.advanceTimersByTime(1000);
+      expect(inputs().slice(before)).toHaveLength(1);
+    }
+  });
+
+  test('a held arrow stops on pointercancel, pointerleave, blur, pane switch and end', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const up = keyButton(root, 'up');
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+    const start = (): void => { up.dispatchEvent(pointerEvent('pointerdown', 0, 0)); };
+
+    start();
+    expect(inputs()).toHaveLength(0);
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(1);
+    up.dispatchEvent(new Event('pointercancel'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(1);
+
+    start();
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(2);
+    up.dispatchEvent(new Event('pointerleave'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(2);
+
+    start();
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(3);
+    up.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(3);
+
+    start();
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(4);
+    window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(4);
+
+    socket.message(panesMessage({
+      active: '1',
+      items: [
+        { id: '1', title: 'zsh', agent: false, exited: false },
+        { id: '2', title: 'build', agent: false, exited: false },
+      ],
+    }));
+    start();
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(5);
+    actionButton(root, 'next-pane').click();
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(5);
+
+    start();
+    vi.advanceTimersByTime(400);
+    expect(inputs()).toHaveLength(6);
+    expect(inputs().at(-1)).toEqual({ t: 'input', data: '\x1b[A', pane: '2' });
+    socket.message({ t: 'end', reason: 'stopped' });
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(6);
+  });
+
+  test('an arrow tap sends once through click and a cancelled scroll sends nothing', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const left = keyButton(root, 'left');
+    const inputs = () => parsedMessages(socket).filter((message) => message.t === 'input');
+
+    left.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    expect(inputs()).toHaveLength(0);
+    vi.advanceTimersByTime(100);
+    left.dispatchEvent(new Event('pointerup'));
+    left.dispatchEvent(new Event('click'));
+    expect(inputs()).toEqual([{ t: 'input', data: '\x1b[D', pane: '1' }]);
+
+    left.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    left.dispatchEvent(new Event('pointercancel'));
+    vi.advanceTimersByTime(1000);
+    expect(inputs()).toHaveLength(1);
+  });
+
+  test('stores the resume token on resume and clears it on end', async () => {
+    const { root, socket, storage } = await goLive();
+    expect(storage.data.get('akitty-remote-resume')).toBe(RESUME_TOKEN);
+    expect(root.dataset.state).toBe('live');
+    socket.message({ t: 'end', reason: 'stopped' });
+    expect(root.dataset.state).toBe('ended');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+  });
+
+  test('a URL pairing token clears any stored resume token and still pairs normally', async () => {
+    const { root, calls, fetchCalls, storage } = setup({
+      token: 'p'.repeat(43),
+      resumeToken: 'o'.repeat(43),
+    });
+    await flush();
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    expect(calls).toContain('fetch');
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0].url).toBe('/pair');
+    expect(root.textContent).toContain('Confirm on your Mac: 123456');
+  });
+
+  test('reload without a hash resumes from the stored token without pairing', async () => {
+    const { root, calls, fetchCalls, storage } = setup({ noHash: true, resumeToken: RESUME_TOKEN });
+    await flush();
+    expect(calls).not.toContain('fetch');
+    expect(fetchCalls).toHaveLength(0);
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(root.textContent).toContain('Reconnecting…');
+    expect(FakeSocket.instances).toHaveLength(1);
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    expect(parsedMessages(socket)).toEqual([{ t: 'hello', resume: RESUME_TOKEN, v: 2 }]);
+    expect(root.dataset.state).toBe('reconnecting');
+
+    socket.message({ t: 'resumed' });
+    expect(root.dataset.state).toBe('live');
+    expect(root.querySelector<HTMLElement>('.remote-status')!.hidden).toBe(true);
+    socket.message(panesMessage());
+    socket.message(screenMessage());
+    expect(parsedMessages(socket)).toContainEqual({ t: 'ack', seq: 7 });
+    expect(storage.data.get('akitty-remote-resume')).toBe(RESUME_TOKEN);
+  });
+
+  test('a close while live shows the reconnect overlay, blocks input, and backs off 1/2/4/8/8 s', async () => {
+    vi.useFakeTimers();
+    const { root, socket, storage } = await goLive();
+    const items = [
+      { id: '1', title: 'zsh', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ];
+    socket.message(panesMessage({ active: '1', items }));
+    const textarea = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    const history = actionButton(root, 'history');
+    const paste = actionButton(root, 'paste');
+    const next = actionButton(root, 'next-pane');
+    const oldSent = socket.sent.length;
+
+    socket.closeFromServer();
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(root.textContent).toContain('Reconnecting…');
+    expect(root.querySelector<HTMLElement>('.remote-status')!.hidden).toBe(false);
+
+    textarea.value = 'draft';
+    fireBeforeInput(textarea, 'insertText', 'x');
+    expect(textarea.value).toBe('');
+    keyButton(root, 'esc').click();
+    keyButton(root, 'ctrl').click();
+    expect(keyButton(root, 'ctrl').getAttribute('aria-pressed')).toBe('false');
+    history.click();
+    next.click();
+    paste.click();
+    await flush();
+    expect(socket.sent).toHaveLength(oldSent);
+
+    expect(FakeSocket.instances).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(FakeSocket.instances).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    let count = 2;
+    for (const delay of [2000, 4000, 8000, 8000]) {
+      FakeSocket.instances[count - 1].closeFromServer();
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(FakeSocket.instances).toHaveLength(count);
+      await vi.advanceTimersByTimeAsync(1);
+      count++;
+      expect(FakeSocket.instances).toHaveLength(count);
+    }
+    expect(FakeSocket.instances).toHaveLength(6);
+    expect(storage.data.get('akitty-remote-resume')).toBe(RESUME_TOKEN);
+  });
+
+  test('visibilitychange triggers one immediate reconnect attempt and ignores stale socket events', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.closeFromServer();
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeSocket.instances).toHaveLength(2);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    socket.message(screenMessage({ seq: 99 }));
+    socket.closeFromServer({ code: 1000, reason: 'replaced' });
+    socket.onerror?.();
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    expect(root.dataset.state).toBe('reconnecting');
+  });
+
+  test('resumed hides the overlay, keeps the buffer, and a full frame replaces it', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const textarea = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    socket.closeFromServer();
+    textarea.value = 'draft';
+    fireBeforeInput(textarea, 'insertText', 'queued?');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    const resumedSocket = FakeSocket.instances[1];
+    resumedSocket.open();
+    expect(parsedMessages(resumedSocket)).toEqual([{ t: 'hello', resume: RESUME_TOKEN, v: 2 }]);
+    resumedSocket.message({ t: 'resumed' });
+    expect(root.dataset.state).toBe('live');
+    expect(root.querySelector<HTMLElement>('.remote-status')!.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('.remote-topbar')!.hidden).toBe(false);
+
+    const before = resumedSocket.sent.length;
+    resumedSocket.message(screenMessage({
+      pane: '1',
+      seq: 8,
+      base: 7,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Z', 0xffffff, 0x000000, 0]],
+    }));
+    expect(resumedSocket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([{ t: 'ack', seq: 8 }]);
+
+    const afterDelta = resumedSocket.sent.length;
+    resumedSocket.message(screenMessage({
+      pane: '1',
+      seq: 9,
+      base: 0,
+      lines: ['new1', 'new2'],
+      cells: [[0, 0, 'N', 0xffffff, 0x000000, 0]],
+    }));
+    expect(resumedSocket.sent.slice(afterDelta).map((data) => JSON.parse(data))).toEqual([{ t: 'ack', seq: 9 }]);
+    const sent = parsedMessages(resumedSocket);
+    expect(sent.filter((message) => message.t === 'input' || message.t === 'paste' || message.t === 'select')).toEqual([]);
+    expect(root.dataset.state).toBe('live');
+  });
+
+  test('resumed keeps the previous screen when only a scrollback notice follows', async () => {
+    vi.useFakeTimers();
+    let context: any = null;
+    const originalGetContext = HTMLCanvasElement.prototype.getContext;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement, type: string, options?: any) {
+      const result = (originalGetContext as any).call(this, type, options);
+      if (type === '2d' && this.className === 'remote-canvas') context = result;
+      return result;
+    } as any);
+    const { root, socket } = await goLive();
+    expect(context).not.toBeNull();
+    const clearRect = vi.spyOn(context, 'clearRect');
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const resumedSocket = FakeSocket.instances[1];
+    resumedSocket.open();
+    clearRect.mockClear();
+    resumedSocket.message({ t: 'resumed' });
+    resumedSocket.message({ t: 'notice', text: 'The Mac is showing scrollback. The phone view is paused.' });
+    expect(root.dataset.state).toBe('live');
+    expect(root.querySelector<HTMLElement>('.remote-notice')!.textContent).toContain('scrollback');
+    expect(clearRect).not.toHaveBeenCalled();
+    const before = resumedSocket.sent.length;
+    resumedSocket.message(screenMessage({
+      pane: '1',
+      seq: 8,
+      base: 7,
+      changed: [0],
+      lines: ['ab'],
+      cells: [[0, 0, 'Z', 0xffffff, 0x000000, 0]],
+    }));
+    expect(resumedSocket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([{ t: 'ack', seq: 8 }]);
+  });
+
+  test('wake pings an open live socket and reconnects when no pong arrives within 3 s', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const pings = () => parsedMessages(socket).filter((message) => message.t === 'ping');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(pings()).toHaveLength(1);
+    expect(FakeSocket.instances).toHaveLength(1);
+    socket.message({ t: 'pong' });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(root.dataset.state).toBe('live');
+    expect(FakeSocket.instances).toHaveLength(1);
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(pings()).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(root.dataset.state).toBe('live');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  test('gives up at the 120 s reconnect deadline, ends the session and clears the token', async () => {
+    vi.useFakeTimers();
+    const { root, storage } = await goLive();
+    const socket = FakeSocket.instances[0];
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(root.dataset.state).toBe('ended');
+    expect(root.textContent).toContain('Session ended');
+    expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    expect(FakeSocket.instances).toHaveLength(2);
+
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
+  test('reload resume gives up at the deadline measured from page load', async () => {
+    vi.useFakeTimers();
+    const { root, storage } = setup({ noHash: true, resumeToken: RESUME_TOKEN });
+    await flush();
+    const socket = FakeSocket.instances[0];
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(root.dataset.state).toBe('ended');
+    expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+  });
+
+  test('a close with reason replaced ends immediately and clears the token', async () => {
+    vi.useFakeTimers();
+    const { root, storage } = await goLive();
+    const socket = FakeSocket.instances[0];
+    socket.closeFromServer({ code: 1000, reason: 'replaced' });
+    expect(root.dataset.state).toBe('ended');
+    expect(root.textContent).toContain('Session ended');
+    expect(root.textContent).toContain('This page was replaced by another connection.');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  test('a live 1008 protocol close ends the session instead of reconnecting', async () => {
+    vi.useFakeTimers();
+    const { root, socket, storage } = await goLive();
+    socket.closeFromServer({ code: 1008, reason: 'malformed' });
+    expect(root.dataset.state).toBe('ended');
+    expect(root.textContent).toContain('Session ended');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  test('a 1008 close during a resume attempt stays on the reconnect path', async () => {
+    vi.useFakeTimers();
+    const { root, socket, storage } = await goLive();
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    FakeSocket.instances[1].closeFromServer({ code: 1008, reason: 'hello required' });
+    expect(root.dataset.state).toBe('reconnecting');
+    expect(storage.data.get('akitty-remote-resume')).toBe(RESUME_TOKEN);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(FakeSocket.instances).toHaveLength(3);
+  });
+
+  test('a live close with no known resume token ends immediately', async () => {
+    vi.useFakeTimers();
+    const { root, storage } = setup();
+    await flush();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    socket.message(panesMessage());
+    socket.message(screenMessage());
+    expect(root.dataset.state).toBe('live');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    socket.closeFromServer();
+    expect(root.dataset.state).toBe('ended');
+    expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
+    expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(FakeSocket.instances).toHaveLength(1);
+  });
+
+  test('keeps the resume token in memory when storage throws', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive({ storageThrows: true });
+    expect(root.dataset.state).toBe('live');
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.instances).toHaveLength(2);
+    const resumedSocket = FakeSocket.instances[1];
+    resumedSocket.open();
+    expect(parsedMessages(resumedSocket)).toContainEqual({ t: 'hello', resume: RESUME_TOKEN, v: 2 });
+  });
+});
+
+describe('remote page styles', () => {
+  test('keeps pane step buttons narrow and the title flexible', () => {
+    expect(remoteHtml).toMatch(/\.remote-topbar \.remote-pane-step \{[^}]*flex: 0 0 auto/);
+    expect(remoteHtml).toMatch(/\.remote-topbar \.remote-pane-step \{[^}]*min-width: 36px/);
+    expect(remoteHtml).toMatch(/\.remote-title \{[^}]*flex: 1/);
+    expect(remoteHtml).toMatch(/\.remote-title \{[^}]*text-overflow: ellipsis/);
+  });
+
+  test('scrolls the key bar horizontally without a visible scrollbar', () => {
+    expect(remoteHtml).toMatch(/\.remote-keybar \{[^}]*overflow-x: auto/);
+    expect(remoteHtml).toMatch(/\.remote-keybar \{[^}]*scrollbar-width: none/);
+    expect(remoteHtml).toMatch(/\.remote-keybar::-webkit-scrollbar \{[^}]*display: none/);
+    expect(remoteHtml).toMatch(/\.remote-keybar \.remote-key \{[^}]*flex: 0 0 auto/);
+    expect(remoteHtml).toMatch(/\.remote-keybar \.remote-key \{[^}]*min-width: 44px/);
+  });
+
+  test('stacks the agent banner above the key bar and the notice above it', () => {
+    expect(remoteHtml).toMatch(
+      /\.remote-agent \{[^}]*bottom: calc\(60px \+ var\(--keyboard-inset, 0px\) \+ env\(safe-area-inset-bottom\)\)/
+    );
+    expect(remoteHtml).toMatch(/\.remote-agent\[hidden\] \{[^}]*display: none/);
+    expect(remoteHtml).toMatch(/\.remote-agent:not\(\[hidden\]\) \+ \.remote-notice \{[^}]*bottom: calc\(104px/);
+    expect(remoteHtml).toMatch(/#app \{[^}]*var\(--agent-inset, 0px\)/);
+    expect(remoteHtml).toMatch(/\.remote-history \{[^}]*var\(--agent-inset, 0px\)/);
+    expect(remoteHtml).toMatch(/\.remote-panes \{[^}]*var\(--agent-inset, 0px\)/);
+  });
+
+  test('dims the stage and overlays text while reconnecting', () => {
+    expect(remoteHtml).toMatch(/\.remote\[data-state="reconnecting"\] \.remote-stage \{[^}]*opacity:/);
+    expect(remoteHtml).toMatch(/\.remote\[data-state="reconnecting"\] \.remote-status \{[^}]*background: transparent/);
   });
 });

@@ -222,7 +222,13 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         do { try agentRequests.resume(in: terminal) } catch { NSAlert(error: error).runModal() }
     }
     let updates = UpdateController()
-    let remoteControl = RemoteControlController()
+    lazy var remoteControl = RemoteControlController(candidates: { [weak self] in
+        guard let self else { return [] }
+        return self.windows
+            .filter { $0.workspace == nil }
+            .flatMap { $0.panes.map(\.terminal) }
+            .filter { !$0.isShutdown }
+    })
     private var settingsWindow: PreferencesWindow?
     private(set) var shortcutsGuide: ShortcutsGuideWindow?
     /// Reads the current handler for a type. Tests replace this; the menu action still changes the real handler.

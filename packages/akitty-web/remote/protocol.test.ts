@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'vitest';
-import { MAX_CELLS, MAX_PASTE_BYTES, MAX_PASTE_FRAME_BYTES, encodeInput, encodePaste, parseServerMessage } from './protocol';
+import { MAX_CELLS, MAX_PANES, MAX_PASTE_BYTES, MAX_PASTE_FRAME_BYTES, MAX_RESUME_TOKEN, encodeHello, encodeInput, encodePaste, encodeSelect, parseServerMessage } from './protocol';
 import type { EndReason, HistoryMessage } from './protocol';
 
 const screen = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
   t: 'screen',
+  pane: '1',
   seq: 1,
   cols: 4,
   rows: 2,
@@ -19,6 +20,16 @@ const screen = (overrides: Record<string, unknown> = {}): Record<string, unknown
   ...overrides,
 });
 
+const panes = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
+  t: 'panes',
+  active: '1',
+  items: [
+    { id: '1', title: 'zsh', agent: false, exited: false },
+    { id: '2', title: 'build', agent: true, exited: false },
+  ],
+  ...overrides,
+});
+
 const parse = (value: unknown) => parseServerMessage(JSON.stringify(value));
 
 describe('parseServerMessage', () => {
@@ -27,11 +38,68 @@ describe('parseServerMessage', () => {
     expect(parse({ t: 'pending', code: '123456' })).toEqual({ t: 'pending', code: '123456' });
     expect(parse({ t: 'notice', text: 'input was not sent' })).toEqual({ t: 'notice', text: 'input was not sent' });
     expect(parse({ t: 'pong' })).toEqual({ t: 'pong' });
+    expect(parse({ t: 'resume', token: 'r'.repeat(43) })).toEqual({ t: 'resume', token: 'r'.repeat(43) });
+    expect(parse({ t: 'resumed' })).toEqual({ t: 'resumed' });
     for (const reason of ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'] as EndReason[]) {
       expect(parse({ t: 'end', reason })).toEqual({ t: 'end', reason });
     }
-    const history: HistoryMessage = { t: 'history', text: '$ pwd\n/tmp' };
+    const history: HistoryMessage = { t: 'history', pane: '1', text: '$ pwd\n/tmp' };
     expect(parse(history)).toEqual(history);
+    expect(parse(panes())).toEqual(panes());
+  });
+
+  test('accepts valid panes messages', () => {
+    expect(parse(panes())).toEqual(panes());
+    const emptyTitle = [{ id: '1', title: '', agent: false, exited: true }];
+    expect(parse(panes({ active: '1', items: emptyTitle }))).toEqual({ t: 'panes', active: '1', items: emptyTitle });
+    expect(parse(panes({ items: [{ id: '1', title: 'x'.repeat(1024), agent: false, exited: false }] }))).not.toBeNull();
+    const items = Array.from({ length: MAX_PANES }, (_, index) => ({
+      id: String(index + 1),
+      title: `t${index}`,
+      agent: index % 2 === 0,
+      exited: false,
+    }));
+    expect(parse(panes({ active: '16', items }))).toEqual({ t: 'panes', active: '16', items });
+  });
+
+  test('rejects invalid panes messages', () => {
+    expect(MAX_PANES).toBe(16);
+    expect(parse(panes({ active: '3' }))).toBeNull();
+    expect(parse(panes({ active: '' }))).toBeNull();
+    expect(parse(panes({ active: 1 }))).toBeNull();
+    expect(parse(panes({ active: 'x'.repeat(65) }))).toBeNull();
+    expect(parse(panes({ items: [] }))).toBeNull();
+    expect(parse(panes({ items: 'nope' }))).toBeNull();
+    const tooMany = Array.from({ length: MAX_PANES + 1 }, (_, index) => ({
+      id: String(index + 1),
+      title: '',
+      agent: false,
+      exited: false,
+    }));
+    expect(parse(panes({ items: tooMany }))).toBeNull();
+    const duplicate = [
+      { id: '1', title: 'a', agent: false, exited: false },
+      { id: '1', title: 'b', agent: false, exited: false },
+    ];
+    expect(parse(panes({ items: duplicate }))).toBeNull();
+    expect(parse(panes({ items: [null] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: '', title: '', agent: false, exited: false }] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: 1, title: '', agent: false, exited: false }] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: 'x'.repeat(65), title: '', agent: false, exited: false }] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: '1', title: 7, agent: false, exited: false }] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: '1', title: 'x'.repeat(1025), agent: false, exited: false }] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: '1', title: '', agent: 'no', exited: false }] }))).toBeNull();
+    expect(parse(panes({ items: [{ id: '1', title: '', agent: false, exited: 0 }] }))).toBeNull();
+  });
+
+  test('requires a valid pane id on screen messages', () => {
+    expect(parse(screen())).toMatchObject({ t: 'screen', pane: '1' });
+    const { pane: _pane, ...withoutPane } = screen();
+    expect(parse(withoutPane)).toBeNull();
+    expect(parse(screen({ pane: 1 }))).toBeNull();
+    expect(parse(screen({ pane: '' }))).toBeNull();
+    expect(parse(screen({ pane: 'x'.repeat(65) }))).toBeNull();
+    expect(parse(screen({ pane: 'x'.repeat(64) }))).not.toBeNull();
   });
 
   test('accepts optional underline colors, wide cells and empty lines', () => {
@@ -198,29 +266,60 @@ describe('parseServerMessage', () => {
     expect(parse({ t: 'end', reason: 1 })).toBeNull();
   });
 
+  test('accepts resume tokens from 1 to 128 characters and rejects malformed ones', () => {
+    expect(MAX_RESUME_TOKEN).toBe(128);
+    expect(parse({ t: 'resume', token: 'a' })).toEqual({ t: 'resume', token: 'a' });
+    expect(parse({ t: 'resume', token: 'a'.repeat(128) })).toEqual({ t: 'resume', token: 'a'.repeat(128) });
+    expect(parse({ t: 'resume' })).toBeNull();
+    expect(parse({ t: 'resume', token: '' })).toBeNull();
+    expect(parse({ t: 'resume', token: 'a'.repeat(129) })).toBeNull();
+    expect(parse({ t: 'resume', token: 7 })).toBeNull();
+    expect(parse({ t: 'resume', token: null })).toBeNull();
+    expect(parse({ t: 'resume', token: ['a'] })).toBeNull();
+  });
+
+  test('accepts only the exact resumed message type', () => {
+    expect(parse({ t: 'resumed' })).toEqual({ t: 'resumed' });
+    expect(parse({ t: 'resumed', token: 'x' })).toEqual({ t: 'resumed' });
+    expect(parseServerMessage('{"t":"resumed"')).toBeNull();
+  });
+
   test('accepts history text up to 65536 UTF-16 units', () => {
-    expect(parse({ t: 'history', text: '' })).toEqual({ t: 'history', text: '' });
-    expect(parse({ t: 'history', text: 'x'.repeat(65536) })).toEqual({ t: 'history', text: 'x'.repeat(65536) });
+    expect(parse({ t: 'history', pane: '1', text: '' })).toEqual({ t: 'history', pane: '1', text: '' });
+    expect(parse({ t: 'history', pane: '1', text: 'x'.repeat(65536) })).toEqual({
+      t: 'history',
+      pane: '1',
+      text: 'x'.repeat(65536),
+    });
   });
 
   test('history replies and notices preserve only valid positive request numbers', () => {
-    for (const t of ['history', 'notice']) {
+    for (const message of [{ t: 'history', pane: '1' }, { t: 'notice' }]) {
       for (const historyId of [1, 2, Number.MAX_SAFE_INTEGER]) {
-        const row = { t, historyId, text: 'reply' };
+        const row = { ...message, historyId, text: 'reply' };
         expect(parse(row)).toEqual(row);
       }
       for (const historyId of [0, -1, 1.5, true, null, '2', [], {}, Number.MAX_SAFE_INTEGER + 1]) {
-        expect(parse({ t, historyId, text: 'invalid' })).toBeNull();
+        expect(parse({ ...message, historyId, text: 'invalid' })).toBeNull();
       }
     }
   });
 
   test('rejects malformed or oversized history messages', () => {
     expect(parse({ t: 'history' })).toBeNull();
-    expect(parse({ t: 'history', text: 7 })).toBeNull();
-    expect(parse({ t: 'history', text: null })).toBeNull();
-    expect(parse({ t: 'history', text: ['x'] })).toBeNull();
-    expect(parse({ t: 'history', text: 'x'.repeat(65537) })).toBeNull();
+    expect(parse({ t: 'history', pane: '1' })).toBeNull();
+    expect(parse({ t: 'history', pane: '1', text: 7 })).toBeNull();
+    expect(parse({ t: 'history', pane: '1', text: null })).toBeNull();
+    expect(parse({ t: 'history', pane: '1', text: ['x'] })).toBeNull();
+    expect(parse({ t: 'history', pane: '1', text: 'x'.repeat(65537) })).toBeNull();
+  });
+
+  test('requires a valid pane id on history messages', () => {
+    expect(parse({ t: 'history', pane: '1', text: 'ok' })).toEqual({ t: 'history', pane: '1', text: 'ok' });
+    expect(parse({ t: 'history', text: 'ok' })).toBeNull();
+    expect(parse({ t: 'history', pane: 1, text: 'ok' })).toBeNull();
+    expect(parse({ t: 'history', pane: '', text: 'ok' })).toBeNull();
+    expect(parse({ t: 'history', pane: 'x'.repeat(65), text: 'ok' })).toBeNull();
   });
 });
 
@@ -237,6 +336,13 @@ describe('encodeInput', () => {
     expect(encodeInput('a'.repeat(4097))).toBeNull();
     expect(encodeInput('é'.repeat(2048) + 'a')).toBeNull();
     expect(encodeInput('😀'.repeat(1025))).toBeNull();
+  });
+
+  test('includes an optional pane id', () => {
+    expect(encodeInput('hi', '2')).toBe('{"t":"input","data":"hi","pane":"2"}');
+    expect(JSON.parse(encodeInput('x', 'pane-16')!)).toEqual({ t: 'input', data: 'x', pane: 'pane-16' });
+    expect(encodeInput('a'.repeat(4096), '2')).not.toBeNull();
+    expect(encodeInput('a'.repeat(4097), '2')).toBeNull();
   });
 });
 
@@ -267,5 +373,43 @@ describe('encodePaste', () => {
     expect(MAX_PASTE_FRAME_BYTES).toBe(60000);
     expect(encodePaste('\u0001'.repeat(16384))).toBeNull();
     expect(encodePaste('a'.repeat(16384))).not.toBeNull();
+  });
+
+  test('includes an optional pane id and keeps the frame byte limit', () => {
+    expect(encodePaste('hi', '2')).toBe('{"t":"paste","data":"hi","pane":"2"}');
+    expect(JSON.parse(encodePaste('a\nb', '2')!)).toEqual({ t: 'paste', data: 'a\nb', pane: '2' });
+    expect(encodePaste('a'.repeat(16384), '2')).not.toBeNull();
+    expect(encodePaste('\u0001'.repeat(16384), '2')).toBeNull();
+  });
+});
+
+describe('encodeSelect', () => {
+  test('encodes pane selection messages', () => {
+    expect(encodeSelect('2')).toBe('{"t":"select","pane":"2"}');
+    expect(JSON.parse(encodeSelect('16')!)).toEqual({ t: 'select', pane: '16' });
+    expect(encodeSelect('')).toBeNull();
+    expect(encodeSelect('x'.repeat(65))).toBeNull();
+  });
+});
+
+describe('encodeHello', () => {
+  test('encodes a ticket hello', () => {
+    expect(encodeHello({ ticket: 't'.repeat(43) })).toBe(`{"t":"hello","ticket":"${'t'.repeat(43)}","v":2}`);
+    expect(encodeHello({ ticket: '' })).toBeNull();
+  });
+
+  test('encodes a resume hello and enforces the token bounds', () => {
+    expect(JSON.parse(encodeHello({ resume: 'r'.repeat(43) })!)).toEqual({
+      t: 'hello',
+      resume: 'r'.repeat(43),
+      v: 2,
+    });
+    expect(JSON.parse(encodeHello({ resume: 'r'.repeat(128) })!)).toEqual({
+      t: 'hello',
+      resume: 'r'.repeat(128),
+      v: 2,
+    });
+    expect(encodeHello({ resume: '' })).toBeNull();
+    expect(encodeHello({ resume: 'r'.repeat(129) })).toBeNull();
   });
 });

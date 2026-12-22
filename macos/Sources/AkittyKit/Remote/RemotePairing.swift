@@ -202,6 +202,17 @@ final class RemotePairing {
             .replacingOccurrences(of: "=", with: "")
     }
 
+    /// Fresh 32-byte base64url secret used as the reconnect resume credential.
+    static func makeResumeToken() -> String? {
+        guard let bytes = generate(32, using: secureRandom) else { return nil }
+        return base64url(bytes)
+    }
+
+    /// Constant-time comparison for secrets (compares SHA-256 digests).
+    static func constantTimeTokenEqual(_ lhs: String, _ rhs: String) -> Bool {
+        constantTimeEqual(digest(lhs), digest(rhs))
+    }
+
     private static func secureRandom(_ count: Int) -> Data {
         guard count > 0 else { return Data() }
         var data = Data(count: count)

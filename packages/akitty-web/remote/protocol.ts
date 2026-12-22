@@ -1,4 +1,4 @@
-/** Wire types and strict parsing for the AkiTTY remote-control phone protocol (version 1). */
+/** Wire types and strict parsing for the AkiTTY remote-control phone protocol (version 2). */
 
 export const MAX_COLS = 1024;
 export const MAX_ROWS = 512;
@@ -7,6 +7,9 @@ export const MAX_CELL_TEXT = 64;
 export const MAX_INPUT_BYTES = 4096;
 export const MAX_PASTE_BYTES = 16384;
 export const MAX_PASTE_FRAME_BYTES = 60000;
+export const MAX_PANES = 16;
+export const MAX_PANE_ID = 64;
+export const MAX_RESUME_TOKEN = 128;
 
 export type EndReason = 'stopped' | 'denied' | 'expired' | 'closed' | 'replaced' | 'error';
 
@@ -25,6 +28,7 @@ export interface PendingMessage {
 
 export interface ScreenMessage {
   t: 'screen';
+  pane: string;
   seq: number;
   /** 0 for a full frame; the acknowledged frame's seq for a row-level delta. */
   base: number;
@@ -53,6 +57,15 @@ export interface PongMessage {
   t: 'pong';
 }
 
+export interface ResumeMessage {
+  t: 'resume';
+  token: string;
+}
+
+export interface ResumedMessage {
+  t: 'resumed';
+}
+
 export interface EndMessage {
   t: 'end';
   reason: EndReason;
@@ -60,20 +73,48 @@ export interface EndMessage {
 
 export interface HistoryMessage {
   t: 'history';
+  pane: string;
   text: string;
   historyId?: number;
 }
 
-export type ServerMessage = PendingMessage | ScreenMessage | NoticeMessage | PongMessage | EndMessage | HistoryMessage;
+export interface RemotePaneItem {
+  id: string;
+  title: string;
+  agent: boolean;
+  exited: boolean;
+}
+
+export interface PanesMessage {
+  t: 'panes';
+  active: string;
+  items: RemotePaneItem[];
+}
+
+export type ServerMessage =
+  | PendingMessage
+  | ScreenMessage
+  | NoticeMessage
+  | PongMessage
+  | ResumeMessage
+  | ResumedMessage
+  | EndMessage
+  | HistoryMessage
+  | PanesMessage;
+
+export type HelloMessage =
+  | { t: 'hello'; ticket: string; v: 2 }
+  | { t: 'hello'; resume: string; v: 2 };
 
 export type ClientMessage =
-  | { t: 'hello'; ticket: string }
-  | { t: 'input'; data: string }
+  | HelloMessage
+  | { t: 'input'; data: string; pane?: string }
   | { t: 'ack'; seq: number }
   | { t: 'resync' }
   | { t: 'ping' }
-  | { t: 'history'; historyId: number }
-  | { t: 'paste'; data: string };
+  | { t: 'history'; pane: string; historyId: number }
+  | { t: 'paste'; data: string; pane?: string }
+  | { t: 'select'; pane: string };
 
 const END_REASONS: readonly EndReason[] = ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'];
 const MAX_TITLE = 1024;
@@ -83,6 +124,8 @@ const MAX_HISTORY = 65536;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === 'string';
+const isPaneID = (value: unknown): value is string =>
+  isString(value) && value.length >= 1 && value.length <= MAX_PANE_ID;
 const isBoolean = (value: unknown): value is boolean => typeof value === 'boolean';
 const isInteger = (value: unknown, min: number, max: number): value is number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
@@ -104,6 +147,8 @@ function parseCell(value: unknown, cols: number, rows: number): RemoteCell | nul
 }
 
 function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
+  const pane = raw.pane;
+  if (!isPaneID(pane)) return null;
   const cols = raw.cols;
   const rows = raw.rows;
   if (!isInteger(cols, 2, MAX_COLS) || !isInteger(rows, 1, MAX_ROWS)) return null;
@@ -149,6 +194,7 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
   }
   const message: ScreenMessage = {
     t: 'screen',
+    pane,
     seq: raw.seq,
     base,
     cols,
@@ -167,6 +213,29 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
   return message;
 }
 
+function parsePanes(raw: Record<string, unknown>): PanesMessage | null {
+  const active = raw.active;
+  if (!isPaneID(active)) return null;
+  const rawItems = raw.items;
+  if (!Array.isArray(rawItems) || rawItems.length < 1 || rawItems.length > MAX_PANES) return null;
+  const items: RemotePaneItem[] = [];
+  const seen = new Set<string>();
+  for (const entry of rawItems) {
+    if (!isRecord(entry)) return null;
+    const id = entry.id;
+    if (!isPaneID(id) || seen.has(id)) return null;
+    const title = entry.title;
+    if (!isString(title) || title.length > MAX_TITLE) return null;
+    const agent = entry.agent;
+    const exited = entry.exited;
+    if (!isBoolean(agent) || !isBoolean(exited)) return null;
+    seen.add(id);
+    items.push({ id, title, agent, exited });
+  }
+  if (!seen.has(active)) return null;
+  return { t: 'panes', active, items };
+}
+
 /** Parse and strictly validate one Mac-to-phone JSON text frame. */
 export function parseServerMessage(text: string): ServerMessage | null {
   if (typeof text !== 'string') return null;
@@ -183,14 +252,25 @@ export function parseServerMessage(text: string): ServerMessage | null {
       return { t: 'pending', code: raw.code };
     case 'screen':
       return parseScreen(raw);
+    case 'panes':
+      return parsePanes(raw);
     case 'notice':
-    case 'history':
+    case 'history': {
       if (!isString(raw.text) || raw.text.length > (raw.t === 'notice' ? MAX_NOTICE : MAX_HISTORY)) return null;
-      if (raw.historyId === undefined) return { t: raw.t, text: raw.text };
-      if (!isInteger(raw.historyId, 1, Number.MAX_SAFE_INTEGER)) return null;
-      return { t: raw.t, text: raw.text, historyId: raw.historyId };
+      const historyId = raw.historyId;
+      if (historyId !== undefined && !isInteger(historyId, 1, Number.MAX_SAFE_INTEGER)) return null;
+      const fields = historyId === undefined ? { text: raw.text } : { text: raw.text, historyId };
+      if (raw.t === 'notice') return { t: 'notice', ...fields };
+      if (!isPaneID(raw.pane)) return null;
+      return { t: 'history', pane: raw.pane, ...fields };
+    }
     case 'pong':
       return { t: 'pong' };
+    case 'resume':
+      if (!isString(raw.token) || raw.token.length < 1 || raw.token.length > MAX_RESUME_TOKEN) return null;
+      return { t: 'resume', token: raw.token };
+    case 'resumed':
+      return { t: 'resumed' };
     case 'end':
       if (!isString(raw.reason) || !isEndReason(raw.reason)) return null;
       return { t: 'end', reason: raw.reason };
@@ -202,16 +282,36 @@ export function parseServerMessage(text: string): ServerMessage | null {
 const utf8 = new TextEncoder();
 
 /** Encode a typed input message, or null when it exceeds the 4096-byte wire limit. */
-export function encodeInput(data: string): string | null {
+export function encodeInput(data: string, pane?: string): string | null {
   if (utf8.encode(data).length > MAX_INPUT_BYTES) return null;
-  return JSON.stringify({ t: 'input', data });
+  return JSON.stringify(pane === undefined ? { t: 'input', data } : { t: 'input', data, pane });
 }
 
 /** Encode a pasted-text message, or null when empty, NUL-bearing or over the raw or frame byte limit. */
-export function encodePaste(data: string): string | null {
+export function encodePaste(data: string, pane?: string): string | null {
   if (data.length === 0 || data.includes('\u0000')) return null;
   if (utf8.encode(data).length > MAX_PASTE_BYTES) return null;
-  const encoded = JSON.stringify({ t: 'paste', data });
+  const encoded = JSON.stringify(pane === undefined ? { t: 'paste', data } : { t: 'paste', data, pane });
   if (utf8.encode(encoded).length > MAX_PASTE_FRAME_BYTES) return null;
   return encoded;
+}
+
+/** Encode a pane selection message, or null when the pane id is invalid. */
+export function encodeSelect(pane: string): string | null {
+  if (!isPaneID(pane)) return null;
+  return JSON.stringify({ t: 'select', pane });
+}
+
+export type HelloCredential = { ticket: string } | { resume: string };
+
+/** Encode a hello frame carrying either a pairing ticket or a resume token. */
+export function encodeHello(credential: HelloCredential): string | null {
+  if ('ticket' in credential) {
+    if (!isString(credential.ticket) || credential.ticket.length === 0) return null;
+    return JSON.stringify({ t: 'hello', ticket: credential.ticket, v: 2 });
+  }
+  if (!isString(credential.resume) || credential.resume.length === 0 || credential.resume.length > MAX_RESUME_TOKEN) {
+    return null;
+  }
+  return JSON.stringify({ t: 'hello', resume: credential.resume, v: 2 });
 }

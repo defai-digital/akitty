@@ -1,16 +1,41 @@
-/** Pure byte mapping for the phone key bar, sticky Ctrl and soft-keyboard input events. */
+/** Pure byte mapping for the phone key bar, sticky Ctrl/Alt and soft-keyboard input events. */
 
-export type KeyBarKey = 'esc' | 'tab' | 'up' | 'down' | 'left' | 'right' | 'ctrl-c';
+export type KeyBarKey =
+  | 'esc'
+  | 'tab'
+  | 'alt'
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'ctrl-c'
+  | 'home'
+  | 'end'
+  | 'pgup'
+  | 'pgdn'
+  | 'pipe'
+  | 'tilde'
+  | 'slash'
+  | 'dash';
 
 export function keyBarBytes(key: KeyBarKey): string {
   switch (key) {
     case 'esc': return '\x1b';
     case 'tab': return '\t';
+    case 'alt': return '';
     case 'up': return '\x1b[A';
     case 'down': return '\x1b[B';
     case 'right': return '\x1b[C';
     case 'left': return '\x1b[D';
     case 'ctrl-c': return '\x03';
+    case 'home': return '\x1b[H';
+    case 'end': return '\x1b[F';
+    case 'pgup': return '\x1b[5~';
+    case 'pgdn': return '\x1b[6~';
+    case 'pipe': return '|';
+    case 'tilde': return '~';
+    case 'slash': return '/';
+    case 'dash': return '-';
     default: return '';
   }
 }

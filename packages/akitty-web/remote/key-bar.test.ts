@@ -5,11 +5,23 @@ describe('keyBarBytes', () => {
   test('maps every key bar key to terminal bytes', () => {
     expect(keyBarBytes('esc')).toBe('\x1b');
     expect(keyBarBytes('tab')).toBe('\t');
+    expect(keyBarBytes('alt')).toBe('');
     expect(keyBarBytes('up')).toBe('\x1b[A');
     expect(keyBarBytes('down')).toBe('\x1b[B');
     expect(keyBarBytes('right')).toBe('\x1b[C');
     expect(keyBarBytes('left')).toBe('\x1b[D');
     expect(keyBarBytes('ctrl-c')).toBe('\x03');
+    expect(keyBarBytes('home')).toBe('\x1b[H');
+    expect(keyBarBytes('end')).toBe('\x1b[F');
+    expect(keyBarBytes('pgup')).toBe('\x1b[5~');
+    expect(keyBarBytes('pgdn')).toBe('\x1b[6~');
+  });
+
+  test('maps symbol keys to their characters', () => {
+    expect(keyBarBytes('pipe')).toBe('|');
+    expect(keyBarBytes('tilde')).toBe('~');
+    expect(keyBarBytes('slash')).toBe('/');
+    expect(keyBarBytes('dash')).toBe('-');
   });
 });
 

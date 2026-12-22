@@ -1,6 +1,14 @@
 import AppKit
 import CoreImage
 
+/// One candidate pane row in the Remote Control panel's "Shared panes" list.
+struct RemotePaneItem {
+    let identifier: ObjectIdentifier
+    let title: String
+    let shared: Bool
+    let enabled: Bool
+}
+
 /// Floating panel for one Remote Control share. It only renders state and forwards button
 /// actions; the controller owns the session and stops sharing when the panel closes.
 @MainActor final class RemoteControlPanel: NSPanel, NSWindowDelegate {
@@ -16,16 +24,19 @@ import CoreImage
     var onRetry: (() -> Void)?
     var onDownload: (() -> Void)?
     var onClose: (() -> Void)?
+    var onTogglePane: ((ObjectIdentifier, Bool) -> Void)?
+    var onRefreshPanes: (() -> Void)?
 
     private let spinner = NSProgressIndicator()
     private let startingLabel = NSTextField(labelWithString: "Starting a Cloudflare tunnel… This can take up to a minute.")
     private let qrImageView = NSImageView()
     private let scanLabel = NSTextField(labelWithString: "Scan with your phone's camera. The code works once and expires in 5 minutes.")
     private let codeLabel = NSTextField(labelWithString: "")
-    private let approvalLabel = NSTextField(labelWithString: "Check that your phone shows the same code. Allowing lets the phone see this pane and its last 200 lines, and type or paste into it.")
+    private let approvalLabel = NSTextField(labelWithString: "Check that your phone shows the same code. Allowing lets the phone see the checked panes and their last 200 lines, and type or paste into them.")
     private let allowButton = NSButton(title: "Allow", target: nil, action: nil)
     private let denyButton = NSButton(title: "Deny", target: nil, action: nil)
-    private let liveLabel = NSTextField(labelWithString: "Phone connected. It can see this pane, its last 200 lines, and type or paste into it.")
+    private let liveLabel = NSTextField(labelWithString: "Phone connected. It can see the checked panes and their last 200 lines, and type or paste into them.")
+    private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected. Waiting up to 2 minutes for it to reconnect.")
     private let failureLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
     private let installLabel = NSTextField(labelWithString: "Remote Control uses cloudflared to create a Cloudflare tunnel. Install it with Homebrew or download it below, then try again.")
@@ -40,14 +51,20 @@ import CoreImage
     private let footnote = NSTextField(labelWithString: "Cloudflare can read this session while it is shared.")
     private let stopButton = NSButton(title: "Stop Sharing", target: nil, action: nil)
     private let closeButton = NSButton(title: "Close", target: nil, action: nil)
+    private let sharedPanesLabel = NSTextField(labelWithString: "Shared panes")
+    private let panesStack = NSStackView()
+    private let panesGroup = NSStackView()
 
     private let startingGroup = NSStackView()
     private let qrGroup = NSStackView()
     private let approvalGroup = NSStackView()
     private let liveGroup = NSStackView()
+    private let reconnectingGroup = NSStackView()
     private let failureGroup = NSStackView()
     private let installGroup = NSStackView()
     private let downloadProgressRow = NSStackView()
+    private var paneItems: [RemotePaneItem] = []
+    private var panesVisible = true
     private var closingFromUser = false
     private var isNotInstalled = false
     private var downloadState: DownloadState = .idle
@@ -71,7 +88,7 @@ import CoreImage
     }
 
     func render(_ state: RemoteShareSession.State) {
-        for group in [startingGroup, qrGroup, approvalGroup, liveGroup, failureGroup, installGroup] {
+        for group in [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, failureGroup, installGroup, panesGroup] {
             group.isHidden = true
         }
         retryButton.isHidden = true
@@ -80,6 +97,7 @@ import CoreImage
         closeButton.isHidden = true
         spinner.stopAnimation(nil)
         isNotInstalled = false
+        panesVisible = true
         switch state {
         case .startingTunnel:
             startingGroup.isHidden = false
@@ -92,7 +110,10 @@ import CoreImage
             codeLabel.stringValue = code
         case .live:
             liveGroup.isHidden = false
+        case .reconnecting:
+            reconnectingGroup.isHidden = false
         case .failed(let message):
+            panesVisible = false
             if message == RemoteTunnelError.notInstalledMessage {
                 installGroup.isHidden = false
                 isNotInstalled = true
@@ -104,6 +125,7 @@ import CoreImage
             }
             retryButton.isHidden = false
         case .ended(let reason):
+            panesVisible = false
             failureGroup.isHidden = false
             failureLabel.isHidden = false
             failureLabel.stringValue = Self.endedMessage(reason)
@@ -111,6 +133,27 @@ import CoreImage
             closeButton.isHidden = false
         }
         applyDownloadState()
+        applyPanesVisibility()
+        fit()
+    }
+
+    /// Rebuilds the "Shared panes" checkbox list.
+    func renderPanes(_ items: [RemotePaneItem]) {
+        paneItems = items
+        for view in panesStack.arrangedSubviews {
+            panesStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        for (index, item) in items.enumerated() {
+            let button = NSButton(checkboxWithTitle: item.title, target: self, action: #selector(paneToggled(_:)))
+            button.tag = index
+            button.state = item.shared ? .on : .off
+            button.isEnabled = item.enabled
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.cell?.lineBreakMode = .byTruncatingTail
+            panesStack.addArrangedSubview(button)
+        }
+        applyPanesVisibility()
         fit()
     }
 
@@ -119,6 +162,15 @@ import CoreImage
         downloadState = state
         applyDownloadState()
         fit()
+    }
+
+    override func becomeKey() {
+        super.becomeKey()
+        onRefreshPanes?()
+    }
+
+    private func applyPanesVisibility() {
+        panesGroup.isHidden = !(panesVisible && !paneItems.isEmpty)
     }
 
     private func applyDownloadState() {
@@ -189,10 +241,11 @@ import CoreImage
             field.alignment = .center
             field.translatesAutoresizingMaskIntoConstraints = false
         }
-        for field in [startingLabel, scanLabel, approvalLabel, liveLabel, failureLabel, installLabel,
-                      downloadExplanation, downloadingLabel, downloadErrorLabel, footnote] {
+        for field in [startingLabel, scanLabel, approvalLabel, liveLabel, reconnectingLabel, failureLabel, installLabel,
+                      downloadExplanation, downloadingLabel, downloadErrorLabel, footnote, sharedPanesLabel] {
             configure(field)
         }
+        sharedPanesLabel.alignment = .left
         configure(codeLabel, size: 44, weight: .bold)
         codeLabel.font = .monospacedDigitSystemFont(ofSize: 44, weight: .bold)
         codeLabel.isSelectable = true
@@ -262,6 +315,19 @@ import CoreImage
         liveGroup.alignment = .centerX
         liveGroup.addArrangedSubview(liveLabel)
 
+        reconnectingGroup.orientation = .vertical
+        reconnectingGroup.alignment = .centerX
+        reconnectingGroup.addArrangedSubview(reconnectingLabel)
+
+        panesStack.orientation = .vertical
+        panesStack.alignment = .leading
+        panesStack.spacing = 4
+        panesGroup.orientation = .vertical
+        panesGroup.alignment = .leading
+        panesGroup.spacing = 6
+        panesGroup.addArrangedSubview(sharedPanesLabel)
+        panesGroup.addArrangedSubview(panesStack)
+
         failureGroup.orientation = .vertical
         failureGroup.alignment = .centerX
         failureGroup.addArrangedSubview(failureLabel)
@@ -289,8 +355,8 @@ import CoreImage
         downloadErrorLabel.isHidden = true
         retryDownloadButton.isHidden = true
 
-        let root = NSStackView(views: [startingGroup, qrGroup, approvalGroup, liveGroup, failureGroup,
-                                       installGroup, retryButton, footnote, stopButton, closeButton])
+        let root = NSStackView(views: [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, panesGroup,
+                                       failureGroup, installGroup, retryButton, footnote, stopButton, closeButton])
         root.orientation = .vertical
         root.alignment = .centerX
         root.spacing = 14
@@ -312,12 +378,15 @@ import CoreImage
             scanLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             approvalLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             liveLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            reconnectingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             failureLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             installLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadExplanation.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadErrorLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadProgress.widthAnchor.constraint(equalToConstant: 120),
-            footnote.widthAnchor.constraint(lessThanOrEqualToConstant: 320)
+            footnote.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            panesGroup.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            panesStack.widthAnchor.constraint(lessThanOrEqualToConstant: 320)
         ])
         contentView = content
     }
@@ -354,6 +423,11 @@ import CoreImage
     @objc private func closeClicked() { onClose?() }
     @objc private func retryClicked() { onRetry?() }
     @objc private func downloadClicked() { onDownload?() }
+    @objc private func paneToggled(_ sender: NSButton) {
+        guard sender.tag >= 0, sender.tag < paneItems.count else { return }
+        let item = paneItems[sender.tag]
+        onTogglePane?(item.identifier, sender.state == .on)
+    }
     @objc private func copyClicked() {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString("brew install cloudflared", forType: .string)

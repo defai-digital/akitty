@@ -2,8 +2,8 @@
 import { CanvasRenderer } from '../lib/renderer';
 import { applyCtrl, keyBarBytes, softKeyboardBytes } from './key-bar';
 import type { KeyBarKey } from './key-bar';
-import { MAX_PASTE_BYTES, encodeInput, encodePaste, parseServerMessage } from './protocol';
-import type { ClientMessage, ScreenMessage, ServerMessage } from './protocol';
+import { MAX_PASTE_BYTES, MAX_RESUME_TOKEN, encodeHello, encodeInput, encodePaste, encodeSelect, parseServerMessage } from './protocol';
+import type { ClientMessage, PanesMessage, RemotePaneItem, ScreenMessage, ServerMessage } from './protocol';
 import { RemoteScreenBuffer } from './screen-buffer';
 import { effectiveFontSize, fitFontSize, keyboardInset, maxZoomForFit, pinchZoom } from './viewport';
 
@@ -41,11 +41,18 @@ export interface RemoteWebSocketConstructor {
   OPEN?: number;
 }
 
+export interface RemoteStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
 export interface RemoteClientDeps {
   location?: RemoteLocation;
   history?: RemoteHistory;
   fetch?: RemoteFetch;
   WebSocket?: RemoteWebSocketConstructor;
+  storage?: RemoteStorage;
 }
 
 export interface RemoteClientHandle {
@@ -53,6 +60,10 @@ export interface RemoteClientHandle {
 }
 
 const PING_INTERVAL = 20000;
+const RESUME_STORAGE_KEY = 'akitty-remote-resume';
+const RECONNECT_DEADLINE = 120000;
+const RECONNECT_BACKOFF = [1000, 2000, 4000, 8000, 8000] as const;
+const WAKE_PING_TIMEOUT = 3000;
 const NOTICE_DURATION = 4000;
 const HISTORY_TIMEOUT = 5000;
 const HISTORY_TIMEOUT_NOTICE = 'Could not load history. Try again.';
@@ -62,6 +73,10 @@ const MAX_FONT_SIZE = 40;
 const FOLLOW_PAUSE = 3000;
 const PINCH_TAP_GUARD = 600;
 const PASTE_CONFIRM = 'Paste text with line breaks or control characters? It can run commands.';
+const AGENT_BANNER = 'An agent controls this pane. Typing is paused; approve on the Mac.';
+const TOPBAR_SWIPE_MIN = 40;
+const REPEAT_DELAY = 400;
+const REPEAT_INTERVAL = 80;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -72,6 +87,14 @@ const fallbackError = (status: number | undefined): string => {
   if (status === 401) return 'invalid or expired';
   if (status === 429) return 'too many attempts';
   return 'pairing failed';
+};
+
+const defaultStorage = (): RemoteStorage | undefined => {
+  try {
+    return typeof window === 'undefined' ? undefined : window.sessionStorage;
+  } catch {
+    return undefined;
+  }
 };
 
 const utf8Encoder = new TextEncoder();
@@ -103,9 +126,47 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const fetchImpl: RemoteFetch = deps.fetch ?? ((input, init) => window.fetch(input, init));
   const WebSocketImpl = deps.WebSocket ?? (window.WebSocket as unknown as RemoteWebSocketConstructor);
   const OPEN = WebSocketImpl.OPEN ?? 1;
+  const storage = deps.storage ?? defaultStorage();
+  const pageLoadedAt = Date.now();
+
+  let memoryResumeToken = '';
+  let resumeToken = '';
+  const readStoredResumeToken = (): string => {
+    if (memoryResumeToken.length > 0) return memoryResumeToken;
+    if (!storage) return '';
+    try {
+      const value = storage.getItem(RESUME_STORAGE_KEY);
+      if (typeof value === 'string' && value.length >= 1 && value.length <= MAX_RESUME_TOKEN) return value;
+    } catch {
+      // Storage is unavailable; keep the in-memory fallback only.
+    }
+    return '';
+  };
+  const rememberResumeToken = (value: string): void => {
+    memoryResumeToken = value;
+    resumeToken = value;
+    if (!storage) return;
+    try {
+      storage.setItem(RESUME_STORAGE_KEY, value);
+    } catch {
+      // Keep the token in memory for this page.
+    }
+  };
+  const clearResumeToken = (): void => {
+    memoryResumeToken = '';
+    resumeToken = '';
+    if (!storage) return;
+    try {
+      storage.removeItem(RESUME_STORAGE_KEY);
+    } catch {
+      // Ignore storage failures.
+    }
+  };
 
   const rawHash = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
   const token = rawHash;
+  const storedResumeToken = token ? '' : readStoredResumeToken();
+  if (token) clearResumeToken();
   // The token must never remain in the address bar or history, even before pairing starts.
   history.replaceState(null, '', location.pathname);
 
@@ -136,6 +197,23 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   notice.setAttribute('aria-live', 'polite');
   notice.hidden = true;
 
+  const agentBar = document.createElement('div');
+  agentBar.className = 'remote-agent';
+  agentBar.setAttribute('role', 'status');
+  agentBar.setAttribute('aria-live', 'polite');
+  agentBar.textContent = AGENT_BANNER;
+  agentBar.hidden = true;
+  let agentControlsActive = false;
+  let agentInsetPx = 0;
+  const updateAgentBanner = (): void => {
+    agentBar.hidden = !(root.dataset.state === 'live' && agentControlsActive);
+    const height = agentBar.hidden ? 0 : Math.max(0, Math.round(agentBar.getBoundingClientRect().height));
+    agentInsetPx = height;
+    const value = `${height}px`;
+    root.style.setProperty('--agent-inset', value);
+    document.documentElement.style.setProperty('--agent-inset', value);
+  };
+
   const keybar = document.createElement('div');
   keybar.className = 'remote-keybar';
 
@@ -159,13 +237,30 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const topbar = document.createElement('div');
   topbar.className = 'remote-topbar';
   topbar.hidden = true;
-  const title = document.createElement('div');
+  const prevPaneButton = document.createElement('button');
+  prevPaneButton.type = 'button';
+  prevPaneButton.className = 'remote-key remote-pane-step';
+  prevPaneButton.dataset.action = 'prev-pane';
+  prevPaneButton.textContent = '\u2039';
+  prevPaneButton.setAttribute('aria-label', 'Previous pane');
+  prevPaneButton.hidden = true;
+  const title = document.createElement('button');
+  title.type = 'button';
   title.className = 'remote-title';
+  title.setAttribute('aria-haspopup', 'dialog');
+  title.disabled = true;
+  const nextPaneButton = document.createElement('button');
+  nextPaneButton.type = 'button';
+  nextPaneButton.className = 'remote-key remote-pane-step';
+  nextPaneButton.dataset.action = 'next-pane';
+  nextPaneButton.textContent = '\u203a';
+  nextPaneButton.setAttribute('aria-label', 'Next pane');
+  nextPaneButton.hidden = true;
   const fitButton = makeActionButton('Fit', 'fit');
   fitButton.disabled = true;
   const pasteButton = makeActionButton('Paste', 'paste');
   const historyButton = makeActionButton('History', 'history');
-  topbar.append(title, fitButton, pasteButton, historyButton);
+  topbar.append(prevPaneButton, title, nextPaneButton, fitButton, pasteButton, historyButton);
 
   const historyOverlay = document.createElement('div');
   historyOverlay.className = 'remote-history';
@@ -203,9 +298,25 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   pasteActions.append(sendPasteButton, cancelPasteButton);
   pasteSheet.append(pasteHint, pasteInput, pasteActions);
 
+  const paneSheet = document.createElement('div');
+  paneSheet.className = 'remote-panes';
+  paneSheet.setAttribute('role', 'dialog');
+  paneSheet.setAttribute('aria-label', 'Panes');
+  paneSheet.hidden = true;
+  const paneSheetHeader = document.createElement('div');
+  paneSheetHeader.className = 'remote-panes-header';
+  const paneSheetHeading = document.createElement('div');
+  paneSheetHeading.className = 'remote-panes-heading';
+  paneSheetHeading.textContent = 'Panes';
+  const closePanesButton = makeActionButton('Close', 'close-panes');
+  paneSheetHeader.append(paneSheetHeading, closePanesButton);
+  const paneSheetList = document.createElement('div');
+  paneSheetList.className = 'remote-panes-list';
+  paneSheet.append(paneSheetHeader, paneSheetList);
+
   // The hidden terminal input comes before the paste sheet so `querySelector('textarea')`
   // still finds the terminal input.
-  root.append(stage, topbar, historyOverlay, status, notice, keybar, input, pasteSheet);
+  root.append(stage, topbar, historyOverlay, status, agentBar, notice, keybar, input, pasteSheet, paneSheet);
 
   // The renderer sizes rows from the height of "M". The generic `monospace` face on Apple
   // platforms draws `|`, `{` and capitals taller than its "M", which clipped the top row, so name
@@ -215,29 +326,33 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     lineHeight: 1.15,
     theme: { background: '#000000', foreground: '#ffffff' },
   });
-  const buffer = new RemoteScreenBuffer();
+  let buffer = new RemoteScreenBuffer();
 
   const showPairing = (): void => {
     root.dataset.state = 'pairing';
     topbar.hidden = true;
     historyOverlay.hidden = true;
     pasteSheet.hidden = true;
+    paneSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = 'Pairing…';
     statusCode.hidden = true;
     statusCode.textContent = '';
     statusDetail.hidden = true;
     statusDetail.textContent = '';
+    updateAgentBanner();
   };
   const showPending = (code: string): void => {
     root.dataset.state = 'pending';
     topbar.hidden = true;
+    paneSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = 'Confirm on your Mac:';
     statusCode.hidden = false;
     statusCode.textContent = code;
     statusDetail.hidden = true;
     statusDetail.textContent = '';
+    updateAgentBanner();
   };
   const showLive = (): void => {
     root.dataset.state = 'live';
@@ -248,46 +363,100 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     statusCode.textContent = '';
     statusDetail.hidden = true;
     statusDetail.textContent = '';
+    updateAgentBanner();
+  };
+  const showReconnecting = (): void => {
+    root.dataset.state = 'reconnecting';
+    historyOverlay.hidden = true;
+    pasteSheet.hidden = true;
+    paneSheet.hidden = true;
+    status.hidden = false;
+    statusText.textContent = 'Reconnecting…';
+    statusCode.hidden = true;
+    statusCode.textContent = '';
+    statusDetail.hidden = true;
+    statusDetail.textContent = '';
+    updateAgentBanner();
   };
   const showEnded = (reason: string): void => {
     root.dataset.state = 'ended';
     topbar.hidden = true;
     historyOverlay.hidden = true;
     pasteSheet.hidden = true;
+    paneSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = 'Session ended';
     statusCode.hidden = true;
     statusCode.textContent = '';
     statusDetail.hidden = false;
     statusDetail.textContent = reason;
+    updateAgentBanner();
   };
   const showError = (message: string): void => {
     root.dataset.state = 'error';
     topbar.hidden = true;
     historyOverlay.hidden = true;
     pasteSheet.hidden = true;
+    paneSheet.hidden = true;
     status.hidden = false;
     statusText.textContent = `Error: ${message}`;
     statusCode.hidden = true;
     statusCode.textContent = '';
     statusDetail.hidden = true;
     statusDetail.textContent = '';
+    updateAgentBanner();
   };
   showPairing();
 
   let socket: RemoteSocket | null = null;
   let socketOpened = false;
-  let ticket = '';
+  let helloPayload = '';
   let ended = false;
   let disposed = false;
   let helloSent = false;
+  let reconnecting = false;
+  let reconnectDeadline = 0;
+  let reconnectFailures = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  let wakePingTimer: ReturnType<typeof setTimeout> | undefined;
+  let wakePingSocket: RemoteSocket | null = null;
   let pingTimer: ReturnType<typeof setInterval> | undefined;
   let noticeTimer: ReturnType<typeof setTimeout> | undefined;
   let ctrlLatched = false;
+  let altLatched = false;
   let composing = false;
   let keyboardInsetPx = 0;
   let themeKey = '';
   let zoom = 1;
+  let activePane: string | null = null;
+  let paneItems: RemotePaneItem[] = [];
+  let topbarSwipe: { pointerId?: number; x: number; y: number; ignore: boolean } | null = null;
+  let suppressTopbarClick = false;
+  let suppressTopbarClickTimer: ReturnType<typeof setTimeout> | undefined;
+  const repeatStops: Array<() => void> = [];
+  const stopAllRepeats = (): void => {
+    for (const stop of repeatStops) stop();
+  };
+  const clearTopbarSwipe = (): void => {
+    topbarSwipe = null;
+  };
+  const clearTopbarClickSuppression = (): void => {
+    suppressTopbarClick = false;
+    if (suppressTopbarClickTimer !== undefined) {
+      clearTimeout(suppressTopbarClickTimer);
+      suppressTopbarClickTimer = undefined;
+    }
+  };
+  const suppressNextTopbarClick = (): void => {
+    suppressTopbarClick = true;
+    if (suppressTopbarClickTimer !== undefined) clearTimeout(suppressTopbarClickTimer);
+    suppressTopbarClickTimer = setTimeout(() => {
+      suppressTopbarClickTimer = undefined;
+      suppressTopbarClick = false;
+    }, 0);
+  };
+  const zoomByPane = new Map<string, number>();
   let fitSize = 0;
   let lastCols = 0;
   let historySequence = 0;
@@ -371,6 +540,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const stopTimers = (): void => {
     if (pingTimer !== undefined) clearInterval(pingTimer);
     pingTimer = undefined;
+    stopAllRepeats();
+    clearTopbarSwipe();
+    clearTopbarClickSuppression();
     clearHistoryPending();
     clearHistoryCooldown();
     cancelClipboardRead();
@@ -379,6 +551,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       pasteHandledTimer = undefined;
     }
     pasteHandled = false;
+    setCtrl(false);
+    setAlt(false);
   };
 
   const sendMessage = (message: ClientMessage | string): void => {
@@ -391,8 +565,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
   };
   const sendInput = (data: string): void => {
-    if (!data) return;
-    const encoded = encodeInput(data);
+    if (!data || activePane === null || ended || disposed || reconnecting) return;
+    const encoded = encodeInput(data, activePane);
     if (encoded === null) {
       showNotice('Input too long');
       return;
@@ -401,7 +575,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const pasteText = (text: string): boolean => {
-    if (ended || disposed) return false;
+    if (ended || disposed || reconnecting || activePane === null) return false;
     const cleaned = text.replace(/\u0000/g, '');
     if (cleaned.length === 0) return false;
     if (utf8Encoder.encode(cleaned).length > MAX_PASTE_BYTES) {
@@ -409,7 +583,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return false;
     }
     if (hasPasteControl(cleaned) && !window.confirm(PASTE_CONFIRM)) return false;
-    const encoded = encodePaste(cleaned);
+    const encoded = encodePaste(cleaned, activePane);
     if (encoded === null) {
       showNotice('Paste is too large');
       return false;
@@ -451,7 +625,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
   };
   const openPasteSheet = (): void => {
-    if (ended || disposed) return;
+    if (ended || disposed || reconnecting) return;
     cancelClipboardRead();
     pasteInput.value = '';
     pasteButton.disabled = true;
@@ -463,7 +637,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     pasteButton.disabled = false;
   };
   const pasteFromClipboard = async (): Promise<void> => {
-    if (!pasteSheet.hidden) return;
+    if (ended || disposed || reconnecting || !pasteSheet.hidden) return;
     cancelClipboardRead();
     const attempt = pasteAttempt;
     const clipboard = clipboardApi();
@@ -520,7 +694,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   });
   cancelPasteButton.addEventListener('click', closePasteSheet);
   historyButton.addEventListener('click', () => {
-    if (historyPending !== undefined || historyCoolingDown || ended || disposed) return;
+    if (historyPending !== undefined || historyCoolingDown || ended || disposed || reconnecting || activePane === null) return;
     if (historyNotice) hideNotice();
     const historyId = ++historySequence;
     historyPending = historyId;
@@ -531,7 +705,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       clearHistoryPending();
       showNotice(HISTORY_TIMEOUT_NOTICE, true);
     }, HISTORY_TIMEOUT);
-    sendMessage({ t: 'history', historyId });
+    sendMessage({ t: 'history', pane: activePane, historyId });
   });
 
   const ctrlButton = document.createElement('button');
@@ -540,43 +714,154 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   ctrlButton.dataset.key = 'ctrl';
   ctrlButton.textContent = 'Ctrl';
   ctrlButton.setAttribute('aria-pressed', 'false');
+  const altButton = document.createElement('button');
+  altButton.type = 'button';
+  altButton.className = 'remote-key';
+  altButton.dataset.key = 'alt';
+  altButton.textContent = 'Alt';
+  altButton.setAttribute('aria-pressed', 'false');
   const setCtrl = (latched: boolean): void => {
     ctrlLatched = latched;
     ctrlButton.dataset.active = latched ? 'true' : 'false';
     ctrlButton.setAttribute('aria-pressed', latched ? 'true' : 'false');
     ctrlButton.classList.toggle('active', latched);
   };
+  const setAlt = (latched: boolean): void => {
+    altLatched = latched;
+    altButton.dataset.active = latched ? 'true' : 'false';
+    altButton.setAttribute('aria-pressed', latched ? 'true' : 'false');
+    altButton.classList.toggle('active', latched);
+  };
   const sendTypedInput = (text: string): void => {
-    if (!text) return;
-    const output = ctrlLatched ? applyCtrl(text) : text;
+    if (!text || ended || disposed || reconnecting) return;
+    const controlled = ctrlLatched ? applyCtrl(text) : text;
+    const output = altLatched ? `\x1b${controlled}` : controlled;
     if (ctrlLatched) setCtrl(false);
+    if (altLatched) setAlt(false);
     sendInput(output);
   };
-  const appendKey = (key: KeyBarKey, label: string): void => {
+  const pressKeyBarKey = (key: KeyBarKey, throughLatches: boolean): void => {
+    if (ended || disposed || reconnecting) return;
+    const bytes = keyBarBytes(key);
+    if (!bytes) return;
+    if (throughLatches) {
+      sendTypedInput(bytes);
+      return;
+    }
+    const altUsed = altLatched;
+    if (ctrlLatched) setCtrl(false);
+    if (altLatched) setAlt(false);
+    sendInput(altUsed ? `\x1b${bytes}` : bytes);
+  };
+  const appendKey = (
+    key: KeyBarKey,
+    label: string,
+    options: { repeat?: boolean; symbols?: boolean } = {}
+  ): HTMLButtonElement => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'remote-key';
     button.dataset.key = key;
     button.textContent = label;
-    button.addEventListener('click', () => {
-      if (ctrlLatched) setCtrl(false);
-      sendInput(keyBarBytes(key));
-      input.focus();
-    });
+    const press = (): void => {
+      pressKeyBarKey(key, options.symbols === true);
+    };
+    if (options.repeat) {
+      let holding = false;
+      let delayTimer: ReturnType<typeof setTimeout> | undefined;
+      let repeatTimer: ReturnType<typeof setInterval> | undefined;
+      let suppressClick = false;
+      const stop = (): void => {
+        holding = false;
+        if (delayTimer !== undefined) {
+          clearTimeout(delayTimer);
+          delayTimer = undefined;
+        }
+        if (repeatTimer !== undefined) {
+          clearInterval(repeatTimer);
+          repeatTimer = undefined;
+        }
+      };
+      const stopAndReset = (): void => {
+        stop();
+        suppressClick = false;
+      };
+      button.addEventListener('pointerdown', (rawEvent) => {
+        if (ended || disposed || reconnecting) return;
+        const event = rawEvent as PointerEvent;
+        suppressClick = false;
+        if (event.button !== undefined && event.button > 0) return;
+        stop();
+        holding = true;
+        delayTimer = setTimeout(() => {
+          delayTimer = undefined;
+          if (!holding) return;
+          suppressClick = true;
+          press();
+          input.focus();
+          repeatTimer = setInterval(() => {
+            if (!holding) {
+              stop();
+              return;
+            }
+            press();
+          }, REPEAT_INTERVAL);
+        }, REPEAT_DELAY);
+      });
+      button.addEventListener('pointerup', stop);
+      button.addEventListener('pointercancel', stopAndReset);
+      button.addEventListener('pointerleave', stop);
+      button.addEventListener('blur', stop);
+      button.addEventListener('keydown', () => {
+        suppressClick = false;
+      });
+      button.addEventListener('click', () => {
+        if (suppressClick) {
+          suppressClick = false;
+          input.focus();
+          return;
+        }
+        press();
+        input.focus();
+      });
+      repeatStops.push(stopAndReset);
+    } else {
+      button.addEventListener('click', () => {
+        press();
+        input.focus();
+      });
+    }
     keybar.appendChild(button);
+    return button;
   };
   appendKey('esc', 'Esc');
   appendKey('tab', 'Tab');
   ctrlButton.addEventListener('click', () => {
+    if (ended || disposed || reconnecting) return;
     setCtrl(!ctrlLatched);
     input.focus();
   });
   keybar.appendChild(ctrlButton);
-  appendKey('up', '↑');
-  appendKey('down', '↓');
-  appendKey('right', '→');
-  appendKey('left', '←');
+  altButton.addEventListener('click', () => {
+    if (ended || disposed || reconnecting) return;
+    setAlt(!altLatched);
+    input.focus();
+  });
+  keybar.appendChild(altButton);
+  appendKey('up', '↑', { repeat: true });
+  appendKey('down', '↓', { repeat: true });
+  appendKey('left', '←', { repeat: true });
+  appendKey('right', '→', { repeat: true });
   appendKey('ctrl-c', '^C');
+  appendKey('home', 'Home');
+  appendKey('end', 'End');
+  appendKey('pgup', 'PgUp');
+  appendKey('pgdn', 'PgDn');
+  appendKey('pipe', '|', { symbols: true });
+  appendKey('tilde', '~', { symbols: true });
+  appendKey('slash', '/', { symbols: true });
+  appendKey('dash', '-', { symbols: true });
+  window.addEventListener('blur', stopAllRepeats);
 
   const focusInput = (): void => {
     if (Date.now() - lastPinchAt < PINCH_TAP_GUARD) return;
@@ -591,17 +876,29 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   stage.addEventListener('click', focusInput);
 
   input.addEventListener('compositionstart', () => {
+    if (ended || disposed || reconnecting) {
+      composing = false;
+      input.value = '';
+      return;
+    }
     composing = true;
   });
   input.addEventListener('compositionend', (rawEvent) => {
-    composing = false;
     const event = rawEvent as CompositionEvent;
     const data = typeof event.data === 'string' ? event.data : '';
+    const wasComposing = composing;
+    composing = false;
     input.value = '';
+    if (!wasComposing) return;
     sendTypedInput(data);
   });
   input.addEventListener('paste', (rawEvent) => {
     const event = rawEvent as ClipboardEvent;
+    if (ended || disposed || reconnecting) {
+      event.preventDefault();
+      input.value = '';
+      return;
+    }
     const text = event.clipboardData?.getData('text/plain') ?? '';
     if (text.length === 0) return;
     event.preventDefault();
@@ -614,8 +911,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     pasteText(text);
   });
   input.addEventListener('beforeinput', (rawEvent) => {
-    if (composing) return;
     const event = rawEvent as InputEvent;
+    if (ended || disposed || reconnecting) {
+      event.preventDefault();
+      input.value = '';
+      return;
+    }
+    if (composing) return;
     const inputType = typeof event.inputType === 'string' ? event.inputType : '';
     const data = typeof event.data === 'string' ? event.data : null;
     if (inputType === 'insertFromPaste') {
@@ -685,8 +987,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     let top = stage.scrollTop;
     if (cellLeft < 0) left += cellLeft;
     else if (cellLeft + metrics.width > stage.clientWidth) left += cellLeft + metrics.width - stage.clientWidth;
+    const bottomLimit = Math.max(0, stage.clientHeight - agentInsetPx);
     if (cellTop < topInset) top += cellTop - topInset;
-    else if (cellTop + metrics.height > stage.clientHeight) top += cellTop + metrics.height - stage.clientHeight;
+    else if (cellTop + metrics.height > bottomLimit) top += cellTop + metrics.height - bottomLimit;
     const nextLeft = Math.max(0, left);
     const nextTop = Math.max(0, top);
     if (nextLeft === stage.scrollLeft && nextTop === stage.scrollTop) return;
@@ -810,7 +1113,179 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (!ended && !disposed && keyboardInsetPx > 0) followCursor(true, true);
   });
 
+  const paneDisplayTitle = (item: RemotePaneItem): string =>
+    item.title.length > 0 ? item.title : `Terminal ${item.id}`;
+  const updateTitle = (): void => {
+    const index = activePane === null ? -1 : paneItems.findIndex((item) => item.id === activePane);
+    const multiple = paneItems.length > 1 && index >= 0;
+    prevPaneButton.hidden = !multiple;
+    nextPaneButton.hidden = !multiple;
+    if (index < 0) {
+      title.textContent = '';
+      title.disabled = true;
+      return;
+    }
+    const base = paneDisplayTitle(paneItems[index]);
+    title.textContent = paneItems.length > 1 ? `${base} \u25be ${index + 1}/${paneItems.length}` : base;
+    title.disabled = paneItems.length <= 1;
+  };
+  const refreshAgent = (): void => {
+    const item = activePane === null ? undefined : paneItems.find((entry) => entry.id === activePane);
+    agentControlsActive = item?.agent === true;
+    updateAgentBanner();
+  };
+  const closePaneSheet = (): void => {
+    paneSheet.hidden = true;
+  };
+  const switchPane = (paneId: string, userInitiated: boolean): void => {
+    if (userInitiated && (ended || disposed || reconnecting)) return;
+    clearTopbarSwipe();
+    if (activePane !== null) zoomByPane.set(activePane, zoom);
+    activePane = paneId;
+    buffer = new RemoteScreenBuffer();
+    renderer.clear();
+    clearHistory();
+    clearHistoryPending();
+    if (historyNotice) hideNotice();
+    closePasteSheet();
+    cancelClipboardRead();
+    setCtrl(false);
+    setAlt(false);
+    stopAllRepeats();
+    closePaneSheet();
+    zoom = zoomByPane.get(paneId) ?? 1;
+    pendingScrollLeft = null;
+    pendingScrollTop = null;
+    lastCols = 0;
+    updateFitButton();
+    updateTitle();
+    refreshAgent();
+    if (userInitiated) {
+      const encoded = encodeSelect(paneId);
+      if (encoded !== null) sendMessage(encoded);
+    }
+  };
+  const stepPane = (direction: number): boolean => {
+    if (ended || disposed || reconnecting || activePane === null || paneItems.length <= 1) return false;
+    const index = paneItems.findIndex((item) => item.id === activePane);
+    if (index < 0) return false;
+    const next = paneItems[(index + direction + paneItems.length) % paneItems.length];
+    if (next.id === activePane) return false;
+    switchPane(next.id, true);
+    return true;
+  };
+  const startsOnTopbarAction = (target: EventTarget | null): boolean => {
+    const element = target as Element | null;
+    if (!element || typeof element.closest !== 'function') return false;
+    return element.closest('[data-action="fit"], [data-action="paste"], [data-action="history"]') !== null;
+  };
+  const startTopbarSwipe = (target: EventTarget | null, x: number, y: number, pointerId?: number): void => {
+    topbarSwipe = { pointerId, x, y, ignore: startsOnTopbarAction(target) };
+  };
+  const endTopbarSwipe = (x: number, y: number, pointerId?: number): void => {
+    const swipe = topbarSwipe;
+    topbarSwipe = null;
+    if (!swipe || swipe.ignore) return;
+    if (pointerId !== undefined && swipe.pointerId !== undefined && swipe.pointerId !== pointerId) return;
+    const dx = x - swipe.x;
+    const dy = y - swipe.y;
+    if (Math.abs(dx) < TOPBAR_SWIPE_MIN || Math.abs(dx) <= Math.abs(dy)) return;
+    if (stepPane(dx < 0 ? 1 : -1)) suppressNextTopbarClick();
+  };
+  prevPaneButton.addEventListener('click', () => { stepPane(-1); });
+  nextPaneButton.addEventListener('click', () => { stepPane(1); });
+  topbar.addEventListener('click', (rawEvent) => {
+    if (!suppressTopbarClick) return;
+    const event = rawEvent as MouseEvent;
+    clearTopbarClickSuppression();
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
+  topbar.addEventListener('pointerdown', (rawEvent) => {
+    const event = rawEvent as PointerEvent;
+    if (event.button !== undefined && event.button > 0) return;
+    clearTopbarClickSuppression();
+    startTopbarSwipe(event.target, event.clientX, event.clientY, event.pointerId);
+  });
+  topbar.addEventListener('pointerup', (rawEvent) => {
+    const event = rawEvent as PointerEvent;
+    endTopbarSwipe(event.clientX, event.clientY, event.pointerId);
+  });
+  topbar.addEventListener('pointercancel', () => { clearTopbarSwipe(); });
+  topbar.addEventListener('touchstart', (rawEvent) => {
+    const event = rawEvent as TouchEvent;
+    clearTopbarClickSuppression();
+    if (!event.touches || event.touches.length !== 1) {
+      clearTopbarSwipe();
+      return;
+    }
+    const touch = event.touches[0];
+    startTopbarSwipe(event.target, touch.clientX, touch.clientY);
+  });
+  topbar.addEventListener('touchend', (rawEvent) => {
+    const event = rawEvent as TouchEvent;
+    const changed = event.changedTouches as TouchList | undefined;
+    const touches = event.touches as TouchList | undefined;
+    const touch = changed && changed.length > 0 ? changed[0] : touches?.[0];
+    if (!touch) {
+      clearTopbarSwipe();
+      return;
+    }
+    endTopbarSwipe(touch.clientX, touch.clientY);
+  });
+  topbar.addEventListener('touchcancel', () => { clearTopbarSwipe(); });
+  const renderPaneSheet = (): void => {
+    paneSheetList.textContent = '';
+    for (const item of paneItems) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'remote-pane';
+      button.dataset.pane = item.id;
+      if (item.id === activePane) button.setAttribute('aria-current', 'true');
+      const name = document.createElement('span');
+      name.className = 'remote-pane-title';
+      name.textContent = paneDisplayTitle(item);
+      button.appendChild(name);
+      if (item.agent) {
+        const badge = document.createElement('span');
+        badge.className = 'remote-pane-badge';
+        badge.textContent = 'Agent';
+        button.appendChild(badge);
+      }
+      if (item.exited) {
+        const badge = document.createElement('span');
+        badge.className = 'remote-pane-badge';
+        badge.textContent = 'Exited';
+        button.appendChild(badge);
+      }
+      button.addEventListener('click', () => {
+        closePaneSheet();
+        if (item.id === activePane) return;
+        switchPane(item.id, true);
+      });
+      paneSheetList.appendChild(button);
+    }
+  };
+  const handlePanes = (message: PanesMessage): void => {
+    paneItems = message.items;
+    if (message.active !== activePane) {
+      switchPane(message.active, false);
+      return;
+    }
+    updateTitle();
+    renderPaneSheet();
+    refreshAgent();
+  };
+  title.addEventListener('click', () => {
+    if (title.disabled || ended || disposed || reconnecting) return;
+    if (paneItems.length <= 1 || activePane === null) return;
+    renderPaneSheet();
+    paneSheet.hidden = false;
+  });
+  closePanesButton.addEventListener('click', closePaneSheet);
+
   const handleScreen = (screen: ScreenMessage): void => {
+    if (screen.pane !== activePane) return;
     if (!buffer.apply(screen)) {
       sendMessage({ t: 'resync' });
       return;
@@ -823,90 +1298,370 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       root.style.backgroundColor = background;
       stage.style.backgroundColor = background;
     }
-    if (title.textContent !== screen.title) title.textContent = screen.title;
     if (buffer.getDimensions().cols !== lastCols) applyLayout();
     else renderer.render(buffer);
+    const item = paneItems.find((entry) => entry.id === activePane);
+    if (item && item.agent !== screen.agent) item.agent = screen.agent;
+    agentControlsActive = screen.agent;
     showLive();
     sendMessage({ t: 'ack', seq: screen.seq });
     followCursor();
   };
 
+  const detachSocket = (): void => {
+    const current = socket;
+    socket = null;
+    socketOpened = false;
+    if (current) {
+      try { current.close(); } catch { /* already closed */ }
+    }
+  };
+
+  const clearWakePing = (): void => {
+    if (wakePingTimer !== undefined) {
+      clearTimeout(wakePingTimer);
+      wakePingTimer = undefined;
+    }
+    wakePingSocket = null;
+  };
+
+  const clearReconnectTimers = (): void => {
+    if (reconnectTimer !== undefined) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+    if (deadlineTimer !== undefined) {
+      clearTimeout(deadlineTimer);
+      deadlineTimer = undefined;
+    }
+    clearWakePing();
+  };
+
+  const cleanupSessionUi = (): void => {
+    composing = false;
+    input.value = '';
+    stopTimers();
+    hideNotice();
+    clearHistory();
+    closePasteSheet();
+    closePaneSheet();
+  };
+
+  const endSession = (detail: string): void => {
+    if (ended || disposed) return;
+    ended = true;
+    reconnecting = false;
+    clearReconnectTimers();
+    clearResumeToken();
+    cleanupSessionUi();
+    showEnded(detail);
+    detachSocket();
+  };
+
+  const failSession = (message: string): void => {
+    if (ended || disposed) return;
+    ended = true;
+    reconnecting = false;
+    clearReconnectTimers();
+    clearResumeToken();
+    cleanupSessionUi();
+    showError(message);
+    detachSocket();
+  };
+
+  const armReconnectDeadline = (): void => {
+    if (deadlineTimer !== undefined) {
+      clearTimeout(deadlineTimer);
+      deadlineTimer = undefined;
+    }
+    if (ended || disposed || !reconnecting) return;
+    const remaining = reconnectDeadline - Date.now();
+    if (remaining <= 0) {
+      endSession('Scan a new QR code on the Mac to reconnect.');
+      return;
+    }
+    deadlineTimer = setTimeout(() => {
+      deadlineTimer = undefined;
+      if (ended || disposed || !reconnecting) return;
+      if (Date.now() < reconnectDeadline) {
+        armReconnectDeadline();
+        return;
+      }
+      endSession('Scan a new QR code on the Mac to reconnect.');
+    }, remaining);
+  };
+
+  const nextReconnectDelay = (): number => {
+    const index = Math.min(reconnectFailures, RECONNECT_BACKOFF.length - 1);
+    reconnectFailures++;
+    return RECONNECT_BACKOFF[index];
+  };
+
   const handleEnd = (reason: string): void => {
-    if (ended) return;
-    ended = true;
-    stopTimers();
-    hideNotice();
-    clearHistory();
-    closePasteSheet();
-    showEnded(reason);
-    if (socket) {
-      try { socket.close(); } catch { /* already closed */ }
-    }
+    endSession(reason);
   };
-  const handleClose = (): void => {
+
+  const handleResumeToken = (value: string): void => {
     if (ended || disposed) return;
-    ended = true;
-    stopTimers();
-    hideNotice();
-    clearHistory();
-    closePasteSheet();
-    showEnded('closed');
+    rememberResumeToken(value);
   };
-  const handleError = (): void => {
+
+  const handleResumed = (): void => {
     if (ended || disposed) return;
-    ended = true;
-    stopTimers();
-    hideNotice();
-    clearHistory();
-    closePasteSheet();
-    showError('connection failed');
-    if (socket) {
-      try { socket.close(); } catch { /* already closed */ }
-    }
+    reconnecting = false;
+    reconnectFailures = 0;
+    reconnectDeadline = 0;
+    clearReconnectTimers();
+    showLive();
   };
+
+  const handlePong = (): void => {
+    if (wakePingTimer !== undefined) clearWakePing();
+  };
+
   const handleServerMessage = (message: ServerMessage): void => {
     switch (message.t) {
       case 'pending': showPending(message.code); break;
       case 'screen': handleScreen(message); break;
+      case 'panes': handlePanes(message); break;
       case 'notice':
         if (message.historyId === undefined) showNotice(message.text);
         else if (finishHistoryRequest(message.historyId)) showNotice(message.text, true);
         break;
-      case 'pong': break;
+      case 'pong': handlePong(); break;
+      case 'resume': handleResumeToken(message.token); break;
+      case 'resumed': handleResumed(); break;
       case 'end': handleEnd(message.reason); break;
       case 'history':
-        if (finishHistoryRequest(message.historyId)) openHistory(message.text);
+        if (message.pane === activePane && finishHistoryRequest(message.historyId)) openHistory(message.text);
         break;
     }
   };
 
   const sendHello = (): void => {
     if (helloSent || ended || disposed) return;
+    if (!helloPayload) return;
     helloSent = true;
-    sendMessage({ t: 'hello', ticket });
+    sendMessage(helloPayload);
     if (pingTimer === undefined) {
       pingTimer = setInterval(() => { sendMessage({ t: 'ping' }); }, PING_INTERVAL);
     }
   };
 
-  const connect = (nextTicket: string): void => {
-    ticket = nextTicket;
+  const scheduleReconnect = (delay: number): void => {
+    if (ended || disposed || !reconnecting) return;
+    if (reconnectTimer !== undefined) return;
+    const remaining = reconnectDeadline - Date.now();
+    if (remaining <= 0) {
+      endSession('Scan a new QR code on the Mac to reconnect.');
+      return;
+    }
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      if (ended || disposed || !reconnecting) return;
+      if (Date.now() >= reconnectDeadline) {
+        endSession('Scan a new QR code on the Mac to reconnect.');
+        return;
+      }
+      openResumeSocket();
+    }, Math.min(delay, remaining));
+  };
+
+  const knownResumeToken = (): string => resumeToken || readStoredResumeToken();
+
+  const openResumeSocket = (): void => {
+    if (ended || disposed || !reconnecting) return;
+    if (socket !== null) return;
+    if (Date.now() >= reconnectDeadline) {
+      endSession('Scan a new QR code on the Mac to reconnect.');
+      return;
+    }
+    const known = knownResumeToken();
+    if (!known) {
+      endSession('Scan a new QR code on the Mac to reconnect.');
+      return;
+    }
+    resumeToken = known;
+    memoryResumeToken = known;
+    const payload = encodeHello({ resume: known });
+    if (payload === null) return;
+    createSocket(payload, true);
+  };
+
+  const handleReconnectAttemptFailed = (): void => {
+    if (ended || disposed || !reconnecting) return;
+    if (Date.now() >= reconnectDeadline) {
+      endSession('Scan a new QR code on the Mac to reconnect.');
+      return;
+    }
+    scheduleReconnect(nextReconnectDelay());
+  };
+
+  const beginReconnecting = (immediate: boolean, fromPageLoad = false): void => {
+    if (ended || disposed) return;
+    const known = knownResumeToken();
+    if (!known) {
+      endSession('Scan a new QR code on the Mac to reconnect.');
+      return;
+    }
+    resumeToken = known;
+    memoryResumeToken = known;
+    if (!reconnecting) {
+      reconnecting = true;
+      reconnectFailures = 0;
+      reconnectDeadline = (fromPageLoad ? pageLoadedAt : Date.now()) + RECONNECT_DEADLINE;
+      armReconnectDeadline();
+    }
+    clearWakePing();
+    cleanupSessionUi();
+    showReconnecting();
+    detachSocket();
+    if (immediate) {
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      openResumeSocket();
+    } else {
+      scheduleReconnect(nextReconnectDelay());
+    }
+  };
+
+  const sendWakePing = (target: RemoteSocket): void => {
+    clearWakePing();
+    wakePingSocket = target;
+    try {
+      target.send(JSON.stringify({ t: 'ping' }));
+    } catch {
+      // The timeout below reconnects if the socket cannot carry the ping.
+    }
+    wakePingTimer = setTimeout(() => {
+      wakePingTimer = undefined;
+      if (wakePingSocket !== target) return;
+      wakePingSocket = null;
+      if (ended || disposed) return;
+      if (socket !== target) return;
+      socket = null;
+      socketOpened = false;
+      if (pingTimer !== undefined) {
+        clearInterval(pingTimer);
+        pingTimer = undefined;
+      }
+      try { target.close(); } catch { /* already closed */ }
+      if (reconnecting) {
+        handleReconnectAttemptFailed();
+      } else if (root.dataset.state === 'live') {
+        beginReconnecting(true);
+      }
+    }, WAKE_PING_TIMEOUT);
+  };
+
+  const handleWake = (): void => {
+    if (ended || disposed) return;
+    const state = root.dataset.state;
+    if (state !== 'live' && !reconnecting) return;
+    const socketOpen = socket !== null && (socket.readyState === undefined || socket.readyState === OPEN);
+    if (socket !== null && socketOpen) {
+      sendWakePing(socket);
+      return;
+    }
+    if (reconnecting) {
+      if (socket !== null) return;
+      if (Date.now() >= reconnectDeadline) {
+        endSession('Scan a new QR code on the Mac to reconnect.');
+        return;
+      }
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      openResumeSocket();
+      return;
+    }
+    detachSocket();
+    beginReconnecting(true);
+  };
+
+  const onVisibilityChange = (): void => {
+    if (document.visibilityState !== 'hidden') handleWake();
+  };
+
+  const handleSocketClose = (socketRef: RemoteSocket, event?: unknown): void => {
+    if (socket !== socketRef) return;
+    socket = null;
+    socketOpened = false;
+    if (ended || disposed) return;
+    if (pingTimer !== undefined) {
+      clearInterval(pingTimer);
+      pingTimer = undefined;
+    }
+    const reason = isRecord(event) && typeof event.reason === 'string' ? event.reason : '';
+    const code = isRecord(event) && typeof event.code === 'number' ? event.code : 0;
+    if (reason === 'replaced') {
+      endSession('This page was replaced by another connection.');
+      return;
+    }
+    if (reconnecting) {
+      handleReconnectAttemptFailed();
+      return;
+    }
+    if (root.dataset.state === 'live') {
+      if (code === 1008) {
+        endSession('closed');
+        return;
+      }
+      beginReconnecting(false);
+      return;
+    }
+    endSession('closed');
+  };
+
+  const handleSocketError = (socketRef: RemoteSocket): void => {
+    if (socket !== socketRef) return;
+    if (ended || disposed) return;
+    socket = null;
+    socketOpened = false;
+    if (pingTimer !== undefined) {
+      clearInterval(pingTimer);
+      pingTimer = undefined;
+    }
+    try { socketRef.close(); } catch { /* already closed */ }
+    if (reconnecting) {
+      handleReconnectAttemptFailed();
+      return;
+    }
+    if (root.dataset.state === 'live') {
+      beginReconnecting(false);
+      return;
+    }
+    failSession('connection failed');
+  };
+
+  const createSocket = (payload: string, resumeAttempt: boolean): void => {
+    helloPayload = payload;
+    helloSent = false;
+    socketOpened = false;
     let nextSocket: RemoteSocket;
     try {
       nextSocket = new WebSocketImpl(`wss://${location.host}/ws`);
     } catch {
-      ended = true;
-      showError('connection failed');
+      if (resumeAttempt) {
+        handleReconnectAttemptFailed();
+      } else {
+        failSession('connection failed');
+      }
       return;
     }
     socket = nextSocket;
     const onOpen = (): void => {
+      if (socket !== nextSocket) return;
       if (ended || disposed) return;
       socketOpened = true;
       sendHello();
     };
     listen(nextSocket, 'open', onOpen);
     listen(nextSocket, 'message', (event: { data?: unknown }) => {
+      if (socket !== nextSocket) return;
       if (ended || disposed) return;
       const data = event?.data;
       if (typeof data !== 'string') return;
@@ -914,8 +1669,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       if (!message) return;
       handleServerMessage(message);
     });
-    listen(nextSocket, 'close', () => { handleClose(); });
-    listen(nextSocket, 'error', () => { handleError(); });
+    listen(nextSocket, 'close', (event?: unknown) => { handleSocketClose(nextSocket, event); });
+    listen(nextSocket, 'error', () => { handleSocketError(nextSocket); });
     if (nextSocket.readyState === undefined || nextSocket.readyState === OPEN) onOpen();
   };
 
@@ -923,12 +1678,19 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (disposed) return;
     disposed = true;
     ended = true;
+    reconnecting = false;
+    clearReconnectTimers();
     stopTimers();
     hideNotice();
     clearHistory();
     closePasteSheet();
+    closePaneSheet();
     window.removeEventListener('resize', handleResize);
     window.removeEventListener('orientationchange', handleResize);
+    window.removeEventListener('blur', stopAllRepeats);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pageshow', handleWake);
+    window.removeEventListener('online', handleWake);
     if (visualViewport) {
       visualViewport.removeEventListener('resize', updateKeyboardInset);
       visualViewport.removeEventListener('scroll', updateKeyboardInset);
@@ -937,24 +1699,33 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       cancelAnimationFrame(zoomFrame);
       zoomFrame = undefined;
     }
-    if (socket) {
-      try { socket.close(); } catch { /* already closed */ }
-    }
+    detachSocket();
     renderer.dispose();
   };
 
-  if (!token) {
+  if (!token && !storedResumeToken) {
     ended = true;
+    clearResumeToken();
     showError('missing pairing token');
     return { dispose };
   }
 
   window.addEventListener('resize', handleResize);
   window.addEventListener('orientationchange', handleResize);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pageshow', handleWake);
+  window.addEventListener('online', handleWake);
   if (visualViewport) {
     visualViewport.addEventListener('resize', updateKeyboardInset);
     visualViewport.addEventListener('scroll', updateKeyboardInset);
     updateKeyboardInset();
+  }
+
+  if (!token) {
+    resumeToken = storedResumeToken;
+    memoryResumeToken = storedResumeToken;
+    beginReconnecting(true, true);
+    return { dispose };
   }
 
   void (async (): Promise<void> => {
@@ -984,8 +1755,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
           }
         }
         if (disposed) return;
-        ended = true;
-        showError(message);
+        failSession(message);
         return;
       }
       let body: unknown = null;
@@ -996,18 +1766,21 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       const record = isRecord(body) ? body : null;
       const nextTicket = record && typeof record.ticket === 'string' ? record.ticket : '';
       if (!nextTicket) {
-        ended = true;
-        showError('pairing failed');
+        failSession('pairing failed');
         return;
       }
       if (record && typeof record.code === 'string' && record.code.length > 0 && record.code.length <= 64) {
         showPending(record.code);
       }
-      connect(nextTicket);
+      const payload = encodeHello({ ticket: nextTicket });
+      if (payload === null) {
+        failSession('pairing failed');
+        return;
+      }
+      createSocket(payload, false);
     } catch {
       if (disposed) return;
-      ended = true;
-      showError('pairing failed');
+      failSession('pairing failed');
     }
   })();
 

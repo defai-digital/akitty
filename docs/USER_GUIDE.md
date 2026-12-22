@@ -537,8 +537,8 @@ shells, tabs, and scrollback available next time you show it.
 The [Remote Control manual](REMOTE_CONTROL.md) walks through setup, the phone
 controls and troubleshooting step by step.
 
-Open the command palette (**⌘⇧P**) and choose **Remote Control…** to share the
-focused ordinary terminal pane. Persistent workspaces are not supported. If
+Open the command palette (**⌘⇧P**) and choose **Remote Control…** to share
+an ordinary terminal pane. Persistent workspaces are not supported. If
 `cloudflared` is not installed, the panel offers two choices. Click
 **Download cloudflared** to fetch Cloudflare's signed cloudflared 2026.12.2
 (about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and Cloudflare
@@ -557,32 +557,76 @@ every launch.
 The Remote Control panel shows a QR code. Scan it with your phone's camera; the
 code works once and expires after 5 minutes. Compare the 6-digit code on your
 phone with the one in the panel, then click **Allow** to let the phone see the
-pane and type into it. Only one pane can be shared at a time.
+checked panes and their last 200 lines and type or paste into them.
 
-On the phone, the page fits the shared pane to the phone's width with sharp
+Use **Shared panes** in the panel to choose up to 16 ordinary panes. Each
+checkbox is labelled with the pane's current title (**Terminal** when it has
+none). Ticking adds the pane; unticking removes it and revokes access
+immediately. The checkbox of the only remaining shared pane is disabled, and
+unchecked boxes are disabled when 16 panes are shared. Starting Remote Control
+in another pane while a share is active adds that pane to the share and opens
+the panel. The phone starts on the first pane added and receives the screen of
+the selected pane only.
+
+On the phone, the page fits the selected pane to the phone's width with sharp
 text. Pinch with two fingers to zoom in (up to 4x) and drag to pan; while
 zoomed, the view follows the cursor unless you panned in the last 3 seconds.
 Tap **Fit** in the top bar to return to the fitted width. The top bar also shows
-the terminal title and the **Paste** and **History** buttons.
+the pane's title and the **Paste** and **History** buttons.
 
-- **History** fetches up to 200 recent lines from the Mac on request, at most
-  once every 2 seconds, and shows them as plain text without colours (at most
-  16 KB). Those lines are sent to the phone, so they also pass through
-  Cloudflare. Long-press to select and copy text, or tap **Copy All**.
-- **Paste** reads the phone clipboard; the browser may ask for permission or
-  show a Paste button. If the browser does not allow it, a paste sheet opens:
-  long-press in it, choose Paste, then **Send**. With a hardware keyboard,
-  ⌘V or Ctrl-V also pastes. Pastes are limited to 16 KB and 2 per second, use
-  the pane's bracketed paste, and text with line breaks or control characters
-  asks for confirmation on the phone first. Like typing, pasting is refused
-  while an agent controls the pane.
+When more than one pane is shared, the title button ends with **▾ 1/3**; a
+pane without a title is shown as **Terminal 2** (its number). Tapping it opens
+a pane list, and narrow **‹** and **›** buttons on either side switch to the
+previous or next pane, wrapping around. Swiping left or right across the top
+bar also switches panes. Each row shows the pane's title with **Agent** and
+**Exited** badges when they apply; pick a different pane to switch, pick the
+current pane to just close the list, or tap **Close**. Each pane remembers its
+own zoom. Switching resets the screen view, closes History and any paste
+sheet, cancels a clipboard read, and clears held Ctrl and Alt. At most 4
+switches are allowed per second; extra switches are ignored and the phone
+stays on the current pane.
+
+- **History** fetches up to 200 recent lines of the selected pane from the Mac
+  on request, at most once every 2 seconds across all shared panes, and shows
+  them as plain text without colours (at most 16 KB). Those lines are sent to
+  the phone, so they also pass through Cloudflare. Long-press to select and
+  copy text, or tap **Copy All**.
+- **Paste** reads the phone clipboard for the selected pane; the browser may
+  ask for permission or show a Paste button. If the browser does not allow it,
+  a paste sheet opens: long-press in it, choose Paste, then **Send**. With a
+  hardware keyboard, ⌘V or Ctrl-V also pastes. Pastes are limited to 16 KB and
+  2 per second, use the pane's bracketed paste, and text with line breaks or
+  control characters asks for confirmation on the phone first. Like typing,
+  pasting is refused while an agent controls the pane.
+
+The key bar above the keyboard sends **Esc**, **Tab**, **Ctrl**, **Alt**,
+arrows, **^C**, **Home**, **End**, **PgUp**, **PgDn**, and `| ~ / -`, and
+scrolls sideways. **Alt** prefixes the next input with ESC and can combine
+with **Ctrl**. Hold the arrow keys to repeat. While an agent controls the
+selected pane, a bar above the key bar says typing is paused and approvals
+stay on the Mac.
+
+After you click **Allow**, the phone reconnects by itself for up to 2
+minutes if the connection drops, for example when the phone locks, you
+switch apps, the network changes, or Safari reloads the page. The phone
+keeps the last screen visible but dimmed, shows **Reconnecting…**, and
+blocks typing, pasting, History and pane switching until it is back.
+Nothing typed while disconnected is queued or sent later. The Mac panel
+shows **Phone disconnected. Waiting up to 2 minutes for it to reconnect.**
+while **Stop Sharing** and the shared pane list remain available. After
+a successful reconnect, the phone shows the live screen again and the
+panel returns to its normal live message.
 
 **Cloudflare can read this session while it is shared.** The phone still
 cannot use approvals, resize the pane, or scroll the live screen into older
 scrollback beyond the 200-line History view, and typing and pasting are not
-sent while an agent controls the terminal. Click **Stop Sharing** or close the
-panel to end the session; sleeping the Mac, locking the screen or quitting
-AkiTTY also ends it.
+sent while an agent controls the selected pane. Click **Stop Sharing** or close
+the panel to end the session; sleeping the Mac, locking the screen or quitting
+AkiTTY also ends it. If the phone does not reconnect within 2 minutes, or the
+connection drops before you click **Allow**, sharing ends immediately and the
+phone shows **Session ended**; scan a new QR code on the Mac to share again.
+The session's 5-minute idle or 60-minute total limit also ends it. Closing one
+shared pane removes it, and sharing ends when the last shared pane closes.
 
 ## Make the terminal work the way you want
 

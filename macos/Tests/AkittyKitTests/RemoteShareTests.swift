@@ -1,4 +1,5 @@
 import XCTest
+import AppKit
 import Darwin
 @testable import AkittyKit
 
@@ -43,6 +44,15 @@ private final class RawSocket: @unchecked Sendable {
 
     deinit {
         if fd >= 0 { Darwin.close(fd) }
+    }
+
+    func disconnect() {
+        queue.sync {
+            if fd >= 0 {
+                Darwin.close(fd)
+                fd = -1
+            }
+        }
     }
 
     func writeSync(_ data: Data) throws {
@@ -312,6 +322,24 @@ private func readJSON(_ socket: RawSocket) async throws -> [String: Any] {
     return try XCTUnwrap(raw as? [String: Any])
 }
 
+private func readClose(_ socket: RawSocket) async throws -> (code: UInt16, reason: String) {
+    let frame = try await socket.readFrame()
+    XCTAssertEqual(frame.opcode, 8)
+    let payload = [UInt8](frame.payload)
+    guard payload.count >= 2 else { throw RawSocketError.badResponse }
+    let code = UInt16(payload[0]) << 8 | UInt16(payload[1])
+    return (code: code, reason: String(decoding: payload.dropFirst(2), as: UTF8.self))
+}
+
+/// Reads the next non-`panes` message; pane-list updates accompany title changes.
+private func readScreen(_ socket: RawSocket) async throws -> [String: Any] {
+    while true {
+        let message = try await readJSON(socket)
+        if message["t"] as? String == "panes" { continue }
+        return message
+    }
+}
+
 private func httpRequest(_ method: String, _ path: String, host: String,
                          headers: [(String, String)] = [], body: String = "") -> String {
     var lines = ["\(method) \(path) HTTP/1.1", "Host: \(host)"]
@@ -328,7 +356,8 @@ private func upgradeRequest(host: String, origin: String?, cookie: String?) -> S
     return lines.joined(separator: "\r\n") + "\r\n\r\n"
 }
 
-private func makeSnapshot(title: String, offset: Int = 0) throws -> Snapshot {
+private func makeSnapshot(title: String, offset: Int = 0, agent: Bool = false) throws -> Snapshot {
+    let controlField = agent ? "\"control\": {\"owner\": \"agent:test\", \"agent\": true, \"audit_seq\": 1}," : ""
     let json = """
     {
       "changed": true,
@@ -336,6 +365,7 @@ private func makeSnapshot(title: String, offset: Int = 0) throws -> Snapshot {
       "cols": 4,
       "rows": 1,
       "title": "\(title)",
+      \(controlField)
       "cells": [[0, 0, "A", 1122867, 4478310, 0]],
       "lines": ["A   "],
       "cursor": {"row": 0, "col": 1, "visible": true},
@@ -442,6 +472,22 @@ final class RemoteShareTests: XCTestCase {
         return (session, qrURL, try XCTUnwrap(tunnel.port))
     }
 
+    private func startWaitingMultiSession(tunnel: FakeTunnel,
+                                          panes: [RemoteSharedPane],
+                                          now: @escaping () -> Date = Date.init)
+        async throws -> (session: RemoteShareSession, qrURL: URL, port: UInt16) {
+        let assets = bundledAssets
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, panes: panes,
+                                         now: now, readiness: ImmediateReadiness())
+        session.start()
+        await waitForState(session, isWaitingForScan)
+        guard case .waitingForScan(let qrURL) = session.state else {
+            XCTFail("expected waitingForScan")
+            throw RawSocketError.badResponse
+        }
+        return (session, qrURL, try XCTUnwrap(tunnel.port))
+    }
+
     private func pairPhone(port: UInt16, token: String) async throws -> (cookie: String, ticket: String, code: String) {
         let pairHeaders = [("Content-Type", "application/json"), ("Origin", tunnelOrigin)]
         let paired = try await sendRawHTTP(port: port, raw: httpRequest("POST", "/pair", host: tunnelHost,
@@ -458,16 +504,26 @@ final class RemoteShareTests: XCTestCase {
     private func connectPhone(port: UInt16, cookie: String, ticket: String) async throws -> (socket: RawSocket, code: String) {
         let (socket, upgrade) = try await openRawWebSocket(port: port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: cookie))
         XCTAssertEqual(upgrade.status, 101)
-        try await socket.sendText("{\"t\":\"hello\",\"ticket\":\"\(ticket)\"}")
+        try await socket.sendText("{\"t\":\"hello\",\"ticket\":\"\(ticket)\",\"v\":2}")
         let pending = try await readJSON(socket)
         XCTAssertEqual(pending["t"] as? String, "pending")
         return (socket: socket, code: try XCTUnwrap(pending["code"] as? String))
     }
 
-    private func connectLive(now: @escaping () -> Date = Date.init,
-                             input: @escaping (String, Bool) -> RemoteInputResult = { _, _ in .sent },
-                             history: @escaping () -> String? = { nil }) async throws
-        -> (session: RemoteShareSession, tunnel: FakeTunnel, socket: RawSocket, port: UInt16, code: String) {
+    private struct LiveConnection {
+        let session: RemoteShareSession
+        let tunnel: FakeTunnel
+        let socket: RawSocket
+        let port: UInt16
+        let code: String
+        let cookie: String
+        let ticket: String
+        let resumeToken: String
+    }
+
+    private func connectLiveDetailed(now: @escaping () -> Date = Date.init,
+                                     input: @escaping (String, Bool) -> RemoteInputResult = { _, _ in .sent },
+                                     history: @escaping () -> String? = { nil }) async throws -> LiveConnection {
         let tunnel = FakeTunnel()
         let (session, qrURL, port) = try await startWaitingSession(tunnel: tunnel, now: now, input: input, history: history)
         let token = try XCTUnwrap(qrURL.fragment)
@@ -476,7 +532,33 @@ final class RemoteShareTests: XCTestCase {
         await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
         session.allow()
         await waitForState(session) { $0 == .live }
-        return (session: session, tunnel: tunnel, socket: connected.socket, port: port, code: connected.code)
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let resumeToken = try XCTUnwrap(resumeMessage["token"] as? String)
+        XCTAssertEqual(resumeToken.utf8.count, 43)
+        let panesMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(panesMessage["t"] as? String, "panes")
+        XCTAssertEqual(panesMessage["active"] as? String, "1")
+        let items = try XCTUnwrap(panesMessage["items"] as? [[String: Any]])
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?["id"] as? String, "1")
+        return LiveConnection(session: session, tunnel: tunnel, socket: connected.socket, port: port,
+                              code: connected.code, cookie: paired.cookie, ticket: paired.ticket, resumeToken: resumeToken)
+    }
+
+    private func connectLive(now: @escaping () -> Date = Date.init,
+                             input: @escaping (String, Bool) -> RemoteInputResult = { _, _ in .sent },
+                             history: @escaping () -> String? = { nil }) async throws
+        -> (session: RemoteShareSession, tunnel: FakeTunnel, socket: RawSocket, port: UInt16, code: String) {
+        let live = try await connectLiveDetailed(now: now, input: input, history: history)
+        return (session: live.session, tunnel: live.tunnel, socket: live.socket, port: live.port, code: live.code)
+    }
+
+    private func waitForReconnecting(_ session: RemoteShareSession) async {
+        await waitForState(session) {
+            if case .reconnecting = $0 { return true }
+            return false
+        }
     }
 
     func testLoopbackHTTPPairingWebSocketAndStop() async throws {
@@ -565,7 +647,7 @@ final class RemoteShareTests: XCTestCase {
         let conflict = try await sendRawHTTP(port: port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: cookie))
         XCTAssertEqual(conflict.status, 409)
 
-        try await socket.sendText("{\"t\":\"hello\",\"ticket\":\"\(ticket)\"}")
+        try await socket.sendText("{\"t\":\"hello\",\"ticket\":\"\(ticket)\",\"v\":2}")
         let pending = try await readJSON(socket)
         XCTAssertEqual(pending["t"] as? String, "pending")
         XCTAssertEqual(pending["code"] as? String, code)
@@ -582,8 +664,19 @@ final class RemoteShareTests: XCTestCase {
         session.updateScreen(first, appearance: .standard)
         session.allow()
         await waitForState(session) { $0 == .live }
+        let resumeMessage = try await readJSON(socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        XCTAssertEqual((resumeMessage["token"] as? String)?.utf8.count, 43)
+        let panesMessage = try await readJSON(socket)
+        XCTAssertEqual(panesMessage["t"] as? String, "panes")
+        XCTAssertEqual(panesMessage["active"] as? String, "1")
+        let paneItems = try XCTUnwrap(panesMessage["items"] as? [[String: Any]])
+        XCTAssertEqual(paneItems.count, 1)
+        XCTAssertEqual(paneItems.first?["id"] as? String, "1")
+        XCTAssertEqual(paneItems.first?["title"] as? String, "first")
         let firstFrame = try await readJSON(socket)
         XCTAssertEqual(firstFrame["t"] as? String, "screen")
+        XCTAssertEqual(firstFrame["pane"] as? String, "1")
         XCTAssertEqual((firstFrame["seq"] as? NSNumber)?.intValue, 1)
         XCTAssertEqual(firstFrame["title"] as? String, "first")
         XCTAssertEqual((firstFrame["cols"] as? NSNumber)?.intValue, 4)
@@ -608,6 +701,10 @@ final class RemoteShareTests: XCTestCase {
 
         let second = try makeSnapshot(title: "second")
         session.updateScreen(second, appearance: .standard)
+        let secondPanes = try await readJSON(socket)
+        XCTAssertEqual(secondPanes["t"] as? String, "panes")
+        let secondItems = try XCTUnwrap(secondPanes["items"] as? [[String: Any]])
+        XCTAssertEqual(secondItems.first?["title"] as? String, "second")
         try await socket.sendText("{\"t\":\"ping\"}")
         let pongWhileInFlight = try await readJSON(socket)
         XCTAssertEqual(pongWhileInFlight["t"] as? String, "pong", "a newer frame waits for the ack")
@@ -662,7 +759,7 @@ final class RemoteShareTests: XCTestCase {
         defer { session.stop() }
 
         session.updateScreen(try makeTwoRowSnapshot(title: "one", firstRowText: "A"), appearance: .standard)
-        let first = try await readJSON(socket)
+        let first = try await readScreen(socket)
         XCTAssertEqual(first["t"] as? String, "screen")
         XCTAssertEqual((first["seq"] as? NSNumber)?.intValue, 1)
         XCTAssertEqual((first["base"] as? NSNumber)?.intValue, 0)
@@ -674,7 +771,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(pong["t"] as? String, "pong")
 
         session.updateScreen(try makeTwoRowSnapshot(title: "two", firstRowText: "B"), appearance: .standard)
-        let delta = try await readJSON(socket)
+        let delta = try await readScreen(socket)
         XCTAssertEqual(delta["t"] as? String, "screen")
         XCTAssertEqual((delta["seq"] as? NSNumber)?.intValue, 2)
         XCTAssertEqual((delta["base"] as? NSNumber)?.intValue, 1)
@@ -687,7 +784,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(deltaCells[0][2] as? String, "B")
 
         try await socket.sendText("{\"t\":\"resync\"}")
-        let full = try await readJSON(socket)
+        let full = try await readScreen(socket)
         XCTAssertEqual(full["t"] as? String, "screen")
         XCTAssertEqual((full["seq"] as? NSNumber)?.intValue, 3)
         XCTAssertEqual((full["base"] as? NSNumber)?.intValue, 0)
@@ -702,7 +799,7 @@ final class RemoteShareTests: XCTestCase {
 
         let snapshot = try makeTwoRowSnapshot(title: "steady", firstRowText: "A")
         session.updateScreen(snapshot, appearance: .standard)
-        let first = try await readJSON(socket)
+        let first = try await readScreen(socket)
         XCTAssertEqual(first["t"] as? String, "screen")
         try await socket.sendText("{\"t\":\"ack\",\"seq\":1}")
 
@@ -712,7 +809,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(pong["t"] as? String, "pong", "an unchanged screen sends no frame")
 
         session.updateScreen(try makeTwoRowSnapshot(title: "steady", firstRowText: "B"), appearance: .standard)
-        let next = try await readJSON(socket)
+        let next = try await readScreen(socket)
         XCTAssertEqual(next["t"] as? String, "screen")
         XCTAssertEqual((next["seq"] as? NSNumber)?.intValue, 2, "a skipped frame consumes no sequence")
         XCTAssertEqual((next["base"] as? NSNumber)?.intValue, 1)
@@ -742,7 +839,7 @@ final class RemoteShareTests: XCTestCase {
         defer { session.stop() }
 
         session.updateScreen(try makeSnapshot(title: "live"), appearance: .standard)
-        let first = try await readJSON(socket)
+        let first = try await readScreen(socket)
         XCTAssertEqual(first["t"] as? String, "screen")
         XCTAssertEqual(first["title"] as? String, "live")
         try await socket.sendText("{\"t\":\"ack\",\"seq\":1}")
@@ -751,17 +848,25 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(pong["t"] as? String, "pong")
 
         session.updateScreen(try makeSnapshot(title: "history", offset: 3), appearance: .standard)
+        let historyPanes = try await readJSON(socket)
+        XCTAssertEqual(historyPanes["t"] as? String, "panes")
+        let historyItems = try XCTUnwrap(historyPanes["items"] as? [[String: Any]])
+        XCTAssertEqual(historyItems.first?["title"] as? String, "history")
         let notice = try await readJSON(socket)
         XCTAssertEqual(notice["t"] as? String, "notice")
         XCTAssertEqual(notice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
 
         session.updateScreen(try makeSnapshot(title: "history2", offset: 1), appearance: .standard)
+        let history2Panes = try await readJSON(socket)
+        XCTAssertEqual(history2Panes["t"] as? String, "panes")
+        let history2Items = try XCTUnwrap(history2Panes["items"] as? [[String: Any]])
+        XCTAssertEqual(history2Items.first?["title"] as? String, "history2")
         try await socket.sendText("{\"t\":\"ping\"}")
         let secondPong = try await readJSON(socket)
         XCTAssertEqual(secondPong["t"] as? String, "pong", "no second notice and no screen while paused")
 
         session.updateScreen(try makeSnapshot(title: "back"), appearance: .standard)
-        let resumed = try await readJSON(socket)
+        let resumed = try await readScreen(socket)
         XCTAssertEqual(resumed["t"] as? String, "screen")
         XCTAssertEqual(resumed["title"] as? String, "back")
         XCTAssertEqual((resumed["seq"] as? NSNumber)?.intValue, 2)
@@ -796,7 +901,7 @@ final class RemoteShareTests: XCTestCase {
         let (session, _, socket, _, _) = try await connectLive(now: { clock.now })
         defer { session.stop() }
         session.updateScreen(try makeTwoRowSnapshot(title: "first", firstRowText: "A"), appearance: .standard)
-        let first = try await readJSON(socket)
+        let first = try await readScreen(socket)
         XCTAssertEqual(first["t"] as? String, "screen")
         XCTAssertEqual((first["seq"] as? NSNumber)?.intValue, 1)
         XCTAssertEqual((first["base"] as? NSNumber)?.intValue, 0)
@@ -804,7 +909,7 @@ final class RemoteShareTests: XCTestCase {
         clock.advance(16)
         session.checkExpiry()
         XCTAssertEqual(session.state, .live)
-        let resent = try await readJSON(socket)
+        let resent = try await readScreen(socket)
         XCTAssertEqual(resent["t"] as? String, "screen")
         XCTAssertEqual((resent["seq"] as? NSNumber)?.intValue, 2)
         XCTAssertEqual((resent["base"] as? NSNumber)?.intValue, 0)
@@ -818,7 +923,7 @@ final class RemoteShareTests: XCTestCase {
 
         session.updateScreen(try makeTwoRowSnapshot(title: "second", firstRowText: "B"), appearance: .standard)
         try await socket.sendText("{\"t\":\"ack\",\"seq\":2}")
-        let delta = try await readJSON(socket)
+        let delta = try await readScreen(socket)
         XCTAssertEqual(delta["t"] as? String, "screen")
         XCTAssertEqual((delta["seq"] as? NSNumber)?.intValue, 3)
         XCTAssertEqual((delta["base"] as? NSNumber)?.intValue, 2)
@@ -832,14 +937,18 @@ final class RemoteShareTests: XCTestCase {
         let (session, _, socket, _, _) = try await connectLive(now: { clock.now })
         defer { session.stop() }
         session.updateScreen(try makeSnapshot(title: "waiting"), appearance: .standard)
-        let screen = try await readJSON(socket)
+        let screen = try await readScreen(socket)
         XCTAssertEqual(screen["t"] as? String, "screen")
         clock.advance(16)
         session.checkExpiry()
         XCTAssertEqual(session.state, .live)
-        let resent = try await readJSON(socket)
+        let resent = try await readScreen(socket)
         XCTAssertEqual((resent["seq"] as? NSNumber)?.intValue, 2)
         clock.advance(45)
+        // Pings keep the owner socket alive for the liveness check while the frame stays unacked.
+        try await socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(socket)
+        XCTAssertEqual(pong["t"] as? String, "pong")
         session.checkExpiry()
         XCTAssertEqual(session.state, .ended(.error))
     }
@@ -1089,6 +1198,7 @@ final class RemoteShareTests: XCTestCase {
         try await socket.sendText(#"{"t":"history","historyId":1}"#)
         let first = try await readJSON(socket)
         XCTAssertEqual(first["historyId"] as? Int, 1)
+        XCTAssertEqual(first["pane"] as? String, "1")
         XCTAssertEqual(first["text"] as? String, "current")
         try await socket.sendText(#"{"t":"history","historyId":2}"#)
         let limited = try await readJSON(socket)
@@ -1410,5 +1520,787 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(notice["text"] as? String, "An agent controls this terminal. Input was not sent.")
         XCTAssertEqual(log.values, ["blocked paste"])
         XCTAssertEqual(log.pastes, [true])
+    }
+
+    func testHelloWithoutV2ClosesWith1008() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let (session, qrURL, port) = try await startWaitingSession(tunnel: tunnel)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let (socket, upgrade) = try await openRawWebSocket(port: port,
+                                                          raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: paired.cookie))
+        XCTAssertEqual(upgrade.status, 101)
+        try await socket.sendText("{\"t\":\"hello\",\"ticket\":\"\(paired.ticket)\"}")
+        let close = try await socket.readFrame()
+        XCTAssertEqual(close.opcode, 8)
+        let payload = [UInt8](close.payload)
+        XCTAssertGreaterThanOrEqual(payload.count, 2)
+        XCTAssertEqual(UInt16(payload[0]) << 8 | UInt16(payload[1]), 1008)
+        XCTAssertEqual(String(decoding: payload.dropFirst(2), as: UTF8.self), "hello required")
+        await waitForState(session) { $0 == .ended(.closed) }
+        XCTAssertEqual(session.state, .ended(.closed))
+    }
+
+    func testMultiPaneSwitchInputHistoryAndRemoval() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let log1 = InputLog()
+        let log2 = InputLog()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { text, paste in
+                log1.values.append(text)
+                log1.pastes.append(paste)
+                return log1.result
+            }, history: { "history one" }),
+            RemoteSharedPane(id: "2", input: { text, paste in
+                log2.values.append(text)
+                log2.pastes.append(paste)
+                return log2.result
+            }, history: { "history two" })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+
+        session.updateScreen(try makeSnapshot(title: "one"), appearance: .standard, pane: "1")
+        session.allow()
+        await waitForState(session) { $0 == .live }
+
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let panesMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(panesMessage["t"] as? String, "panes")
+        XCTAssertEqual(panesMessage["active"] as? String, "1")
+        let items = try XCTUnwrap(panesMessage["items"] as? [[String: Any]])
+        XCTAssertEqual(items.compactMap { $0["id"] as? String }, ["1", "2"])
+        XCTAssertEqual(items[0]["title"] as? String, "one")
+        XCTAssertEqual(items[1]["title"] as? String, "")
+        XCTAssertEqual(items[0]["agent"] as? Bool, false)
+        XCTAssertEqual(items[0]["exited"] as? Bool, false)
+
+        let firstFrame = try await readJSON(connected.socket)
+        XCTAssertEqual(firstFrame["t"] as? String, "screen")
+        XCTAssertEqual(firstFrame["pane"] as? String, "1")
+        XCTAssertEqual((firstFrame["seq"] as? NSNumber)?.intValue, 1)
+        XCTAssertEqual((firstFrame["base"] as? NSNumber)?.intValue, 0)
+
+        // Updating an unselected pane stores it without streaming rows; a title change sends panes.
+        session.updateScreen(try makeTwoRowSnapshot(title: "two", firstRowText: "A"), appearance: .standard, pane: "2")
+        let updatedPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(updatedPanes["t"] as? String, "panes")
+        let updatedItems = try XCTUnwrap(updatedPanes["items"] as? [[String: Any]])
+        XCTAssertEqual(updatedItems[1]["title"] as? String, "two")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let noScreenPong = try await readJSON(connected.socket)
+        XCTAssertEqual(noScreenPong["t"] as? String, "pong", "an unselected pane sends no screen")
+
+        // Select pane 2: panes(active "2") then a full frame of pane 2.
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        let selectedPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(selectedPanes["t"] as? String, "panes")
+        XCTAssertEqual(selectedPanes["active"] as? String, "2")
+        let pane2Frame = try await readJSON(connected.socket)
+        XCTAssertEqual(pane2Frame["t"] as? String, "screen")
+        XCTAssertEqual(pane2Frame["pane"] as? String, "2")
+        XCTAssertEqual((pane2Frame["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((pane2Frame["seq"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual(pane2Frame["title"] as? String, "two")
+
+        // A stale ack for the old seq does not clear the in-flight frame; a new update waits.
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":1}")
+        session.updateScreen(try makeTwoRowSnapshot(title: "two", firstRowText: "B"), appearance: .standard, pane: "2")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let stalePong = try await readJSON(connected.socket)
+        XCTAssertEqual(stalePong["t"] as? String, "pong", "the newer frame waits until seq 2 is acked")
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":2}")
+        let delta = try await readJSON(connected.socket)
+        XCTAssertEqual(delta["t"] as? String, "screen")
+        XCTAssertEqual(delta["pane"] as? String, "2")
+        XCTAssertEqual((delta["seq"] as? NSNumber)?.intValue, 3)
+        XCTAssertEqual((delta["base"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual((delta["changed"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue }, [0])
+
+        // Input addressed to pane 1 after selecting pane 2 is dropped silently.
+        try await connected.socket.sendText("{\"t\":\"input\",\"data\":\"old\",\"pane\":\"1\"}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let droppedPong = try await readJSON(connected.socket)
+        XCTAssertEqual(droppedPong["t"] as? String, "pong")
+        XCTAssertTrue(log1.values.isEmpty)
+        XCTAssertTrue(log2.values.isEmpty)
+
+        // Input without a pane goes to the selected pane's input closure.
+        try await connected.socket.sendText("{\"t\":\"input\",\"data\":\"typed\"}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let typedPong = try await readJSON(connected.socket)
+        XCTAssertEqual(typedPong["t"] as? String, "pong")
+        XCTAssertEqual(log2.values, ["typed"])
+        XCTAssertTrue(log1.values.isEmpty)
+
+        // History reads from the selected pane and carries its pane id.
+        try await connected.socket.sendText("{\"t\":\"history\"}")
+        let history = try await readJSON(connected.socket)
+        XCTAssertEqual(history["t"] as? String, "history")
+        XCTAssertEqual(history["pane"] as? String, "2")
+        XCTAssertEqual(history["text"] as? String, "history two")
+
+        // Removing the selected pane switches to the remaining one: panes then a full frame.
+        session.removePane(id: "2")
+        XCTAssertEqual(session.selectedPaneID, "1")
+        XCTAssertEqual(session.paneIDs, ["1"])
+        let removedPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(removedPanes["t"] as? String, "panes")
+        XCTAssertEqual(removedPanes["active"] as? String, "1")
+        let removedItems = try XCTUnwrap(removedPanes["items"] as? [[String: Any]])
+        XCTAssertEqual(removedItems.count, 1)
+        XCTAssertEqual(removedItems.first?["id"] as? String, "1")
+        let pane1Frame = try await readJSON(connected.socket)
+        XCTAssertEqual(pane1Frame["t"] as? String, "screen")
+        XCTAssertEqual(pane1Frame["pane"] as? String, "1")
+        XCTAssertEqual((pane1Frame["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((pane1Frame["seq"] as? NSNumber)?.intValue, 4)
+
+        // Removing the last pane ends the session.
+        session.removePane(id: "1")
+        XCTAssertEqual(session.state, .ended(.stopped))
+        let end = try await readJSON(connected.socket)
+        XCTAssertEqual(end["t"] as? String, "end")
+        XCTAssertEqual(end["reason"] as? String, "stopped")
+    }
+
+    func testSelectUnknownPaneCountsAsMalformed() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, history: { nil }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        session.allow()
+        await waitForState(session) { $0 == .live }
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let initialPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(initialPanes["t"] as? String, "panes")
+
+        for _ in 0..<19 {
+            try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"99\"}")
+            let panes = try await readJSON(connected.socket)
+            XCTAssertEqual(panes["t"] as? String, "panes")
+            XCTAssertEqual(panes["active"] as? String, "1", "an unknown pane select restores the current pane")
+        }
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(connected.socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "nineteen malformed selects keep the socket open")
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"99\"}")
+        let close = try await connected.socket.readFrame()
+        XCTAssertEqual(close.opcode, 8)
+        let payload = [UInt8](close.payload)
+        XCTAssertGreaterThanOrEqual(payload.count, 2)
+        XCTAssertEqual(UInt16(payload[0]) << 8 | UInt16(payload[1]), 1008)
+        XCTAssertEqual(String(decoding: payload.dropFirst(2), as: UTF8.self), "malformed")
+    }
+
+    func testSelectRateLimitIgnoresExtrasWithOneNotice() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let tunnel = FakeTunnel()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, history: { nil }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes,
+                                                                       now: { clock.now })
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        session.allow()
+        await waitForState(session) { $0 == .live }
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let initialPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(initialPanes["t"] as? String, "panes")
+
+        // Four selects within one second are accepted.
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        let switched = try await readJSON(connected.socket)
+        XCTAssertEqual(switched["t"] as? String, "panes")
+        XCTAssertEqual(switched["active"] as? String, "2")
+        XCTAssertEqual(session.selectedPaneID, "2")
+        for _ in 0..<3 {
+            try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        }
+        // The fifth select within the same second is ignored and noticed once; the server
+        // force-resends panes so the phone stays on the pane it actually selected.
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"1\"}")
+        let notice = try await readJSON(connected.socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "Switching panes too fast.")
+        XCTAssertEqual(session.selectedPaneID, "2")
+        let reverted = try await readJSON(connected.socket)
+        XCTAssertEqual(reverted["t"] as? String, "panes")
+        XCTAssertEqual(reverted["active"] as? String, "2")
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"1\"}")
+        let stillReverted = try await readJSON(connected.socket)
+        XCTAssertEqual(stillReverted["t"] as? String, "panes")
+        XCTAssertEqual(stillReverted["active"] as? String, "2")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(connected.socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "only one select notice is sent")
+
+        clock.advance(1.01)
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"1\"}")
+        let accepted = try await readJSON(connected.socket)
+        XCTAssertEqual(accepted["t"] as? String, "panes")
+        XCTAssertEqual(accepted["active"] as? String, "1")
+        XCTAssertEqual(session.selectedPaneID, "1")
+    }
+
+    func testSwitchingBackToScrollbackPausedPaneSendsNoticeAgain() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, history: { nil }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        session.updateScreen(try makeSnapshot(title: "one"), appearance: .standard, pane: "1")
+        session.allow()
+        await waitForState(session) { $0 == .live }
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let initialPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(initialPanes["t"] as? String, "panes")
+        let initialFrame = try await readJSON(connected.socket)
+        XCTAssertEqual(initialFrame["t"] as? String, "screen")
+
+        session.updateScreen(try makeSnapshot(title: "one", offset: 3), appearance: .standard, pane: "1")
+        let firstNotice = try await readJSON(connected.socket)
+        XCTAssertEqual(firstNotice["t"] as? String, "notice")
+        XCTAssertEqual(firstNotice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
+
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        let pane2Panes = try await readJSON(connected.socket)
+        XCTAssertEqual(pane2Panes["t"] as? String, "panes")
+        XCTAssertEqual(pane2Panes["active"] as? String, "2")
+
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"1\"}")
+        let pane1Panes = try await readJSON(connected.socket)
+        XCTAssertEqual(pane1Panes["t"] as? String, "panes")
+        XCTAssertEqual(pane1Panes["active"] as? String, "1")
+        let secondNotice = try await readJSON(connected.socket)
+        XCTAssertEqual(secondNotice["t"] as? String, "notice")
+        XCTAssertEqual(secondNotice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
+    }
+
+    func testLastPaneShutdownAfterFailureFinishesTheControllerSession() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        let controller = RemoteControlController()
+        controller.start(for: terminal, anchor: nil)
+        XCTAssertFalse(controllerSessionIsNil(controller), "starting creates a session")
+        terminal.shutdown()
+        XCTAssertTrue(controllerSessionIsNil(controller), "closing the last pane after a failure finishes the session")
+    }
+
+    func testRetryOrdersPaneIDsNumerically() {
+        let sorted = ["10", "2", "1", "3"].sorted(by: RemoteControlController.paneIDComesBefore)
+        XCTAssertEqual(sorted, ["1", "2", "3", "10"])
+    }
+
+    private func controllerSessionIsNil(_ controller: RemoteControlController) -> Bool {
+        guard let value = Mirror(reflecting: controller).children.first(where: { $0.label == "session" })?.value else {
+            return true
+        }
+        let mirror = Mirror(reflecting: value)
+        return mirror.displayStyle == .optional && mirror.children.isEmpty
+    }
+
+    func testTitleChangeOnUnselectedPaneSendsUpdatedPanes() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, history: { nil }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        session.updateScreen(try makeSnapshot(title: "one"), appearance: .standard, pane: "1")
+        session.allow()
+        await waitForState(session) { $0 == .live }
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let initial = try await readJSON(connected.socket)
+        XCTAssertEqual(initial["t"] as? String, "panes")
+        let initialFrame = try await readJSON(connected.socket)
+        XCTAssertEqual(initialFrame["t"] as? String, "screen")
+        XCTAssertEqual(initialFrame["pane"] as? String, "1")
+
+        session.updateScreen(try makeSnapshot(title: "two"), appearance: .standard, pane: "2")
+        let updated = try await readJSON(connected.socket)
+        XCTAssertEqual(updated["t"] as? String, "panes")
+        XCTAssertEqual(updated["active"] as? String, "1")
+        let items = try XCTUnwrap(updated["items"] as? [[String: Any]])
+        XCTAssertEqual(items[0]["title"] as? String, "one")
+        XCTAssertEqual(items[1]["title"] as? String, "two")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(connected.socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "an unselected pane sends no screen")
+    }
+
+    func testRejectedSelectRepaintsTheStillSelectedPane() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let tunnel = FakeTunnel()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, history: { nil }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes,
+                                                                       now: { clock.now })
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        session.updateScreen(try makeSnapshot(title: "one"), appearance: .standard, pane: "1")
+        session.updateScreen(try makeSnapshot(title: "two"), appearance: .standard, pane: "2")
+        session.allow()
+        await waitForState(session) { $0 == .live }
+
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let initialPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(initialPanes["t"] as? String, "panes")
+        XCTAssertEqual(initialPanes["active"] as? String, "1")
+        let initialScreen = try await readJSON(connected.socket)
+        XCTAssertEqual(initialScreen["t"] as? String, "screen")
+        XCTAssertEqual(initialScreen["pane"] as? String, "1")
+        XCTAssertEqual((initialScreen["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((initialScreen["seq"] as? NSNumber)?.intValue, 1)
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":1}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let ackedPong = try await readJSON(connected.socket)
+        XCTAssertEqual(ackedPong["t"] as? String, "pong")
+
+        // Four selects within one second are accepted, leaving the 4th target selected and acked.
+        let targets = ["2", "1", "2", "1"]
+        var nextSeq = 2
+        for target in targets {
+            try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"\(target)\"}")
+            let panesMessage = try await readJSON(connected.socket)
+            XCTAssertEqual(panesMessage["t"] as? String, "panes")
+            XCTAssertEqual(panesMessage["active"] as? String, target)
+            let frame = try await readJSON(connected.socket)
+            XCTAssertEqual(frame["t"] as? String, "screen")
+            XCTAssertEqual(frame["pane"] as? String, target)
+            XCTAssertEqual((frame["base"] as? NSNumber)?.intValue, 0)
+            XCTAssertEqual((frame["seq"] as? NSNumber)?.intValue, nextSeq)
+            try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":\(nextSeq)}")
+            nextSeq += 1
+        }
+
+        // The fifth select is rate limited; the phone snaps back to the active pane and needs a repaint.
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        let limitedNotice = try await readJSON(connected.socket)
+        XCTAssertEqual(limitedNotice["t"] as? String, "notice")
+        XCTAssertEqual(limitedNotice["text"] as? String, "Switching panes too fast.")
+        XCTAssertEqual(session.selectedPaneID, "1")
+        let rejectedPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(rejectedPanes["t"] as? String, "panes")
+        XCTAssertEqual(rejectedPanes["active"] as? String, "1")
+        let rejectedFrame = try await readJSON(connected.socket)
+        XCTAssertEqual(rejectedFrame["t"] as? String, "screen")
+        XCTAssertEqual(rejectedFrame["pane"] as? String, "1")
+        XCTAssertEqual((rejectedFrame["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((rejectedFrame["seq"] as? NSNumber)?.intValue, nextSeq)
+        XCTAssertNil(rejectedFrame["changed"], "a rejected select repaints a full frame")
+
+        // An unknown-pane select also repaints the still-selected pane.
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":\(nextSeq)}")
+        nextSeq += 1
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"99\"}")
+        let unknownPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(unknownPanes["t"] as? String, "panes")
+        XCTAssertEqual(unknownPanes["active"] as? String, "1")
+        let unknownFrame = try await readJSON(connected.socket)
+        XCTAssertEqual(unknownFrame["t"] as? String, "screen")
+        XCTAssertEqual(unknownFrame["pane"] as? String, "1")
+        XCTAssertEqual((unknownFrame["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((unknownFrame["seq"] as? NSNumber)?.intValue, nextSeq)
+    }
+
+    func testScrollbackSnapshotMetadataUpdatesPanesWithoutScreenFrame() async throws {
+        try requireLoopbackBind()
+        let (session, _, socket, _, _) = try await connectLive()
+        defer { session.stop() }
+
+        session.updateScreen(try makeSnapshot(title: "pane"), appearance: .standard)
+        let firstScreen = try await readScreen(socket)
+        XCTAssertEqual(firstScreen["t"] as? String, "screen")
+        XCTAssertEqual((firstScreen["seq"] as? NSNumber)?.intValue, 1)
+        try await socket.sendText("{\"t\":\"ack\",\"seq\":1}")
+
+        session.updateScreen(try makeSnapshot(title: "pane", offset: 3), appearance: .standard)
+        let notice = try await readJSON(socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
+
+        session.updateScreen(try makeSnapshot(title: "pane", offset: 3, agent: true), appearance: .standard)
+        let panes = try await readJSON(socket)
+        XCTAssertEqual(panes["t"] as? String, "panes")
+        let items = try XCTUnwrap(panes["items"] as? [[String: Any]])
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items.first?["id"] as? String, "1")
+        XCTAssertEqual(items.first?["agent"] as? Bool, true)
+
+        try await socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(socket)
+        XCTAssertEqual(pong["t"] as? String, "pong", "a scrollback metadata update sends no screen frame")
+    }
+
+    // MARK: Reconnect (resume)
+
+    func testCloseBeforeAllowStillEndsSession() async throws {
+        try requireLoopbackBind()
+        let tunnel = FakeTunnel()
+        let (session, qrURL, port) = try await startWaitingSession(tunnel: tunnel)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        connected.socket.disconnect()
+        await waitForState(session) { $0 == .ended(.closed) }
+        XCTAssertEqual(session.state, .ended(.closed))
+    }
+
+    func testCloseWhileLiveReconnectsAndResumeRestoresSelectedPane() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let tunnel = FakeTunnel()
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, history: { nil }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, qrURL, port) = try await startWaitingMultiSession(tunnel: tunnel, panes: panes,
+                                                                       now: { clock.now })
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(qrURL.fragment))
+        let connected = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: connected.code) }
+        session.updateScreen(try makeSnapshot(title: "one"), appearance: .standard, pane: "1")
+        session.updateScreen(try makeTwoRowSnapshot(title: "two", firstRowText: "A"), appearance: .standard, pane: "2")
+        session.allow()
+        await waitForState(session) { $0 == .live }
+
+        let resumeMessage = try await readJSON(connected.socket)
+        XCTAssertEqual(resumeMessage["t"] as? String, "resume")
+        let resumeToken = try XCTUnwrap(resumeMessage["token"] as? String)
+        let initialPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(initialPanes["t"] as? String, "panes")
+        let initialFrame = try await readJSON(connected.socket)
+        XCTAssertEqual(initialFrame["t"] as? String, "screen")
+        XCTAssertEqual(initialFrame["pane"] as? String, "1")
+        XCTAssertEqual((initialFrame["seq"] as? NSNumber)?.intValue, 1)
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":1}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let firstPong = try await readJSON(connected.socket)
+        XCTAssertEqual(firstPong["t"] as? String, "pong")
+
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        let selectedPanes = try await readJSON(connected.socket)
+        XCTAssertEqual(selectedPanes["t"] as? String, "panes")
+        XCTAssertEqual(selectedPanes["active"] as? String, "2")
+        let pane2Frame = try await readJSON(connected.socket)
+        XCTAssertEqual(pane2Frame["t"] as? String, "screen")
+        XCTAssertEqual(pane2Frame["pane"] as? String, "2")
+        XCTAssertEqual((pane2Frame["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual((pane2Frame["seq"] as? NSNumber)?.intValue, 2)
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":2}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let secondPong = try await readJSON(connected.socket)
+        XCTAssertEqual(secondPong["t"] as? String, "pong")
+
+        session.updateScreen(try makeTwoRowSnapshot(title: "two", firstRowText: "B"), appearance: .standard, pane: "2")
+        let delta = try await readJSON(connected.socket)
+        XCTAssertEqual(delta["t"] as? String, "screen")
+        XCTAssertEqual((delta["base"] as? NSNumber)?.intValue, 2)
+        XCTAssertEqual((delta["seq"] as? NSNumber)?.intValue, 3)
+        try await connected.socket.sendText("{\"t\":\"ack\",\"seq\":3}")
+        try await connected.socket.sendText("{\"t\":\"ping\"}")
+        let thirdPong = try await readJSON(connected.socket)
+        XCTAssertEqual(thirdPong["t"] as? String, "pong")
+
+        connected.socket.disconnect()
+        await waitForReconnecting(session)
+        XCTAssertEqual(session.state, .reconnecting(deadline: clock.now.addingTimeInterval(120)))
+        XCTAssertEqual(session.selectedPaneID, "2")
+
+        // Per-pane screens keep updating in memory while the share waits for the phone.
+        session.updateScreen(try makeTwoRowSnapshot(title: "fresh", firstRowText: "C"), appearance: .standard, pane: "2")
+
+        let (reconnected, upgrade) = try await openRawWebSocket(
+            port: port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: paired.cookie))
+        XCTAssertEqual(upgrade.status, 101)
+        try await reconnected.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(resumeToken)\"}")
+        await waitForState(session) { $0 == .live }
+        XCTAssertEqual(session.selectedPaneID, "2")
+        let resumed = try await readJSON(reconnected)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        let panesAfter = try await readJSON(reconnected)
+        XCTAssertEqual(panesAfter["t"] as? String, "panes")
+        XCTAssertEqual(panesAfter["active"] as? String, "2")
+        let paneItems = try XCTUnwrap(panesAfter["items"] as? [[String: Any]])
+        XCTAssertEqual(paneItems.compactMap { $0["id"] as? String }, ["1", "2"])
+        let full = try await readJSON(reconnected)
+        XCTAssertEqual(full["t"] as? String, "screen")
+        XCTAssertEqual(full["pane"] as? String, "2")
+        XCTAssertEqual((full["base"] as? NSNumber)?.intValue, 0)
+        XCTAssertEqual(full["title"] as? String, "fresh")
+        XCTAssertNil(full["changed"], "a resumed screen is a full frame")
+        XCTAssertEqual((full["cells"] as? [[Any]])?.count, 2)
+        // The resume token is sent once per share, not again on reconnect.
+        try await reconnected.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(reconnected)
+        XCTAssertEqual(pong["t"] as? String, "pong")
+    }
+
+    func testResumeHelloRejectsWrongTokenTicketReplayAndBothFields() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        let deadline = clock.now.addingTimeInterval(120)
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        let wrong = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(wrong.response.status, 101)
+        try await wrong.socket.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(String(repeating: "a", count: 43))\"}")
+        let wrongClose = try await readClose(wrong.socket)
+        XCTAssertEqual(wrongClose.code, 1008)
+        XCTAssertEqual(wrongClose.reason, "hello required")
+        wrong.socket.disconnect()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        let replay = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(replay.response.status, 101)
+        try await replay.socket.sendText("{\"t\":\"hello\",\"v\":2,\"ticket\":\"\(live.ticket)\"}")
+        let replayClose = try await readClose(replay.socket)
+        XCTAssertEqual(replayClose.code, 1008)
+        replay.socket.disconnect()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        let both = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(both.response.status, 101)
+        try await both.socket.sendText(
+            "{\"t\":\"hello\",\"v\":2,\"ticket\":\"\(live.ticket)\",\"resume\":\"\(live.resumeToken)\"}")
+        let bothClose = try await readClose(both.socket)
+        XCTAssertEqual(bothClose.code, 1008)
+        both.socket.disconnect()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        let neither = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(neither.response.status, 101)
+        try await neither.socket.sendText("{\"t\":\"hello\",\"v\":2}")
+        let neitherClose = try await readClose(neither.socket)
+        XCTAssertEqual(neitherClose.code, 1008)
+        neither.socket.disconnect()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        let valid = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(valid.response.status, 101)
+        try await valid.socket.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}")
+        await waitForState(live.session) { $0 == .live }
+        let resumed = try await readJSON(valid.socket)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        let panes = try await readJSON(valid.socket)
+        XCTAssertEqual(panes["t"] as? String, "panes")
+    }
+
+    func testReconnectDeadlineEndsClosedAndPairedAtCleared() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        let deadline = clock.now.addingTimeInterval(120)
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        // Past the 60 s ticket TTL, a hello'd share must not expire for ticket TTL.
+        clock.advance(61)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        clock.advance(58)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+
+        clock.advance(1)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .ended(.closed))
+    }
+
+    func testIdleCookieExpiryDuringGraceEndsExpired() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        clock.advance(RemotePairing.sessionIdleLimit + 1)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .ended(.expired))
+    }
+
+    func testReconnectGraceClearsAckStateSoGiveUpCannotFire() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        live.session.updateScreen(try makeSnapshot(title: "waiting"), appearance: .standard)
+        let screen = try await readScreen(live.socket)
+        XCTAssertEqual(screen["t"] as? String, "screen")
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        let deadline = clock.now.addingTimeInterval(120)
+        clock.advance(70)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
+    }
+
+    func testStopDuringGraceRevokesResume() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        live.session.stop()
+        XCTAssertEqual(live.session.state, .ended(.stopped))
+        XCTAssertEqual(live.tunnel.stops, 1)
+        do {
+            let (socket, response) = try await openRawWebSocket(
+                port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+            XCTAssertNotEqual(response.status, 101)
+            socket.disconnect()
+        } catch {
+            // The listener may already be gone; either way resume cannot succeed.
+        }
+    }
+
+    func testLivenessTimeoutMovesLiveSessionToReconnecting() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        clock.advance(44)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .live)
+        clock.advance(1)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: clock.now.addingTimeInterval(120)))
+        let close = try await readClose(live.socket)
+        XCTAssertEqual(close.code, 1001)
+        XCTAssertEqual(close.reason, "timeout")
+    }
+
+    func testOwnerPingKeepsLiveSocketAlive() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        clock.advance(44)
+        try await live.socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(live.socket)
+        XCTAssertEqual(pong["t"] as? String, "pong")
+        clock.advance(44)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .live)
+        clock.advance(1)
+        live.session.checkExpiry()
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: clock.now.addingTimeInterval(120)))
+    }
+
+    func testCandidateSupersedesOwnerAndSecondCandidateConflicts() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        let (candidate, upgrade) = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(upgrade.status, 101, "one candidate upgrade is allowed while live")
+
+        let conflict = try await sendRawHTTP(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(conflict.status, 409, "a second concurrent candidate is rejected")
+
+        try await candidate.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}")
+        let resumed = try await readJSON(candidate)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        let panes = try await readJSON(candidate)
+        XCTAssertEqual(panes["t"] as? String, "panes")
+        let oldClose = try await readClose(live.socket)
+        XCTAssertEqual(oldClose.code, 1000)
+        XCTAssertEqual(oldClose.reason, "replaced")
+        XCTAssertEqual(live.session.state, .live)
+
+        // The replaced socket's close event must be ignored.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(live.session.state, .live)
+        try await candidate.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(candidate)
+        XCTAssertEqual(pong["t"] as? String, "pong")
+    }
+
+    func testResumeWhileSelectedPanePausedSendsScrollbackNotice() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        live.session.updateScreen(try makeSnapshot(title: "history"), appearance: .standard)
+        let firstScreen = try await readScreen(live.socket)
+        XCTAssertEqual(firstScreen["t"] as? String, "screen")
+        live.session.updateScreen(try makeSnapshot(title: "history", offset: 3), appearance: .standard)
+        let notice = try await readJSON(live.socket)
+        XCTAssertEqual(notice["t"] as? String, "notice")
+        XCTAssertEqual(notice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
+
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        live.session.updateScreen(try makeSnapshot(title: "history2", offset: 2), appearance: .standard)
+
+        let (socket, upgrade) = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        XCTAssertEqual(upgrade.status, 101)
+        try await socket.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}")
+        let resumed = try await readJSON(socket)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        let panes = try await readJSON(socket)
+        XCTAssertEqual(panes["t"] as? String, "panes")
+        let items = try XCTUnwrap(panes["items"] as? [[String: Any]])
+        XCTAssertEqual(items.first?["title"] as? String, "history2")
+        let resumedNotice = try await readJSON(socket)
+        XCTAssertEqual(resumedNotice["t"] as? String, "notice")
+        XCTAssertEqual(resumedNotice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
     }
 }
