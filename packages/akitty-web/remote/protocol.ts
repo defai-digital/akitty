@@ -9,6 +9,7 @@ export const MAX_PASTE_BYTES = 16384;
 export const MAX_PASTE_FRAME_BYTES = 60000;
 export const MAX_PANES = 16;
 export const MAX_PANE_ID = 64;
+export const MAX_RESUME_TOKEN = 128;
 
 export type EndReason = 'stopped' | 'denied' | 'expired' | 'closed' | 'replaced' | 'error';
 
@@ -55,6 +56,15 @@ export interface PongMessage {
   t: 'pong';
 }
 
+export interface ResumeMessage {
+  t: 'resume';
+  token: string;
+}
+
+export interface ResumedMessage {
+  t: 'resumed';
+}
+
 export interface EndMessage {
   t: 'end';
   reason: EndReason;
@@ -84,12 +94,18 @@ export type ServerMessage =
   | ScreenMessage
   | NoticeMessage
   | PongMessage
+  | ResumeMessage
+  | ResumedMessage
   | EndMessage
   | HistoryMessage
   | PanesMessage;
 
-export type ClientMessage =
+export type HelloMessage =
   | { t: 'hello'; ticket: string; v: 2 }
+  | { t: 'hello'; resume: string; v: 2 };
+
+export type ClientMessage =
+  | HelloMessage
   | { t: 'input'; data: string; pane?: string }
   | { t: 'ack'; seq: number }
   | { t: 'resync' }
@@ -241,6 +257,11 @@ export function parseServerMessage(text: string): ServerMessage | null {
       return { t: 'notice', text: raw.text };
     case 'pong':
       return { t: 'pong' };
+    case 'resume':
+      if (!isString(raw.token) || raw.token.length < 1 || raw.token.length > MAX_RESUME_TOKEN) return null;
+      return { t: 'resume', token: raw.token };
+    case 'resumed':
+      return { t: 'resumed' };
     case 'end':
       if (!isString(raw.reason) || !isEndReason(raw.reason)) return null;
       return { t: 'end', reason: raw.reason };
@@ -276,4 +297,18 @@ export function encodePaste(data: string, pane?: string): string | null {
 export function encodeSelect(pane: string): string | null {
   if (!isPaneID(pane)) return null;
   return JSON.stringify({ t: 'select', pane });
+}
+
+export type HelloCredential = { ticket: string } | { resume: string };
+
+/** Encode a hello frame carrying either a pairing ticket or a resume token. */
+export function encodeHello(credential: HelloCredential): string | null {
+  if ('ticket' in credential) {
+    if (!isString(credential.ticket) || credential.ticket.length === 0) return null;
+    return JSON.stringify({ t: 'hello', ticket: credential.ticket, v: 2 });
+  }
+  if (!isString(credential.resume) || credential.resume.length === 0 || credential.resume.length > MAX_RESUME_TOKEN) {
+    return null;
+  }
+  return JSON.stringify({ t: 'hello', resume: credential.resume, v: 2 });
 }

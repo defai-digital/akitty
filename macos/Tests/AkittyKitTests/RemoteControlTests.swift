@@ -339,6 +339,17 @@ final class RemoteControlTests: XCTestCase {
         }
     }
 
+    func testResumeTokenFormatAndConstantTimeEquality() throws {
+        let first = try XCTUnwrap(RemotePairing.makeResumeToken())
+        let second = try XCTUnwrap(RemotePairing.makeResumeToken())
+        XCTAssertTrue(isBase64url43(first))
+        XCTAssertTrue(isBase64url43(second))
+        XCTAssertNotEqual(first, second)
+        XCTAssertTrue(RemotePairing.constantTimeTokenEqual(first, first))
+        XCTAssertFalse(RemotePairing.constantTimeTokenEqual(first, second))
+        XCTAssertFalse(RemotePairing.constantTimeTokenEqual(first, String(first.dropLast())))
+    }
+
     func testPairingRandomFailureThrowsFromInit() {
         XCTAssertThrowsError(try RemotePairing(random: { _ in Data() }))
         XCTAssertThrowsError(try RemotePairing(random: { count in Data(count: count - 1) }))

@@ -648,7 +648,7 @@ requests. See [Siri and Shortcuts](SIRI.md).
 
 Choose **Remote Control…** in the command palette to share up to 16 ordinary
 terminal panes with a phone through one Cloudflare quick tunnel, one pairing
-and one phone WebSocket. Persistent workspaces are refused, and only one
+and one phone session. Persistent workspaces are refused, and only one
 share runs at a time app-wide. Each shared pane has an id assigned in
 insertion order (`1`, `2`, …, never reused within the share, at most 16).
 Exactly one selected pane streams `screen` frames; it starts as the first
@@ -658,19 +658,22 @@ with `workspace == nil`, excluding `isShutdown` views) as a checkbox under
 **Shared panes**: ticking adds a pane, unticking removes it and revokes
 access immediately, the checkbox of the only remaining pane is disabled, and
 when 16 panes are shared unchecked boxes are disabled. The section appears
-while starting the tunnel, waiting for the scan, awaiting approval and live,
-and is hidden when the share fails or ends. The list is rebuilt when the
-panel is shown, becomes key, or a pane is added or removed. Starting Remote
-Control from a pane already in an active share adds it to that share (if
-fewer than 16 are shared) and shows the panel; starting from a shared pane
-just shows the panel.
+while starting the tunnel, waiting for the scan, awaiting approval, live
+and reconnecting, and is hidden when the share fails or ends. While
+reconnecting it shows **Phone disconnected. Waiting up to 2 minutes for it
+to reconnect.**, with **Stop Sharing** and the **Shared panes** list still
+available; after resume it returns to the normal live text. The list is
+rebuilt when the panel is shown, becomes key, or a pane is added or removed.
+Starting Remote Control from a pane already in an active share adds it to
+that share (if fewer than 16 are shared) and shows the panel; starting from
+a shared pane just shows the panel.
 
-The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while sharing. It
-closes when sharing stops, the panel closes, the last shared pane shuts down,
-the Mac sleeps or its screens lock, the session resigns active, or the app
-quits. The listener accepts at most 16 connections, times out plain HTTP
-connections after 10 seconds, and serves one request per connection. Every
-request must name the
+The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while a share is
+active, including while `.reconnecting`. It closes when sharing stops, the
+panel closes, the last shared pane shuts down, the Mac sleeps or its screens
+lock, the session resigns active, or the app quits. The listener accepts at
+most 16 connections, times out plain HTTP connections after 10 seconds, and
+serves one request per connection. Every request must name the
 assigned `*.trycloudflare.com` host in `Host`; `POST` and WebSocket upgrades
 must also carry the exact `https://` origin. `GET /ready` is the readiness
 probe: it requires only the Host match, no origin or cookie, and answers
@@ -681,12 +684,67 @@ a generic 403.
 The QR code contains a one-use pairing token valid for 5 minutes. `POST /pair`
 redeems it for an HttpOnly, Secure, SameSite=Strict cookie, a single-use
 ticket and a six-digit code; pairing alone does not open approval. The
-WebSocket at `/ws` requires that cookie, one connection at a time, and
-protocol v2: the phone's first message must be `{"t":"hello","ticket":"…","v":2}`
-within 10 seconds. A hello without `v` as the number 2 is treated as an
-invalid hello (close 1008 "hello required") and the ticket is not consumed.
-**Allow** appears only after the phone's authenticated hello; until the Mac
-user clicks it, the phone only receives the six-digit code.
+WebSocket at `/ws` requires that cookie and protocol v2. Before **Allow**, it
+accepts one connection at a time. After approval it accepts one owner socket
+plus, while live or reconnecting, at most one candidate socket (see below).
+The phone's first message must be `{"t":"hello","ticket":"…","v":2}` or
+`{"t":"hello","resume":"…","v":2}` within 10 seconds. A hello must carry
+exactly one of `ticket` and `resume`; both or neither closes 1008 "hello
+required". A hello without `v` as the number 2 is treated as an invalid hello
+(close 1008 "hello required") and a ticket is not consumed. **Allow** appears
+only after the phone's authenticated ticket hello; until the Mac user clicks
+it, the phone only receives the six-digit code. On the first successful ticket
+hello, the Mac clears `pairedAt`; the ticket-TTL check in `checkExpiry` tests
+`!helloReceived`, so it cannot fire after pairing completes.
+
+After **Allow** the session is `.live`. Only an approved share survives a
+disconnect. Closing the owner socket, or the liveness timeout below, while
+`.live` moves the session to `.reconnecting(deadline)` with a fixed deadline
+120 seconds after the disconnect; failed reconnects never extend it. The
+tunnel and listener keep running. The Mac clears `acked`, `inFlight`,
+`unackedSince`, `lastPanesMessage` and every pane's `reported` state and
+resets the rate-limit windows, so the 60-second acknowledgement give-up cannot
+fire; per-pane screens keep updating in memory. `checkExpiry` ends the share
+`.closed` when now reaches the deadline, and still ends it `.expired` if the
+cookie's 5-minute idle or 60-minute absolute limit passes first. A disconnect
+before **Allow**, a Mac-initiated 1008 protocol close (`malformed`, `resync` or
+`hello required`), **Stop**, **Deny**, sleep, screen lock, quit, an empty pane
+set or expiry ends the share immediately.
+
+The Mac records `lastReceivedAt` for any text frame from the owner socket,
+including `ping`. In `checkExpiry`, before the acknowledgement-timeout checks,
+if the session is `.live` and `now - lastReceivedAt >= 45 s`, the Mac closes
+the owner socket with code 1001 and reason `timeout` and enters
+`.reconnecting`. The phone pings every 20 seconds, and `ping` still receives
+`pong`.
+
+Each share has one resume token generated with the same RNG and encoding as
+Remote Pairing tokens: 32 random bytes encoded as 43 base64url characters.
+When the session first becomes `.live` with a hello'd socket (after **Allow**,
+or immediately in `afterHello` if already live), the Mac sends
+`{"t":"resume","token":"…"}` exactly once. The token stays the same for the
+whole share (no rotation), lives in `SharedState` under the lock, is compared
+in constant time, and is set to nil in `stopRuntime` and `revoke`. The
+additive protocol v2 messages are Mac-to-phone `resume` (token 1–128
+characters) and `resumed`; a phone hello may carry `resume` instead of
+`ticket`.
+
+A WebSocket upgrade that passes the existing Host, Origin and cookie checks
+may then send a resume hello within 10 seconds. A resume hello is accepted
+only while the session is `.reconnecting` or `.live`, the token matches, and
+`shared.authenticateStoredCookie()` still passes. On success the Mac calls
+`shared.touch()`, makes that socket the owner, sets `helloReceived = true`,
+returns to `.live`, sends `{"t":"resumed"}`, force-sends `panes`, then sends a
+full `screen` frame (`base:0`) of the selected pane, or its scrollback notice
+if that pane is paused. No new approval is shown.
+
+While the session is `.live` or `.reconnecting`, one extra authenticated
+upgrade (candidate) is allowed even if an owner socket exists; a second
+concurrent candidate receives 409. Before **Allow**, only one socket is
+allowed. A candidate must send a valid resume hello within 10 seconds or it
+is closed 1008. On success, any previous owner is closed with code 1000 and
+reason "replaced"; its later messages and close events are ignored because
+they no longer match the owner id.
 
 Right after **Allow**, before the first screen, the Mac sends
 `{"t":"panes","active":"1","items":[{"id":"1","title":"zsh","agent":false,"exited":false},…]}`
@@ -748,6 +806,35 @@ Each pane keeps its latest snapshot and appearance, screen version, scrollback
 pause state and last reported title/flags; the share keeps one `seq`, `acked`,
 `inFlight`, `unackedSince`, malformed and resync counters, and the input, paste,
 History and select rate limits.
+
+The phone stores the resume token in `sessionStorage` under
+`akitty-remote-resume`, wrapping every access in `try`/`catch`; if storage
+fails it keeps the token in memory only. It clears the token on `end`, on a
+pairing error and when the session is declared ended. On load, a pairing
+token in the URL hash clears any stored token and runs normal pairing;
+otherwise a stored token skips `/pair` and connects with a resume hello while
+showing **Reconnecting…**. With neither token, it shows the existing missing
+pairing token error. On a close
+or error while live and not ended, the phone shows **Reconnecting…** in its
+status element, keeps the last screen visible but dimmed
+(`root.dataset.state = 'reconnecting'`), blocks input, paste, History and
+pane switching, stops key repeats, clears the latches and cancels clipboard
+reads. A live close with code 1008 ends the session at once and clears the
+token, as does a live close when no resume token is known; a 1008 during a
+resume attempt stays on the retry path. It retries with 1, 2, 4, 8, then
+8-second backoff, and immediately on a visible `visibilitychange`, `pageshow`
+or `online`, one attempt at a time and ignoring events from stale sockets by
+identity. On wake, if the current socket still reports OPEN, it sends a ping
+and reconnects if no pong arrives within 3 seconds. The 120-second deadline
+runs from the disconnect, or from page load for a reload-resume; at the
+deadline it shows **Session ended** with detail **Scan a new QR code on the
+Mac to reconnect.** and clears the token. On `resumed` it hides the overlay
+and keeps the current screen buffer and canvas; the following full frame
+(base 0) replaces the buffer, and only a `panes` change of the active pane
+resets it. It keeps `activePane` until `panes` says otherwise and keeps
+per-pane zoom. A close with reason "replaced" ends at once with **This page
+was replaced by another connection.** and clears the token; a server `end`
+also ends at once. Nothing typed while disconnected is queued or replayed.
 
 `cloudflared tunnel --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
 throwaway HOME/TMPDIR and `PATH=/usr/bin:/bin`. Its output is parsed only for

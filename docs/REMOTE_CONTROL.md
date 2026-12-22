@@ -3,7 +3,7 @@
 Remote Control lets you use up to 16 AkiTTY terminal panes from your phone's
 web browser. Scan a QR code, check that a 6-digit code matches, and click
 **Allow** on the Mac. One share uses one Cloudflare quick tunnel, one pairing
-and one phone connection; you tick the panes to include in the Remote Control
+and one phone session; you tick the panes to include in the Remote Control
 panel and switch between them on the phone. The phone needs no app, and it
 does not have to be on the same Wi-Fi network as the Mac. The connection goes
 through a temporary Cloudflare quick tunnel that AkiTTY starts and stops for
@@ -191,6 +191,26 @@ pane: **An agent controls this pane. Typing is paused; approve on the Mac.**
 The phone also shows **An agent controls this terminal. Input was not sent.**
 when it refuses input. Approvals stay on the Mac.
 
+### Reconnect after a drop
+
+After you approve a share, the phone reconnects by itself for up to 2
+minutes if its connection drops, for example when the phone locks, you
+switch apps, the network changes, or Safari reloads the page. The tunnel
+stays open while it waits.
+
+The phone keeps the last screen visible but dimmed and shows
+**Reconnecting…**. Typing, Paste, History and pane switching are blocked
+until the connection returns. Nothing typed while disconnected is queued or
+sent later. The Mac panel shows **Phone disconnected. Waiting up to 2
+minutes for it to reconnect.**, with **Stop Sharing** and the shared pane
+list still usable. A successful reconnect restores the live screen and the
+panel's normal live message. No new QR code or approval is needed.
+
+If the phone does not reconnect within 2 minutes, the share ends and the
+phone shows **Session ended**. If the connection drops before you approve
+it, the share also ends at once. To share again, choose **Remote Control…**
+for a new QR code.
+
 ## Stop sharing
 
 Sharing stops, and the tunnel and `cloudflared` are shut down, when any of
@@ -202,7 +222,11 @@ these happens:
   removes it from the share; sharing ends only when none remain.
 - The Mac sleeps, its display sleeps, the screen locks, or you switch users.
 - You quit AkiTTY.
-- The phone disconnects, or the QR code expires before it is scanned.
+- The phone disconnects before you approve it, or sends an invalid message.
+- The phone does not reconnect within 2 minutes of an approved share
+  disconnecting.
+- The QR code expires before it is scanned, or the session reaches its
+  5-minute idle or 60-minute total limit.
 
 The phone then shows **Session ended**. To share again, choose
 **Remote Control…** again: every share uses a new tunnel address and a new
@@ -228,6 +252,16 @@ Phone browser ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudfl
   `SameSite=Strict`. Every request must name the exact tunnel host, and every
   form post and WebSocket must come from that exact origin. The page has a
   strict content security policy.
+- **Reconnecting safely.** After **Allow**, AkiTTY gives the phone a random
+  resume token. The phone keeps it in `sessionStorage` only, and AkiTTY
+  accepts it only with the still-valid `HttpOnly`, `Secure`, `SameSite=Strict`
+  cookie and the existing host and origin checks. It cannot be used before
+  **Allow** and is revoked when sharing ends. A successful reconnect counts
+  as activity for the 5-minute idle limit; failed attempts and the time
+  disconnected do not. The 60-minute total limit is never extended. After
+  approval, a connection silent for 45 seconds is closed; one candidate
+  connection may replace it only by sending the token and cookie within 10
+  seconds.
 
 **Not end-to-end encrypted.** Cloudflare decrypts the traffic at its edge, so
 it can read the session. End-to-end encryption is planned but not available.
@@ -243,6 +277,7 @@ it can read the session. End-to-end encryption is planned but not available.
 | Paste | 16 KB, 2 per second |
 | Typing | 64 inputs per second |
 | Pane switches | At most 4 per second |
+| Reconnect | Up to 2 minutes after an approved share drops; nothing typed while disconnected is sent later |
 | Not available from the phone | Approvals, resizing the pane, live scrollback beyond History, persistent workspaces |
 
 Each shared pane keeps its size on the Mac, so a wide pane appears small on
@@ -260,6 +295,10 @@ larger on the phone.
 | **Remote Control does not support persistent workspaces yet.** | Use an ordinary pane (**⌘T** or **⌘D**) instead of a workspace pane. |
 | The phone shows **Error: invalid or expired** | The QR code was already used or is older than 5 minutes. Stop sharing and start again for a new code. |
 | The phone shows **Error: too many attempts** | Wait a moment, then start a new share. |
+| The phone shows **Reconnecting…** | The phone locked, switched apps, changed networks, or reloaded the page. Keep the page open; AkiTTY retries for up to 2 minutes and Safari reloads reconnect without a new QR code. |
+| The phone shows **Session ended** with **Scan a new QR code on the Mac to reconnect.** | The phone did not reconnect within 2 minutes. Choose **Remote Control…** on the Mac and scan a new code. |
+| The phone shows **This page was replaced by another connection.** | Another page replaced this connection. Continue in that page, or stop sharing and start a new share. |
+| **Phone disconnected. Waiting up to 2 minutes for it to reconnect.** on the Mac panel | The phone lost its connection. Wait for it to reconnect, or click **Stop Sharing** to end the share now. |
 | **The Mac is showing scrollback. The phone view is paused.** | Someone scrolled the pane back on the Mac. Scroll to the bottom on the Mac to resume. |
 | **Input is arriving too fast; some input was dropped.** | Typing or pasting exceeded the limits above. Send it again more slowly. |
 | **Switching panes too fast.** | Wait a moment, then pick the pane again. The phone stays on the current pane. |

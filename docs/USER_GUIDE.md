@@ -606,13 +606,27 @@ with **Ctrl**. Hold the arrow keys to repeat. While an agent controls the
 selected pane, a bar above the key bar says typing is paused and approvals
 stay on the Mac.
 
+After you click **Allow**, the phone reconnects by itself for up to 2
+minutes if the connection drops, for example when the phone locks, you
+switch apps, the network changes, or Safari reloads the page. The phone
+keeps the last screen visible but dimmed, shows **Reconnecting…**, and
+blocks typing, pasting, History and pane switching until it is back.
+Nothing typed while disconnected is queued or sent later. The Mac panel
+shows **Phone disconnected. Waiting up to 2 minutes for it to reconnect.**
+while **Stop Sharing** and the shared pane list remain available. After
+a successful reconnect, the phone shows the live screen again and the
+panel returns to its normal live message.
+
 **Cloudflare can read this session while it is shared.** The phone still
 cannot use approvals, resize the pane, or scroll the live screen into older
 scrollback beyond the 200-line History view, and typing and pasting are not
 sent while an agent controls the selected pane. Click **Stop Sharing** or close
 the panel to end the session; sleeping the Mac, locking the screen or quitting
-AkiTTY also ends it. Closing one shared pane removes it, and sharing ends when
-the last shared pane closes.
+AkiTTY also ends it. If the phone does not reconnect within 2 minutes, or the
+connection drops before you click **Allow**, sharing ends immediately and the
+phone shows **Session ended**; scan a new QR code on the Mac to share again.
+The session's 5-minute idle or 60-minute total limit also ends it. Closing one
+shared pane removes it, and sharing ends when the last shared pane closes.
 
 ## Make the terminal work the way you want
 

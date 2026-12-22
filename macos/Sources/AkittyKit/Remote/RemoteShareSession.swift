@@ -27,6 +27,7 @@ struct RemoteSharedPane {
         case waitingForScan(qrURL: URL)
         case awaitingApproval(code: String)
         case live
+        case reconnecting(deadline: Date)
         case ended(RemoteEndReason)
         case failed(String)
     }
@@ -80,6 +81,13 @@ struct RemoteSharedPane {
         private var cookie: String?
         private var assets: ((String) -> Data?)?
         private var websocket: ConnectionID?
+        private var candidate: ConnectionID?
+        private var allowsCandidate = false
+        private var resumeToken: String?
+
+        enum ConnectionRole {
+            case owner, candidate, rejected
+        }
 
         func setAssets(_ assets: @escaping (String) -> Data?) {
             lock.lock(); defer { lock.unlock() }
@@ -145,33 +153,72 @@ struct RemoteSharedPane {
             pairing?.touch()
         }
 
+        func setResumeToken(_ token: String) {
+            lock.lock(); defer { lock.unlock() }
+            resumeToken = token
+        }
+
+        func matchesResumeToken(_ token: String) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            guard let resumeToken else { return false }
+            return RemotePairing.constantTimeTokenEqual(token, resumeToken)
+        }
+
         func revoke() {
             lock.lock(); defer { lock.unlock() }
             pairing?.revoke()
             cookie = nil
             tunnelHost = nil
             websocket = nil
+            candidate = nil
+            allowsCandidate = false
+            resumeToken = nil
         }
 
-        func setWebSocket(_ id: ConnectionID?) {
+        func setAllowsCandidate(_ allowed: Bool) {
             lock.lock(); defer { lock.unlock() }
+            allowsCandidate = allowed
+            if !allowed { candidate = nil }
+        }
+
+        func canOpenWebSocket() -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            if websocket == nil { return candidate == nil }
+            return allowsCandidate && candidate == nil
+        }
+
+        /// Atomically claims the owner or the single candidate slot for a newly upgraded socket.
+        func attachWebSocket(_ id: ConnectionID) -> ConnectionRole {
+            lock.lock(); defer { lock.unlock() }
+            if websocket == nil {
+                websocket = id
+                return .owner
+            }
+            if allowsCandidate, candidate == nil {
+                candidate = id
+                return .candidate
+            }
+            return .rejected
+        }
+
+        func promoteToOwner(_ id: ConnectionID) {
+            lock.lock(); defer { lock.unlock() }
+            if candidate == id { candidate = nil }
             websocket = id
         }
 
         func clearWebSocket(_ id: ConnectionID) {
             lock.lock(); defer { lock.unlock() }
             if websocket == id { websocket = nil }
-        }
-
-        func hasWebSocket() -> Bool {
-            lock.lock(); defer { lock.unlock() }
-            return websocket != nil
+            if candidate == id { candidate = nil }
         }
     }
 
     private static let ackTimeout: TimeInterval = 15
     private static let ackGiveUpTimeout: TimeInterval = 60
     private static let tunnelReadyTimeout: TimeInterval = 90
+    private static let reconnectGrace: TimeInterval = 120
+    private static let livenessTimeout: TimeInterval = 45
     private static let maxPasteBytes = 16_384
     private static let maxHistoryBytes = 16_384
     private static let maxPastesPerSecond = 2
@@ -185,7 +232,12 @@ struct RemoteSharedPane {
     private let server: RemoteLoopbackServer
 
     private(set) var state: State = .startingTunnel {
-        didSet { if state != oldValue { onChange?(state) } }
+        didSet {
+            if state != oldValue {
+                shared.setAllowsCandidate(Self.isResumable(state))
+                onChange?(state)
+            }
+        }
     }
     var onChange: ((State) -> Void)?
 
@@ -194,10 +246,14 @@ struct RemoteSharedPane {
     private var readinessGeneration = 0
     private var scanDeadline: Date?
     private var pairedAt: Date?
+    private var lastReceivedAt: Date?
     private var expiryTask: Task<Void, Never>?
-    private var helloTask: Task<Void, Never>?
+    private var helloTasks: [ConnectionID: Task<Void, Never>] = [:]
     private var websocketID: ConnectionID?
+    private var candidateID: ConnectionID?
+    private var violationIDs: Set<ConnectionID> = []
     private var helloReceived = false
+    private var resumeTokenSent = false
     private var paneOrder: [String] = []
     private var paneStates: [String: PaneState] = [:]
     private var lastPanesMessage: PanesMessage?
@@ -302,7 +358,11 @@ struct RemoteSharedPane {
     func allow() {
         guard isAwaitingApproval else { return }
         setState(.live)
-        if let id = websocketID { sendPanesIfNeeded(id: id) }
+        lastReceivedAt = now()
+        if let id = websocketID {
+            sendResumeTokenIfNeeded(id: id)
+            sendPanesIfNeeded(id: id)
+        }
         sendScreenIfPossible()
     }
 
@@ -453,8 +513,8 @@ struct RemoteSharedPane {
         readiness.cancel()
         expiryTask?.cancel()
         expiryTask = nil
-        helloTask?.cancel()
-        helloTask = nil
+        for task in helloTasks.values { task.cancel() }
+        helloTasks.removeAll()
         inputTimes.removeAll()
         rateNoticeSent = false
         pasteTimes.removeAll()
@@ -469,6 +529,10 @@ struct RemoteSharedPane {
             pane.scrollbackPauseNoticeSent = false
         }
         pairedAt = nil
+        lastReceivedAt = nil
+        candidateID = nil
+        violationIDs.removeAll()
+        resumeTokenSent = false
         shared.revoke()
         if terminating {
             tunnel.stopForTermination()
@@ -485,6 +549,13 @@ struct RemoteSharedPane {
     private var isAwaitingApproval: Bool {
         if case .awaitingApproval = state { return true }
         return false
+    }
+
+    private static func isResumable(_ state: State) -> Bool {
+        switch state {
+        case .live, .reconnecting: return true
+        default: return false
+        }
     }
 
     // MARK: Timers
@@ -506,6 +577,15 @@ struct RemoteSharedPane {
             end(.expired)
             return
         }
+        if case .live = state, let lastReceivedAt {
+            let elapsed = now().timeIntervalSince(lastReceivedAt)
+            if elapsed >= Self.livenessTimeout {
+                if let id = websocketID {
+                    server.close(id, code: 1001, reason: "timeout")
+                }
+                enterReconnecting()
+            }
+        }
         switch state {
         case .waitingForScan:
             if let scanDeadline, !(now() < scanDeadline) {
@@ -515,6 +595,15 @@ struct RemoteSharedPane {
         case .awaitingApproval, .live:
             if !shared.authenticateStoredCookie() {
                 end(.expired)
+                return
+            }
+        case .reconnecting(let deadline):
+            if !shared.authenticateStoredCookie() {
+                end(.expired)
+                return
+            }
+            if !(now() < deadline) {
+                end(.closed)
                 return
             }
         default:
@@ -533,30 +622,85 @@ struct RemoteSharedPane {
     }
 
     private func startHelloDeadline(_ id: ConnectionID) {
-        helloTask?.cancel()
-        helloTask = Task { [weak self] in
+        cancelHelloTask(id)
+        let task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 10_000_000_000)
             guard !Task.isCancelled, let self else { return }
-            guard !self.finished, !self.helloReceived, self.websocketID == id else { return }
-            self.server.close(id, code: 1008, reason: "hello required")
+            self.helloTasks.removeValue(forKey: id)
+            guard !self.finished else { return }
+            if self.candidateID == id {
+                self.candidateID = nil
+                self.shared.clearWebSocket(id)
+                self.server.close(id, code: 1008, reason: "hello required")
+                return
+            }
+            guard self.websocketID == id, !self.helloReceived else { return }
+            if case .reconnecting = self.state {
+                self.websocketID = nil
+                self.lastReceivedAt = nil
+                self.shared.clearWebSocket(id)
+                self.server.close(id, code: 1008, reason: "hello required")
+                return
+            }
+            self.closeWithPolicyViolation(id, reason: "hello required")
         }
+        helloTasks[id] = task
+    }
+
+    private func cancelHelloTask(_ id: ConnectionID) {
+        helloTasks.removeValue(forKey: id)?.cancel()
+    }
+
+    private func closeWithPolicyViolation(_ id: ConnectionID, reason: String) {
+        violationIDs.insert(id)
+        server.close(id, code: 1008, reason: reason)
+    }
+
+    private func resetRateLimits() {
+        inputTimes.removeAll()
+        rateNoticeSent = false
+        pasteTimes.removeAll()
+        pasteNoticeSent = false
+        lastHistoryAt = nil
+        historyRateNoticeSent = false
+        selectTimes.removeAll()
+        selectNoticeSent = false
+    }
+
+    private func enterReconnecting() {
+        guard !finished else { return }
+        if let id = websocketID { shared.clearWebSocket(id) }
+        websocketID = nil
+        helloReceived = false
+        lastReceivedAt = nil
+        acked = nil
+        inFlight = nil
+        unackedSince = nil
+        lastPanesMessage = nil
+        for pane in paneStates.values {
+            pane.reported = nil
+            pane.scrollbackPauseNoticeSent = false
+        }
+        resetRateLimits()
+        let deadline = now().addingTimeInterval(Self.reconnectGrace)
+        setState(.reconnecting(deadline: deadline))
     }
 
     // MARK: WebSocket protocol
 
     private func receive(_ text: String, on id: ConnectionID) {
-        guard !finished, websocketID == id else { return }
+        guard !finished else { return }
+        if candidateID == id {
+            handleCandidateText(text, on: id)
+            return
+        }
+        guard websocketID == id else { return }
+        lastReceivedAt = now()
         if !helloReceived {
-            guard let object = Self.parseObject(text), object["t"] as? String == "hello",
-                  Self.jsonInt(object["v"]) == 2,
-                  let ticket = object["ticket"] as? String, shared.consumeTicket(ticket) else {
-                server.close(id, code: 1008, reason: "hello required")
+            guard let object = Self.parseObject(text), handleHello(object, id: id) else {
+                closeWithPolicyViolation(id, reason: "hello required")
                 return
             }
-            helloTask?.cancel()
-            helloTask = nil
-            helloReceived = true
-            afterHello(id)
             return
         }
         guard let object = Self.parseObject(text) else {
@@ -590,8 +734,97 @@ struct RemoteSharedPane {
         }
     }
 
+    /// A candidate socket is only allowed to carry a resume hello; anything else closes it.
+    private func handleCandidateText(_ text: String, on id: ConnectionID) {
+        guard let object = Self.parseObject(text),
+              object["t"] as? String == "hello",
+              Self.jsonInt(object["v"]) == 2,
+              object["ticket"] == nil,
+              let token = object["resume"] as? String,
+              acceptResumeHello(token: token, id: id, candidate: true) else {
+            if candidateID == id {
+                candidateID = nil
+                shared.clearWebSocket(id)
+                cancelHelloTask(id)
+            }
+            server.close(id, code: 1008, reason: "hello required")
+            return
+        }
+    }
+
+    private func handleHello(_ object: [String: Any], id: ConnectionID) -> Bool {
+        guard object["t"] as? String == "hello", Self.jsonInt(object["v"]) == 2 else { return false }
+        let ticket = object["ticket"]
+        let resume = object["resume"]
+        guard (ticket != nil) != (resume != nil) else { return false }
+        if let ticket {
+            guard let value = ticket as? String, shared.consumeTicket(value) else { return false }
+            completeTicketHello(id)
+            return true
+        }
+        guard let value = resume as? String else { return false }
+        return acceptResumeHello(token: value, id: id, candidate: false)
+    }
+
+    private func completeTicketHello(_ id: ConnectionID) {
+        cancelHelloTask(id)
+        helloReceived = true
+        pairedAt = nil
+        lastReceivedAt = now()
+        afterHello(id)
+    }
+
+    private func acceptResumeHello(token: String, id: ConnectionID, candidate: Bool) -> Bool {
+        guard Self.isResumable(state) else { return false }
+        let length = token.utf8.count
+        guard length >= 1, length <= 128 else { return false }
+        guard shared.matchesResumeToken(token), shared.authenticateStoredCookie() else { return false }
+        completeResumeHello(id: id, candidate: candidate)
+        return true
+    }
+
+    private func completeResumeHello(id: ConnectionID, candidate: Bool) {
+        cancelHelloTask(id)
+        shared.touch()
+        let oldOwner = websocketID.flatMap { $0 == id ? nil : $0 }
+        shared.promoteToOwner(id)
+        if candidate { candidateID = nil }
+        websocketID = id
+        helloReceived = true
+        pairedAt = nil
+        lastReceivedAt = now()
+        malformedCount = 0
+        resyncCount = 0
+        acked = nil
+        inFlight = nil
+        unackedSince = nil
+        lastPanesMessage = nil
+        for pane in paneStates.values {
+            pane.reported = nil
+            pane.scrollbackPauseNoticeSent = false
+        }
+        if let oldOwner {
+            server.close(oldOwner, code: 1000, reason: "replaced")
+        }
+        setState(.live)
+        send(RemoteScreen.message("resumed"), on: id)
+        sendPanesIfNeeded(id: id, force: true)
+        sendScreenIfPossible()
+    }
+
+    private func sendResumeTokenIfNeeded(id: ConnectionID) {
+        guard state == .live, helloReceived, websocketID == id, !resumeTokenSent else { return }
+        guard let token = RemotePairing.makeResumeToken() else { return }
+        resumeTokenSent = true
+        shared.setResumeToken(token)
+        send(RemoteScreen.message("resume", ["token": token]), on: id)
+    }
+
     private func afterHello(_ id: ConnectionID) {
+        guard websocketID == id else { return }
         if state == .live {
+            lastReceivedAt = now()
+            sendResumeTokenIfNeeded(id: id)
             sendPanesIfNeeded(id: id)
             sendScreenIfPossible()
             return
@@ -817,7 +1050,7 @@ struct RemoteSharedPane {
     private func handleResync(_ id: ConnectionID) {
         resyncCount += 1
         if resyncCount > 10 {
-            server.close(id, code: 1008, reason: "resync")
+            closeWithPolicyViolation(id, reason: "resync")
             return
         }
         acked = nil
@@ -945,7 +1178,7 @@ struct RemoteSharedPane {
     private func malformed(_ id: ConnectionID) {
         malformedCount += 1
         if malformedCount >= 20 {
-            server.close(id, code: 1008, reason: "malformed")
+            closeWithPolicyViolation(id, reason: "malformed")
         }
     }
 
@@ -953,39 +1186,80 @@ struct RemoteSharedPane {
         server.send(data, on: id)
     }
 
-    private func webSocketOpened(_ id: ConnectionID) {
+    private func webSocketOpened(_ id: ConnectionID, role: SharedState.ConnectionRole) {
         guard !finished else {
+            shared.clearWebSocket(id)
             server.close(id, code: 1000, reason: "")
             return
         }
-        websocketID = id
-        helloReceived = false
-        malformedCount = 0
-        resyncCount = 0
-        pasteTimes.removeAll()
-        pasteNoticeSent = false
-        lastHistoryAt = nil
-        historyRateNoticeSent = false
-        selectTimes.removeAll()
-        selectNoticeSent = false
-        lastPanesMessage = nil
-        for pane in paneStates.values { pane.reported = nil }
-        acked = nil
-        inFlight = nil
-        unackedSince = nil
-        startHelloDeadline(id)
+        switch role {
+        case .owner:
+            websocketID = id
+            helloReceived = false
+            lastReceivedAt = now()
+            malformedCount = 0
+            resyncCount = 0
+            pasteTimes.removeAll()
+            pasteNoticeSent = false
+            lastHistoryAt = nil
+            historyRateNoticeSent = false
+            selectTimes.removeAll()
+            selectNoticeSent = false
+            lastPanesMessage = nil
+            for pane in paneStates.values { pane.reported = nil }
+            acked = nil
+            inFlight = nil
+            unackedSince = nil
+            startHelloDeadline(id)
+        case .candidate:
+            guard candidateID == nil else {
+                shared.clearWebSocket(id)
+                server.close(id, code: 1008, reason: "hello required")
+                return
+            }
+            candidateID = id
+            startHelloDeadline(id)
+        case .rejected:
+            shared.clearWebSocket(id)
+            server.close(id, code: 1000, reason: "")
+        }
     }
 
     private func webSocketClosed(_ id: ConnectionID) {
+        let wasViolation = violationIDs.remove(id) != nil
+        if candidateID == id {
+            candidateID = nil
+            shared.clearWebSocket(id)
+            cancelHelloTask(id)
+            return
+        }
         guard !finished, websocketID == id else { return }
+        let wasHello = helloReceived
         websocketID = nil
         helloReceived = false
-        helloTask?.cancel()
-        helloTask = nil
+        lastReceivedAt = nil
+        shared.clearWebSocket(id)
+        cancelHelloTask(id)
         acked = nil
         inFlight = nil
         unackedSince = nil
-        end(.closed)
+        if wasViolation, state == .live {
+            end(.closed)
+            return
+        }
+        switch state {
+        case .live:
+            if wasHello {
+                enterReconnecting()
+            } else {
+                end(.closed)
+            }
+        case .reconnecting:
+            // A failed reconnect attempt keeps the existing grace deadline.
+            break
+        default:
+            end(.closed)
+        }
     }
 
     private func didPair() {
@@ -1041,13 +1315,13 @@ extension RemoteShareSession: RemoteLoopbackServerDelegate {
                                           tunnelHost: host, requireOrigin: true),
               let cookie = RemotePairing.cookieValue(named: RemotePairing.cookieName, in: request.headers["cookie"]),
               shared.authenticate(cookie: cookie),
-              !shared.hasWebSocket() else { return false }
+              shared.canOpenWebSocket() else { return false }
         return true
     }
 
     nonisolated func didOpenWebSocket(id: ConnectionID) {
-        shared.setWebSocket(id)
-        remoteOnMain { [weak self] in self?.webSocketOpened(id) }
+        let role = shared.attachWebSocket(id)
+        remoteOnMain { [weak self] in self?.webSocketOpened(id, role: role) }
     }
 
     nonisolated func didReceiveText(id: ConnectionID, _ text: String) {
@@ -1069,7 +1343,7 @@ extension RemoteShareSession: RemoteLoopbackServerDelegate {
               shared.authenticate(cookie: cookie) else {
             return remotePlainResponse(status: 401, reason: "Unauthorized", body: "Unauthorized\n")
         }
-        if shared.hasWebSocket() {
+        if !shared.canOpenWebSocket() {
             return remotePlainResponse(status: 409, reason: "Conflict", body: "Conflict\n")
         }
         return remotePlainResponse(status: 400, reason: "Bad Request", body: "Bad Request\n")

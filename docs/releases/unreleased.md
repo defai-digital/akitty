@@ -7,3 +7,10 @@
   **Home**, **End**, **PgUp**, **PgDn** and symbols, with hold-to-repeat
   arrows; a slim bar shows when an agent controls the active pane. Starting
   Remote Control in another pane adds it to the current share.
+- Remote Control reconnects an approved phone share by itself for up to
+  2 minutes after a connection drop, such as when the phone locks, switches
+  apps, changes networks, or reloads the page. The phone shows
+  **Reconnecting…** and does not queue or send input while disconnected; the
+  Mac panel shows it is waiting. If the phone does not return in time, or on
+  Stop Sharing, Deny, sleep or lock, expiry, or a drop before Allow, sharing
+  ends immediately.

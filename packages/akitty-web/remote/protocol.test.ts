@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { MAX_CELLS, MAX_PANES, MAX_PASTE_BYTES, MAX_PASTE_FRAME_BYTES, encodeInput, encodePaste, encodeSelect, parseServerMessage } from './protocol';
+import { MAX_CELLS, MAX_PANES, MAX_PASTE_BYTES, MAX_PASTE_FRAME_BYTES, MAX_RESUME_TOKEN, encodeHello, encodeInput, encodePaste, encodeSelect, parseServerMessage } from './protocol';
 import type { EndReason, HistoryMessage } from './protocol';
 
 const screen = (overrides: Record<string, unknown> = {}): Record<string, unknown> => ({
@@ -38,6 +38,8 @@ describe('parseServerMessage', () => {
     expect(parse({ t: 'pending', code: '123456' })).toEqual({ t: 'pending', code: '123456' });
     expect(parse({ t: 'notice', text: 'input was not sent' })).toEqual({ t: 'notice', text: 'input was not sent' });
     expect(parse({ t: 'pong' })).toEqual({ t: 'pong' });
+    expect(parse({ t: 'resume', token: 'r'.repeat(43) })).toEqual({ t: 'resume', token: 'r'.repeat(43) });
+    expect(parse({ t: 'resumed' })).toEqual({ t: 'resumed' });
     for (const reason of ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'] as EndReason[]) {
       expect(parse({ t: 'end', reason })).toEqual({ t: 'end', reason });
     }
@@ -264,6 +266,24 @@ describe('parseServerMessage', () => {
     expect(parse({ t: 'end', reason: 1 })).toBeNull();
   });
 
+  test('accepts resume tokens from 1 to 128 characters and rejects malformed ones', () => {
+    expect(MAX_RESUME_TOKEN).toBe(128);
+    expect(parse({ t: 'resume', token: 'a' })).toEqual({ t: 'resume', token: 'a' });
+    expect(parse({ t: 'resume', token: 'a'.repeat(128) })).toEqual({ t: 'resume', token: 'a'.repeat(128) });
+    expect(parse({ t: 'resume' })).toBeNull();
+    expect(parse({ t: 'resume', token: '' })).toBeNull();
+    expect(parse({ t: 'resume', token: 'a'.repeat(129) })).toBeNull();
+    expect(parse({ t: 'resume', token: 7 })).toBeNull();
+    expect(parse({ t: 'resume', token: null })).toBeNull();
+    expect(parse({ t: 'resume', token: ['a'] })).toBeNull();
+  });
+
+  test('accepts only the exact resumed message type', () => {
+    expect(parse({ t: 'resumed' })).toEqual({ t: 'resumed' });
+    expect(parse({ t: 'resumed', token: 'x' })).toEqual({ t: 'resumed' });
+    expect(parseServerMessage('{"t":"resumed"')).toBeNull();
+  });
+
   test('accepts history text up to 65536 UTF-16 units', () => {
     expect(parse({ t: 'history', pane: '1', text: '' })).toEqual({ t: 'history', pane: '1', text: '' });
     expect(parse({ t: 'history', pane: '1', text: 'x'.repeat(65536) })).toEqual({
@@ -357,5 +377,27 @@ describe('encodeSelect', () => {
     expect(JSON.parse(encodeSelect('16')!)).toEqual({ t: 'select', pane: '16' });
     expect(encodeSelect('')).toBeNull();
     expect(encodeSelect('x'.repeat(65))).toBeNull();
+  });
+});
+
+describe('encodeHello', () => {
+  test('encodes a ticket hello', () => {
+    expect(encodeHello({ ticket: 't'.repeat(43) })).toBe(`{"t":"hello","ticket":"${'t'.repeat(43)}","v":2}`);
+    expect(encodeHello({ ticket: '' })).toBeNull();
+  });
+
+  test('encodes a resume hello and enforces the token bounds', () => {
+    expect(JSON.parse(encodeHello({ resume: 'r'.repeat(43) })!)).toEqual({
+      t: 'hello',
+      resume: 'r'.repeat(43),
+      v: 2,
+    });
+    expect(JSON.parse(encodeHello({ resume: 'r'.repeat(128) })!)).toEqual({
+      t: 'hello',
+      resume: 'r'.repeat(128),
+      v: 2,
+    });
+    expect(encodeHello({ resume: '' })).toBeNull();
+    expect(encodeHello({ resume: 'r'.repeat(129) })).toBeNull();
   });
 });

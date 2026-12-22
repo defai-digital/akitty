@@ -36,6 +36,7 @@ struct RemotePaneItem {
     private let allowButton = NSButton(title: "Allow", target: nil, action: nil)
     private let denyButton = NSButton(title: "Deny", target: nil, action: nil)
     private let liveLabel = NSTextField(labelWithString: "Phone connected. It can see the checked panes and their last 200 lines, and type or paste into them.")
+    private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected. Waiting up to 2 minutes for it to reconnect.")
     private let failureLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
     private let installLabel = NSTextField(labelWithString: "Remote Control uses cloudflared to create a Cloudflare tunnel. Install it with Homebrew or download it below, then try again.")
@@ -58,6 +59,7 @@ struct RemotePaneItem {
     private let qrGroup = NSStackView()
     private let approvalGroup = NSStackView()
     private let liveGroup = NSStackView()
+    private let reconnectingGroup = NSStackView()
     private let failureGroup = NSStackView()
     private let installGroup = NSStackView()
     private let downloadProgressRow = NSStackView()
@@ -86,7 +88,7 @@ struct RemotePaneItem {
     }
 
     func render(_ state: RemoteShareSession.State) {
-        for group in [startingGroup, qrGroup, approvalGroup, liveGroup, failureGroup, installGroup, panesGroup] {
+        for group in [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, failureGroup, installGroup, panesGroup] {
             group.isHidden = true
         }
         retryButton.isHidden = true
@@ -108,6 +110,8 @@ struct RemotePaneItem {
             codeLabel.stringValue = code
         case .live:
             liveGroup.isHidden = false
+        case .reconnecting:
+            reconnectingGroup.isHidden = false
         case .failed(let message):
             panesVisible = false
             if message == RemoteTunnelError.notInstalledMessage {
@@ -237,7 +241,7 @@ struct RemotePaneItem {
             field.alignment = .center
             field.translatesAutoresizingMaskIntoConstraints = false
         }
-        for field in [startingLabel, scanLabel, approvalLabel, liveLabel, failureLabel, installLabel,
+        for field in [startingLabel, scanLabel, approvalLabel, liveLabel, reconnectingLabel, failureLabel, installLabel,
                       downloadExplanation, downloadingLabel, downloadErrorLabel, footnote, sharedPanesLabel] {
             configure(field)
         }
@@ -311,6 +315,10 @@ struct RemotePaneItem {
         liveGroup.alignment = .centerX
         liveGroup.addArrangedSubview(liveLabel)
 
+        reconnectingGroup.orientation = .vertical
+        reconnectingGroup.alignment = .centerX
+        reconnectingGroup.addArrangedSubview(reconnectingLabel)
+
         panesStack.orientation = .vertical
         panesStack.alignment = .leading
         panesStack.spacing = 4
@@ -347,8 +355,8 @@ struct RemotePaneItem {
         downloadErrorLabel.isHidden = true
         retryDownloadButton.isHidden = true
 
-        let root = NSStackView(views: [startingGroup, qrGroup, approvalGroup, liveGroup, panesGroup, failureGroup,
-                                       installGroup, retryButton, footnote, stopButton, closeButton])
+        let root = NSStackView(views: [startingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup, panesGroup,
+                                       failureGroup, installGroup, retryButton, footnote, stopButton, closeButton])
         root.orientation = .vertical
         root.alignment = .centerX
         root.spacing = 14
@@ -370,6 +378,7 @@ struct RemotePaneItem {
             scanLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             approvalLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             liveLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            reconnectingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             failureLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             installLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadExplanation.widthAnchor.constraint(lessThanOrEqualToConstant: 320),

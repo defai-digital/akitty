@@ -14,6 +14,9 @@
     #app { height: 100%; display: flex; flex-direction: column; padding-bottom: calc(60px + var(--keyboard-inset, 0px) + var(--agent-inset, 0px) + env(safe-area-inset-bottom)); }
     .remote-stage { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; display: flex; align-items: flex-start; justify-content: flex-start; touch-action: pan-x pan-y; padding: calc(56px + env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
     .remote-canvas { display: block; }
+    .remote[data-state="reconnecting"] .remote-stage { opacity: .35; }
+    .remote[data-state="reconnecting"] .remote-status { background: transparent; }
+    .remote[data-state="reconnecting"] .remote-status-text { text-shadow: 0 1px 6px rgba(0, 0, 0, .95); }
     .remote-topbar { position: fixed; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 6px; padding: calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left)); background: rgba(20, 20, 20, .96); border-bottom: 1px solid #333; touch-action: pan-y; z-index: 5; }
     .remote-topbar[hidden] { display: none; }
     .remote-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; color: #ddd; }
