@@ -966,32 +966,42 @@ class WorkspaceReports(unittest.TestCase):
         self.assertLessEqual(after["threads"], baseline["threads"] + 1)
 
     def test_continuous_runs_check_concurrent_time_resource_windows_and_cleanup_per_host(self):
-        section = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text().split(
-            "### Three days with the original 32 shells", 1)[1].split("\n##", 1)[0]
-        for host, platform, label, groups, period, every in (
-            ("linux", "Linux", "Linux", 32, 4, 15), ("macos", "Darwin", "Mac", 8, 3, 10)
+        text = (DOCS / "WORKSPACE_QUALIFICATION.md").read_text()
+        section = text.split("### Three days with the original 32 shells", 1)[1].split("\n##", 1)[0]
+        for source, label, groups, rises, flags in (
+            ("ed62246", "Linux", 32, 6, ["daemon.rss_kib.trend"]),
+            ("ed62246", "Mac", 8, 1, []),
+            ("10e7a69", "Linux", 8, 6, ["daemon.rss_kib.trend"]),
+            ("10e7a69", "Mac", 4, 1, []),
+            ("8acf561", "Linux", 4, 7, ["daemon.rss_kib.trend"]),
+            ("8acf561", "Mac", 16, 0, []),
         ):
-            name = f"workspace-{host}-72h-ed62246.json"
+            if label == "Linux":
+                host, platform, period, every = "linux", "Linux", 4, 15
+            else:
+                host, platform, period, every = "macos", "Darwin", 3, 10
+            name = f"workspace-{host}-72h-{source}.json"
             data = json.loads((DOCS / "qualification" / name).read_bytes())
             self.assertEqual((data["platform"], data["workspaces"], data["panes_per_workspace"]),
                              (platform, groups, 32 // groups))
             self.assertEqual((data["interval_seconds"], data["reattach_every"]), (period, every))
+            self.assertTrue(any(source in row and data["helper_sha256"] in row for row in text.splitlines()))
             windows = data["workspace_windows"]
             latest = max(w["first_complete_ns"] for w in windows)
             earliest = min(w["final_send_ns"] for w in windows)
             self.assertGreaterEqual(earliest - latest, 259200 * 10**9)
             self.assertEqual(data["verified_overlap_ns"], earliest - latest)
             result = duration["analyze"](data)
-            self.assertEqual(result["flags"], ["daemon.rss_kib.trend"] if host == "linux" else [])
-            self.assertEqual(result["assessment"], "inspect" if host == "linux" else "within budget")
+            self.assertEqual(result["flags"], flags)
+            self.assertEqual(result["assessment"], "inspect" if flags else "within budget")
             series = result["daemon"]
-            self.assertEqual(series["rss_kib"]["increases"], 6 if host == "linux" else 1)
+            self.assertEqual(series["rss_kib"]["increases"], rises)
             self.assertEqual(len(series["counts"]), 12)
-            self.assertIn(f"| {label} `ed62246` | {groups} × {32 // groups} | {period} / {every} | "
+            self.assertIn(f"| {label} `{source}` | {groups} × {32 // groups} | {period} / {every} | "
                           f"{earliest - latest:,} | {result['max_startup_wait_ns']:,} | {result['max_send_gap_ns']:,} |",
                           section)
             readings = data["daemon_samples"][1:]
-            cells = [label + " `ed62246`", f"{len(readings):,}", f"{series['largest_gap_seconds']:.3f}"]
+            cells = [f"{label} `{source}`", f"{len(readings):,}", f"{series['largest_gap_seconds']:.3f}"]
             for field in ("rss_kib", "descriptors", "threads"):
                 medians = [median(p[field] for p in readings if n * 3600 <= p["seconds"] < (n + 6) * 3600)
                            for n in (24, 66)]
@@ -999,12 +1009,12 @@ class WorkspaceReports(unittest.TestCase):
                 cells.append(f"{medians[0]:,g} → {medians[1]:,g}")
                 if field == "rss_kib":
                     cells.append(f"{series[field]['change_percent']:+.3f}%")
+                    cells.append(f"{rises}/7")
+            cells.append(", ".join(f"`{flag}`" for flag in flags) or "None")
             self.assertIn("| " + " | ".join(cells) + " |", section)
             limits = [" / ".join(f"{data[sample][key]:,}" for key in ("rss_kib", "descriptors", "threads"))
                       for sample in ("daemon_baseline", "daemon_peak", "daemon_after")]
-            self.assertIn(f"| {label} `ed62246` | " + " | ".join(limits) + " |", section)
-            for flag in result["flags"]:
-                self.assertIn(f"`{flag}`", section)
+            self.assertIn(f"| {label} `{source}` | " + " | ".join(limits) + " |", section)
 
     def test_twenty_hour_grouped_shell_runs_keep_each_workload_and_cleanup_separate(self):
         linux = json.loads((DOCS / "qualification/workspace-linux-20h-e74733e.json").read_bytes())

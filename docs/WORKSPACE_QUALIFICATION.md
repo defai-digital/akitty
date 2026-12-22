@@ -34,7 +34,7 @@ tests verify execution separately with files written by private shells.
 | Check | Available evidence | Remaining work |
 | --- | --- | --- |
 | Q1. Two workspaces and eight active panes | [Two native projects](#two-workspaces-with-eight-active-panes), [display scale changes](#restoring-splits-across-display-scales), [five-pane project](#five-panes-with-three-coding-clients) and [tab selection](../macos/Tests/AkittyKitTests/WorkspaceTabStatusTests.swift) | Use the [reattachment walkthrough](USER_GUIDE.md#check-a-local-project-after-reattaching) in two visible windows on a low-memory Mac. Check typing, scrolling, focus and layout changes. |
-| Q2. 72 continuous hours with 32 PTYs | [Both helpers](#three-days-with-the-original-32-shells) kept the original 32 shells for at least 72 hours on each system at `ed62246`. | Repeat with the signed release and monitor the GUI independently. |
+| Q2. 72 continuous hours with 32 PTYs | [Six runs](#three-days-with-the-original-32-shells) kept the original 32 shells on Mac and Linux at `ed62246`, `10e7a69` and `8acf561`. | The signed 2.8.0 helper has [11 hours of continuous coverage](#reattachment-and-resource-recovery). Repeat the full duration on the signed build and monitor the GUI separately. |
 | Q3. 1,000 detach and attach cycles | [Two projects](#two-workspaces-with-eight-active-panes), [fully covered windows](#fully-covered-windows), [fixed and moving panes](#fixed-and-moving-panes-across-two-build-configurations) and [longer attachments](#longer-appkit-attachments) with up to 32 PTYs per run. The [72-hour tests](#three-days-with-the-original-32-shells) counted 68,936 Mac and 138,144 Linux workspace reattachments. The [signed helper](#reattachment-and-resource-recovery) completed 1,592 grouped and 1,952 single-pane reattachments. | Repeat the [moving and fixed layout comparison](#long-memory-comparisons-with-moving-and-fixed-panes) on the signed GUI. The test host exceeded its memory budget at `ed78b71` and stayed within it at `f8ffd84`. |
 | Q4. 100 SSH interruptions | [Short, four-minute and five-minute gaps](#appkit-recovery-after-ssh-interruptions) between the Mac and an isolated Linux container. | Repeat over a real network with a separately managed Linux host. |
 | Q5. GUI exit and update | [Abrupt exits](#repeated-appkit-interruptions), [repeated window closes](#repeated-window-closes-with-three-coding-clients) and [development upgrade](SIRI.md#test-app-intents-in-a-private-app) preserve the original processes. The [signed update](#signed-280-installation-and-upgrade) retained a 2.7.3 shell. | Verify approvals across a signed upgrade. |
@@ -931,6 +931,10 @@ slower growth on other machines.
 | [macOS, 22 hours 48 minutes](qualification/workspace-macos-22h48.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 1,306,600 output checks and 8,164 reattachments in 82,082.193 s |
 | [macOS, 72 hours](qualification/workspace-macos-72h-ed62246.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 2,757,364 output checks and 68,936 reattachments in 259,202.39 s |
 | [Linux, 72 hours](qualification/workspace-linux-72h-ed62246.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 2,072,004 output checks and 138,144 reattachments in 259,203.875 s |
+| [Linux, 72 hours at `10e7a69`](qualification/workspace-linux-72h-10e7a69.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 2,071,048 output checks and 34,520 reattachments in 259,203.632 s |
+| [Mac, 72 hours at `10e7a69`](qualification/workspace-macos-72h-10e7a69.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 2,756,112 output checks and 34,452 reattachments in 259,201.854 s |
+| [Linux, 72 hours at `8acf561`](qualification/workspace-linux-72h-8acf561.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 2,069,584 output checks and 17,249 reattachments in 259,204.142 s |
+| [Mac, 72 hours at `8acf561`](qualification/workspace-macos-72h-8acf561.json) | 16 workspaces × 2 panes, 1 continuous cycle | 32 PTYs created and ended, 2,758,258 output checks and 137,920 reattachments in 259,202.913 s |
 | [Linux, 20 hours with grouped panes](qualification/workspace-linux-20h-e74733e.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 766,528 output checks and 38,325 reattachments in 72,003.057 s |
 | [macOS, 100 cycles over 20 hours](qualification/workspace-macos-cycles-20h-e74733e.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 1,147,440 output checks and 14,000 reattachments in 72,136.041 s |
 | [macOS Vim 9.1](qualification/workspace-macos-vim.json) | Vim and a shell in one tab | 1,000 reattachments, 1,000 file checks, 2,000 grid checks and 1,000 shell resize signals |
@@ -1040,10 +1044,9 @@ without counting their resize signals.
 
 ### Three days with the original 32 shells
 
-From 18 to 21 December, each of two private daemons kept 32 shells
-through at least 259,200 seconds of common coverage. The Mac used eight
-four-pane workspaces. The Linux container used 32 single-pane workspaces.
-Every final batch matched the original PIDs and expected markers. Each
+From 18 to 22 December, each of six private daemons kept 32 shells
+through at least 259,200 seconds of common coverage. Each final batch
+matched the original PIDs and expected markers. Each
 reattachment in the [results table](#reattachment-and-resource-recovery)
 counts one workspace, regardless of its pane count.
 
@@ -1057,30 +1060,44 @@ The last three columns use nanoseconds.
 | --- | --- | --- | ---: | ---: | ---: |
 | Linux `ed62246` | 32 × 1 | 4 / 15 | 259,200,062,884,706 | 54,130,758 | 4,247,465,830 |
 | Mac `ed62246` | 8 × 4 | 3 / 10 | 259,200,046,542,542 | 8,820,833 | 3,255,780,041 |
+| Linux `10e7a69` | 8 × 4 | 4 / 15 | 259,200,399,379,789 | 13,613,389 | 4,147,643,526 |
+| Mac `10e7a69` | 4 × 8 | 3 / 10 | 259,201,516,766,333 | 4,443,834 | 3,173,939,042 |
+| Linux `8acf561` | 4 × 8 | 4 / 15 | 259,201,569,559,957 | 5,018,403 | 4,189,515,928 |
+| Mac `8acf561` | 16 × 2 | 3 / 10 | 259,200,758,602,208 | 14,894,167 | 3,179,447,125 |
 
 Each report covers all twelve six-hour blocks. The table compares daemon
 medians for hours 24–30 and 66–72. Sample counts exclude the baseline.
 
-| System and revision | Samples | Largest gap (s) | RSS (KiB) | Change | Descriptors | Threads |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Linux `ed62246` | 8,567 | 30.640 | 29,268 → 29,484 | +0.738% | 389 → 389 | 130 → 130 |
-| Mac `ed62246` | 8,399 | 31.240 | 27,296 → 24,928 | -8.675% | 365 → 365 | 106 → 106 |
+| System and revision | Samples | Largest gap (s) | RSS (KiB) | Change | Rises | Descriptors | Threads | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Linux `ed62246` | 8,567 | 30.640 | 29,268 → 29,484 | +0.738% | 6/7 | 389 → 389 | 130 → 130 | `daemon.rss_kib.trend` |
+| Mac `ed62246` | 8,399 | 31.240 | 27,296 → 24,928 | -8.675% | 1/7 | 365 → 365 | 106 → 106 | None |
+| Linux `10e7a69` | 8,569 | 30.610 | 26,140 → 26,372 | +0.888% | 6/7 | 365 → 365 | 106 → 106 | `daemon.rss_kib.trend` |
+| Mac `10e7a69` | 8,400 | 31.310 | 27,200 → 27,216 | +0.059% | 1/7 | 361 → 361 | 102 → 102 | None |
+| Linux `8acf561` | 8,570 | 30.570 | 22,808 → 22,972 | +0.719% | 7/7 | 361 → 361 | 102 → 102 | `daemon.rss_kib.trend` |
+| Mac `8acf561` | 8,400 | 31.230 | 27,664 → 27,664 | +0.000% | 0/7 | 373 → 373 | 114 → 114 | None |
 
-Linux RSS rose in six of the last seven comparisons. The 216 KiB increase
-stayed below 10% and triggered `daemon.rss_kib.trend` on direction alone.
-Keep that trend under review. The Mac had one rise and no flags. The
-machines, pane layouts and polling schedules differ, so these readings
-cannot isolate an operating system effect.
+Across six runs the drivers verified 14,484,370 output samples and
+431,221 reattachments. Linux RSS rose by 216, 232 and 164 KiB, respectively,
+with six, six and seven increases over the last seven comparisons. Each
+change stayed below 1% but triggered `daemon.rss_kib.trend` on direction
+alone. Keep all three trends under review. The Mac runs had one, one and
+zero increases and no flags. The hosts, pane layouts and polling schedules
+differ, so these readings cannot isolate an operating system effect.
 
 Each cell below lists RSS in KiB, descriptors and threads. Peaks are
-per counter. After cleanup, both daemons had five descriptors, two threads
-and no child processes. These runs exercised development helpers without
+per counter. After cleanup, all six daemons had five descriptors, two
+threads and no child processes. These runs exercised development helpers without
 a GUI. They leave AppKit memory and CPU comparisons as separate checks.
 
 | System and revision | Before opening | Peak | After cleanup |
 | --- | ---: | ---: | ---: |
 | Linux `ed62246` | 2,228 / 5 / 1 | 29,504 / 389 / 130 | 13,556 / 5 / 2 |
 | Mac `ed62246` | 5,968 / 5 / 1 | 27,312 / 365 / 106 | 24,032 / 5 / 2 |
+| Linux `10e7a69` | 2,240 / 5 / 1 | 26,376 / 365 / 106 | 10,868 / 5 / 2 |
+| Mac `10e7a69` | 5,952 / 5 / 1 | 27,216 / 361 / 102 | 25,120 / 5 / 2 |
+| Linux `8acf561` | 2,304 / 5 / 1 | 22,972 / 361 / 102 | 12,968 / 5 / 2 |
+| Mac `8acf561` | 5,968 / 5 / 1 | 27,664 / 373 / 114 | 25,392 / 5 / 2 |
 
 ### Editor and shell checks after the PTY startup changes
 
@@ -1466,10 +1483,10 @@ scripts/test-app-intents.sh --check-release --soak-muse 75600 "$(command -v muse
 
 ### Review a 72-hour run
 
-Use a fresh private daemon for each run. Keep the 32 single-shell
-workspaces separate from the eight four-pane workspaces. These workloads
-have different attachment schedules. Their results cannot isolate the
-effect of changing the schedule.
+Use a fresh private daemon for each run. The examples below reproduce
+the layouts and schedules at `ed62246`. For the other revisions, use the
+workspaces and panes from the [schedule table](#three-days-with-the-original-32-shells)
+with the same interval and reattachment frequency for each system.
 
 ```sh
 python3 scripts/workspace-soak.py --workspaces 32 --panes 1 --seconds 259200 --interval 4 --reattach-every 15 --verify-overlap > build/single.json
@@ -1554,9 +1571,9 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Linux continuous run, 72 hours | `ed62246` | `ed62246` | `24411705e80b671fbc8e712186c8b8d1e361e1b7aaff76275fba62490c954b79` |
 | Mac continuous run, 72 hours and repeated host interruptions after frame I/O changes | `ed62246` | `ed62246` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |
 | Mac host interruptions with the signing refusal checks | `e034fb3` | `e034fb3` | `384bde77b4f7f783830bd7f5dc686b37d0783f35bb4a69af13762cf0754525cd` |
-| Mac host interruptions after the PTY cleanup change | `10e7a69` | `10e7a69` | `fb9aa65bcc2aac97f8d1cd107e92899cd431a0ae57aefe8ac7fc557deaf0aeab` |
-| Linux shell cycles after the PTY cleanup change | `10e7a69` | `10e7a69` | `5c118cf03c0ed5bfbfed8352f7d1c05c3fdfcf4530f1ca7ed759cae23ca3c8e2` |
-| Mac packaged helper cycles and host interruptions | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
+| Mac host interruptions after the PTY cleanup change, including a 72-hour run | `10e7a69` | `10e7a69` | `fb9aa65bcc2aac97f8d1cd107e92899cd431a0ae57aefe8ac7fc557deaf0aeab` |
+| Linux shell cycles after the PTY cleanup change, including a 72-hour run | `10e7a69` | `10e7a69` | `5c118cf03c0ed5bfbfed8352f7d1c05c3fdfcf4530f1ca7ed759cae23ca3c8e2` |
+| Mac packaged helper cycles and host interruptions, including a 72-hour run | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux shell cycles after paced shutdown | `2b453d0` | `2b453d0` | `e6f4bc81a30472cd53ae52e68e72f92e66fee1afdc43f5c04248bb700b30c2e9` |
 | Mac AppKit fixture interruptions before distribution signing | `3483855` | `3483855` | `80562cc3a85bf93ac61515fbdf3b26a2040161cbeb016c3721f78140c3e9b459` |
 | Linux container helper for AppKit SSH reconnects and the 11-hour run | `3483855` | `3483855` | `192d571fa6f697c1d0242659fc6f48205816062bf85fd4bc3192b04d270ca66a` |
@@ -1570,4 +1587,4 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Linux editors with measured waits | `8acf561` | `76996e6` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
 | Mac host interruptions after relay cleanup | `f8ffd84` | `f8ffd84` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Mac host interruptions after status overlay changes | `52ec221` | `52ec221` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
-| Linux shell cycles and SSH interruptions | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
+| Linux shell cycles and SSH interruptions, including a 72-hour run | `8acf561` | `8acf561` | `55d3da23f6447d3fa95aeee28052613e7bf40d1283645a756f0694cb4e718581` |
