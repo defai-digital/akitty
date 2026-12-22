@@ -646,15 +646,31 @@ requests. See [Siri and Shortcuts](SIRI.md).
 
 ## Remote Control
 
-Choose **Remote Control…** in the command palette to share one focused ordinary
-terminal pane with a phone through a Cloudflare quick tunnel. Persistent
-workspaces are refused, and only one share runs at a time app-wide.
+Choose **Remote Control…** in the command palette to share up to 16 ordinary
+terminal panes with a phone through one Cloudflare quick tunnel, one pairing
+and one phone WebSocket. Persistent workspaces are refused, and only one
+share runs at a time app-wide. Each shared pane has an id assigned in
+insertion order (`1`, `2`, …, never reused within the share, at most 16).
+Exactly one selected pane streams `screen` frames; it starts as the first
+pane added. Nothing about the panes is sent before the Mac user clicks
+**Allow**. The Mac controller offers every ordinary terminal pane (windows
+with `workspace == nil`, excluding `isShutdown` views) as a checkbox under
+**Shared panes**: ticking adds a pane, unticking removes it and revokes
+access immediately, the checkbox of the only remaining pane is disabled, and
+when 16 panes are shared unchecked boxes are disabled. The section appears
+while starting the tunnel, waiting for the scan, awaiting approval and live,
+and is hidden when the share fails or ends. The list is rebuilt when the
+panel is shown, becomes key, or a pane is added or removed. Starting Remote
+Control from a pane already in an active share adds it to that share (if
+fewer than 16 are shared) and shows the panel; starting from a shared pane
+just shows the panel.
 
 The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while sharing. It
-closes when sharing stops, the panel closes, the pane shuts down, the Mac
-sleeps or its screens lock, the session resigns active, or the app quits. The
-listener accepts at most 16 connections, times out plain HTTP connections after
-10 seconds, and serves one request per connection. Every request must name the
+closes when sharing stops, the panel closes, the last shared pane shuts down,
+the Mac sleeps or its screens lock, the session resigns active, or the app
+quits. The listener accepts at most 16 connections, times out plain HTTP
+connections after 10 seconds, and serves one request per connection. Every
+request must name the
 assigned `*.trycloudflare.com` host in `Host`; `POST` and WebSocket upgrades
 must also carry the exact `https://` origin. `GET /ready` is the readiness
 probe: it requires only the Host match, no origin or cookie, and answers
@@ -665,26 +681,73 @@ a generic 403.
 The QR code contains a one-use pairing token valid for 5 minutes. `POST /pair`
 redeems it for an HttpOnly, Secure, SameSite=Strict cookie, a single-use
 ticket and a six-digit code; pairing alone does not open approval. The
-WebSocket at `/ws` requires that cookie, one connection at a time, and a
-`hello` with the ticket within 10 seconds. **Allow** appears only after the
-phone's authenticated hello; until the Mac user clicks it, the phone only
-receives the six-digit code. Once live, the Mac streams a full screen frame
-and then, with one frame in flight until the phone acknowledges its sequence
-number, only the rows that changed since the acknowledged frame; a frame not
-acknowledged after 15 seconds is resent as a fresh full frame, the share ends
-with an error after 60 seconds without any acknowledgement, and a phone that
-cannot apply a delta sends `resync` and receives a fresh full frame.
-While the Mac viewport shows scrollback, the phone view pauses and receives one
-notice until the Mac returns to the live screen. Input is bounded, rate limited
-and refused while an agent holds the input lease. Session authentication expires
-after 5 minutes idle or 60 minutes absolute. The phone can request the pane's
-recent text with `history` and receives a `history` reply at most once every
-2 seconds: the last 200 lines and 16 KiB of the core's recent text, trimmed
-from the start at a character boundary so the newest text survives. It can also
-send `paste` with up to 16 KiB of text and no NUL; paste uses bracketed paste
-through the pane, shares the input rate limit, is further limited to 2 pastes
-per second and is refused while an agent controls the pane. The phone checks
-that an encoded paste stays under the 64 KiB WebSocket frame limit.
+WebSocket at `/ws` requires that cookie, one connection at a time, and
+protocol v2: the phone's first message must be `{"t":"hello","ticket":"…","v":2}`
+within 10 seconds. A hello without `v` as the number 2 is treated as an
+invalid hello (close 1008 "hello required") and the ticket is not consumed.
+**Allow** appears only after the phone's authenticated hello; until the Mac
+user clicks it, the phone only receives the six-digit code.
+
+Right after **Allow**, before the first screen, the Mac sends
+`{"t":"panes","active":"1","items":[{"id":"1","title":"zsh","agent":false,"exited":false},…]}`
+and resends it whenever (while live and hello received) the pane set or
+selected pane changes or a pane's title, agent flag or exited flag changes,
+skipping messages identical to the last one sent on the connection. `items`
+is in pane-id insertion order, 1–16 entries; titles are truncated to 1024
+UTF-16 units and may be empty (the phone shows `Terminal <id>`). The phone
+sends `{"t":"select","pane":"2"}` only while live; an unknown or
+non-string pane counts as malformed (`select` is never sent for the pane that
+is already active), selecting the already selected pane behaves like `resync`,
+and at most 4 selects are accepted per rolling second. Extra selects are
+ignored, one notice `Switching panes too fast.` is sent until a select is
+accepted again, and the Mac force-resends `panes` after a rate-limited or
+unknown-pane select so the phone stays on (returns to) the current pane. On a
+switch, or when the selected pane is removed (`removePane` of the selected
+pane selects the first remaining pane in insertion order; removing the last
+pane ends the share with `.stopped`), the Mac sets the selected id, clears
+`acked`, `inFlight` and `unackedSince`, clears the new pane's scrollback pause
+notice flag, sends `panes`, and sends a full `screen` frame (`base:0`) of the
+new pane, or its scrollback notice once if it is paused in scrollback.
+
+Once live, the Mac streams `screen` frames for the selected pane, each
+carrying its required `pane` id. It sends a full frame and then, with one
+frame in flight until the phone acknowledges its sequence number, only the
+rows that changed since the acknowledged frame; `seq` stays one global
+counter per share. A frame not acknowledged after 15 seconds is resent as a
+fresh full frame, the share ends with an error after 60 seconds without any
+acknowledgement, and a phone that cannot apply a delta sends `resync` and
+receives a fresh full frame. Unselected panes only store their latest
+snapshot and appearance and never encode screen rows, but a title, agent or
+exited change sends an updated `panes` message while live. While the Mac
+viewport of the selected pane shows scrollback, the phone view pauses and
+receives one notice until the Mac returns to the live screen. Input is
+bounded, rate limited per phone connection (64 inputs per second, 2 pastes
+per second) and refused while an agent holds the input lease. `input`, `paste`
+and `history` may carry `pane`; when absent it targets the selected pane,
+when present and not equal to the selected id the message is dropped
+silently, not counted as malformed (a non-string `pane` is malformed), and the
+phone always sends it. `ack`, `resync` and
+`ping` are unchanged. Session authentication expires after 5 minutes idle or
+60 minutes absolute. The phone can request the selected pane's recent text
+with `history` and receives a `history` reply (with its required `pane` id)
+at most once every 2 seconds across all panes: the last 200 lines and 16 KiB
+of the core's recent text, trimmed from the start at a character boundary so
+the newest text survives. It can also send `paste` with up to 16 KiB of text
+and no NUL; paste uses bracketed paste through the pane, shares the input
+rate limit, is further limited to 2 pastes per second and is refused while an
+agent controls the pane. The phone checks that an encoded paste stays under
+the 64 KiB WebSocket frame limit. The phone client keeps `activePane`, ignores
+`screen` and `history` messages for another pane, and on a selection change
+resets its screen buffer and clears the canvas, closes History and the paste
+sheet, cancels a clipboard read, clears the Ctrl latch and restores that
+pane's remembered zoom; it sends `select` only for a user-initiated switch to
+a different pane (picking the active pane just closes the sheet). The title is
+a button showing `▾ <index>/<count>` when more than one pane is shared, and
+opens a pane sheet with each pane's title and **Agent**/**Exited** badges.
+Each pane keeps its latest snapshot and appearance, screen version, scrollback
+pause state and last reported title/flags; the share keeps one `seq`, `acked`,
+`inFlight`, `unackedSince`, malformed and resync counters, and the input, paste,
+History and select rate limits.
 
 `cloudflared tunnel --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
 throwaway HOME/TMPDIR and `PATH=/usr/bin:/bin`. Its output is parsed only for
@@ -697,9 +760,9 @@ This avoids negative DNS caching on the Mac and phone while a new quick-tunnel
 hostname is still unpublished. Cloudflare terminates the tunnel and can read
 session traffic in this version. If the tunnel exits after reporting its URL,
 the share fails and the panel offers Retry. Remote Control exports only the
-visible screen, the last 200 lines of recent text and typed or pasted input:
-clipboard, older scrollback, approvals, image transfer and pane resize are
-unavailable remotely.
+selected pane's visible screen, the last 200 lines of recent text, shared pane
+titles and flags, and typed or pasted input: clipboard, older scrollback,
+approvals, image transfer and pane resize are unavailable remotely.
 
 The installer never runs on its own: only a click on **Download cloudflared**
 starts it. It fetches the pinned 2026.12.2 asset for the app's architecture

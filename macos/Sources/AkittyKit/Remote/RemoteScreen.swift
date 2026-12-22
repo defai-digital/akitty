@@ -46,9 +46,9 @@ enum RemoteScreen {
     static let maxCellText = 64
     static let maxTitle = 1024
 
-    static func frame(_ snapshot: Snapshot, seq: Int, appearance: RenderAppearance) -> Data {
+    static func frame(_ snapshot: Snapshot, seq: Int, appearance: RenderAppearance, pane: String? = nil) -> Data {
         let rows = encodedRows(snapshot, appearance: appearance)
-        return frame(rows, seq: seq, base: nil, baseSeq: 0)
+        return frame(rows, seq: seq, base: nil, baseSeq: 0, pane: pane)
     }
 
     /// Encode the sanitized screen as per-row data. The session compares rows to send deltas.
@@ -113,14 +113,15 @@ enum RemoteScreen {
 
     /// Encode a full frame (`base == 0`) or a delta against `base`/`baseSeq`.
     /// Geometry or color changes and deltas covering more than 60% of rows fall back to a full frame.
-    static func frame(_ rows: RemoteScreenRows, seq: Int, base: RemoteScreenRows?, baseSeq: Int) -> Data {
+    static func frame(_ rows: RemoteScreenRows, seq: Int, base: RemoteScreenRows?, baseSeq: Int,
+                      pane: String? = nil) -> Data {
         if let base, sameGeometryAndColors(rows, base) {
             let changed = changedRows(rows, base: base)
             if Double(changed.count) <= Double(rows.rows) * 0.6 {
-                return delta(rows, seq: seq, baseSeq: baseSeq, changed: changed)
+                return delta(rows, seq: seq, baseSeq: baseSeq, changed: changed, pane: pane)
             }
         }
-        return full(rows, seq: seq)
+        return full(rows, seq: seq, pane: pane)
     }
 
     /// True when a delta would carry nothing the phone does not already show.
@@ -164,8 +165,8 @@ enum RemoteScreen {
         return changed
     }
 
-    private static func commonFields(_ rows: RemoteScreenRows, seq: Int) -> [String: Any] {
-        [
+    private static func commonFields(_ rows: RemoteScreenRows, seq: Int, pane: String?) -> [String: Any] {
+        var object: [String: Any] = [
             "t": "screen",
             "seq": seq,
             "cols": rows.cols,
@@ -182,18 +183,20 @@ enum RemoteScreen {
             "agent": rows.agent,
             "exited": rows.exited
         ]
+        if let pane { object["pane"] = pane }
+        return object
     }
 
-    private static func full(_ rows: RemoteScreenRows, seq: Int) -> Data {
-        var object = commonFields(rows, seq: seq)
+    private static func full(_ rows: RemoteScreenRows, seq: Int, pane: String?) -> Data {
+        var object = commonFields(rows, seq: seq, pane: pane)
         object["base"] = 0
         object["lines"] = rows.lines
         object["cells"] = rows.cells.flatMap { row in row.map { $0.jsonArray() } }
         return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
     }
 
-    private static func delta(_ rows: RemoteScreenRows, seq: Int, baseSeq: Int, changed: [Int]) -> Data {
-        var object = commonFields(rows, seq: seq)
+    private static func delta(_ rows: RemoteScreenRows, seq: Int, baseSeq: Int, changed: [Int], pane: String?) -> Data {
+        var object = commonFields(rows, seq: seq, pane: pane)
         object["base"] = baseSeq
         object["changed"] = changed
         object["lines"] = rows.lines.isEmpty ? [] : changed.map { rows.lines[$0] }

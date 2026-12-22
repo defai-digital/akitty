@@ -5,6 +5,7 @@ import type { RemoteCell, ScreenMessage } from './protocol';
 
 const screen = (overrides: Partial<ScreenMessage> = {}): ScreenMessage => ({
   t: 'screen',
+  pane: '1',
   seq: 1,
   base: 0,
   cols: 2,

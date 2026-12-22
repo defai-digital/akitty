@@ -8,10 +8,20 @@ enum RemoteInputResult: Equatable, Sendable {
     case sent, agentControls, unavailable
 }
 
+/// One terminal pane shared with the phone. `input` receives `(text, isPaste)`.
+struct RemoteSharedPane {
+    let id: String
+    let input: (String, Bool) -> RemoteInputResult
+    let history: () -> String?
+}
+
 /// One Remote Control share: pairing, loopback server, tunnel, WebSocket stream and approval.
 /// UI state and WebSocket protocol work run on the main actor; the listener's routing decisions
 /// read a lock-protected snapshot of pairing, tunnel host and cookie.
 @MainActor final class RemoteShareSession {
+    nonisolated static let maxPanes = 16
+    nonisolated static let defaultPaneID = "1"
+
     enum State: Equatable {
         case startingTunnel
         case waitingForScan(qrURL: URL)
@@ -24,6 +34,41 @@ enum RemoteInputResult: Equatable, Sendable {
     private struct Screen {
         let snapshot: Snapshot
         let appearance: RenderAppearance
+    }
+
+    private final class PaneState {
+        struct Metadata: Equatable {
+            let title: String
+            let agent: Bool
+            let exited: Bool
+        }
+
+        let id: String
+        let input: (String, Bool) -> RemoteInputResult
+        let history: () -> String?
+        var screen: Screen?
+        var screenVersion = 0
+        var scrollbackPaused = false
+        var scrollbackPauseNoticeSent = false
+        var latestMetadata = Metadata(title: "", agent: false, exited: false)
+        var reported: Metadata?
+
+        init(_ pane: RemoteSharedPane) {
+            id = pane.id
+            input = pane.input
+            history = pane.history
+        }
+    }
+
+    private struct PanesMessage: Equatable {
+        struct Item: Equatable {
+            let id: String
+            let title: String
+            let agent: Bool
+            let exited: Bool
+        }
+        let active: String
+        let items: [Item]
     }
 
     /// State the server queue needs synchronously. Every mutation and read is locked because the
@@ -131,10 +176,10 @@ enum RemoteInputResult: Equatable, Sendable {
     private static let maxHistoryBytes = 16_384
     private static let maxPastesPerSecond = 2
     private static let historyInterval: TimeInterval = 2
+    private static let maxSelectsPerSecond = 4
+    private static let scrollbackPauseText = "The Mac is showing scrollback. The phone view is paused."
     private let tunnel: RemoteTunnel
     private let readiness: RemoteTunnelReadiness
-    private let input: (String, Bool) -> RemoteInputResult
-    private let history: () -> String?
     private let now: () -> Date
     private let shared = SharedState()
     private let server: RemoteLoopbackServer
@@ -153,8 +198,9 @@ enum RemoteInputResult: Equatable, Sendable {
     private var helloTask: Task<Void, Never>?
     private var websocketID: ConnectionID?
     private var helloReceived = false
-    private var latestScreen: Screen?
-    private var screenVersion = 0
+    private var paneOrder: [String] = []
+    private var paneStates: [String: PaneState] = [:]
+    private var lastPanesMessage: PanesMessage?
     private var nextSeq = 1
     private var acked: (seq: Int, rows: RemoteScreenRows)?
     private var inFlight: (seq: Int, version: Int, sentAt: Date, rows: RemoteScreenRows)?
@@ -165,25 +211,78 @@ enum RemoteInputResult: Equatable, Sendable {
     private var pasteNoticeSent = false
     private var lastHistoryAt: Date?
     private var historyRateNoticeSent = false
-    private var scrollbackPaused = false
-    private var scrollbackPauseNoticeSent = false
+    private var selectTimes: [Date] = []
+    private var selectNoticeSent = false
     private var malformedCount = 0
     private var resyncCount = 0
 
+    var paneIDs: [String] { paneOrder }
+    private(set) var selectedPaneID: String?
+
     init(tunnel: RemoteTunnel,
          assets: @escaping (String) -> Data?,
-         input: @escaping (String, Bool) -> RemoteInputResult,
-         history: @escaping () -> String?,
+         panes: [RemoteSharedPane],
          now: @escaping () -> Date = Date.init,
          readiness: RemoteTunnelReadiness = RemoteTunnelProbe()) {
         self.tunnel = tunnel
         self.readiness = readiness
-        self.input = input
-        self.history = history
         self.now = now
         self.server = RemoteLoopbackServer()
-        shared.setAssets(assets)
-        server.setDelegate(self)
+        self.selectedPaneID = nil
+        self.shared.setAssets(assets)
+        self.server.setDelegate(self)
+        for pane in panes {
+            guard self.paneStates[pane.id] == nil, self.paneOrder.count < Self.maxPanes else { continue }
+            self.paneStates[pane.id] = PaneState(pane)
+            self.paneOrder.append(pane.id)
+        }
+        self.selectedPaneID = self.paneOrder.first
+    }
+
+    /// Existing single-pane initializer kept for tests/back-compat: one pane with id "1".
+    convenience init(tunnel: RemoteTunnel,
+                     assets: @escaping (String) -> Data?,
+                     input: @escaping (String, Bool) -> RemoteInputResult,
+                     history: @escaping () -> String?,
+                     now: @escaping () -> Date = Date.init,
+                     readiness: RemoteTunnelReadiness = RemoteTunnelProbe()) {
+        self.init(tunnel: tunnel, assets: assets,
+                  panes: [RemoteSharedPane(id: Self.defaultPaneID, input: input, history: history)],
+                  now: now, readiness: readiness)
+    }
+
+    @discardableResult
+    func addPane(_ pane: RemoteSharedPane) -> Bool {
+        guard !finished, paneStates[pane.id] == nil, paneOrder.count < Self.maxPanes else { return false }
+        paneStates[pane.id] = PaneState(pane)
+        paneOrder.append(pane.id)
+        if selectedPaneID == nil {
+            selectedPaneID = pane.id
+            if state == .live, helloReceived, let id = websocketID {
+                sendPanesIfNeeded(id: id)
+                sendScreenIfPossible()
+            }
+        } else if state == .live, helloReceived, let id = websocketID {
+            sendPanesIfNeeded(id: id)
+        }
+        return true
+    }
+
+    func removePane(id: String) {
+        guard !finished, paneStates[id] != nil else { return }
+        let wasSelected = selectedPaneID == id
+        paneStates.removeValue(forKey: id)
+        paneOrder.removeAll { $0 == id }
+        if paneOrder.isEmpty {
+            selectedPaneID = nil
+            end(.stopped)
+            return
+        }
+        if wasSelected {
+            switchSelectedPane(to: paneOrder[0])
+        } else if state == .live, helloReceived, let conn = websocketID {
+            sendPanesIfNeeded(id: conn)
+        }
     }
 
     func start() {
@@ -203,6 +302,7 @@ enum RemoteInputResult: Equatable, Sendable {
     func allow() {
         guard isAwaitingApproval else { return }
         setState(.live)
+        if let id = websocketID { sendPanesIfNeeded(id: id) }
         sendScreenIfPossible()
     }
 
@@ -228,27 +328,38 @@ enum RemoteInputResult: Equatable, Sendable {
         stopRuntime(terminating: terminating)
         websocketID = nil
         helloReceived = false
+        lastPanesMessage = nil
         acked = nil
         inFlight = nil
         unackedSince = nil
         setState(.ended(reason))
     }
 
-    func updateScreen(_ snapshot: Snapshot, appearance: RenderAppearance) {
-        guard !finished else { return }
+    func updateScreen(_ snapshot: Snapshot, appearance: RenderAppearance,
+                      pane paneID: String = RemoteShareSession.defaultPaneID) {
+        guard !finished, let pane = paneStates[paneID] else { return }
+        let isSelected = paneID == selectedPaneID
+        // Metadata is recorded even while scrollback pauses the stream so title, agent and exit
+        // state stay current on the phone pane list.
+        pane.latestMetadata = Self.metadata(for: snapshot)
+        if pane.reported != pane.latestMetadata, state == .live, helloReceived, let id = websocketID {
+            sendPanesIfNeeded(id: id)
+        }
         if snapshot.offset > 0 {
-            scrollbackPaused = true
-            if state == .live, !scrollbackPauseNoticeSent, helloReceived, let id = websocketID {
-                scrollbackPauseNoticeSent = true
-                send(RemoteScreen.message("notice", ["text": "The Mac is showing scrollback. The phone view is paused."]), on: id)
+            pane.scrollbackPaused = true
+            if isSelected, state == .live, !pane.scrollbackPauseNoticeSent, helloReceived, let id = websocketID {
+                pane.scrollbackPauseNoticeSent = true
+                send(RemoteScreen.message("notice", ["text": Self.scrollbackPauseText]), on: id)
             }
             return
         }
-        scrollbackPaused = false
-        scrollbackPauseNoticeSent = false
-        screenVersion &+= 1
-        latestScreen = Screen(snapshot: snapshot, appearance: appearance)
-        sendScreenIfPossible()
+        pane.scrollbackPaused = false
+        pane.scrollbackPauseNoticeSent = false
+        pane.screenVersion &+= 1
+        pane.screen = Screen(snapshot: snapshot, appearance: appearance)
+        if isSelected {
+            sendScreenIfPossible()
+        }
     }
 
     // MARK: Tunnel and server lifecycle
@@ -330,6 +441,7 @@ enum RemoteInputResult: Equatable, Sendable {
         stopRuntime()
         websocketID = nil
         helloReceived = false
+        lastPanesMessage = nil
         acked = nil
         inFlight = nil
         unackedSince = nil
@@ -349,8 +461,13 @@ enum RemoteInputResult: Equatable, Sendable {
         pasteNoticeSent = false
         lastHistoryAt = nil
         historyRateNoticeSent = false
-        scrollbackPaused = false
-        scrollbackPauseNoticeSent = false
+        selectTimes.removeAll()
+        selectNoticeSent = false
+        lastPanesMessage = nil
+        for pane in paneStates.values {
+            pane.scrollbackPaused = false
+            pane.scrollbackPauseNoticeSent = false
+        }
         pairedAt = nil
         shared.revoke()
         if terminating {
@@ -431,6 +548,7 @@ enum RemoteInputResult: Equatable, Sendable {
         guard !finished, websocketID == id else { return }
         if !helloReceived {
             guard let object = Self.parseObject(text), object["t"] as? String == "hello",
+                  Self.jsonInt(object["v"]) == 2,
                   let ticket = object["ticket"] as? String, shared.consumeTicket(ticket) else {
                 server.close(id, code: 1008, reason: "hello required")
                 return
@@ -451,9 +569,11 @@ enum RemoteInputResult: Equatable, Sendable {
         case "input":
             handleInput(object, id: id)
         case "history":
-            handleHistory(id)
+            handleHistory(object, id: id)
         case "paste":
             handlePaste(object, id: id)
+        case "select":
+            handleSelect(object, id: id)
         case "ping":
             shared.touch()
             send(RemoteScreen.message("pong"), on: id)
@@ -472,6 +592,7 @@ enum RemoteInputResult: Equatable, Sendable {
 
     private func afterHello(_ id: ConnectionID) {
         if state == .live {
+            sendPanesIfNeeded(id: id)
             sendScreenIfPossible()
             return
         }
@@ -483,12 +604,27 @@ enum RemoteInputResult: Equatable, Sendable {
         send(RemoteScreen.message("pending", ["code": code]), on: id)
     }
 
+    /// Resolves an optional `pane` field on input/paste/history. A missing field targets the
+    /// selected pane; a string for another pane drops the message silently; a non-string is
+    /// malformed.
+    private func resolvePane(_ object: [String: Any], id: ConnectionID) -> PaneState? {
+        guard let selected = selectedPaneID, let pane = paneStates[selected] else { return nil }
+        guard let raw = object["pane"] else { return pane }
+        guard let paneID = raw as? String else {
+            malformed(id)
+            return nil
+        }
+        guard paneID == selected else { return nil }
+        return pane
+    }
+
     private func handleInput(_ object: [String: Any], id: ConnectionID) {
         guard state == .live, helloReceived else { return }
         guard shared.authenticateStoredCookie() else {
             end(.expired)
             return
         }
+        guard let target = resolvePane(object, id: id) else { return }
         guard let data = object["data"] as? String else {
             malformed(id)
             return
@@ -498,7 +634,7 @@ enum RemoteInputResult: Equatable, Sendable {
             return
         }
         guard takeInputRateSlot(id) else { return }
-        sendInputResult(input(data, false), id: id)
+        sendInputResult(target.input(data, false), id: id)
     }
 
     private func handlePaste(_ object: [String: Any], id: ConnectionID) {
@@ -507,6 +643,7 @@ enum RemoteInputResult: Equatable, Sendable {
             end(.expired)
             return
         }
+        guard let target = resolvePane(object, id: id) else { return }
         guard let data = object["data"] as? String else {
             malformed(id)
             return
@@ -534,15 +671,16 @@ enum RemoteInputResult: Equatable, Sendable {
         pasteNoticeSent = false
         inputTimes.append(current)
         rateNoticeSent = false
-        sendInputResult(input(data, true), id: id)
+        sendInputResult(target.input(data, true), id: id)
     }
 
-    private func handleHistory(_ id: ConnectionID) {
+    private func handleHistory(_ object: [String: Any], id: ConnectionID) {
         guard state == .live, helloReceived else { return }
         guard shared.authenticateStoredCookie() else {
             end(.expired)
             return
         }
+        guard let target = resolvePane(object, id: id) else { return }
         let current = now()
         if let last = lastHistoryAt, current.timeIntervalSince(last) < Self.historyInterval {
             if !historyRateNoticeSent {
@@ -553,11 +691,46 @@ enum RemoteInputResult: Equatable, Sendable {
         }
         lastHistoryAt = current
         historyRateNoticeSent = false
-        guard let text = history() else {
+        guard let text = target.history() else {
             send(RemoteScreen.message("notice", ["text": "History is not available."]), on: id)
             return
         }
-        send(RemoteScreen.message("history", ["text": Self.boundedHistory(text)]), on: id)
+        send(RemoteScreen.message("history", ["text": Self.boundedHistory(text), "pane": target.id]), on: id)
+    }
+
+    private func handleSelect(_ object: [String: Any], id: ConnectionID) {
+        guard state == .live, helloReceived else { return }
+        guard shared.authenticateStoredCookie() else {
+            end(.expired)
+            return
+        }
+        guard let raw = object["pane"], let paneID = raw as? String else {
+            malformed(id)
+            return
+        }
+        guard paneStates[paneID] != nil else {
+            malformed(id)
+            sendPanesIfNeeded(id: id, force: true)
+            repaintSelectedPane()
+            return
+        }
+        let current = now()
+        guard selectWindowHasRoom(current) else {
+            if !selectNoticeSent {
+                selectNoticeSent = true
+                send(RemoteScreen.message("notice", ["text": "Switching panes too fast."]), on: id)
+            }
+            sendPanesIfNeeded(id: id, force: true)
+            repaintSelectedPane()
+            return
+        }
+        selectTimes.append(current)
+        selectNoticeSent = false
+        if paneID == selectedPaneID {
+            handleResync(id)
+        } else {
+            switchSelectedPane(to: paneID)
+        }
     }
 
     private func takeInputRateSlot(_ id: ConnectionID) -> Bool {
@@ -596,6 +769,16 @@ enum RemoteInputResult: Equatable, Sendable {
         return pasteTimes.count < Self.maxPastesPerSecond
     }
 
+    private func selectWindowHasRoom(_ current: Date) -> Bool {
+        let cutoff = current.addingTimeInterval(-1)
+        if let keep = selectTimes.firstIndex(where: { cutoff < $0 }) {
+            if keep > 0 { selectTimes.removeFirst(keep) }
+        } else {
+            selectTimes.removeAll()
+        }
+        return selectTimes.count < Self.maxSelectsPerSecond
+    }
+
     private func sendInputResult(_ result: RemoteInputResult, id: ConnectionID) {
         switch result {
         case .sent:
@@ -626,7 +809,9 @@ enum RemoteInputResult: Equatable, Sendable {
         inFlight = nil
         acked = (seq, current.rows)
         unackedSince = nil
-        if screenVersion > current.version { sendScreenIfPossible() }
+        if let paneID = selectedPaneID, let pane = paneStates[paneID], pane.screenVersion > current.version {
+            sendScreenIfPossible()
+        }
     }
 
     private func handleResync(_ id: ConnectionID) {
@@ -642,9 +827,19 @@ enum RemoteInputResult: Equatable, Sendable {
 
     /// A missing ack resends the latest screen as a full frame instead of ending the share.
     private func resendLatestScreenFull() {
-        guard state == .live, helloReceived, websocketID != nil, latestScreen != nil else { return }
+        guard state == .live, helloReceived, let paneID = selectedPaneID,
+              paneStates[paneID]?.screen != nil else { return }
         acked = nil
         inFlight = nil
+        sendScreenIfPossible()
+    }
+
+    /// After a rejected select the phone discards its buffer and snaps back to the active pane, so
+    /// always send a full frame of that pane even when its rows match the last acked frame.
+    private func repaintSelectedPane() {
+        acked = nil
+        inFlight = nil
+        unackedSince = nil
         sendScreenIfPossible()
     }
 
@@ -654,28 +849,97 @@ enum RemoteInputResult: Equatable, Sendable {
             end(.expired)
             return
         }
-        guard !scrollbackPaused else {
-            if !scrollbackPauseNoticeSent, helloReceived, let id = websocketID {
-                scrollbackPauseNoticeSent = true
-                send(RemoteScreen.message("notice", ["text": "The Mac is showing scrollback. The phone view is paused."]), on: id)
+        guard let paneID = selectedPaneID, let pane = paneStates[paneID] else { return }
+        guard !pane.scrollbackPaused else {
+            if !pane.scrollbackPauseNoticeSent, helloReceived, let id = websocketID {
+                pane.scrollbackPauseNoticeSent = true
+                send(RemoteScreen.message("notice", ["text": Self.scrollbackPauseText]), on: id)
             }
             return
         }
-        guard helloReceived, inFlight == nil, let id = websocketID, let screen = latestScreen else { return }
+        guard helloReceived, inFlight == nil, let id = websocketID, let screen = pane.screen else { return }
         let rows = RemoteScreen.encodedRows(screen.snapshot, appearance: screen.appearance)
         if let acked, RemoteScreen.isUnchanged(rows, from: acked.rows) { return }
         let seq = nextSeq
         let data: Data
         if let acked {
-            data = RemoteScreen.frame(rows, seq: seq, base: acked.rows, baseSeq: acked.seq)
+            data = RemoteScreen.frame(rows, seq: seq, base: acked.rows, baseSeq: acked.seq, pane: paneID)
         } else {
-            data = RemoteScreen.frame(rows, seq: seq, base: nil, baseSeq: 0)
+            data = RemoteScreen.frame(rows, seq: seq, base: nil, baseSeq: 0, pane: paneID)
         }
         nextSeq += 1
         let sentAt = now()
-        inFlight = (seq, screenVersion, sentAt, rows)
+        inFlight = (seq, pane.screenVersion, sentAt, rows)
         if unackedSince == nil { unackedSince = sentAt }
         send(data, on: id)
+    }
+
+    private func switchSelectedPane(to paneID: String) {
+        guard let pane = paneStates[paneID] else { return }
+        selectedPaneID = paneID
+        acked = nil
+        inFlight = nil
+        unackedSince = nil
+        pane.scrollbackPauseNoticeSent = false
+        guard state == .live, helloReceived, let id = websocketID else { return }
+        sendPanesIfNeeded(id: id)
+        sendScreenIfPossible()
+    }
+
+    private static func metadata(for snapshot: Snapshot) -> PaneState.Metadata {
+        PaneState.Metadata(
+            title: truncatedTitle(snapshot.title),
+            agent: snapshot.control?.agent == true,
+            exited: snapshot.exited
+        )
+    }
+
+    private static func metadata(for pane: PaneState) -> PaneState.Metadata {
+        pane.latestMetadata
+    }
+
+    /// Same 1024-UTF-16-unit rule as `RemoteScreen.maxTitle`.
+    private static func truncatedTitle(_ value: String) -> String {
+        guard value.utf16.count > RemoteScreen.maxTitle else { return value }
+        var result = ""
+        var units = 0
+        for character in value {
+            let count = String(character).utf16.count
+            if units + count > RemoteScreen.maxTitle { break }
+            result.append(character)
+            units += count
+        }
+        return result
+    }
+
+    private func currentPanesMessage() -> PanesMessage? {
+        guard let active = selectedPaneID else { return nil }
+        var items: [PanesMessage.Item] = []
+        for id in paneOrder {
+            guard let pane = paneStates[id] else { continue }
+            let meta = Self.metadata(for: pane)
+            items.append(PanesMessage.Item(id: id, title: meta.title, agent: meta.agent, exited: meta.exited))
+        }
+        guard !items.isEmpty else { return nil }
+        return PanesMessage(active: active, items: items)
+    }
+
+    private func sendPanesIfNeeded(id: ConnectionID, force: Bool = false) {
+        guard state == .live, helloReceived, websocketID == id else { return }
+        guard shared.authenticateStoredCookie() else {
+            end(.expired)
+            return
+        }
+        guard let message = currentPanesMessage(), force || message != lastPanesMessage else { return }
+        lastPanesMessage = message
+        for id in paneOrder {
+            guard let pane = paneStates[id] else { continue }
+            pane.reported = Self.metadata(for: pane)
+        }
+        let items: [[String: Any]] = message.items.map {
+            ["id": $0.id, "title": $0.title, "agent": $0.agent, "exited": $0.exited]
+        }
+        send(RemoteScreen.message("panes", ["active": message.active, "items": items]), on: id)
     }
 
     private func malformed(_ id: ConnectionID) {
@@ -702,6 +966,10 @@ enum RemoteInputResult: Equatable, Sendable {
         pasteNoticeSent = false
         lastHistoryAt = nil
         historyRateNoticeSent = false
+        selectTimes.removeAll()
+        selectNoticeSent = false
+        lastPanesMessage = nil
+        for pane in paneStates.values { pane.reported = nil }
         acked = nil
         inFlight = nil
         unackedSince = nil

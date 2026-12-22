@@ -900,6 +900,27 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(RemoteInputMapping.translate("x", appCursor: true), "x")
     }
 
+    func testRemoteInputMappingTranslatesHomeAndEndInBothModes() {
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}[H", appCursor: true), "\u{1b}OH")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}[F", appCursor: true), "\u{1b}OF")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}[H", appCursor: false), "\u{1b}[H")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}[F", appCursor: false), "\u{1b}[F")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}[5~", appCursor: true), "\u{1b}[5~")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}[6~", appCursor: true), "\u{1b}[6~")
+    }
+
+    func testRemoteInputMappingTranslatesAltModifiedSequencesInApplicationCursorMode() {
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[A", appCursor: true), "\u{1b}\u{1b}OA")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[B", appCursor: true), "\u{1b}\u{1b}OB")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[C", appCursor: true), "\u{1b}\u{1b}OC")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[D", appCursor: true), "\u{1b}\u{1b}OD")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[H", appCursor: true), "\u{1b}\u{1b}OH")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[F", appCursor: true), "\u{1b}\u{1b}OF")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[A", appCursor: false), "\u{1b}\u{1b}[A")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[H", appCursor: false), "\u{1b}\u{1b}[H")
+        XCTAssertEqual(RemoteInputMapping.translate("\u{1b}\u{1b}[5~", appCursor: true), "\u{1b}\u{1b}[5~")
+    }
+
     // MARK: CloudflaredLocator
 
     func testCloudflaredTunnelURLFromLogLines() {

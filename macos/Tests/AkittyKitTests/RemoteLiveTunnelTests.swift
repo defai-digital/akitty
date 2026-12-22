@@ -83,7 +83,7 @@ final class RemoteLiveTunnelTests: XCTestCase {
             let task = urlSession.webSocketTask(with: upgrade)
             task.resume()
             socket = task
-            try await task.send(.string(#"{"t":"hello","ticket":"\#(ticket)"}"#))
+            try await task.send(.string(#"{"t":"hello","ticket":"\#(ticket)","v":2}"#))
             let pending = try await receiveJSON(task)
             XCTAssertEqual(pending["t"] as? String, "pending")
             XCTAssertEqual(pending["code"] as? String, code)
