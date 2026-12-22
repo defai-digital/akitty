@@ -131,26 +131,70 @@ def run(helper, cycles, sample_maps, work):
             record("idle", idle[-1])
 
     args = SimpleNamespace(helper=helper, workspaces=8, panes=4, cycles=cycles, seconds=6,
-                           interval=.5, reattach_every=3, muse_echo=None, verify_overlap=False)
+                           interval=.5, reattach_every=3, muse_echo=None, verify_overlap=False, record_cadence=True)
     # Use one counter reader from startup through the end of the idle interval.
     data = soak["run"](args, work, read_resources=measure, observe_shutdown=observe,
                        daemon_env={"PATH": "/bin:/usr/bin"})
     data["daemon_after"] = {key: idle[-1][key] for key in data["daemon_baseline"]}
-    data.update(schema="workspace-shutdown-1", cycles=cycles, seconds_per_cycle=args.seconds,
+    data.update(schema="workspace-shutdown-2", cycles=cycles, seconds_per_cycle=args.seconds,
                 interval_seconds=args.interval, reattach_every=args.reattach_every,
                 maps=maps, idle=idle, elapsed_includes_idle=True, vmmap=sample_maps)
     return data
 
 
+def check_workers(data):
+    """Reconcile completed batches with both aggregate counters before reporting cadence."""
+    rows = data["cycle_samples"]
+    if data.get("schema", "workspace-shutdown-1") == "workspace-shutdown-1":
+        if any("workers" in row for row in rows):
+            raise ValueError("Unexpected worker samples in a legacy report")
+        return None
+    if data["schema"] != "workspace-shutdown-2":
+        raise ValueError("Unknown shutdown report format")
+    fields = {"workspace", "batches", "reattachments", "ready_ms", "last_send_ms",
+              "max_batch_ms", "max_reattach_ms", "max_gap_ms"}
+    batches = reattachments = 0
+    first = None
+    for row in rows:
+        workers = row.get("workers")
+        if not isinstance(workers, list) or len(workers) != data["workspaces"]:
+            raise ValueError("Missing per-workspace shutdown observations")
+        for index, worker in enumerate(workers):
+            if (not isinstance(worker, dict) or worker.keys() != fields
+                    or any(type(v) is not int or not 0 <= v < 2**31 for v in worker.values())
+                    or worker["workspace"] != index or not 1 <= worker["batches"] <= 12
+                    or worker["reattachments"] != worker["batches"] // data["reattach_every"]
+                    or not worker["ready_ms"] <= worker["last_send_ms"] < 1000 * data["seconds_per_cycle"]):
+                raise ValueError("Invalid shutdown worker counters or timing")
+            batches += worker["batches"]
+            reattachments += worker["reattachments"]
+            if first is None and worker["batches"] < 12:
+                first = dict(cycle=row["cycle"], workspace=index, batches=worker["batches"],
+                             reattachments=worker["reattachments"])
+    if (data["verified_output_samples"] != batches * data["panes_per_workspace"]
+            or data["verified_reattachments"] != reattachments):
+        raise ValueError("Shutdown worker counts disagree with totals")
+    return first
+
+
 def review(data):
     cycles = data["cycles"]
-    if (data["result"] != "pass" or not data["elapsed_includes_idle"] or
+    if (type(cycles) is not int or cycles not in CYCLES or data["result"] != "pass" or
+            data["elapsed_includes_idle"] is not True or
             (data["workspaces"], data["panes_per_workspace"], data["seconds_per_cycle"],
              data["interval_seconds"], data["reattach_every"]) != (8, 4, 6, .5, 3) or
-            cycles not in CYCLES or len(data["cycle_samples"]) != cycles or
-            [row["scheduled"] for row in data["idle"]] != idle_offsets(cycles) or
-            data["verified_output_samples"] != sum(data["input_to_snapshot_histogram_upper_ms"].values())):
+            len(data["cycle_samples"]) != cycles or
+            [row["scheduled"] for row in data["idle"]] != idle_offsets(cycles)):
         raise ValueError("Incomplete shutdown observations")
+    histogram = data.get("input_to_snapshot_histogram_upper_ms")
+    buckets = {str(bound) for bound in soak["BUCKETS_MS"]} | {"over"}
+    if (any(type(data.get(k)) is not int for k in ("verified_output_samples", "verified_reattachments"))
+            or not 0 < data["verified_output_samples"] <= 384 * cycles
+            or not 0 <= data["verified_reattachments"] <= 32 * cycles
+            or not isinstance(histogram, dict) or not histogram.keys() <= buckets
+            or any(type(v) is not int or not 0 <= v <= 384 * cycles for v in histogram.values())
+            or data["verified_output_samples"] != sum(histogram.values())):
+        raise ValueError("Invalid shutdown totals or timing histogram")
     baseline = data.get("daemon_baseline")
     points = data["cycle_samples"] + data["idle"]
     # A malformed initial count could otherwise hide leaked descriptors or threads.
@@ -158,6 +202,9 @@ def review(data):
            for row in [baseline, *points] for key in (*MEASURES, "threads", "descriptors")):
         raise ValueError("Expected positive resource counters")
     result = summarize(data["cycle_samples"])
+    first = check_workers(data)
+    if first is not None:
+        result["first_shortfall"] = first
     flags = result["flags"]
     if data["verified_output_samples"] != 384 * cycles or data["verified_reattachments"] != 32 * cycles:
         flags.append("cadence")

@@ -339,6 +339,41 @@ def on_hangup(*_):
                     mock.patch("time.monotonic", side_effect=[0, 11]), self.assertRaises(TimeoutError):
                 shutdown(SimpleNamespace(pid=555), None, 0, before, None, {987})
 
+    def test_shutdown_observer_locates_a_late_start_without_changing_the_worker_deadline(self):
+        soak = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))
+        run, original = soak["run"], soak["open_workspace"]
+        args = SimpleNamespace(helper=COMMAND[-1], workspaces=2, panes=2, cycles=2, seconds=1,
+                               interval=.25, reattach_every=2, muse_echo=None, verify_overlap=False,
+                               record_cadence=True)
+        delayed = False
+
+        def opened(*items):
+            nonlocal delayed
+            result = original(*items)
+            if items[1] == "soak-1" and not delayed:
+                delayed = True
+                time.sleep(.35)
+            return result
+
+        recorded = []
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp, \
+                mock.patch.dict(run.__globals__, open_workspace=opened):
+            report = run(args, Path(tmp), observe_shutdown=lambda _, row: recorded.append(json.loads(json.dumps(row))))
+        self.assertEqual(recorded, report["cycle_samples"])
+        workers = [w for r in recorded for w in r["workers"]]
+        self.assertEqual([w["workspace"] for w in workers], [0, 1, 0, 1])
+        self.assertLessEqual(workers[1]["batches"], 3)
+        self.assertGreaterEqual(workers[1]["ready_ms"], 350)
+        self.assertEqual(sum(w["batches"] for w in workers) * 2, report["verified_output_samples"])
+        self.assertEqual(sum(w["reattachments"] for w in workers), report["verified_reattachments"])
+        for worker in workers:
+            self.assertEqual(worker["reattachments"], worker["batches"] // 2)
+            self.assertLessEqual(worker["ready_ms"], worker["last_send_ms"])
+            self.assertLess(worker["last_send_ms"], 1000)
+            self.assertEqual(set(worker), {"workspace", "batches", "reattachments", "ready_ms",
+                                          "last_send_ms", "max_batch_ms", "max_reattach_ms", "max_gap_ms"})
+            self.assertTrue(all(type(v) is int and v >= 0 for v in worker.values()))
+
     def test_failed_shutdown_measurement_still_reaps_the_private_daemon(self):
         soak = runpy.run_path(str(ROOT / "scripts/workspace-soak.py"))
         run = soak["run"]

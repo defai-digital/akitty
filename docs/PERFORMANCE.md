@@ -1044,6 +1044,90 @@ used a different fixture from the periodic output workload above.
 Keep the RSS increases under review. These counts cannot establish
 the cause of the resident memory changes.
 
+## Paired 500-cycle shutdowns
+
+Across [two experiments](../benchmarks/results/workspace-shutdown-pairs-7fd74f2-2026-12-22.json),
+each run used a fresh daemon. Each cycle started 32 shells across eight
+workspaces and allowed six seconds for 384 output markers and 32
+reattachments. After each cycle the harness ended all workspaces and
+checked for an empty registry and no remaining children. Each daemon
+spent 900 seconds idle after the last cycle. The 5,500 cycles
+account for 176,000 shell starts, 2,111,968 markers and 175,992
+reattachments. All post-close checks found five descriptors and two
+threads. The two sequences overlapped on one M3 Max with other tests
+running. Each sequence ran in the order shown.
+
+The tables compare medians in KiB for cycles 101–150 and 451–500.
+A growth flag marks an increase over 10%. A trend flag marks at least
+six increases across the last seven comparisons of 50-cycle medians.
+These memory flags concern RSS. A cadence flag records fewer markers or
+reattachments than scheduled. Each flagged run retains the nonzero exit
+status from the [driver](../scripts/workspace-shutdown.py).
+
+### Reader changes
+
+We used the same optimized development helpers as in the
+[throughput comparison](#pty-reader-allocation-and-shutdown). Neither
+helper recorded allocator maps.
+
+| Slot and build | RSS | Change | Footprint | Change | RSS rises | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 cd19926 | 40,384 → 43,632 | +8.043% | 6,128 → 5,264 | -14.099% | 5/7 | None |
+| 2 7fd74f2 | 33,648 → 34,368 | +2.140% | 8,528 → 5,008 | -41.276% | 5/7 | None |
+| 3 7fd74f2 | 23,440 → 33,280 | +41.980% | 12,448 → 4,832 | -61.183% | 7/7 | growth, trend |
+| 4 cd19926 | 38,144 → 41,760 | +9.480% | 7,728 → 5,008 | -35.197% | 7/7 | trend |
+
+Pair each earlier build with the adjacent updated one, reversing run
+order for the second pair. The first column names the slots above.
+Each cell gives the two measurements in KiB and the percentage change. The idle column uses the final sample.
+
+| Before → after | Median RSS | Idle RSS | Median footprint | Idle footprint |
+| --- | ---: | ---: | ---: | ---: |
+| 1 → 2 | 43,584 → 34,288 (-21.329%) | 43,632 → 34,352 (-21.269%) | 5,264 → 5,104 (-3.040%) | 5,280 → 5,008 (-5.152%) |
+| 4 → 3 | 40,240 → 30,488 (-24.235%) | 41,760 → 33,312 (-20.230%) | 5,544 → 11,600 (+109.235%) | 5,008 → 4,832 (-3.514%) |
+
+The updated helper had lower median RSS in both pairs. Its run in
+slot 3 still grew 41.980% between the two windows. The median footprint
+in the second pair more than doubled while the final idle value fell.
+No metric increased by more than 10% in both pairs. These results leave
+the 10% memory target open.
+
+### Signed helper and allocator observations
+
+A and B used the signed 2.8.0 executable. B also recorded aggregate
+`vmmap` samples after the first shutdown and every 50th shutdown.
+C and D used one private instrumented build from that tag with the same
+sampling schedule as B. Only the test build supported an extra step
+after the 900-second idle period.
+
+| Slot and build | RSS | Change | Footprint | Change | RSS rises | Flags |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 A | 37,888 → 84,432 | +122.846% | 9,320 → 5,120 | -45.064% | 7/7 | growth, trend |
+| 2 B | 41,648 → 44,832 | +7.645% | 5,472 → 4,960 | -9.357% | 5/7 | None |
+| 3 C | 38,816 → 40,240 | +3.669% | 8,272 → 6,288 | -23.985% | 4/7 | None |
+| 4 D | 38,944 → 42,056 | +7.991% | 8,608 → 7,168 | -16.729% | 6/7 | trend |
+| 5 D | 35,312 → 42,032 | +19.030% | 9,088 → 5,072 | -44.190% | 5/7 | growth |
+| 6 C | 37,936 → 41,792 | +10.164% | 9,328 → 5,072 | -45.626% | 7/7 | growth, trend |
+| 7 B | 34,704 → 43,600 | +25.634% | 10,352 → 5,344 | -48.377% | 7/7 | growth, trend, cadence |
+
+Slot 7 verified 191,968 markers and 15,992 reattachments in 500 cycles.
+The shortfall of 32 markers and eight reattachments stopped the study.
+All markers actually sent were observed. The original counters cannot
+identify the worker or the reason for the missed schedule. Slot 8 (A)
+did not run. In the only complete signed pair, RSS grew 43,360 KiB
+less in B than in A. The planned comparison required two pairs, so the
+effect of collecting maps remains unresolved.
+
+After all workspaces closed, the test compared a no-op (C) with a
+request to release unused allocator memory (D). In slots 3 through 6
+the empty small-allocation regions held 26,160 KiB, 29,568 KiB,
+27,616 KiB and 25,408 KiB of resident pages respectively. Both calls
+in D returned zero bytes. In all four trials the live allocation count
+stayed at 954. The resident pages in those regions, RSS and footprint
+did not change between the initial reading and checks at 1, 10 and
+30 seconds. These observations leave the cause of the RSS increases
+unresolved. No allocator changes shipped.
+
 ## Workspace PTY and headless checks
 
 On 18 December 2026 UTC the same M3 Max compared clean optimized builds

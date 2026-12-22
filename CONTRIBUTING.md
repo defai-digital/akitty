@@ -415,7 +415,17 @@ It flags six or more rises in live counts across any eight consecutive
 map samples. A cadence flag means the run differed from the expected
 384 markers and 32 group reattachments per cycle.
 Slow startup alone can change these counts even with complete cleanup.
-These checks alone cannot establish a leak or qualify continuous use.
+
+In `workspace-shutdown-2`, check `review.first_shortfall` for the first
+cycle and zero-based workspace index that missed a batch. Each cycle's
+`workers` list gives batch and reattachment counts, first and last send
+offsets (`ready_ms` and `last_send_ms`), and the longest batch, reattachment
+and gap between sends in milliseconds. Each worker's six seconds include
+setup. A batch covers four shells. The diagnostic checks these counts
+against the run totals and latency histogram. Older reports have only
+aggregate counts. Neither format records terminal contents in these
+measurements. These checks alone cannot establish a leak or qualify
+continuous use.
 
 #### Check system sleep and wake
 

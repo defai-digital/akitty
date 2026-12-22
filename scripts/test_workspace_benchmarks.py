@@ -631,6 +631,61 @@ class ShutdownMeasurements(unittest.TestCase):
         self.assertEqual(json.loads(journal.getvalue()), ["review", incomplete])
         self.assertEqual(json.loads(output.getvalue())["review"], incomplete)
 
+    def worker_report(self):
+        base = dict(rss_kib=22240, physical_footprint_kib=12912, descriptors=5, threads=2)
+        timing = dict(ready_ms=20, last_send_ms=5560, max_batch_ms=7, max_reattach_ms=10, max_gap_ms=517)
+        cycles = [dict(base, cycle=i, workers=[dict(workspace=n, batches=12, reattachments=4, **timing)
+                                               for n in range(8)]) for i in (1, 2)]
+        return dict(result="pass", schema="workspace-shutdown-2", cycles=2, workspaces=8, panes_per_workspace=4,
+                    cycle_samples=cycles, daemon_baseline=base, maps=[], vmmap=False, elapsed_includes_idle=True,
+                    idle=[dict(base, seconds=i, scheduled=i) for i in (0, 1, 3)],
+                    seconds_per_cycle=6, interval_seconds=.5, reattach_every=3,
+                    verified_reattachments=64, verified_output_samples=768, input_to_snapshot_histogram_upper_ms={"10": 768})
+
+    def test_worker_records_preserve_smoke_and_locate_a_short_workspace(self):
+        review = shutdown["review"]
+        report = self.worker_report()
+        self.assertEqual(review(report), dict(flags=[], series={}, assessment="smoke only"))
+        report["cycle_samples"][1]["workers"][3].update(batches=11, reattachments=3, ready_ms=550, last_send_ms=5600)
+        report.update(verified_output_samples=764, verified_reattachments=63, input_to_snapshot_histogram_upper_ms={"10": 764})
+        result = review(report)
+        self.assertEqual(result["flags"], ["cadence"])
+        self.assertEqual(result["assessment"], "inspect")
+        self.assertEqual(result["first_shortfall"], dict(cycle=2, workspace=3, batches=11, reattachments=3))
+
+    def test_invalid_worker_records_and_totals_raise_value_error(self):
+        edits = [
+            lambda r: r["cycle_samples"][1].pop("workers"),
+            lambda r: r["cycle_samples"][0]["workers"].pop(),
+            lambda r: r["cycle_samples"][0]["workers"].reverse(),
+            lambda r: r["cycle_samples"][0]["workers"][1].update(workspace=True),
+            lambda r: r["cycle_samples"][0]["workers"][0].update(batches=12.0),
+            lambda r: r["cycle_samples"][0]["workers"][0].update(batches=11, reattachments=3),
+            lambda r: r["cycle_samples"][0]["workers"][0].update(reattachments=5),
+            lambda r: r["cycle_samples"][0]["workers"][0].update(ready_ms=5700),
+            lambda r: r["cycle_samples"][0]["workers"][0].update(last_send_ms=6000),
+            lambda r: r.update(verified_output_samples=772, input_to_snapshot_histogram_upper_ms={"10": 772}),
+            lambda r: r.update(verified_reattachments=65),
+            lambda r: r.update(cycles=2.0),
+            lambda r: r.update(elapsed_includes_idle=1),
+            lambda r: r.update(verified_reattachments=64.0),
+            lambda r: r.update(verified_output_samples=768.0),
+            lambda r: r.update(input_to_snapshot_histogram_upper_ms={"10": 767, "25": True}),
+            lambda r: r.update(input_to_snapshot_histogram_upper_ms={"10": 769, "25": -1}),
+            lambda r: r.update(input_to_snapshot_histogram_upper_ms={"10": 768.0}),
+            lambda r: r.update(input_to_snapshot_histogram_upper_ms={"unknown": 768}),
+            lambda r: r.update(input_to_snapshot_histogram_upper_ms=None),
+            lambda r: r.update(schema="workspace-shutdown-1"),
+        ]
+        for field in ("ready_ms", "last_send_ms", "max_batch_ms", "max_reattach_ms", "max_gap_ms"):
+            for invalid in (-1, True, False, 1.5, 2**40):
+                edits.append(lambda r, k=field, v=invalid: r["cycle_samples"][0]["workers"][4].update({k: v}))
+        for index, edit in enumerate(edits):
+            with self.subTest(case=index), self.assertRaises(ValueError):
+                report = self.worker_report()
+                edit(report)
+                shutdown["review"](report)
+
     def test_allocator_snapshot_keeps_only_numeric_columns_and_reports_missing_data(self):
         reader = shutdown["allocator_sample"]
         output = ("Malloc Small (empty)   2303 386 386 0 0 0 0 9  see MALLOC ZONE table below\n"
@@ -1210,6 +1265,95 @@ class WorkspaceBenchmarks(unittest.TestCase):
                     self.assertIn(f"{value:+.3f}%", text)
             if key in ("active_live_bytes", "active_slots"):
                 self.assertIn(f"| {median(a):,.0f} | {median(b):,.0f} | {median(changes):+.3f}% |", text)
+
+    def test_shutdown_pairs_retain_each_run_and_distinguish_the_two_experiments(self):
+        path = RESULTS / "workspace-shutdown-pairs-7fd74f2-2026-12-22.json"
+        data = json.loads(path.read_bytes())
+        text = performance_section("Paired 500-cycle shutdowns")
+        self.assertIn(f"(../benchmarks/results/{path.name})", text)
+        self.assertEqual(data["schema"], "workspace-shutdown-pairs-1")
+        prior = json.loads((RESULTS / "pty-reader-7fd74f2-2026-12-21.json").read_bytes())
+        signed = json.loads((RESULTS / "workspace-cleanup-3483855-2026-12-21.json").read_bytes())
+        control = data["observer"][2]["report"]
+        self.assertNotEqual(control["helper_sha256"], signed["helper_sha256"])
+        self.assertEqual(data["observer_interruption"], {
+            "planned": "ABCDDCBA", "stopped_at": "7-B", "reason": "cadence", "not_run": ["8-A"],
+            "completed_pairs": 1, "missing_scheduled_markers": 32, "missing_scheduled_reattachments": 8,
+        })
+        for study, order in (("reader", "ABBA"), ("observer", "ABCDDCB")):
+            trials = data[study]
+            self.assertEqual([t["arm"] for t in trials], list(order))
+            previous = None
+            for i, trial in enumerate(trials, 1):
+                arm, report = trial["arm"], trial["report"]
+                raw = (json.dumps(report, indent=2, allow_nan=False) + "\n").encode()
+                self.assertEqual(sha256(raw).hexdigest(), trial["report_sha256"])
+                stopped = study == "observer" and i == 7
+                expected = (191968, 15992) if stopped else (192000, 16000)
+                self.assertEqual(report["cycles"], 500)
+                self.assertEqual((report["verified_output_samples"], report["verified_reattachments"]), expected)
+                self.assertEqual(report["review"], shutdown["review"](report))
+                self.assertEqual({(r["descriptors"], r["threads"]) for r in report["cycle_samples"] + report["idle"]},
+                                 {(5, 2)})
+                start, end = (read_timestamp(report[k]) for k in ("start_utc", "end_utc"))
+                self.assertGreater((end - start).total_seconds(), 3900)
+                if previous:
+                    self.assertLessEqual(previous, start)
+                previous = end
+                self.assertEqual(report["vmmap"], study == "observer" and arm != "A")
+                reference = control if arm in "CD" else signed
+                for key in ("driver_sha256", "observer_sha256", "retention_sha256", "counters_sha256"):
+                    self.assertEqual(report[key], reference[key])
+                if study == "reader":
+                    build = prior["baseline" if arm == "A" else "candidate"]
+                    self.assertEqual(report["helper_sha256"], build["executable_sha256"]["helper"])
+                    label = build["revision"][:7]
+                else:
+                    self.assertEqual(report["helper_sha256"], reference["helper_sha256"])
+                    label = arm
+                flags = report["review"]["flags"]
+                self.assertEqual(trial["exit_status"], int(bool(flags)))
+                self.assertEqual("cadence" in flags, stopped)
+                self.assertTrue(set(flags) <= {"rss_kib.1-500.growth", "rss_kib.1-500.trend", "cadence"})
+                if stopped:
+                    self.assertEqual(trial["report_sha256"],
+                                     "e10b8fbd35987b09b063c329f96dbf009d1fed5ebc2f84c016026cfd9e28364c")
+                    self.assertIn("191,968 markers and 15,992 reattachments", text)
+                cells = [f"{i} {label}"]
+                for name in shutdown["MEASURES"]:
+                    s = report["review"]["series"][name]
+                    cells.extend([f"{s['medians'][2]:,.0f} → {s['medians'][-1]:,.0f}",
+                                  f"{s['groups'][0]['change_percent']:+.3f}%"])
+                rises = report["review"]["series"]["rss_kib"]["groups"][0]["rises"]
+                cells.extend([f"{rises}/7", ", ".join(f.split(".")[-1] for f in flags) or "None"])
+                self.assertIn("| " + " | ".join(cells) + " |", text)
+
+        for first, second in ((1, 2), (4, 3)):
+            pair = [data["reader"][i - 1]["report"] for i in (first, second)]
+            cells = [f"{first} → {second}"]
+            for field in shutdown["MEASURES"]:
+                for a, b in ([median(s[field] for s in d["cycle_samples"]) for d in pair],
+                             [d["idle"][-1][field] for d in pair]):
+                    cells.append(f"{a:,.0f} → {b:,.0f} ({(b - a) * 100 / a:+.3f}%)")
+            self.assertIn("| " + " | ".join(cells) + " |", text)
+
+        for trial in data["observer"]:
+            report = trial["report"]
+            self.assertEqual("followup" in report, trial["arm"] in "CD")
+            if "followup" not in report:
+                continue
+            check = report["followup"]
+            self.assertEqual(check["intervention"]["arm"], trial["arm"])
+            self.assertEqual(check["intervention"]["returned_bytes"], 0)
+            points = [check["before"], *check["early"], check["after"]]
+            self.assertEqual([s["offset"] for s in points], [-1, 1, 10, 30])
+            for field in (*shutdown["MEASURES"], "threads", "descriptors"):
+                self.assertEqual(len({s[field] for s in points}), 1)
+            self.assertEqual({s["map"]["malloc_zones"][4] for s in points}, {"954"})
+            sizes = {int(s["map"]["categories"]["Malloc Small (empty)"][1]) * s["map"]["pagesize"] // 1024
+                     for s in points}
+            self.assertEqual(len(sizes), 1)
+            self.assertIn(f"{sizes.pop():,} KiB", text)
 
     def test_pty_reader_pairs_keep_all_samples_and_the_post_burst_rss_increase(self):
         name = "pty-reader-7fd74f2-2026-12-21.json"

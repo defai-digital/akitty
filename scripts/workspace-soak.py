@@ -157,6 +157,8 @@ def one_workspace(path, fixture, name, args, stop, ready):
     window = None
     previous_send = None
     max_gap = 0
+    measure_batches = getattr(args, "record_cadence", False)
+    ready_ms = last_send_ms = longest_batch = longest_reattach = 0
     with ExitStack() as stack:
         data = stack.enter_context(connect(path))
         panes, layout = open_workspace(data, name, fixture, args.panes)
@@ -171,8 +173,14 @@ def one_workspace(path, fixture, name, args, stop, ready):
                 started = time.monotonic()
             watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
             while not stop.is_set():
-                if not args.verify_overlap and time.monotonic() - started >= args.seconds:
-                    break
+                if not args.verify_overlap:
+                    elapsed = time.monotonic() - started
+                    if elapsed >= args.seconds:
+                        break
+                    if measure_batches:
+                        last_send_ms = int(elapsed * 1000)
+                        if not rounds:
+                            ready_ms = last_send_ms
                 sent_at = time.monotonic_ns()
                 if previous_send is not None:
                     max_gap = max(max_gap, sent_at - previous_send)
@@ -185,6 +193,8 @@ def one_workspace(path, fixture, name, args, stop, ready):
                     call(data, pane, "input", text=marker + "\r")
                 for pane, (sent, marker) in pending.items():
                     collect_sample(data, watchers[pane], pane, sent, marker, pids, samples)
+                if measure_batches:
+                    longest_batch = max(longest_batch, time.monotonic_ns() - sent_at)
                 rounds += 1
                 initial = args.verify_overlap and rounds == 1
                 if args.verify_overlap:
@@ -207,6 +217,8 @@ def one_workspace(path, fixture, name, args, stop, ready):
                     if not memory or elapsed >= memory[-1]["seconds"] + 300:
                         memory.append({"seconds": elapsed, "rss_kib": agent_rss(set(pids.values()))})
                 if (rounds - int(args.verify_overlap)) % args.reattach_every == 0:
+                    if measure_batches:
+                        detach_at = time.monotonic_ns()
                     data.close()
                     for watcher in watchers.values():
                         watcher.settimeout(5)
@@ -231,6 +243,8 @@ def one_workspace(path, fixture, name, args, stop, ready):
                             raise RuntimeError("workspace identity or layout changed on reattachment")
                     watchers = {pane: watch(path, data, name, pane, stack) for pane in panes}
                     attachments += 1
+                    if measure_batches:
+                        longest_reattach = max(longest_reattach, time.monotonic_ns() - detach_at)
                 if not initial:
                     stop.wait(args.interval)
             if args.muse_echo and not stop.is_set():
@@ -260,7 +274,14 @@ def one_workspace(path, fixture, name, args, stop, ready):
                     failure.add_note(f"Workspace cleanup also failed: {error}")
     if rounds == 0:
         raise RuntimeError("No output samples were collected for this workspace")
-    return sum(samples.values()), attachments, samples, set(pids.values()), startup, memory, window
+    # A timed worker can finish early by a batch without losing any sent output.
+    # Retain only durations and counts, never terminal data or host timestamps.
+    cadence = None
+    if measure_batches:
+        cadence = dict(batches=rounds, reattachments=attachments, ready_ms=ready_ms, last_send_ms=last_send_ms,
+                       max_batch_ms=longest_batch // 1_000_000, max_reattach_ms=longest_reattach // 1_000_000,
+                       max_gap_ms=max_gap // 1_000_000)
+    return sum(samples.values()), attachments, samples, set(pids.values()), startup, memory, window, cadence
 
 
 def overlap_report(windows, count, seconds):
@@ -417,9 +438,11 @@ done
                 jobs, next_sample = run_cycle(args, daemon, path, fixture, peak, series, started,
                                               next_sample, read_resources)
                 distinct = set()
-                windows = []
+                windows, workers = [], []
                 for index, job in enumerate(jobs):
-                    count, moved, timings, pids, startup, memory, window = job.result()
+                    count, moved, timings, pids, startup, memory, window, cadence = job.result()
+                    if cadence is not None:
+                        workers.append(dict(workspace=index, **cadence))
                     distinct.update(pids)
                     if args.verify_overlap:
                         windows.append(window)
@@ -440,6 +463,8 @@ done
                 after = settled_resources(daemon, path, baseline, read_resources)
                 if args.cycles > 1:
                     cycles.append({"cycle": cycle, "seconds": round(time.monotonic() - started, 2), **after})
+                    if workers:
+                        cycles[-1]["workers"] = workers
                     if observe_shutdown is not None:
                         observe_shutdown(daemon, cycles[-1])
             return {

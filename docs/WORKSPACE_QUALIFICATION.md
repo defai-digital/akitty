@@ -400,10 +400,16 @@ helper="$app/Contents/MacOS/akitty-workspace"
 python3 scripts/workspace-soak.py --helper "$helper" --workspaces 8 --panes 4 --seconds 300 --interval 0.5 --reattach-every 3 --verify-overlap
 python3 scripts/workspace-soak.py --helper "$helper" --workspaces 32 --panes 1 --seconds 60 --interval 1 --reattach-every 1 --verify-overlap
 python3 scripts/workspace-soak.py --helper "$helper" --workspaces 4 --panes 8 --cycles 100 --seconds 2 --interval 0.5 --reattach-every 3
+python3 scripts/workspace-soak.py --helper "$helper" --workspaces 4 --panes 8 --seconds 39600 --interval 6 --reattach-every 10 --verify-overlap
 ```
 
-Both continuous runs exceeded 1,000 workspace reattachments. In the
-third run, each of 100 cycles ended with five descriptors and two threads.
+Each continuous run exceeded 1,000 workspace reattachments. The 11-hour
+workload also ran in a Linux container with the helper built from the
+same tag. On each system the 32 original shells overlapped for at least
+39,600 seconds. Both daemons settled at five descriptors and two threads
+with no children. These measurements cover the helpers only.
+
+In the third run, each of 100 cycles ended with five descriptors and two threads.
 The daemon's settled RSS rose from 18,192 KiB after cycle 1 to 30,064 KiB
 after cycle 10 and 40,160 KiB after cycle 100. The [longer shutdown
 study](PERFORMANCE.md#repeating-2000-shutdowns-with-one-counter-reader)
@@ -910,6 +916,8 @@ slower growth on other machines.
 | [Signed 2.8.0, four panes per workspace](qualification/workspace-macos-signed-280-grouped.json) | 8 workspaces × 4 panes, 1 continuous cycle | 32 PTYs created and ended, 19,120 output checks and 1,592 reattachments in 300.713 s |
 | [Signed 2.8.0, single panes](qualification/workspace-macos-signed-280-single.json) | 32 workspaces × 1 pane, 1 continuous cycle | 32 PTYs created and ended, 1,984 output checks and 1,952 reattachments in 60.812 s |
 | [Signed 2.8.0, repeated shutdowns](qualification/workspace-macos-signed-280-churn.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 12,800 output checks and 400 reattachments in 235.76 s |
+| [Signed 2.8.0, 11 hours](qualification/workspace-macos-signed-280-11h.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 210,976 output checks and 2,640 reattachments in 39,602.143 s |
+| [Linux built from the 2.8.0 tag, 11 hours](qualification/workspace-linux-280-11h.json) | 4 workspaces × 8 panes, 1 continuous cycle | 32 PTYs created and ended, 210,976 output checks and 2,640 reattachments in 39,606.04 s |
 | [macOS shell cycles](qualification/workspace-macos-churn.json) | 8 workspaces × 4 panes, 50 cycles on one daemon | 1,600 PTYs created and ended, 62,076 output checks and 2,803 reattachments in 523.65 s |
 | [Linux after PTY cleanup changes](qualification/workspace-linux-cycles-10e7a69.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 631.336 s |
 | [Linux after startup changes](qualification/workspace-linux-cycles-8acf561.json) | 4 workspaces × 8 panes, 100 cycles on one daemon | 3,200 PTYs created and ended, 38,400 output checks and 1,600 reattachments in 633.358 s |
@@ -1551,7 +1559,7 @@ Rebuilding with another toolchain or signing a bundle can change the digest.
 | Mac packaged helper cycles and host interruptions | `8acf561` | `8acf561` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |
 | Linux shell cycles after paced shutdown | `2b453d0` | `2b453d0` | `e6f4bc81a30472cd53ae52e68e72f92e66fee1afdc43f5c04248bb700b30c2e9` |
 | Mac AppKit fixture interruptions before distribution signing | `3483855` | `3483855` | `80562cc3a85bf93ac61515fbdf3b26a2040161cbeb016c3721f78140c3e9b459` |
-| Linux container helper for AppKit SSH reconnects | `3483855` | `3483855` | `192d571fa6f697c1d0242659fc6f48205816062bf85fd4bc3192b04d270ca66a` |
+| Linux container helper for AppKit SSH reconnects and the 11-hour run | `3483855` | `3483855` | `192d571fa6f697c1d0242659fc6f48205816062bf85fd4bc3192b04d270ca66a` |
 | Mac helper in the signed 2.8.0 ZIP | `3483855` | `3483855` | `9f81fa5dc30150ee7e9b6b6c3d365d2f9607cf4efef19492bfffce2ed61eeb90` |
 | Mac packaged helper cycles and host interruptions after paced shutdown | `2b453d0` | `2b453d0` | `0af536554fda87760b57178662aff3a79fb7cef7b263ca96f324309be6d8bf62` |
 | Mac host interruptions and display changes | `25ee3b2` | `25ee3b2` | `5c88a0a402e877068aacd9b3715993cd8e91c5b3eda4c50319b52fccd583b4c2` |

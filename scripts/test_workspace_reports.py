@@ -515,6 +515,24 @@ class WorkspaceReports(unittest.TestCase):
                     for index in (0, 9, 99):
                         self.assertIn(f'{data["cycle_samples"][index]["rss_kib"]:,} KiB', text)
 
+    def test_eleven_hour_runs_use_the_signed_mac_helper_and_corresponding_linux_build(self):
+        directory = DOCS / "qualification"
+        for platform, name, reference in (
+            ("Darwin", "macos-signed", "workspace-macos-signed-280-grouped"),
+            ("Linux", "linux", "appkit-ssh-reconnects-3483855"),
+        ):
+            with self.subTest(platform=platform):
+                data = json.loads((directory / f"workspace-{name}-280-11h.json").read_bytes())
+                build = json.loads((directory / f"{reference}.json").read_bytes())
+                self.assertEqual(data["helper_sha256"], build["helper_sha256"])
+                self.assertEqual((data["platform"], data["workspaces"], data["panes_per_workspace"]),
+                                 (platform, 4, 8))
+                self.assertEqual((data["requested_seconds"], data["interval_seconds"], data["reattach_every"]),
+                                 (39_600, 6, 10))
+                duration["check_windows"](data)
+                self.assertGreaterEqual(data["verified_overlap_ns"], 39_600 * 10**9)
+                self.assertGreaterEqual(data["verified_reattachments"], 1000)
+
     def test_native_remount_recovers_every_original_pane_and_releases_the_views(self):
         self.check_remount("appkit-remount-1000.json", 1000, 8, 0)
 
