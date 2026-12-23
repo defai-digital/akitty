@@ -137,22 +137,29 @@ final class AgentActivityTests: XCTestCase {
         XCTAssertEqual(terminal.agentActivity, AgentActivityReport(agent: "grok", sessionID: "g-1", state: .working))
         service.reportActivity(agent: "grok", event: "waiting", sessionID: "g-1", in: terminal)
         XCTAssertEqual(terminal.agentActivity?.state, .waiting)
-        terminal.send("1")
+        let waiting = try XCTUnwrap(terminal.lastAgentReport)
+        terminal.send("\u{1b}", paste: true)
         for _ in 0..<100 where terminal.agentActivity?.state != .working { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(terminal.agentActivity?.state, .working, "answering the prompt resumes the turn")
+        XCTAssertEqual(terminal.agentInputHint, .input)
+        XCTAssertEqual(terminal.lastAgentReport, waiting)
         service.reportActivity(agent: "grok", event: "done", sessionID: "other", in: terminal)
         XCTAssertEqual(terminal.agentActivity?.state, .working, "an earlier conversation's end does not close this turn")
         terminal.send("\u{1b}")
         for _ in 0..<100 where terminal.agentActivity != nil { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertNil(terminal.agentActivity, "Escape interrupts the turn")
+        XCTAssertNil(terminal.agentActivity, "Escape clears the tab mark")
+        XCTAssertEqual(terminal.agentInputHint, .interrupt)
+        XCTAssertEqual(terminal.lastAgentReport, waiting, "Local input cannot refresh an agent's report")
         service.reportActivity(agent: "grok", event: "error", sessionID: "g-1", in: terminal)
         terminal.send("x")
         XCTAssertEqual(terminal.agentActivity?.state, .error, "typing does not acknowledge a failed turn")
+        XCTAssertNil(terminal.agentInputHint)
         service.reportActivity(agent: "grok", event: "working", sessionID: "g-1", in: terminal)
         service.report(agent: "grok", event: "session_start", sessionID: "g-1", in: terminal)
-        XCTAssertEqual(service.describeConversation(for: terminal.session.id), "Grok · g-1 — working")
+        XCTAssertEqual(service.describeConversation(for: terminal.session.id), "Grok · g-1")
         service.report(agent: "grok", event: "session_end", sessionID: "g-1", in: terminal)
         XCTAssertNil(terminal.agentActivity, "an ended conversation has no open turn")
+        XCTAssertNil(terminal.lastAgentReport)
         XCTAssertEqual(changes, 7)
 
         // AX Code's companions finish in any order: an older report never replaces a newer one.
@@ -160,6 +167,31 @@ final class AgentActivityTests: XCTestCase {
         service.reportActivity(agent: "ax-code", event: "done", sessionID: "a-1", in: terminal, reporter: (reporter, 5, 1))
         service.reportActivity(agent: "ax-code", event: "working", sessionID: "a-1", in: terminal, reporter: (reporter, 4, 1))
         XCTAssertNil(terminal.agentActivity)
+    }
+
+    @MainActor func testOnlyAcceptedActivityAdvancesReportTime() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let start = ContinuousClock.now - .seconds(90)
+        let reporter = UUID().uuidString
+        var changes = 0
+        terminal.onAgentActivity = { changes += 1 }
+        service.report(agent: "ax-code", event: "session_start", sessionID: "a", in: terminal, reporter: (reporter, 1, 1))
+        XCTAssertNil(terminal.lastAgentReport)
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "a", in: terminal, reporter: (reporter, 2, 1), received: start)
+        let repeatTime = start + .seconds(60)
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "a", in: terminal, reporter: (reporter, 3, 1), received: repeatTime)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(terminal.lastAgentReport?.received, repeatTime)
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "a", in: terminal, reporter: (reporter, 2, 1))
+        service.report(agent: "ax-code", event: "session_start", sessionID: "a", in: terminal, reporter: (reporter, 4, 1))
+        XCTAssertEqual(terminal.lastAgentReport?.received, repeatTime)
+        XCTAssertEqual(terminal.lastAgentReport?.summary, "AX Code · working")
+        service.report(agent: "ax-code", event: "session_start", sessionID: "a", in: terminal, reporter: (UUID().uuidString, 1, 2))
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "a", in: terminal, reporter: (reporter, 5, 1))
+        XCTAssertNil(terminal.lastAgentReport)
     }
 
     @MainActor func testShellIntegrationPromptDoesNotEndAnAgentTurn() throws {
@@ -229,11 +261,13 @@ final class AgentActivityTests: XCTestCase {
         let reporter = UUID().uuidString
         service.report(agent: "ax-code", event: "session_start", sessionID: "old", in: terminal, reporter: (reporter, 1, 1))
         service.reportActivity(agent: "ax-code", event: "working", sessionID: "old", in: terminal, reporter: (reporter, 2, 1))
-        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "new", in: terminal, reporter: (reporter, 4, 1))
+        let arrived = ContinuousClock.now - .seconds(15)
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "new", in: terminal, reporter: (reporter, 4, 1), received: arrived)
         XCTAssertEqual(terminal.agentActivity?.sessionID, "old", "wait for the lifecycle report before switching conversations")
 
         service.report(agent: "ax-code", event: "session_start", sessionID: "new", in: terminal, reporter: (reporter, 3, 1))
         XCTAssertEqual(terminal.agentActivity?.sessionID, "new")
+        XCTAssertEqual(terminal.lastAgentReport?.received, arrived, "Deferral must preserve arrival time")
         XCTAssertEqual(terminal.agentAttention.kind, .waiting)
         service.report(agent: "ax-code", event: "session_end", sessionID: "new", in: terminal, reporter: (reporter, 5, 1))
         XCTAssertNil(terminal.agentAttention.kind)
@@ -265,6 +299,98 @@ final class AgentActivityTests: XCTestCase {
         XCTAssertEqual(service.agentSession(for: terminal.session.id)?.ended, false)
     }
 
+    @MainActor func testFirstSequencedActivityWaitsForItsReporterAndKeepsArrivalTime() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let first = UUID().uuidString, second = UUID().uuidString
+        let received = ContinuousClock.now - .seconds(15)
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "same", in: terminal,
+                               reporter: (second, 2, 2), received: received)
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "same", in: terminal, reporter: (first, 3, 1))
+        XCTAssertNil(terminal.lastAgentReport)
+        XCTAssertNil(terminal.agentAttention.kind)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "same", in: terminal, reporter: (second, 1, 2))
+        XCTAssertEqual(terminal.lastAgentReport?.received, received)
+        XCTAssertEqual(terminal.agentActivity?.state, .working)
+    }
+
+    @MainActor func testReporterChurnKeepsTheNewestDeferredActivity() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let reporters = (0..<33).map { _ in UUID().uuidString }
+        for (i, id) in reporters.enumerated() {
+            let epoch = UInt64(i + 1)
+            XCTAssertEqual(try service.beginAXCodeReport(reporter: id, in: terminal), String(epoch))
+            // The second reporter has the smallest sequence until the newest one arrives.
+            let sequence: UInt64 = i == 1 ? 3 : i == 32 ? 2 : 10
+            service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "same", in: terminal,
+                                   reporter: (id, sequence, epoch))
+        }
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "same", in: terminal, reporter: (reporters[1], 4, 2))
+        service.report(agent: "ax-code", event: "session_start", sessionID: "same", in: terminal, reporter: (reporters[32], 1, 33))
+        XCTAssertEqual(terminal.lastAgentReport?.event, "waiting")
+    }
+
+    @MainActor func testSequencedEndOvertakingAnotherStartRetiresPriorActivity() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let reporter = UUID().uuidString
+        service.report(agent: "ax-code", event: "session_start", sessionID: "a", in: terminal, reporter: (reporter, 1, 1))
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "a", in: terminal, reporter: (reporter, 2, 1))
+        XCTAssertNotNil(terminal.lastAgentReport)
+        service.report(agent: "ax-code", event: "session_end", sessionID: "b", in: terminal, reporter: (reporter, 5, 1))
+        service.report(agent: "ax-code", event: "session_end", sessionID: "a", in: terminal, reporter: (reporter, 3, 1))
+        service.report(agent: "ax-code", event: "session_start", sessionID: "b", in: terminal, reporter: (reporter, 4, 1))
+        XCTAssertNil(terminal.agentAttention.kind)
+        XCTAssertNil(terminal.agentActivity)
+        XCTAssertNil(terminal.lastAgentReport)
+        let received = ContinuousClock.now - .seconds(8)
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "c", in: terminal, reporter: (reporter, 7, 1), received: received)
+        XCTAssertNil(terminal.lastAgentReport)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "c", in: terminal, reporter: (reporter, 6, 1))
+        XCTAssertEqual(terminal.lastAgentReport?.received, received)
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+    }
+
+    @MainActor func testLegacyTakeoverSeparatesActivityUntilANewerSequencedStart() throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        let service = AgentRequests(source: { [terminal] })
+        let reporter = UUID().uuidString
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (reporter, 1, 1))
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "shared", in: terminal, reporter: (reporter, 3, 1))
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal)
+        XCTAssertNil(terminal.agentAttention.kind)
+        XCTAssertNil(terminal.agentActivity)
+        XCTAssertNil(terminal.lastAgentReport)
+
+        service.reportActivity(agent: "ax-code", event: "working", sessionID: "shared", in: terminal)
+        let legacy = try XCTUnwrap(terminal.lastAgentReport)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "stale", in: terminal, reporter: (reporter, 2, 1))
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "shared", in: terminal, reporter: (reporter, 4, 1))
+        XCTAssertEqual(service.agentSession(for: terminal.session.id)?.sessionID, "shared")
+        XCTAssertEqual(terminal.lastAgentReport, legacy)
+        XCTAssertNil(terminal.agentAttention.kind)
+
+        let arrived = ContinuousClock.now - .seconds(2)
+        service.reportActivity(agent: "ax-code", event: "waiting", sessionID: "shared", in: terminal,
+                               reporter: (reporter, 6, 1), received: arrived)
+        XCTAssertEqual(terminal.lastAgentReport, legacy)
+        service.report(agent: "ax-code", event: "session_start", sessionID: "shared", in: terminal, reporter: (reporter, 5, 1))
+        XCTAssertEqual(terminal.lastAgentReport?.received, arrived)
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting)
+        service.reportActivity(agent: "ax-code", event: "done", sessionID: "shared", in: terminal)
+        XCTAssertEqual(terminal.agentAttention.kind, .waiting, "a late legacy event must not end the new turn")
+    }
+
     @MainActor func testRejectedInputDoesNotAcknowledgeAnAgentPrompt() async throws {
         _ = NSApplication.shared
         let terminal = try TerminalView(headless: true, forceSoftware: true)
@@ -278,6 +404,7 @@ final class AgentActivityTests: XCTestCase {
         }
         terminal.send("1")
         await fulfillment(of: [failed], timeout: 2)
+        XCTAssertNil(terminal.agentInputHint)
         XCTAssertEqual(terminal.agentActivity?.state, .waiting)
         XCTAssertEqual(terminal.agentAttention.kind, .waiting)
     }
@@ -299,6 +426,7 @@ final class AgentActivityTests: XCTestCase {
         let marker = root.appendingPathComponent("accepted").path
         for _ in 0..<200 where !FileManager.default.fileExists(atPath: marker) { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(FileManager.default.fileExists(atPath: marker))
+        XCTAssertNil(terminal.agentInputHint)
         XCTAssertEqual(terminal.agentActivity?.state, .waiting)
     }
 }

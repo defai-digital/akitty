@@ -152,13 +152,19 @@ see which one needs you:
 | Finished (dot) | The turn ends (`Stop`; AX Code `session.idle`) while the tab is out of view. Showing the tab clears it. |
 | Error | The turn failed (Grok and Kimi Code `StopFailure`; AX Code `session.error`). Showing the tab clears it. |
 
-Agent Overview adds the state after the reported conversation, for example
-**Grok · 4f1c… — waiting for you**. Typing in the pane answers a waiting prompt
-and returns the mark to working; Escape or Ctrl-C ends the turn's mark, since
-agents report an interruption only sometimes (Grok `StopCancelled`, Kimi Code
-`Interrupt`). The mark also clears when the conversation ends (SessionEnd,
-or AX Code deleting it) or the shell exits; an agent that crashes without ending
-its session keeps its last mark until its pane reports again. Sub-agent turns are not reported. Reports are unverified,
+Agent Overview keeps the conversation ID and the **Last agent report
+(unverified)** in separate columns. For example, **Grok · waiting for you ·
+2m ago** means AkiTTY received that activity two minutes ago. A repeated
+activity report updates the age. Typing, a session start and a late report
+from a retired reporter cannot refresh it. An agent can work quietly or
+disappear while its shell remains open. Silence alone cannot distinguish them.
+
+When you respond to a waiting agent, **Reply or interrupt** shows **Input sent**
+once the terminal accepts your input. Escape or Ctrl-C can show **Interrupt
+sent**. The tab mark can change immediately. Only a new activity report tells
+you what the agent reported next. The pane keeps these hints in memory and
+clears them on a new activity report, a conversation change or end, a shell
+exit or a workspace disconnect. Sub-agent turns are not reported. Reports are unverified,
 like every program report: they change only the tab, the Dock and Agent
 Overview. Codex has no notification hook; its Bash permission prompts already
 appear as AkiTTY sheets. Muse Code and AGY report conversations only.
@@ -314,8 +320,10 @@ and focuses the sheet. Later approvals can attach to other visible windows
 without taking focus. The Dock badge shows how many requests are pending. Click
 the Dock icon or choose **Show Pending Approval** from its menu to reach the
 oldest open sheet. **Agent Overview** lists each pane's human approval count and the
-oldest wait in **Approvals (host)**, and **Show Terminal** opens the pane with its
-sheet. The sheet shows the remaining time. Every request expires 120 seconds after it was queued. Waiting does not
+oldest wait in **Approvals (host)** while requests are queued. When a sheet
+opens, the column shows its remaining time instead. A permission prompt can
+open ahead of an older command waiting for input control. **Show Terminal**
+opens the pane with that sheet. Every request expires 120 seconds after it was queued. Waiting does not
 extend that time; when less than 10 seconds would remain for review, the request
 expires as `expired` instead of showing a sheet.
 
@@ -435,7 +443,10 @@ and each waits in the approval queue.
 ID, AkiTTY-issued epoch and sequence when a conversation is created, becomes
 busy or is deleted, and when the plugin is disposed or AX Code exits. Disposed
 hooks discard pending events, and AkiTTY ignores older reports that would
-reopen a conversation. The plugin reports continued forks and skips sub-agent
+reopen a conversation. If activity arrives before its corresponding start,
+AkiTTY holds the newest pending activity per pane until that start arrives.
+An ownership change clears the old report even when the conversation ID
+stays the same. The plugin reports continued forks and skips sub-agent
 sessions while their parent is busy. The companion finds the pane from its terminal, as
 for hooks. The same plugin reports the conversation's turn activity: busy is working,
 a permission or question request (including a sub-agent's) is waiting, and idle

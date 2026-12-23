@@ -352,10 +352,14 @@ final class AgentDecisionTests: XCTestCase {
             do { _ = try await service.request("echo later", in: terminal, origin: .siri, requestID: "blocked"); return nil } catch { return error }
         }
         try await waitUntil { service.status(of: "blocked")?["state"] as? String == "queued" }
+        service.requestTimeout = 30
         let decision = Task { @MainActor in try await service.decide(Self.bash, in: terminal, origin: .siri, requestID: "agent") }
         try await waitUntil { window.attachedSheet != nil }
         XCTAssertEqual(service.status(of: "agent")?["state"] as? String, "awaiting_approval")
         XCTAssertEqual(service.status(of: "blocked")?["state"] as? String, "queued")
+        let summary = try XCTUnwrap(service.pendingSummary(for: terminal.session.id))
+        XCTAssertEqual(summary.count, 2)
+        XCTAssertTrue((1...30).contains(try XCTUnwrap(summary.sheetSeconds)), "Show the permission sheet deadline, not the first command's")
         window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertFirstButtonReturn)
         let answer = try await decision.value
         XCTAssertEqual(answer["decision"] as? String, "allow")
@@ -363,6 +367,7 @@ final class AgentDecisionTests: XCTestCase {
         try terminal.session.releaseControl(lease)
         try await waitUntil { window.attachedSheet != nil }
         XCTAssertEqual(service.status(of: "blocked")?["state"] as? String, "awaiting_approval")
+        XCTAssertGreaterThan(try XCTUnwrap(service.pendingSummary(for: terminal.session.id)?.sheetSeconds), 30)
         window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
         _ = await blocked.value
         XCTAssertFalse(service.hasActiveRequest)

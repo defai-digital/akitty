@@ -9,7 +9,7 @@ final class AgentOverviewTests: XCTestCase {
         attention.report("waiting", visible: false)
         let target = WorkspaceTarget(host: "lab", name: "tests")
         let row = AgentOverviewRow(sessionID: 1, snapshot: nil, requestsEnabled: true,
-                                   pending: (count: 1, oldestWait: 4), agentSession: "Claude Code",
+                                   pending: .init(count: 1, oldestWait: 4), agentSession: "Claude Code",
                                    attention: attention, workspace: target, workspacePane: 2, disconnected: true)
         XCTAssertEqual(row.state, "Disconnected")
         XCTAssertEqual(row.executionEntry, "Observation only")
@@ -20,9 +20,57 @@ final class AgentOverviewTests: XCTestCase {
         XCTAssertNil(row.approvalWait)
         XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil, workspace: target, stale: true).state, "Stale screen")
     }
+    func testLastReportAgesWithoutChangingAttentionOrHostState() {
+        let start = ContinuousClock.now
+        let receipt = AgentActivityReceipt(agent: "grok", sessionID: "turn", event: "waiting", received: start)
+        let row = AgentOverviewRow(sessionID: 1, snapshot: nil, pending: .init(count: 2, oldestWait: 88, sheetSeconds: 18),
+                                   receipt: receipt, inputHint: .input, now: start + .seconds(720))
+        XCTAssertEqual(row.report, "Grok · waiting for you")
+        XCTAssertEqual(row.reportAge, "12m ago")
+        XCTAssertEqual(row.inputHint, .input)
+        XCTAssertEqual(row.attention, .approval)
+        XCTAssertEqual(row.approvals, "2 waiting · sheet 18s left")
+        XCTAssertEqual(receipt.age(at: start - .seconds(1)), "0s ago")
+        XCTAssertEqual(receipt.age(at: start + .seconds(3600)), "1h ago")
+        let quiet = AgentOverviewRow(sessionID: 1, snapshot: nil, receipt: receipt, now: start + .seconds(86400))
+        XCTAssertEqual(quiet.reportAge, "1d ago")
+        XCTAssertNil(quiet.attention)
+        XCTAssertFalse(quiet.unread)
+        for row in [AgentOverviewRow(sessionID: 1, snapshot: nil, disconnected: true, receipt: receipt, inputHint: .input),
+                    AgentOverviewRow(sessionID: 1, snapshot: nil, stale: true, receipt: receipt, inputHint: .input)] {
+            XCTAssertNil(row.report)
+            XCTAssertNil(row.reportAge)
+            XCTAssertNil(row.inputHint)
+        }
+    }
+
+    @MainActor func testVisibleOverviewRefreshesReportsAndPreservesSelection() async throws {
+        _ = NSApplication.shared
+        let window = try TerminalWindow(app: AkittyApplication(), headless: true)
+        let terminal = try XCTUnwrap(window.active)
+        let service = AgentRequests(source: { [terminal] })
+        let overview = AgentOverviewController(source: { [window] }) { _, _ in }
+        defer { overview.close(); terminal.shutdown() }
+        service.onOverviewChange = { [weak overview] in overview?.scheduleRefresh() }
+        overview.showWindow(nil)
+        overview.select(sessionID: terminal.session.id)
+        let start = ContinuousClock.now - .seconds(125)
+        service.reportActivity(agent: "codex", event: "working", sessionID: "id", in: terminal, received: start)
+        service.reportActivity(agent: "codex", event: "working", sessionID: "id", in: terminal, received: start + .seconds(60))
+        for _ in 0..<40 where overview.entries.first?.row.report == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(overview.entries.first?.row.reportAge, "1m ago")
+        let column = overview.table.column(withIdentifier: NSUserInterfaceItemIdentifier("report"))
+        let cell = try XCTUnwrap(overview.table.view(atColumn: column, row: 0, makeIfNecessary: true) as? NSTextField)
+        XCTAssertEqual(cell.stringValue, "Codex · working · 1m ago")
+        XCTAssertEqual(overview.table.selectedRow, 0)
+        overview.search.stringValue = "working"
+        overview.refresh()
+        XCTAssertEqual(overview.entries.count, 1)
+    }
+
     func testApprovalsColumnShowsHostQueueOnly() {
         XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil).approvals, "None")
-        XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil, pending: (count: 2, oldestWait: 14.7)).approvals, "2 waiting · oldest 14 s")
+        XCTAssertEqual(AgentOverviewRow(sessionID: 1, snapshot: nil, pending: .init(count: 2, oldestWait: 14.7)).approvals, "2 waiting · oldest 14 s")
     }
 
     func testHistoryShowsOnlyHostStateAndCountsQueueTimeAgainstTheDeadline() {
@@ -203,7 +251,7 @@ final class AgentOverviewTests: XCTestCase {
         var pending = true
         var shown: [UInt64] = []
         let overview = AgentOverviewController(source: { [window] }, pending: { id in
-            pending && id == terminals[3].session.id ? (1, 12) : nil
+            pending && id == terminals[3].session.id ? .init(count: 1, oldestWait: 12) : nil
         }) { _, terminal in shown.append(terminal.session.id) }
         defer { overview.close() }
 
@@ -236,8 +284,9 @@ final class AgentOverviewTests: XCTestCase {
         defer { terminals.forEach { $0.shutdown() } }
         var selected: UInt64?
         let overview = AgentOverviewController(source: { [window] }, pending: { id in
-            (1, id == terminals[0].session.id ? 20 : 10)
-        }, hasPresentedApproval: { id in id == terminals[1].session.id }) { _, terminal in
+            .init(count: 1, oldestWait: id == terminals[0].session.id ? 20 : 10,
+                  sheetSeconds: id == terminals[1].session.id ? 110 : nil)
+        }) { _, terminal in
             selected = terminal.session.id
         }
         overview.select(sessionID: terminals[0].session.id)
@@ -275,7 +324,7 @@ final class AgentOverviewTests: XCTestCase {
         let a = terminals[0].session.id, b = terminals[1].session.id
         var shown: [UInt64] = []
         let overview = AgentOverviewController(source: { [window] }, pending: { id in
-            (1, id == a ? 20 : 10)
+            .init(count: 1, oldestWait: id == a ? 20 : 10)
         }, agentSession: { $0 == a ? "Claude Code · first" : "Codex · second" }) { _, pane in
             shown.append(pane.session.id)
         }

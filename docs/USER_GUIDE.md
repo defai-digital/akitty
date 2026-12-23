@@ -725,8 +725,12 @@ Requests**. The agent can ask to open one fresh terminal with `akitty-agent
 new-pane` when your existing panes are busy. Approve opening the terminal and
 review later commands in their own approval sheets by default.
 Use **⌥⌘A** to open Agent Overview. Select a row and choose **Show Terminal**
-to see its output. The overview labels agent-reported status and enforced
-input ownership separately.
+to see its output. **Last agent report (unverified)** shows who reported
+activity and how long ago AkiTTY received it. A quiet agent may still be
+working. If you reply to a waiting agent, **Reply or interrupt** shows
+whether the terminal accepted your input or interrupt. Check the pane for
+the result. **Control (host)** shows who can type. **Approvals (host)** counts
+down the open sheet or shows how long the oldest queued request has waited.
 Search for a workspace, host, pane, terminal, reported agent or state.
 For example, **Pane 1** excludes **Pane 10**. Combine this with **Needs Input**,
 **Failed**, **Completed** or **Unread Only**. **Next Needing Attention** stays

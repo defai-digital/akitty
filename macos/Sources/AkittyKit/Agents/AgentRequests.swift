@@ -51,6 +51,7 @@ import AgentIPC
     }
     /// Called on the main actor when the number awaiting human review changes; the Dock badge follows it.
     var onPendingChange: (@MainActor (Int) -> Void)?
+    var onOverviewChange: (() -> Void)?
     /// AppKit entry points. Only the explicit native approval path may call the pane factory.
     var paneApprovalWindow: (() -> NSWindow?)?
     var openDefaultPane: (() throws -> TerminalView)?
@@ -230,9 +231,6 @@ import AgentIPC
         guard let entry = presented[id], let sheet = entry.sheet, let window = entry.window, window.attachedSheet === sheet else { return }
         window.endSheet(sheet, returnCode: .abort)
     }
-    func hasPresentedApproval(for pane: UInt64) -> Bool {
-        presented.values.contains { $0.terminal?.session.id == pane && $0.sheet != nil && $0.window?.attachedSheet === $0.sheet }
-    }
     /// Navigates to the oldest attached approval, optionally within a specific pane.
     @discardableResult func showPendingApproval(for pane: UInt64? = nil) -> Bool {
         guard let entry = presented.values.sorted(by: { $0.shownAt < $1.shownAt }).first(where: {
@@ -254,10 +252,32 @@ import AgentIPC
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
     }
-    /// Pending approvals for one pane: how many, and how long the oldest has waited.
-    func pendingSummary(for sessionID: UInt64) -> (count: Int, oldestWait: TimeInterval)? {
-        guard let queue = queues[sessionID]?.filter({ records[$0]?.client == nil }), let first = queue.first, let record = records[first] else { return nil }
-        return (queue.count, max(0, ProcessInfo.processInfo.systemUptime - record.enqueued))
+    struct PendingSummary {
+        let count: Int
+        let oldestWait: TimeInterval
+        var sheetSeconds: Int?
+    }
+
+    /// A permission prompt can pass a command blocked on input ownership. Only
+    /// the attached sheet's request supplies the countdown, regardless of FIFO order.
+    func pendingSummary(for sessionID: UInt64) -> PendingSummary? {
+        guard let queue = queues[sessionID] else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        var count = 0, oldest: TimeInterval = 0
+        var sheetSeconds: Int?
+        for id in queue {
+            guard let record = records[id], record.client == nil, record.approval == nil,
+                  record.localQueue != .cancelling else { continue }
+            let remaining = record.reviewDeadline.remaining(at: now)
+            guard remaining > 0 else { continue }
+            if record.state == "awaiting_approval" {
+                guard attachedSheet(record, now: now) != nil else { continue }
+                sheetSeconds = Int(ceil(remaining))
+            } else if record.state != "queued" || remaining < minimumReviewTime { continue }
+            count += 1
+            oldest = max(oldest, now - record.enqueued)
+        }
+        return count == 0 ? nil : PendingSummary(count: count, oldestWait: oldest, sheetSeconds: sheetSeconds)
     }
     func trustedExecutionSummary(for sessionID: UInt64) -> String? {
         if let name = queues[sessionID]?.lazy.compactMap({ self.records[$0]?.client?.name }).first {
@@ -627,6 +647,7 @@ import AgentIPC
         if case .localProcess = origin { local = true } else { local = false }
         presented[id] = Presented(window: window, sheet: alert.window, terminal: terminal, local: local)
         onShown()
+        onOverviewChange?()
         let answer = await Self.answer(alert, in: window, deadline: limit, raisesSheet: !quiet, showsCountdown: true, valid: { [weak self, weak terminal] in
             guard let self, let terminal, !self.stopped, origin.isValid(enabled: self.enabled),
                   !terminal.isShutdown, terminal.window === window, window.isVisible else { return false }
@@ -1117,6 +1138,11 @@ import AgentIPC
                 throw AkittyError.core("Too many active AX Code reporters in this pane.")
             }
             issued.removeValue(forKey: oldest.key)
+            // Retire the same epoch in all three bounded maps. Sequence numbers
+            // from different reporters cannot tell us which reporter to evict.
+            activitySequences[pane]?.removeValue(forKey: oldest.key)
+            reportOrders[pane]?.removeValue(forKey: oldest.key)
+            if deferredActivity[pane]?.key == oldest.key { deferredActivity.removeValue(forKey: pane) }
         }
         let next = current + 1; reporterEpochCounter[pane] = next; issued[key] = next
         issuedReporterEpochs[pane] = issued
@@ -1143,7 +1169,7 @@ import AgentIPC
             }
             orders[reporterKey] = ReportOrder(sequence: reporter.sequence, reported: Date())
             reportOrders[pane] = orders
-            if let previous = agentSessionReporters[pane], previous != reporterKey {
+            if agentSessions[pane] != nil, agentSessionReporters[pane] != reporterKey {
                 terminal.agentAttention = AgentAttention()
                 terminal.setAgentActivity(nil)
             }
@@ -1161,7 +1187,15 @@ import AgentIPC
             } else { agentSessions[pane] = AgentSession(agent: agent, sessionID: sessionID, ended: true, reported: Date()) }
         } else {
             let incoming = AgentAttention.Conversation(agent: agent, id: sessionID)
-            if let previous = terminal.agentAttention.conversation, previous != incoming {
+            let previousOwner = agentSessionReporters[pane]
+            let legacyTakeover = reporter == nil && previousOwner != nil
+            if legacyTakeover, let previousOwner, let sequence = activitySequences[pane]?[previousOwner],
+               let order = reportOrders[pane]?[previousOwner], sequence > order.sequence {
+                // Preserve a floor across the handoff. A delayed lifecycle message from
+                // before the last activity cannot reclaim the pane from the legacy owner.
+                reportOrders[pane]?[previousOwner] = ReportOrder(sequence: sequence, reported: order.reported)
+            }
+            if legacyTakeover || terminal.agentAttention.conversation.map({ $0 != incoming }) == true {
                 terminal.agentAttention = AgentAttention()
                 terminal.setAgentActivity(nil)
             }
@@ -1184,23 +1218,31 @@ import AgentIPC
         }
         persist(event: event == "session_end" ? "agent_session_ended" : "agent_session_reported", id: pane, provenance: "program_untrusted", fields: ["agent_reported": agent])
         // An ended conversation has no open turn.
-        if event == "session_end", terminal.agentActivity?.agent == agent, terminal.agentActivity?.sessionID == sessionID {
-            terminal.agentAttention.report("idle", visible: false)
-            terminal.setAgentActivity(nil)
+        if event == "session_end" {
+            // A sequenced end can overtake the start of a different conversation.
+            // An unsequenced duplicate end must leave another turn alone.
+            if terminal.agentAttention.conversation == .init(agent: agent, id: sessionID) {
+                terminal.agentAttention.report("idle", visible: false)
+                terminal.setAgentActivity(nil)
+            } else if reporter != nil {
+                terminal.agentAttention = AgentAttention()
+                terminal.setAgentActivity(nil)
+            }
         }
         if let reporter, let reporterKey, let deferred = deferredActivity[pane] {
             let epoch = (reporter.started, reporterKey)
             let deferredEpoch = (deferred.epoch, deferred.key)
             if deferredEpoch < epoch || (deferredEpoch == epoch && deferred.sequence <= reporter.sequence) {
                 deferredActivity.removeValue(forKey: pane)
-            } else if event == "session_start", deferredEpoch == epoch, deferred.sessionID == sessionID {
+            } else if event == "session_start", deferredEpoch == epoch, deferred.receipt.sessionID == sessionID {
                 deferredActivity.removeValue(forKey: pane)
                 if activitySequences[pane]?[reporterKey] == deferred.sequence {
-                    applyActivity(agent: agent, event: deferred.event, sessionID: sessionID, in: terminal)
+                    applyActivity(deferred.receipt, in: terminal)
                 }
             }
         }
         onAgentSessionReport?()
+        onOverviewChange?()
         NotificationCenter.default.post(name: .agentConversationReported, object: nil)
     }
 
@@ -1214,14 +1256,16 @@ import AgentIPC
         let key: String
         let epoch: UInt64
         let sequence: UInt64
-        let event: String
-        let sessionID: String
+        let receipt: AgentActivityReceipt
     }
     /// Keep the newest event that overtook its session start, bounded to one per pane.
     private var deferredActivity: [UInt64: DeferredActivity] = [:]
     /// Marks the pane's tab with what its agent reported about the current turn. A finished turn clears the mark,
     /// and the window shows a finished dot when the tab was out of view. Unverified, so it only changes the display.
-    func reportActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView, reporter: (id: String, sequence: UInt64, started: UInt64)? = nil) {
+    func reportActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView, reporter: (id: String, sequence: UInt64, started: UInt64)? = nil,
+                        received: ContinuousClock.Instant = .now) {
+        guard Self.activityEvents.contains(event) else { return }
+        let receipt = AgentActivityReceipt(agent: agent, sessionID: sessionID, event: event, received: received)
         let pane = terminal.session.id
         let reporterKey = reporter.map { "\(agent)/\($0.id)" }
         if let reporter, let key = reporterKey {
@@ -1234,32 +1278,37 @@ import AgentIPC
             }
             sequences[key] = reporter.sequence; activitySequences[pane] = sequences
         }
-        // An accepted lifecycle report anchors the pane's activity to that conversation.
-        if let current = agentSessions[pane] {
-            let matches = current.agent == agent && current.sessionID == sessionID
-            let changingReporter = if let reporterKey, let owner = agentSessionReporters[pane] { reporterKey != owner } else { false }
-            if changingReporter || (!current.ended && !matches) {
-                if let reporter, let key = reporterKey {
-                    let candidate = (reporter.started, key, reporter.sequence)
-                    if deferredActivity[pane].map({ candidate > ($0.epoch, $0.key, $0.sequence) }) ?? true {
-                        deferredActivity[pane] = DeferredActivity(key: key, epoch: reporter.started, sequence: reporter.sequence, event: event, sessionID: sessionID)
-                    }
+        // AX Code sends start before activity, but its companions can arrive
+        // out of order, including on the very first turn in a new pane.
+        let current = agentSessions[pane]
+        let matches = current?.agent == agent && current?.sessionID == sessionID
+        let live = current?.ended == false
+        if let reporter, let key = reporterKey {
+            guard live, matches, agentSessionReporters[pane] == key else {
+                let candidate = (reporter.started, key, reporter.sequence)
+                if deferredActivity[pane].map({ candidate > ($0.epoch, $0.key, $0.sequence) }) ?? true {
+                    deferredActivity[pane] = DeferredActivity(key: key, epoch: reporter.started, sequence: reporter.sequence, receipt: receipt)
                 }
                 return
             }
-            if current.ended && matches { return }
-        }
-        applyActivity(agent: agent, event: event, sessionID: sessionID, in: terminal)
+        } else if live {
+            guard matches, agentSessionReporters[pane] == nil else { return }
+        } else if matches { return }
+        applyActivity(receipt, in: terminal)
     }
 
-    private func applyActivity(agent: String, event: String, sessionID: String, in terminal: TerminalView) {
+    private func applyActivity(_ receipt: AgentActivityReceipt, in terminal: TerminalView) {
+        guard !terminal.workspaceDisconnectReported, terminal.snapshot?.exited != true else { return }
+        let (agent, event, sessionID) = (receipt.agent, receipt.event, receipt.sessionID)
         let conversation = AgentAttention.Conversation(agent: agent, id: sessionID)
         if let previous = terminal.agentAttention.conversation, event == "done" || event == "idle", previous != conversation { return }
         terminal.agentAttention.report(event, visible: terminal.window?.isKeyWindow == true && terminal.window?.firstResponder === terminal,
                                        conversation: conversation)
         let state = AgentActivityReport.State(rawValue: event)
         let previous = terminal.agentActivity?.state
-        terminal.setAgentActivity(state.map { AgentActivityReport(agent: agent, sessionID: sessionID, state: $0) })
+        // Refresh the receipt even when the tab mark and event log need no change.
+        terminal.setAgentActivity(state.map { AgentActivityReport(agent: agent, sessionID: sessionID, state: $0) }, receipt: receipt)
+        onOverviewChange?()
         guard state != previous else { return }
         persist(event: "agent_activity_reported", id: terminal.session.id, provenance: "program_untrusted", fields: ["agent_reported": agent, "activity": event])
         // A waiting agent asks for the person, like an approval: bounce the Dock once when AkiTTY is in the background.
@@ -1346,11 +1395,7 @@ import AgentIPC
             case .unconfirmed: return base + " (resume not confirmed)"
             }
         }
-        guard let description = agentSessions[pane].map(AgentOverviewRow.describe) else { return nil }
-        // The reported turn state of the same conversation, e.g. "… — waiting for you".
-        guard let activity = source().first(where: { $0.session.id == pane })?.agentActivity,
-              activity.sessionID == agentSessions[pane]?.sessionID else { return description }
-        return description + " — " + activity.state.label
+        return agentSessions[pane].map(AgentOverviewRow.describe)
     }
     /// Creates one ordinary terminal window using human-configured defaults. Caller data can never
     /// select a startup program, profile, environment or directory, or supply initial terminal input.
@@ -1756,11 +1801,19 @@ extension AgentRequests {
     }
 
     private func activeSheet(_ record: RequestRecord, panes: [TerminalView], now: TimeInterval) -> Presented? {
+        guard let entry = attachedSheet(record, now: now),
+              panes.contains(where: { $0 === entry.terminal }) else { return nil }
+        return entry
+    }
+
+    /// Overview already has the current pane. Avoid enumerating every window
+    /// for each visible countdown. History actions also recheck pane membership.
+    private func attachedSheet(_ record: RequestRecord, now: TimeInterval) -> Presented? {
         guard !stopped, record.state == "awaiting_approval", record.approval == nil, now < record.deadline,
               let entry = presented[record.id], !entry.local || enabled,
               let window = entry.window, let sheet = entry.sheet, window.attachedSheet === sheet,
-              let terminal = entry.terminal, terminal.window === window, terminal.session.id == record.paneSession,
-              panes.contains(where: { $0 === terminal }), currentAttachment(record.id, terminal) else { return nil }
+              let terminal = entry.terminal, !terminal.isShutdown, terminal.window === window, terminal.session.id == record.paneSession,
+              currentAttachment(record.id, terminal) else { return nil }
         return entry
     }
 

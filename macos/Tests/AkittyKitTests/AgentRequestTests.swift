@@ -912,6 +912,7 @@ final class AgentRequestTests: XCTestCase {
         XCTAssertEqual(state(short, "head"), "expired")
         XCTAssertTrue(tailError?.localizedDescription.contains("expired while queued") == true, "\(String(describing: tailError))")
         XCTAssertEqual(state(short, "tail"), "expired")
+        XCTAssertNil(short.pendingSummary(for: pane2.session.id))
         XCTAssertEqual(try pane2.session.snapshot()?.control?.owner, "human")
     }
 

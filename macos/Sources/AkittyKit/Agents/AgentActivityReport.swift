@@ -24,6 +24,33 @@ struct AgentActivityReport: Equatable {
     var state: State
 }
 
+/// Host receipt time for a turn report, independent of local input and session lifecycle.
+struct AgentActivityReceipt: Equatable {
+    let agent: String
+    let sessionID: String
+    let event: String
+    let received: ContinuousClock.Instant
+
+    var summary: String {
+        let name = AgentRequests.agentNames[agent] ?? agent
+        let label = AgentActivityReport.State(rawValue: event)?.label ?? (event == "done" ? "turn ended" : "idle")
+        return "\(name) · \(label)"
+    }
+
+    func age(at now: ContinuousClock.Instant) -> String {
+        let seconds = max(0, received.duration(to: now).components.seconds)
+        if seconds < 60 { return "\(seconds)s ago" }
+        if seconds < 3600 { return "\(seconds / 60)m ago" }
+        if seconds < 86400 { return "\(seconds / 3600)h ago" }
+        return "\(seconds / 86400)d ago"
+    }
+}
+
+enum AgentInputHint: String {
+    case input = "Input sent"
+    case interrupt = "Interrupt sent"
+}
+
 struct AgentAttention: Equatable {
     enum Kind: String, CaseIterable {
         case approval = "Approval"

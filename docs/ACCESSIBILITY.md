@@ -49,7 +49,11 @@ The **Attention filter** limits the table to **All Panes**, **Needs Input**,
 **Next Needing Attention** moves to the next approval, waiting agent, or unread
 result. **⌥⇧⌘A** does the same from a terminal window.
 
-**Approvals (host)** shows the pane's waiting count and oldest request.
+**Approvals (host)** shows the waiting count and either the open sheet's
+remaining time or the oldest queue wait. **Last agent report (unverified)**
+gives the reported agent, activity and elapsed time. **Reply or interrupt**
+shows an accepted reply or interrupt separately. Reread the cell to hear
+the current time. Timer ticks alone do not request announcements.
 **Agent session (reported)** shows the reported conversation or the state of
 an offered resume. **Resume Conversation** applies to the selected pane.
 **Review Task** opens the selected pane's agent-task review when that pane

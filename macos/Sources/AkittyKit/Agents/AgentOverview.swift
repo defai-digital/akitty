@@ -23,8 +23,12 @@ struct AgentOverviewRow: Equatable {
     let shellDirectory: String?
     let state: String
     let executionEntry: String
-    /// Host-held approval queue for this pane, e.g. "2 waiting · oldest 14 s".
+    /// Show the open sheet deadline or, while queued, the oldest wait.
     let approvals: String
+    let hasOpenSheet: Bool
+    let report: String?
+    let reportAge: String?
+    let inputHint: AgentInputHint?
     /// The conversation an agent in this pane reported, e.g. "Claude Code · 0f3a…"; unverified.
     let agentSession: String
     let attention: AgentAttention.Kind?
@@ -39,7 +43,8 @@ struct AgentOverviewRow: Equatable {
 
     enum SSHReview { case connecting, active }
 
-    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: (count: Int, oldestWait: TimeInterval)? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, paneLabel: String? = nil, disconnected: Bool = false, stale: Bool = false, sshReview: SSHReview? = nil) {
+    init(sessionID: UInt64, snapshot: Snapshot?, requestsEnabled: Bool = false, pending: AgentRequests.PendingSummary? = nil, agentSession: String? = nil, trustedExecution: String? = nil, attention: AgentAttention = .init(), taskLabel: String? = nil, workspace: WorkspaceTarget? = nil, workspacePane: UInt32? = nil, paneLabel: String? = nil, disconnected: Bool = false, stale: Bool = false, sshReview: SSHReview? = nil,
+         receipt: AgentActivityReceipt? = nil, inputHint: AgentInputHint? = nil, now: ContinuousClock.Instant = .now) {
         let pending = disconnected ? nil : pending
         let attention = disconnected || stale ? AgentAttention() : attention
         self.attention = pending == nil ? attention.kind : .approval
@@ -49,7 +54,16 @@ struct AgentOverviewRow: Equatable {
         self.paneLabel = workspace == nil ? nil : paneLabel
         self.sessionID = sessionID
         self.agentSession = disconnected || stale ? "—" : agentSession ?? "—"
-        approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
+        let visible = !disconnected && !stale && snapshot?.exited != true
+        report = visible ? receipt?.summary : nil
+        reportAge = visible ? receipt?.age(at: now) : nil
+        self.inputHint = visible ? inputHint : nil
+        hasOpenSheet = pending?.sheetSeconds != nil
+        if let pending, let seconds = pending.sheetSeconds {
+            approvals = "\(pending.count) waiting · sheet \(seconds)s left"
+        } else {
+            approvals = pending.map { "\($0.count) waiting · oldest \(Int($0.oldestWait.rounded(.down))) s" } ?? "None"
+        }
         workspaceLabel = workspace.map { target in
             target.title + (workspacePane.map { " · Pane \($0)" } ?? "")
         }
@@ -89,7 +103,7 @@ struct AgentOverviewRow: Equatable {
         // delimiters. A note like [Pane 1] cannot match the bare Pane 1.
         let target = workspaceLabel == nil ? "Terminal \(sessionID)" : terminalLabel
         let tab = paneLabel.map { "\(workspaceLabel ?? "") [\($0)]" } ?? ""
-        return search.matches(target: target, other: terminalLabel, tab, agentSession, state, attention?.rawValue ?? "")
+        return search.matches(target: target, other: terminalLabel, tab, agentSession, report ?? "", inputHint?.rawValue ?? "", state, attention?.rawValue ?? "")
     }
     var terminalLabel: String {
         let label = workspaceLabel == nil ? taskLabel ?? title : title
@@ -115,8 +129,7 @@ struct AgentOverviewRow: Equatable {
     }
     private let source: () -> [TerminalWindow]
     private let requestsEnabled: () -> Bool
-    private let pending: (UInt64) -> (count: Int, oldestWait: TimeInterval)?
-    private let hasPresentedApproval: (UInt64) -> Bool
+    private let pending: (UInt64) -> AgentRequests.PendingSummary?
     private let agentSession: (UInt64) -> String?
     private let trustedExecution: (UInt64) -> String?
     private let resume: (TerminalView) throws -> Void
@@ -158,13 +171,14 @@ struct AgentOverviewRow: Equatable {
     private var timer: Timer?
     var refreshTimerActive: Bool { timer?.isValid == true }
     private static let columns: [(id: String, title: String, width: CGFloat)] = [
-        ("terminal", "Terminal", 220), ("attention", "Attention", 160), ("control", "Control (host)", 140), ("program", "Program reports (unverified)", 200),
-        ("directory", "Shell directory (unverified)", 180), ("execution", "Execution entry", 180), ("approvals", "Approvals (host)", 150), ("session", "Agent session (reported)", 170), ("state", "Shell state", 90)
+        ("terminal", "Terminal", 187), ("attention", "Attention", 160), ("approvals", "Approvals (host)", 174),
+        ("report", "Last agent report (unverified)", 263), ("input", "Reply or interrupt", 125),
+        ("control", "Control (host)", 118), ("session", "Agent session (reported)", 172), ("state", "Shell state", 100),
+        ("program", "Program reports (unverified)", 200), ("directory", "Shell directory (unverified)", 180), ("execution", "Execution entry", 180)
     ]
 
     init(source: @escaping () -> [TerminalWindow], requestsEnabled: @escaping () -> Bool = { false },
-         pending: @escaping (UInt64) -> (count: Int, oldestWait: TimeInterval)? = { _ in nil },
-         hasPresentedApproval: @escaping (UInt64) -> Bool = { _ in false },
+         pending: @escaping (UInt64) -> AgentRequests.PendingSummary? = { _ in nil },
          agentSession: @escaping (UInt64) -> String? = { _ in nil }, trustedExecution: @escaping (UInt64) -> String? = { _ in nil },
          canResume: @escaping (TerminalView) -> Bool = { _ in false },
          resume: @escaping (TerminalView) throws -> Void = { _ in },
@@ -173,7 +187,7 @@ struct AgentOverviewRow: Equatable {
          localWorkspaces: (@MainActor (NSWindow) async throws -> Void)? = nil,
          onShow: @escaping (TerminalWindow, TerminalView) -> Void) {
         self.source = source; self.requestsEnabled = requestsEnabled; self.pending = pending
-        self.hasPresentedApproval = hasPresentedApproval; self.agentSession = agentSession
+        self.agentSession = agentSession
         self.trustedExecution = trustedExecution; self.resume = resume; self.onShow = onShow
         self.canResume = canResume
         self.review = review
@@ -194,7 +208,7 @@ struct AgentOverviewRow: Equatable {
         table.setAccessibilityLabel("Terminal panes and their controllers")
         table.setAccessibilityHelp("Select a terminal with the arrow keys. Show Terminal focuses it and its approval request, if one is waiting. Reclaim Control returns input to you without stopping its running process.")
         let scroll = NSScrollView(); scroll.documentView = table; scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true
-        let note = NSTextField(wrappingLabelWithString: "Local workspace review is optional. Approve each request individually. Trusted clients apply only to ordinary panes. Program reports and shell directories are unverified.")
+        let note = NSTextField(wrappingLabelWithString: "Report age shows when AkiTTY received activity. Input does not confirm a response. Trusted clients apply only to ordinary panes.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         showButton.target = self; showButton.action = #selector(showSelected(_:))
         reclaimButton.target = self; reclaimButton.action = #selector(reclaimSelected(_:))
@@ -349,11 +363,24 @@ struct AgentOverviewRow: Equatable {
                                            workspace: terminal.session.workspace, workspacePane: terminal.session.workspacePane?.id,
                                            paneLabel: window.app?.workspacePaneLabels.label(for: terminal.session), disconnected: terminal.session.workspaceDisconnected,
                                            stale: terminal.workspaceDisplayState == .stale,
-                                           sshReview: terminal.sshReview.map { $0.connected ? .active : .connecting })
+                                           sshReview: terminal.sshReview.map { $0.connected ? .active : .connecting },
+                                           receipt: terminal.lastAgentReport, inputHint: terminal.agentInputHint)
                 return Entry(window: window, terminal: terminal, sshReview: terminal.sshReview, row: row)
             }
         }
     }
+    /// Coalesce bursts without polling a PTY or waking a hidden Overview.
+    private var refreshScheduled = false
+    func scheduleRefresh() {
+        guard window?.isVisible == true, !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            if self.window?.isVisible == true { self.refresh() }
+        }
+    }
+
     func refresh() {
         let selected = selectedEntry?.row.sessionID
         let all = allEntries()
@@ -431,7 +458,7 @@ struct AgentOverviewRow: Equatable {
 
     private func showNext(in panes: [Entry]) -> Bool {
         let candidates = panes.compactMap { entry in
-            Self.attentionPriority(entry.row).map { (entry, hasPresentedApproval(entry.row.sessionID) ? -1 : $0) }
+            Self.attentionPriority(entry.row).map { (entry, entry.row.hasOpenSheet ? -1 : $0) }
         }.sorted {
             let (left, right) = ($0.0.row, $1.0.row)
             return ($0.1, -(left.approvalWait ?? 0), left.sessionID) < ($1.1, -(right.approvalWait ?? 0), right.sessionID)
@@ -489,6 +516,8 @@ struct AgentOverviewRow: Equatable {
         switch id {
         case "terminal": text = item.terminalLabel
         case "attention": text = item.attention.map { "\(item.unread ? "Unread · " : "")\($0.rawValue)" } ?? "—"
+        case "report": text = item.report.map { "\($0) · \(item.reportAge ?? "—")" } ?? "—"
+        case "input": text = item.inputHint?.rawValue ?? "—"
         case "control": text = item.controller
         case "program": text = item.programStatus ?? "—"
         case "directory": text = item.shellDirectory ?? "—"
@@ -506,7 +535,9 @@ struct AgentOverviewRow: Equatable {
         if id == "program" || id == "directory" { field.textColor = .secondaryLabelColor }
         // Keep elapsed seconds and progress readable without announcing every tick.
         let changedCount = previous.prefix(while: \.isNumber) != text.prefix(while: \.isNumber)
-        if previous != text && id != "program" && (id != "approvals" || changedCount) {
+        let sheetChanged = previous.contains(" · sheet ") != item.hasOpenSheet
+        let ageOnly = id == "report" && item.report.map { previous.hasPrefix($0 + " · ") } == true
+        if previous != text && !ageOnly && id != "program" && (id != "approvals" || changedCount || sheetChanged) {
             NSAccessibility.post(element: field, notification: .valueChanged)
         }
     }

@@ -518,7 +518,9 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertFalse(foreground === view)
         _ = try await waitForScreen(foreground) { _ in true }
         view.agentAttention.report("waiting", visible: false)
-        view.setAgentActivity(.init(agent: "codex", sessionID: "old", state: .waiting))
+        view.setAgentActivity(.init(agent: "codex", sessionID: "old", state: .waiting),
+                              receipt: .init(agent: "codex", sessionID: "old", event: "waiting", received: .now))
+        XCTAssertNotNil(view.lastAgentReport)
         let attachment = try XCTUnwrap(view.session.workspacePane?.attachment)
         XCTAssertTrue(window.canMoveWorkspacePane(.left))
         attachment.disconnect()
@@ -546,6 +548,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(window.window?.attachedSheet)
         XCTAssertFalse(foreground.hasWorkspaceUpdateSource)
         XCTAssertNil(view.agentActivity)
+        XCTAssertNil(view.lastAgentReport)
         XCTAssertNil(view.agentAttention.kind)
         XCTAssertFalse(view.hasWorkspaceUpdateSource)
         XCTAssertFalse(view.pollsAtDisplayRate)
@@ -553,10 +556,16 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(window.panes.first?.status.stringValue, "Disconnected · Last screen")
         view.send("printf '\\n%s%s\\n' SHOULD_NOT _REPLAY\r")
         view.applySnapshot(.success(snapshot))
-        view.setAgentActivity(.init(agent: "codex", sessionID: "late", state: .waiting))
+        view.setAgentActivity(.init(agent: "codex", sessionID: "late", state: .waiting),
+                              receipt: .init(agent: "codex", sessionID: "late", event: "waiting", received: .now))
+        XCTAssertNil(view.lastAgentReport)
+        // A turn end clears the activity but still carries a receipt.
+        view.setAgentActivity(nil, receipt: .init(agent: "codex", sessionID: "late", event: "done", received: .now))
+        XCTAssertNil(view.lastAgentReport)
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertNil(view.agentActivity)
+        XCTAssertNil(view.lastAgentReport)
         XCTAssertFalse(view.pollsAtDisplayRate)
         XCTAssertFalse(view.hasWorkspaceUpdateSource)
         XCTAssertEqual(window.panes.first?.status.stringValue, "Disconnected · Last screen")
@@ -565,6 +574,7 @@ final class WorkspaceTests: XCTestCase {
         let replacement = try XCTUnwrap(restored.panes.first?.terminal)
         let after = try await waitForScreen(replacement) { Self.pid($0) == pid }
         XCTAssertFalse(after.lines.contains { $0.contains("SHOULD_NOT_REPLAY") })
+        XCTAssertNil(replacement.lastAgentReport)
         let session = replacement.session
         _ = try await Task.detached { try session.endWorkspace() }.value
     }
@@ -638,7 +648,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(ordinary.labelTarget)
         XCTAssertNil(WorkspaceDiagnostics(window: ordinary))
         let overview = AgentOverviewController(source: { app.windows }, pending: { id in
-            id == first.session.id || id == ordinary.active?.session.id ? (1, 2) : nil
+            id == first.session.id || id == ordinary.active?.session.id ? .init(count: 1, oldestWait: 2) : nil
         }) { _, _ in }
         defer { overview.close() }
         overview.search.stringValue = "unrelated"

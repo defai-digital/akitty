@@ -123,6 +123,24 @@ final class TabActivityTests: XCTestCase {
         XCTAssertTrue(controller.tabChips[0].activityMark.isHidden)
     }
 
+    @MainActor func testAcknowledgingFailedTabKeepsOriginalActivityReceipt() throws {
+        _ = NSApplication.shared
+        let controller = try TerminalWindow(app: AkittyApplication(), headless: true)
+        defer { controller.panes.forEach { $0.terminal.shutdown() } }
+        let terminal = try XCTUnwrap(controller.panes.first?.terminal)
+        try controller.newTab()
+        let service = AgentRequests(source: { [terminal] })
+        service.reportActivity(agent: "grok", event: "error", sessionID: "background", in: terminal)
+        let receipt = try XCTUnwrap(terminal.lastAgentReport)
+        XCTAssertEqual(controller.tabChips[0].activity, .reportedError)
+
+        controller.selectTab(at: 0)
+        controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+        XCTAssertEqual(controller.tabChips[0].activity, .none)
+        XCTAssertNil(terminal.agentActivity)
+        XCTAssertEqual(terminal.lastAgentReport, receipt)
+    }
+
     @MainActor func testStatusWithoutProgressIsNotWork() async throws {
         _ = NSApplication.shared
         let controller = try TerminalWindow(app: AkittyApplication(), headless: true)

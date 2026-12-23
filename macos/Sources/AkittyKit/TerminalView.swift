@@ -90,16 +90,19 @@ struct RenderReuse: Equatable {
     public var onBell: (() -> Void)?
     /// Chrome or program-status changes can alter the tab's activity badge.
     var onChrome: ((ChromeDocument?) -> Void)?
-    /// What a coding agent in this pane last reported about its turn through its hooks; nil when no turn is open.
-    /// Unverified, like every program report: it only changes what the tab and Agent Overview show.
+    /// The tab mark can change on local input. Keep the last unverified report separate.
+    private(set) var lastAgentReport: AgentActivityReceipt?
+    private(set) var agentInputHint: AgentInputHint?
     private(set) var agentActivity: AgentActivityReport?
     private var agentActivityRevision: UInt64 = 0
     var agentAttention = AgentAttention()
     var agentTask: AgentTaskPane?
     /// The agent activity changed; the tab may need a different mark.
     var onAgentActivity: (() -> Void)?
-    func setAgentActivity(_ value: AgentActivityReport?) {
-        guard !workspaceDisconnectReported || value == nil else { return }
+    func setAgentActivity(_ value: AgentActivityReport?, receipt: AgentActivityReceipt? = nil) {
+        guard !workspaceDisconnectReported || (value == nil && receipt == nil) else { return }
+        lastAgentReport = receipt
+        agentInputHint = nil
         agentActivityRevision &+= 1
         updateAgentActivity(value)
     }
@@ -912,7 +915,7 @@ struct RenderReuse: Equatable {
                 if next.exited {
                     sshReview?.stop()
                     agentAttention.report("idle", visible: false)
-                    if agentActivity != nil { setAgentActivity(nil) }
+                    if agentActivity != nil || lastAgentReport != nil { setAgentActivity(nil) }
                 }
                 publishSnapshotStatus(next)
                 // A busy frame arrives at up to 60 Hz and usually repeats the same title and activity; only
@@ -1181,9 +1184,11 @@ struct RenderReuse: Equatable {
         guard var activity = agentActivity else { return }
         switch activity.state {
         case .waiting:
+            agentInputHint = interrupt ? .interrupt : .input
             agentAttention.report("working", visible: true)
             if interrupt { updateAgentActivity(nil) } else { activity.state = .working; updateAgentActivity(activity) }
-        case .working: if interrupt { updateAgentActivity(nil) }
+        case .working:
+            if interrupt { agentInputHint = .interrupt; updateAgentActivity(nil) }
         case .error: break
         }
     }
@@ -1196,7 +1201,7 @@ struct RenderReuse: Equatable {
         wakeSource?.resume()
         let session = self.session
         // Plain and kitty-keyboard encodings of Escape and Ctrl-C.
-        let interrupt = !report && agentActivity != nil && ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
+        let interrupt = !report && !paste && agentActivity != nil && ["\u{1b}", "\u{3}", "\u{1b}[27u", "\u{1b}[99;5u"].contains(text)
         if !report, !text.isEmpty, agentActivity?.state == .waiting || (interrupt && agentActivity?.state == .working) {
             let revision = agentActivityRevision
             write({ try session.input(text, paste: paste) }, accepted: { [weak self] in

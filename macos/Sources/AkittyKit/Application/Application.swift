@@ -63,8 +63,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         requests.onFailure = { [weak self] message in self?.eventMenuItem?.title = "Agent Event Timeline (recording warning)…"; self?.eventMenuItem?.toolTip = message }
         requests.onPendingChange = { [weak self] count in
             Self.showPendingApprovals(count, on: NSApp.dockTile)
+            self?.agentOverview?.scheduleRefresh()
             self?.windows.forEach { $0.refreshWorkspaceBar() }
         }
+        requests.onOverviewChange = { [weak self] in self?.agentOverview?.scheduleRefresh() }
         requests.revealApprovalPane = { [weak self] terminal in self?.revealTerminal(terminal) }
         requests.paneApprovalWindow = { [weak self] in
             guard let self, case .idle = self.terminationState else { return nil }
@@ -453,7 +455,6 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if let agentOverview { return agentOverview }
         let controller = AgentOverviewController(source: { [weak self] in self?.windows ?? [] }, requestsEnabled: { [weak self] in self?.agentRequests.enabled == true },
                                                    pending: { [weak self] in self?.agentRequests.pendingSummary(for: $0) },
-                                                   hasPresentedApproval: { [weak self] in self?.agentRequests.hasPresentedApproval(for: $0) == true },
                                                    agentSession: { [weak self] in self?.agentRequests.describeConversation(for: $0) },
                                                    trustedExecution: { [weak self] in self?.agentRequests.trustedExecutionSummary(for: $0) },
                                                    canResume: { [weak self] terminal in self?.agentRequests.canResume(terminal) == true },

@@ -455,6 +455,7 @@ import AppKit
         pane.terminal.onAgentActivity = { [weak self, weak split] in
             guard let self, let split else { return }
             self.refreshActivity(of: split)
+            self.app?.agentOverview?.scheduleRefresh()
         }
         pane.terminal.onWorkspaceStateChange = { [weak self, weak split] in
             guard let self, let split else { return }
@@ -963,7 +964,8 @@ import AppKit
     /// Seeing the pane acknowledges a turn that failed out of view, as it does a finished one.
     private func clearAgentErrors(in split: NSSplitView) {
         for pane in split.terminalPanes where pane.terminal.agentActivity?.state == .error {
-            pane.terminal.setAgentActivity(nil)
+            // Acknowledging the tab clears its mark while preserving the report in Overview.
+            pane.terminal.setAgentActivity(nil, receipt: pane.terminal.lastAgentReport)
         }
     }
     func windowDidBecomeKey(_ notification: Notification) { acknowledgeSelectedTab(); layoutTitlebar() }

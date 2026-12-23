@@ -1,5 +1,13 @@
 # Unreleased
 
+## Agent Overview
+
+- See who last reported activity and how long ago it arrived. When you
+  answer a waiting agent or send an interrupt, a separate hint shows what
+  the terminal accepted while the original report keeps its timestamp.
+- See the time left on the open approval sheet, even when an older command
+  is still waiting for input control in the same pane.
+
 ## Responsiveness
 
 - A pane now reports its shell's exit within a few milliseconds. Before, it
