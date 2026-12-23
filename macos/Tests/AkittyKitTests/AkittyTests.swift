@@ -778,6 +778,40 @@ final class AkittyTests: XCTestCase {
         XCTAssertNil(held.applying(try altered { $0["dirty"] = [4]; $0["lines"] = ["x"] }),
                      "rows with no source row must be replaced, or the update lands on the wrong rows")
     }
+    func testAPartialSnapshotAddsOnlyNewHyperlinkTargets() throws {
+        let session = try TerminalSession(cols: 20, rows: 4, headless: true)
+        defer { try? session.close() }
+        func link(_ row: Int, _ name: String) -> String { "\u{1b}[\(row);1H\u{1b}]8;;https://\(name).test/\u{7}\(name)\u{1b}]8;;\u{7}" }
+        _ = try session.call("feed", ["text": link(1, "a")])
+        var held = try XCTUnwrap(try session.snapshot())
+        XCTAssertEqual(held.links, ["https://a.test/"])
+
+        // The app's own poll asks for the delta and merges it onto the snapshot it holds.
+        _ = try session.call("feed", ["text": link(2, "b")])
+        held = try XCTUnwrap(try session.snapshot(since: held.revision, base: held))
+        XCTAssertEqual(held.links, ["https://a.test/", "https://b.test/"])
+        XCTAssertNil(held.links_base, "a merged snapshot holds the whole table")
+        XCTAssertEqual(held.hyperlink(row: 0, col: 0)?.absoluteString, "https://a.test/", "an unchanged row keeps its target")
+        XCTAssertEqual(held.hyperlink(row: 1, col: 0)?.absoluteString, "https://b.test/")
+
+        // On the wire the partial carries the new target alone.
+        _ = try session.call("feed", ["text": link(3, "c")])
+        let wire = try session.call("snapshot", ["since": held.revision, "links_delta": true])
+        let partial = try JSONDecoder().decode(Snapshot.self, from: wire)
+        XCTAssertEqual(partial.partial, true)
+        XCTAssertEqual(partial.links_base, 2)
+        XCTAssertEqual(partial.links, ["https://c.test/"])
+        let merged = try XCTUnwrap(held.applying(partial))
+        XCTAssertEqual(merged.links, ["https://a.test/", "https://b.test/", "https://c.test/"])
+        XCTAssertEqual(merged.hyperlink(row: 2, col: 0)?.absoluteString, "https://c.test/")
+
+        // A base this snapshot cannot honour is refused, so the caller asks again in full.
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
+        object["links_base"] = 3
+        XCTAssertNil(held.applying(try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))))
+        object["links_base"] = -1
+        XCTAssertNil(held.applying(try JSONDecoder().decode(Snapshot.self, from: JSONSerialization.data(withJSONObject: object))))
+    }
     func testWrongBaselineFallsBackToAFullSnapshot() throws {
         let session = try TerminalSession(cols: 20, rows: 4, headless: true)
         defer { try? session.close() }

@@ -390,7 +390,7 @@ impl Session {
     /// (1–19 ms on a dense screen) runs after it is released, so the PTY worker keeps feeding.
     #[cfg(test)]
     pub fn snapshot(&self, since: Option<u64>, compact: bool, allow_shift: bool) -> Result<String, String> {
-        self.snapshot_with(since, compact, allow_shift, false).map(|(json, _)| json)
+        self.snapshot_with(since, compact, allow_shift, false, false).map(|(json, _)| json)
     }
     /// Snapshot plus the negotiated binary cell block. When `binary_cells` is honored the JSON head
     /// carries `cells: []` and `cells_binary` metadata, and the block follows a NUL on the wire.
@@ -400,13 +400,14 @@ impl Session {
         compact: bool,
         allow_shift: bool,
         binary_cells: bool,
+        links_delta: bool,
     ) -> Result<(String, Option<Vec<u8>>), String> {
-        self.snapshot_inner(since, compact, allow_shift, binary_cells, crate::model::MAX_SNAPSHOT_BYTES)
+        self.snapshot_inner(since, compact, allow_shift, binary_cells, links_delta, crate::model::MAX_SNAPSHOT_BYTES)
     }
     /// `snapshot` with the size bound passed in, so a test can drive the oversize branch without an 8 MiB screen.
     #[cfg(test)]
     fn snapshot_within(&self, since: Option<u64>, compact: bool, allow_shift: bool, max_bytes: usize) -> Result<String, String> {
-        self.snapshot_inner(since, compact, allow_shift, false, max_bytes).map(|(json, _)| json)
+        self.snapshot_inner(since, compact, allow_shift, false, false, max_bytes).map(|(json, _)| json)
     }
     /// The binary-capable form of the same injected bound, for the size-accounting test.
     #[cfg(test)]
@@ -418,7 +419,7 @@ impl Session {
         binary_cells: bool,
         max_bytes: usize,
     ) -> Result<(String, Option<Vec<u8>>), String> {
-        self.snapshot_inner(since, compact, allow_shift, binary_cells, max_bytes)
+        self.snapshot_inner(since, compact, allow_shift, binary_cells, false, max_bytes)
     }
     fn snapshot_inner(
         &self,
@@ -426,6 +427,7 @@ impl Session {
         compact: bool,
         allow_shift: bool,
         binary_cells: bool,
+        links_delta: bool,
         max_bytes: usize,
     ) -> Result<(String, Option<Vec<u8>>), String> {
         // Two concurrent snapshots must not interleave build and commit, or one would consume events the
@@ -437,7 +439,7 @@ impl Session {
             let mut model = self.state()?;
             // Real PTY sessions expire in the worker, which owns delivery of replies.
             if self.commands.is_none() { model.expire_sync(); }
-            model.build_snapshot(since, compact, allow_shift)?
+            model.build_snapshot_with(since, compact, allow_shift, links_delta)?
         };
         let Some((mut value, commit)) = built else {
             return Ok((crate::model::UNCHANGED_SNAPSHOT.into(), None));
@@ -3272,9 +3274,9 @@ mod tests {
         let json_session = Session::new(40, 8, None, None, true, 5000, None).unwrap();
         let binary_session = Session::new(40, 8, None, None, true, 5000, None).unwrap();
         for session in [&json_session, &binary_session] { feed_showcase(session); }
-        let (json_full, none) = json_session.snapshot_with(None, true, true, false).unwrap();
+        let (json_full, none) = json_session.snapshot_with(None, true, true, false, false).unwrap();
         assert!(none.is_none());
-        let (json_head, block) = binary_session.snapshot_with(None, true, true, true).unwrap();
+        let (json_head, block) = binary_session.snapshot_with(None, true, true, true, false).unwrap();
         let block = block.expect("binary cells are honored");
         let head = binary_head(&json_head, &block);
         let count = head["cells_binary"]["count"].as_u64().unwrap() as usize;
@@ -3285,8 +3287,8 @@ mod tests {
         }
         let json_rev = serde_json::from_str::<Value>(&json_full).unwrap()["revision"].as_u64().unwrap();
         let bin_rev = head["revision"].as_u64().unwrap();
-        let (json_partial, _) = json_session.snapshot_with(Some(json_rev), true, true, false).unwrap();
-        let (bin_partial, block) = binary_session.snapshot_with(Some(bin_rev), true, true, true).unwrap();
+        let (json_partial, _) = json_session.snapshot_with(Some(json_rev), true, true, false, false).unwrap();
+        let (bin_partial, block) = binary_session.snapshot_with(Some(bin_rev), true, true, true, false).unwrap();
         let block = block.expect("binary cells are honored");
         let head = binary_head(&bin_partial, &block);
         let count = head["cells_binary"]["count"].as_u64().unwrap() as usize;

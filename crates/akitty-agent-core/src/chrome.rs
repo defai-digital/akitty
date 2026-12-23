@@ -132,7 +132,9 @@ impl Progress {
 struct Sprite {
     width: u32,
     height: u32,
-    frames: Vec<Vec<u8>>,
+    /// Validated RGBA frames, kept as the canonical base64 each snapshot carries: a snapshot is
+    /// built for every changed frame, and the pixels are read nowhere else.
+    frames: Vec<String>,
 }
 
 /// The document currently held for one session. Expired status is omitted when
@@ -184,8 +186,7 @@ impl Chrome {
             object.insert("mark".into(), mark.to_json());
         }
         if let Some(sprite) = &self.sprite {
-            let frames: Vec<String> = sprite.frames.iter().map(|frame| STANDARD.encode(frame)).collect();
-            object.insert("sprite".into(), json!({"w": sprite.width, "h": sprite.height, "frames": frames}));
+            object.insert("sprite".into(), json!({"w": sprite.width, "h": sprite.height, "frames": sprite.frames}));
         }
         (!object.is_empty()).then_some(Value::Object(object))
     }
@@ -266,7 +267,7 @@ fn decode_sprite(sprite: SpriteInput) -> Result<Sprite, String> {
         if bytes.len() != expected {
             return Err("chrome sprite frame does not match its width and height".into());
         }
-        decoded.push(bytes);
+        decoded.push(STANDARD.encode(bytes));
     }
     Ok(Sprite { width: sprite.w, height: sprite.h, frames: decoded })
 }

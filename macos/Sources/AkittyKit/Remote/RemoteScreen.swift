@@ -239,7 +239,7 @@ enum RemoteScreen {
         return result
     }
 
-    private static func packed(_ rgb: [UInt8]) -> Int {
+    private static func packed<Bytes: Collection<UInt8>>(_ rgb: Bytes) -> Int {
         rgb.prefix(3).reduce(0) { $0 << 8 | Int($1) }
     }
 }

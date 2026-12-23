@@ -363,6 +363,27 @@ fn typing_partials_stay_byte_identical_without_the_shift_key() {
     assert!(!wire.contains("shift"), "{wire}");
 }
 #[test]
+fn links_delta_partials_carry_only_new_link_targets() {
+    let t = Terminal::new(20, 5);
+    t.feed("\x1b]8;;https://a.test/\x07a\x1b]8;;\x07\r\n");
+    let full = response(json!({"op":"snapshot","id":t.0,"compact":true,"links_delta":true}));
+    assert_eq!(full["data"]["links"], json!(["https://a.test/"]));
+    assert!(full["data"].get("links_base").is_none(), "a full snapshot carries the whole table");
+
+    t.feed("\x1b]8;;https://b.test/\x07b\x1b]8;;\x07\r\n");
+    let partial = response(json!({"op":"snapshot","id":t.0,"since":full["data"]["revision"],"compact":true,"links_delta":true}));
+    assert_eq!(partial["data"]["partial"], true);
+    assert_eq!(partial["data"]["links_base"], 1);
+    assert_eq!(partial["data"]["links"], json!(["https://b.test/"]));
+
+    // Without the flag a partial still carries the whole table and no base.
+    t.feed("plain");
+    let plain = response(json!({"op":"snapshot","id":t.0,"since":partial["data"]["revision"],"compact":true}));
+    assert_eq!(plain["data"]["partial"], true);
+    assert!(plain["data"].get("links_base").is_none());
+    assert_eq!(plain["data"]["links"], json!(["https://a.test/", "https://b.test/"]));
+}
+#[test]
 fn alternate_scroll_mode_is_published_in_full_and_partial_snapshots() {
     let t = Terminal::new(30, 4);
     t.feed("\x1b[?1049h\x1b[?1007l");

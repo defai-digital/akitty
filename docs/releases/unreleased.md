@@ -15,10 +15,20 @@
   bell or status change that leaves the grid as it was is not redrawn.
 - A focused pane is woken once per poll during heavy output, not once per
   batch of parsed output.
+- Dragging a window edge no longer rebuilds the fonts and the glyph atlas on
+  every frame. They are rebuilt when the font, its size or the display scale
+  changes.
+- A poll that changes one row of a full 200 by 50 colour screen takes about
+  75 µs instead of about 237 µs. Cell colours are stored inline, so merging
+  the row copies the held cells without touching reference counts.
+- A partial snapshot carries only the hyperlink targets added since the last
+  one, not the whole table, and a program's status sprite is encoded once.
 - Clicking away from a selection also clears it in the terminal core, so
   scrolling output afterwards compares only the rows that changed.
 
 ## Hosts
 
+- `snapshot` accepts `links_delta: true`. A partial snapshot then carries
+  `links_base` and only the targets after it. See [ABI.md](../ABI.md).
 - `select` accepts `clear: true` on its own to drop the selection. See
   [ABI.md](../ABI.md).

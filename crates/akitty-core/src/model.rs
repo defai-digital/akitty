@@ -123,6 +123,9 @@ pub(crate) struct SnapshotOut {
     cells_binary: Option<CellsBinaryOut>,
     lines: Vec<String>,
     links: Vec<String>,
+    /// Set when `links` holds only the targets after this many the client already has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    links_base: Option<usize>,
     images: Vec<Value>,
     animating: bool,
     cursor: CursorOut,
@@ -234,6 +237,9 @@ struct SentRows {
     /// Per viewport position, whether the row carried placeholder cells. A row with placeholders
     /// is always rescanned, because decoding its fragments also reads the graphics state.
     placeholders: Vec<bool>,
+    /// How many link targets the client holds. The table only grows between full snapshots, so
+    /// these are the first entries of [`Model::links`].
+    links: usize,
 }
 
 /// The unchanged answer to a `since` poll with nothing new.
@@ -256,6 +262,7 @@ pub(crate) struct SnapshotCommit {
     appearance: u64,
     placeholders: Vec<bool>,
     crowded: bool,
+    links: usize,
 }
 /// Snapshot fields plus the commit that grants them delivery; `None` is the unchanged answer.
 pub(crate) type BuiltSnapshot = Option<(SnapshotOut, SnapshotCommit)>;
@@ -939,6 +946,7 @@ impl Model {
             stamps: commit.stamps,
             appearance: commit.appearance,
             placeholders: commit.placeholders,
+            links: commit.links,
         });
     }
 
@@ -974,7 +982,20 @@ impl Model {
         Ok(json)
     }
 
+    #[cfg(test)]
     pub(crate) fn build_snapshot(&mut self, since: Option<u64>, compact: bool, allow_shift: bool) -> Result<BuiltSnapshot, String> {
+        self.build_snapshot_with(since, compact, allow_shift, false)
+    }
+
+    /// With `links_delta`, a partial snapshot carries only the link targets added since the
+    /// snapshot it extends, and `links_base` says how many the client keeps in front of them.
+    pub(crate) fn build_snapshot_with(
+        &mut self,
+        since: Option<u64>,
+        compact: bool,
+        allow_shift: bool,
+        links_delta: bool,
+    ) -> Result<BuiltSnapshot, String> {
         if self.exited { self.program_status.finish_work(); }
         // Animations and chrome expiry can change without any new terminal input.
         if self.graphics.tick(std::time::Instant::now()) {
@@ -1183,6 +1204,8 @@ impl Model {
         // OSC 8 targets are deduplicated into a bounded table; cells reference them by index.
         // A full snapshot rebuilds it; a partial one extends it so unchanged rows stay valid.
         let mut links: Vec<String> = if partial { std::mem::take(&mut self.links) } else { Vec::new() };
+        // A partial extends the snapshot `sent` describes, so the client holds exactly that many.
+        let links_base = if links_delta && partial { self.sent.as_ref().map(|sent| sent.links.min(links.len())) } else { None };
         let mut link_memo = LinkMemo::default();
         let dirty_rows: Vec<usize> = (0..rows).filter(|r| dirty[*r]).collect();
         let mut lines = Vec::with_capacity(dirty_rows.len());
@@ -1349,7 +1372,8 @@ impl Model {
             cells,
             cells_binary: None,
             lines,
-            links: links.clone(),
+            links: links[links_base.unwrap_or(0)..].to_vec(),
+            links_base,
             images,
             animating: reported_animating,
             cursor: CursorOut { row: cursor_row, col: content.cursor().col, visible: cursor_visible },
@@ -1410,6 +1434,7 @@ impl Model {
                 appearance,
                 placeholders: placeholder_rows,
                 crowded,
+                links: self.links.len(),
             },
         )))
     }
@@ -2128,6 +2153,69 @@ mod tests {
         let cells = snapshot["cells"].as_array().unwrap();
         assert!(cells.iter().all(|cell| cell["row"].as_u64().unwrap() == 0 || cell["text"] != "x" || cell.get("link").is_some()));
         assert_eq!(snapshot["links"].as_array().unwrap().len(), 1 + 23 * 6);
+    }
+    /// With `links_delta` a partial carries only the targets added since the snapshot it extends.
+    /// A client that keeps `links_base` of its own entries in front of them rebuilds the same
+    /// table a client without the flag is sent whole, and an undelivered partial is sent again.
+    #[test]
+    fn a_partial_snapshot_can_carry_only_the_new_link_targets() {
+        fn build(model: &mut Model, since: Option<u64>, delta: bool, commit: bool) -> Value {
+            let (value, receipt) = model.build_snapshot_with(since, true, true, delta).unwrap().unwrap();
+            let value = serde_json::to_value(&value).unwrap();
+            if commit { model.commit_snapshot(receipt); }
+            value
+        }
+        fn link(row: usize, name: &str) -> Vec<u8> {
+            format!("\x1b[{row};1H\x1b]8;;https://t.test/{name}\x07{name}\x1b]8;;\x07").into_bytes()
+        }
+        let size = Size::validate(20, 6).unwrap();
+        let (mut delta, mut whole) = (Model::new(size, 100), Model::new(size, 100));
+        let mut held: Vec<Value> = Vec::new();
+        let mut since = None;
+        let steps: [(Vec<u8>, bool); 6] = [
+            (link(1, "a"), true),
+            (link(2, "b"), true),
+            // Text alone: nothing to add, and no table to send again.
+            (b"\x1b[3;1Hplain".to_vec(), true),
+            // Built and never delivered: its target must be in the next one.
+            (link(4, "c"), false),
+            (link(5, "d"), true),
+            // A known target used again adds nothing.
+            (link(6, "a"), true),
+        ];
+        for (index, (bytes, commit)) in steps.iter().enumerate() {
+            delta.feed(bytes);
+            whole.feed(bytes);
+            let sent = build(&mut delta, since, true, *commit);
+            if !commit { continue; }
+            let expected = build(&mut whole, since, false, true);
+            let fresh = sent["links"].as_array().unwrap();
+            match sent.get("links_base").and_then(Value::as_u64) {
+                Some(base) => {
+                    assert_eq!(sent["partial"], true, "step {index}");
+                    assert!(base as usize <= held.len(), "step {index}: the client holds {} of {base}", held.len());
+                    held.truncate(base as usize);
+                    held.extend(fresh.iter().cloned());
+                }
+                None => held = fresh.clone(),
+            }
+            assert_eq!(Value::Array(held.clone()), expected["links"], "step {index}");
+            assert_eq!(sent["cells"], expected["cells"], "step {index}: indices name the same table");
+            since = sent["revision"].as_u64();
+            match index {
+                0 => assert!(sent.get("links_base").is_none(), "a full snapshot carries the whole table"),
+                1 => assert_eq!((sent["links_base"].clone(), fresh.len()), (json!(1), 1)),
+                2 => assert_eq!((sent["links_base"].clone(), fresh.len()), (json!(2), 0)),
+                4 => assert_eq!((sent["links_base"].clone(), fresh.len()), (json!(2), 2)),
+                5 => assert_eq!((sent["links_base"].clone(), fresh.len()), (json!(4), 0)),
+                _ => {}
+            }
+        }
+        // Without the flag the reply is what it always was.
+        whole.feed(&link(1, "e"));
+        let plain = build(&mut whole, since, false, true);
+        assert!(plain.get("links_base").is_none());
+        assert_eq!(plain["links"].as_array().unwrap().len(), 5);
     }
     #[test]
     fn cell_size_queries_obey_the_terminal_reply_limit() {

@@ -23,8 +23,6 @@ enum CellScanner {
         let p: UnsafePointer<UInt8>
         let end: Int
         var i = 0
-        /// Neighbouring cells mostly share colours, so each colour's array is built once and shared.
-        var colors: [UInt32: [UInt8]] = [:]
 
         mutating func findCells() -> (Range<Int>, [Cell])? {
             guard eat(UInt8(ascii: "{")) else { return nil }
@@ -66,7 +64,7 @@ enum CellScanner {
             let comma = UInt8(ascii: ",")
             guard eat(UInt8(ascii: "[")), let row = int(), eat(comma), let col = int(), eat(comma), let text = string(), eat(comma),
                   let fg = color(), eat(comma), let bg = color(), eat(comma), let attrs = int(), let attrs = UInt16(exactly: attrs) else { return nil }
-            var ucolor: [UInt8]?, link: Int?
+            var ucolor: CellColor?, link: Int?
             if eat(comma) {
                 if literal("null") { ucolor = nil } else { guard let value = color() else { return nil }; ucolor = value }
                 if eat(comma) { guard let value = int() else { return nil }; link = value }
@@ -75,12 +73,9 @@ enum CellScanner {
             return Cell(row: row, col: col, text: text, fg: fg, bg: bg, attrs: attrs, ucolor: ucolor, link: link)
         }
 
-        mutating func color() -> [UInt8]? {
+        mutating func color() -> CellColor? {
             guard let value = int(), let packed = UInt32(exactly: value) else { return nil }
-            if let known = colors[packed] { return known }
-            let rgb = Cell.rgb(packed)
-            if colors.count < 4096 { colors[packed] = rgb }
-            return rgb
+            return CellColor(packed: packed)
         }
 
         mutating func ws() {
@@ -244,11 +239,6 @@ enum CellBlock {
         let p: UnsafePointer<UInt8>
         let end: Int
         var i = 0
-        /// The same colour-array sharing as `CellScanner`: neighbouring cells mostly repeat colours.
-        var colors: [UInt32: [UInt8]] = [:]
-        // A run of text usually repeats both colours. UInt32.max is outside the 24-bit RGB range.
-        var lastFG: (key: UInt32, color: [UInt8]) = (.max, [])
-        var lastBG: (key: UInt32, color: [UInt8]) = (.max, [])
 
         mutating func take(_ count: Int) throws -> UnsafeBufferPointer<UInt8> {
             guard count >= 0, end - i >= count else { throw Invalid() }
@@ -266,23 +256,15 @@ enum CellBlock {
             let b = try take(3)
             return UInt32(b[0]) << 16 | UInt32(b[1]) << 8 | UInt32(b[2])
         }
-        mutating func rgb(_ packed: UInt32) -> [UInt8] {
-            if let known = colors[packed] { return known }
-            let rgb = Cell.rgb(packed)
-            if colors.count < 4096 { colors[packed] = rgb }
-            return rgb
-        }
         /// row i32, col u16, fg[3], bg[3], attrs u16, presence u8, [ucolor[3]], [link u32], text_len u8, text.
         mutating func cell() throws -> Cell {
             let row = Int(Int32(bitPattern: try u32()))
             let col = Int(try u16())
-            let fg = try packedRGB(), bg = try packedRGB()
-            if lastFG.key != fg { lastFG = (fg, rgb(fg)) }
-            if lastBG.key != bg { lastBG = (bg, rgb(bg)) }
+            let fg = CellColor(packed: try packedRGB()), bg = CellColor(packed: try packedRGB())
             let attrs = try u16()
             let presence = try byte()
             guard presence & ~0b11 == 0 else { throw Invalid() }
-            let ucolor = presence & 1 != 0 ? rgb(try packedRGB()) : nil
+            let ucolor = presence & 1 != 0 ? CellColor(packed: try packedRGB()) : nil
             let link = presence & 2 != 0 ? Int(try u32()) : nil
             let bytes = try take(Int(try byte()))
             let text: String
@@ -294,7 +276,7 @@ enum CellBlock {
                 guard let decoded = String(bytes: bytes, encoding: .utf8) else { throw Invalid() }
                 text = decoded
             }
-            return Cell(row: row, col: col, text: text, fg: lastFG.color, bg: lastBG.color,
+            return Cell(row: row, col: col, text: text, fg: fg, bg: bg,
                         attrs: attrs, ucolor: ucolor, link: link)
         }
     }

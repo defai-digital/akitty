@@ -347,7 +347,7 @@ final class GlyphAtlas: @unchecked Sendable {
     func clearExhausted() { exhausted = false }
 
     /// Coverage for one glyph in one colour, rasterising it the first time it is seen.
-    func entry(style: UInt8, text: String, fg: [UInt8], face: CTFont, geometry: TextGeometry) -> Entry? {
+    func entry(style: UInt8, text: String, fg: CellColor, face: CTFont, geometry: TextGeometry) -> Entry? {
         guard fg.count == 3 else { return nil }
         let key = Key.text(style: style, text: text, fg: UInt32(fg[0]) << 16 | UInt32(fg[1]) << 8 | UInt32(fg[2]))
         if let cached = entries[key] { return cached }
@@ -369,7 +369,7 @@ final class GlyphAtlas: @unchecked Sendable {
         if case .colour = fittedAnalysis(style: style, text: text, face: face) { return true }
         return false
     }
-    func fittedEntry(style: UInt8, text: String, columns: Int, fg: [UInt8], face: CTFont,
+    func fittedEntry(style: UInt8, text: String, columns: Int, fg: CellColor, face: CTFont,
                      geometry: TextGeometry) -> Fitted? {
         guard fg.count == 3, columns == 1 || columns == 2 else { return nil }
         let key: Key
@@ -397,7 +397,7 @@ final class GlyphAtlas: @unchecked Sendable {
 
     /// A colour cluster's tile, or nil if it cannot be drawn. The tile covers the whole cell box, so the
     /// caller maps it onto the box with no offset.
-    func colourEntry(style: UInt8, text: String, columns: Int, fg: [UInt8], face: CTFont,
+    func colourEntry(style: UInt8, text: String, columns: Int, fg: CellColor, face: CTFont,
                      geometry: TextGeometry) -> Entry? {
         guard fg.count == 3, columns == 1 || columns == 2,
               let scalars = Self.boundedScalars(text) else { return nil }
@@ -416,7 +416,7 @@ final class GlyphAtlas: @unchecked Sendable {
         return entry
     }
 
-    private static func pack(_ fg: [UInt8]) -> UInt32 { UInt32(fg[0]) << 16 | UInt32(fg[1]) << 8 | UInt32(fg[2]) }
+    private static func pack(_ fg: CellColor) -> UInt32 { UInt32(fg[0]) << 16 | UInt32(fg[1]) << 8 | UInt32(fg[2]) }
 
     /// A cluster's scalars, or nil past the cap. `colourCluster` already refused longer text, but the bound
     /// belongs here too: this is the one colour-path key built by allocation rather than by a counted walk.
@@ -572,7 +572,7 @@ final class GlyphAtlas: @unchecked Sendable {
     /// `columns` wide, with exactly the placement and clip the CPU rasterizer uses. Returns premultiplied BGRA
     /// rows in the order both atlas textures expect; the coverage path keeps the alpha byte, the colour path
     /// keeps all four. Sharing one transform is what makes a colour tile land where the mask would.
-    private static func rasterizeWindow(line: CTLine, ink: CGRect, fg: [UInt8], geometry: TextGeometry,
+    private static func rasterizeWindow(line: CTLine, ink: CGRect, fg: CellColor, geometry: TextGeometry,
                                         columns: Int, dx: Int, dy: Int, width: Int, height: Int) -> [UInt8]? {
         let boxWidth = geometry.cell.width * CGFloat(columns)
         let localBox = CGRect(origin: .zero, size: CGSize(width: boxWidth, height: geometry.cell.height))
@@ -609,7 +609,7 @@ final class GlyphAtlas: @unchecked Sendable {
     /// box with the same two rounded products used here, so `destW == width` and `destH == height` exactly and
     /// nearest sampling lands on texel centres. Relaxing either integrality or the nearest sampler would make
     /// an unpadded tile sample its neighbour's edge column.
-    private static func rasterizeColour(line: CTLine, ink: CGRect, fg: [UInt8], geometry: TextGeometry,
+    private static func rasterizeColour(line: CTLine, ink: CGRect, fg: CellColor, geometry: TextGeometry,
                                         columns: Int) -> ColourTile? {
         let boxWidth = geometry.cell.width * CGFloat(columns)
         let width = Int((boxWidth * geometry.scale).rounded()), height = Int((geometry.cell.height * geometry.scale).rounded())
@@ -621,7 +621,7 @@ final class GlyphAtlas: @unchecked Sendable {
 
     /// A non-ASCII line fitted into its cell exactly as GridRasterizer fits it, then cropped to that cell.
     /// `columns` is 2 for a wide cell: its box is twice as wide and the CPU path centres the ink in it.
-    private static func rasterizeFitted(line: CTLine, ink: CGRect, fg: [UInt8], geometry: TextGeometry,
+    private static func rasterizeFitted(line: CTLine, ink: CGRect, fg: CellColor, geometry: TextGeometry,
                                         columns: Int) -> Mask? {
         guard columns == 1 || columns == 2 else { return nil }
         // One product feeds the placement box, the clip and the device-pixel clamp so all three agree.
@@ -648,7 +648,7 @@ final class GlyphAtlas: @unchecked Sendable {
 
     /// Rasterises one line at the exact device position the CPU path draws it, so an integer-offset blit of
     /// this coverage is the same pixels.
-    private static func rasterize(text: String, face: CTFont, fg: [UInt8], geometry: TextGeometry) -> Mask? {
+    private static func rasterize(text: String, face: CTFont, fg: CellColor, geometry: TextGeometry) -> Mask? {
         // The bound belongs at the CoreText boundary as well as in eligibility: an eligible frame only ever
         // reaches here with a single ASCII scalar, so a longer string means a stale eligibility certificate
         // and must be refused rather than shaped.
@@ -718,6 +718,16 @@ final class TextComposer: @unchecked Sendable {
         /// Resolved CJK cascade preference; see `GlyphFonts.cascadeKey`. The rasterizer keys on the same
         /// value so a runtime language change rebuilds both font caches on the same frame.
         var cascadeKey: String
+        /// Fractional device-pixel offset of every cell; see `TextGeometry`.
+        var phaseX: CGFloat, phaseY: CGFloat
+        /// Whether the fonts and every cached mask of `other` serve this layout too. A mask depends on the
+        /// font, the scale, the cell box and the cell's subpixel phase, not on how many cells the window
+        /// holds, so a window resize keeps the atlas and only re-encodes the rows.
+        func sharesGlyphs(with other: Layout) -> Bool {
+            var grid = other
+            grid.width = width; grid.height = height; grid.cols = cols; grid.rows = rows
+            return grid == self
+        }
     }
     /// Colours named by truecolor output are unbounded, exactly as in the rasterizer; convert each once.
     private static let maxColors = 4096
@@ -786,10 +796,11 @@ final class TextComposer: @unchecked Sendable {
         let wanted = Layout(width: geometry.width, height: geometry.height, scale: scale, fontName: fontName,
                             cjkFontName: cjkFontName, fontSize: fontSize, cell: cell, cols: snapshot.cols,
                             rows: snapshot.rows, descent: geometry.descent, xHeight: geometry.xHeight,
-                            cascadeKey: GlyphFonts.cascadeKey())
+                            cascadeKey: GlyphFonts.cascadeKey(), phaseX: geometry.phaseX, phaseY: geometry.phaseY)
         let signature = Epoch(layout: wanted, appearance: appearance)
         let changesEpoch = epoch != signature
         let changesLayout = layout != wanted || base == nil || rows.count != snapshot.rows
+        let changesGlyphs = base == nil || layout?.sharesGlyphs(with: wanted) != true
         let retrying = isSuspended && !changesEpoch
         if retrying {
             eligibleContentRows = nil
@@ -799,8 +810,8 @@ final class TextComposer: @unchecked Sendable {
         }
         if changesEpoch || changesLayout || recoveryPending || retrying { damage = nil }
         // Validate with the candidate fonts before committing to a new atlas or rebuild budget.
-        let fontSet = changesLayout ? Self.makeFonts(fontName: fontName, fontSize: fontSize, cjkFontName: cjkFontName) : nil
-        let analysisAtlas = changesLayout ? GlyphAtlas() : atlas
+        let fontSet = changesGlyphs ? Self.makeFonts(fontName: fontName, fontSize: fontSize, cjkFontName: cjkFontName) : nil
+        let analysisAtlas = changesGlyphs ? GlyphAtlas() : atlas
         guard contentEligible(snapshot: snapshot, damage: damage, scroll: scroll,
                               faces: fontSet?.faces ?? faces, analysisAtlas: analysisAtlas) else { return nil }
         if changesEpoch { epoch = signature; rebuilds = 0 }
@@ -809,7 +820,7 @@ final class TextComposer: @unchecked Sendable {
         isSuspended = false; suspendedFrames = 0
         var resetAtlas = resetPending
         if let fontSet {
-            // A new font, size, scale or grid invalidates every UV and every row.
+            // A new font, size, scale or cell box invalidates every UV and every row.
             applyFonts(fontSet)
             layout = wanted
             atlas.reset()
@@ -817,6 +828,11 @@ final class TextComposer: @unchecked Sendable {
             lastCursorRow = nil
             resetAtlas = true
             resetPending = true
+        } else if changesLayout {
+            // Only the window or the grid changed: every row moves, and every mask is still exact.
+            layout = wanted
+            rows = Array(repeating: [], count: snapshot.rows)
+            lastCursorRow = nil
         }
         recoveryPending = true
         atlas.clearExhausted()
@@ -1088,7 +1104,7 @@ final class TextComposer: @unchecked Sendable {
                                           uw: (right - left) / tile, uh: (bottom - top) / tile,
                                           r: color.0, g: color.1, b: color.2))
         }
-        func decoration(_ kind: GlyphAtlas.Decoration, _ cell: Cell, colorBytes: [UInt8]) -> Bool {
+        func decoration(_ kind: GlyphAtlas.Decoration, _ cell: Cell, colorBytes: CellColor) -> Bool {
             guard let entry = atlas.decorationEntry(kind, geometry: geometry), entry.width == 3 else { return false }
             let box = geometry.deviceBox(geometry.box(cell)), tile = Float(GlyphAtlas.textureSize), color = deviceColor(colorBytes)
             instances.append(TextInstance(destX: Float(box.minX), destY: Float(box.minY), destW: Float(box.width), destH: Float(box.height),
@@ -1132,7 +1148,7 @@ final class TextComposer: @unchecked Sendable {
         }
     }
 
-    private func deviceColor(_ bytes: [UInt8]) -> (Float, Float, Float) {
+    private func deviceColor<Bytes: RandomAccessCollection<UInt8>>(_ bytes: Bytes) -> (Float, Float, Float) where Bytes.Index == Int {
         guard bytes.count == 3 else { return (1, 1, 1) }
         let key = UInt32(bytes[0]) << 16 | UInt32(bytes[1]) << 8 | UInt32(bytes[2])
         if let cached = colors[key] { return cached }

@@ -94,7 +94,7 @@ final class ProfileTests: XCTestCase {
         settings.profiles = []; try settings.save(to: store)
         XCTAssertEqual(terminal.renderAppearance, .standard)
         let reset = try XCTUnwrap(terminal.session.snapshot()?.cells.first { $0.text == "x" })
-        XCTAssertEqual(reset.bg, RenderAppearance.standard.background)
+        XCTAssertEqual(Array(reset.bg), RenderAppearance.standard.background)
     }
 
     @MainActor func testRasterizerPaintsThemeBackgroundAndEachCursorStyle() throws {

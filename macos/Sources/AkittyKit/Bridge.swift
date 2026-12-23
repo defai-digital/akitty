@@ -41,13 +41,45 @@ public enum CoreBridge {
     }
 }
 
+/// A cell colour: the bytes the core sent, held inline. A snapshot holds two per cell, and a partial
+/// snapshot copies every held cell, so a colour that owns storage costs a retain and a release per copy.
+/// It reads as the `[UInt8]` it replaces. Only the first three bytes are kept; `count` still reports a
+/// colour that did not arrive as three, which every renderer refuses.
+public struct CellColor: Sendable, Hashable, RandomAccessCollection, ExpressibleByArrayLiteral {
+    private let r: UInt8, g: UInt8, b: UInt8, length: UInt8
+    /// 0xRRGGBB, as the core packs it.
+    public init(packed: UInt32) {
+        r = UInt8(truncatingIfNeeded: packed >> 16); g = UInt8(truncatingIfNeeded: packed >> 8)
+        b = UInt8(truncatingIfNeeded: packed); length = 3
+    }
+    public init<Bytes: Sequence>(_ bytes: Bytes) where Bytes.Element == UInt8 {
+        var kept: (UInt8, UInt8, UInt8) = (0, 0, 0), count = 0
+        for byte in bytes {
+            switch count { case 0: kept.0 = byte; case 1: kept.1 = byte; case 2: kept.2 = byte; default: break }
+            count += 1
+        }
+        (r, g, b) = kept; length = UInt8(Swift.min(count, 255))
+    }
+    public init(arrayLiteral elements: UInt8...) { self.init(elements) }
+    public var startIndex: Int { 0 }
+    public var endIndex: Int { Int(length) }
+    public subscript(position: Int) -> UInt8 {
+        precondition(position >= 0 && position < Int(length), "CellColor index out of range")
+        switch position { case 0: return r; case 1: return g; case 2: return b; default: return 0 }
+    }
+    public static func == (color: CellColor, bytes: [UInt8]) -> Bool { color.elementsEqual(bytes) }
+    public static func != (color: CellColor, bytes: [UInt8]) -> Bool { !color.elementsEqual(bytes) }
+    public static func == (bytes: [UInt8], color: CellColor) -> Bool { color.elementsEqual(bytes) }
+    public static func != (bytes: [UInt8], color: CellColor) -> Bool { !color.elementsEqual(bytes) }
+}
+
 public struct Cell: Codable, Sendable {
     /// A scrolled partial moves held cells up, so the row is the one field the client rewrites.
     public internal(set) var row: Int
     public let col: Int
     public let text: String
-    public let fg: [UInt8]
-    public let bg: [UInt8]
+    public let fg: CellColor
+    public let bg: CellColor
     public let bold: Bool
     public let italic: Bool
     public let underline: Bool
@@ -60,7 +92,7 @@ public struct Cell: Codable, Sendable {
     let isPrintableASCII: Bool
     /// 1 single, 2 double, 3 curly, 4 dotted, 5 dashed; absent when the cell is not underlined.
     public let ustyle: UInt8?
-    public let ucolor: [UInt8]?
+    public let ucolor: CellColor?
     public let strike: Bool?
     /// Index into `Snapshot.links` for OSC 8 hyperlinks.
     public let link: Int?
@@ -88,19 +120,19 @@ public struct Cell: Codable, Sendable {
             }
             attrs |= UInt16(try c.decodeIfPresent(UInt8.self, forKey: .ustyle) ?? 0) << 8
             self.init(row: try c.decode(Int.self, forKey: .row), col: try c.decode(Int.self, forKey: .col),
-                      text: try c.decode(String.self, forKey: .text), fg: try c.decode([UInt8].self, forKey: .fg),
-                      bg: try c.decode([UInt8].self, forKey: .bg), attrs: attrs,
-                      ucolor: try c.decodeIfPresent([UInt8].self, forKey: .ucolor), link: try c.decodeIfPresent(Int.self, forKey: .link))
+                      text: try c.decode(String.self, forKey: .text), fg: CellColor(try c.decode([UInt8].self, forKey: .fg)),
+                      bg: CellColor(try c.decode([UInt8].self, forKey: .bg)), attrs: attrs,
+                      ucolor: try c.decodeIfPresent([UInt8].self, forKey: .ucolor).map { CellColor($0) }, link: try c.decodeIfPresent(Int.self, forKey: .link))
             return
         }
         var c = try decoder.unkeyedContainer()
         let row = try c.decode(Int.self), col = try c.decode(Int.self), text = try c.decode(String.self)
-        let fg = Self.rgb(try c.decode(UInt32.self)), bg = Self.rgb(try c.decode(UInt32.self)), attrs = try c.decode(UInt16.self)
-        let ucolor = c.isAtEnd ? nil : try c.decodeNil() ? nil : Self.rgb(try c.decode(UInt32.self))
+        let fg = CellColor(packed: try c.decode(UInt32.self)), bg = CellColor(packed: try c.decode(UInt32.self)), attrs = try c.decode(UInt16.self)
+        let ucolor = c.isAtEnd ? nil : try c.decodeNil() ? nil : CellColor(packed: try c.decode(UInt32.self))
         self.init(row: row, col: col, text: text, fg: fg, bg: bg, attrs: attrs, ucolor: ucolor, link: c.isAtEnd ? nil : try c.decode(Int.self))
     }
     /// A cell from its wire fields. The positional decoder and a hand-written reader share this mapping.
-    init(row: Int, col: Int, text: String, fg: [UInt8], bg: [UInt8], attrs: UInt16, ucolor: [UInt8]?, link: Int?) {
+    init(row: Int, col: Int, text: String, fg: CellColor, bg: CellColor, attrs: UInt16, ucolor: CellColor?, link: Int?) {
         self.row = row; self.col = col; self.text = text; self.fg = fg; self.bg = bg; self.ucolor = ucolor; self.link = link
         bold = attrs & 1 != 0
         italic = attrs & 2 != 0
@@ -123,8 +155,7 @@ public struct Cell: Codable, Sendable {
         if ucolor != nil || link != nil { if let ucolor { try c.encode(Self.packed(ucolor)) } else { try c.encodeNil() } }
         if let link { try c.encode(link) }
     }
-    static func rgb(_ value: UInt32) -> [UInt8] { [UInt8(value >> 16 & 255), UInt8(value >> 8 & 255), UInt8(value & 255)] }
-    private static func packed(_ rgb: [UInt8]) -> UInt32 { rgb.prefix(3).reduce(0) { $0 << 8 | UInt32($1) } }
+    private static func packed(_ rgb: CellColor) -> UInt32 { rgb.prefix(3).reduce(0) { $0 << 8 | UInt32($1) } }
 }
 
 /// OSC 8 targets come from untrusted terminal output; only inert schemes may be opened.
@@ -408,7 +439,10 @@ public struct Snapshot: Codable, Sendable {
     public let dirty: [Int]?
     /// For a scrolled partial, the rows the client moves up before replacing `dirty`; absent otherwise.
     public let shift: Int?
-    public let links: [String]?
+    public internal(set) var links: [String]?
+    /// For a partial snapshot requested with `links_delta`: `links` holds only the targets that follow
+    /// this many held ones. Absent when `links` is the whole table.
+    public internal(set) var links_base: Int?
     public let images: [ImagePlacement]?
     /// True while a Kitty graphics animation still needs frames; absent on snapshots from older cores.
     public internal(set) var animating: Bool?
@@ -528,6 +562,13 @@ public struct Snapshot: Codable, Sendable {
         let shift = partial.shift ?? 0
         guard partial.shift == nil || (1..<rows).contains(shift) else { return nil }
         var result = partial
+        if let base = partial.links_base {
+            // The new targets follow the ones this snapshot holds. A base it cannot honour is never guessed at.
+            let known = links ?? []
+            guard (0...known.count).contains(base) else { return nil }
+            result.links = Array(known.prefix(base)) + (partial.links ?? [])
+            result.links_base = nil
+        }
         var newLines = lines
         let held = cells, changed = Set(dirty)
         if shift > 0 {
@@ -796,6 +837,9 @@ public final class TerminalSession: @unchecked Sendable {
         guard !isClosed else { throw AkittyError.core("Session is closed") }
         var request: [String: Any] = ["op": "snapshot", "id": id, "compact": true, "allow_shift": true]
         if let since { request["since"] = since }
+        // Only the linked core is known to accept the flag: a workspace helper may be an older build that
+        // refuses a field it does not know. A snapshot with no base to extend is always sent whole.
+        if connection == nil, since != nil, base != nil { request["links_delta"] = true }
         if binary { request["cells"] = "binary" }
         let data: Data
         if let connection {

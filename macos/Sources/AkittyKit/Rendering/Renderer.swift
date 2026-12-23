@@ -842,6 +842,12 @@ final class GridRasterizer: @unchecked Sendable {
     private var layout: Layout?
     private var base: CTFont?
     private var faces: [CTFont] = []
+    /// What the faces and every cached line depend on. A line is shaped by its font alone, so a new window
+    /// size, grid, scale or theme keeps them, as does a frame rendered without `reuse`.
+    private struct FontKey: Equatable { let fontName: String, cjkFontName: String, fontSize: CGFloat, cascadeKey: String }
+    private var fontKey: FontKey?
+    /// Number of times the faces were created, for tests.
+    private(set) var fontBuilds = 0
     /// `ink` is set only for lines with non-ASCII text, which are fitted into their cell box; ASCII keeps the plain path.
     /// `run` is the plain path's single font run, drawn in batches when its ink stays inside the cell (see `inside`).
     private struct Glyph { let line: CTLine; let ink: CGRect?; let run: Run? }
@@ -907,7 +913,8 @@ final class GridRasterizer: @unchecked Sendable {
             context = created
             rows = nil
         }
-        if layout != wanted || base == nil {
+        let wantedFonts = FontKey(fontName: fontName, cjkFontName: cjkFontName, fontSize: fontSize, cascadeKey: wanted.cascadeKey)
+        if fontKey != wantedFonts || base == nil {
             let font = CTFontCreateWithName(fontName as CFString, fontSize, nil)
             base = font
             // Every face gets a CJK-first cascade so unified Han characters use the regional shapes the user expects.
@@ -918,6 +925,7 @@ final class GridRasterizer: @unchecked Sendable {
                      CTFontCreateCopyWithSymbolicTraits(font, 0, nil, [.boldTrait, .italicTrait], [.boldTrait, .italicTrait]) ?? font]
                 .map { GlyphFonts.cascadeFont(base: $0, cjkFontName: cjkFontName, languages: languages) }
             glyphs.removeAll()
+            fontKey = wantedFonts; fontBuilds += 1
         }
         let base = self.base!
         if reuse { self.context = context; layout = wanted } else { self.context = nil; layout = nil }
@@ -1182,10 +1190,10 @@ final class GridRasterizer: @unchecked Sendable {
         return floor(ink.minX * scale) - 1 >= ceil(box.minX * scale) && floor(ink.minY * scale) - 1 >= ceil(box.minY * scale)
             && ceil(ink.maxX * scale) + 1 <= floor(box.maxX * scale) && ceil(ink.maxY * scale) + 1 <= floor(box.maxY * scale)
     }
-    private static func pack(_ bytes: [UInt8]) -> UInt32 {
+    private static func pack<Bytes: RandomAccessCollection<UInt8>>(_ bytes: Bytes) -> UInt32 where Bytes.Index == Int {
         bytes.count == 3 ? UInt32(bytes[0]) << 16 | UInt32(bytes[1]) << 8 | UInt32(bytes[2]) : 0x100_0000
     }
-    private func color(_ bytes: [UInt8]) -> CGColor {
+    private func color<Bytes: RandomAccessCollection<UInt8>>(_ bytes: Bytes) -> CGColor where Bytes.Index == Int {
         let key = Self.pack(bytes)
         if let cached = colors[key] { return cached }
         if colors.count >= Self.maxColors { colors.removeAll(keepingCapacity: true) }

@@ -209,9 +209,9 @@ final class CellTransportTests: XCTestCase {
             block.append(contentsOf: texts[i].utf8)
         }
         let cells = try CellBlock.decode(block, count: texts.count)
-        XCTAssertEqual(cells.map(\.fg), foregrounds)
-        XCTAssertEqual(cells.map(\.bg), backgrounds)
-        XCTAssertTrue(cells.allSatisfy { $0.ucolor == blue })
+        XCTAssertEqual(cells.map { Array($0.fg) }, foregrounds)
+        XCTAssertEqual(cells.map { Array($0.bg) }, backgrounds)
+        XCTAssertTrue(cells.allSatisfy { $0.ucolor.map { Array($0) } == blue })
         XCTAssertEqual(cells.map { Array($0.text.utf8) }, texts.map { Array($0.utf8) })
     }
 

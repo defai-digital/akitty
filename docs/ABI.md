@@ -56,7 +56,7 @@ selects the request. Session operations use the nonreused integer `id` returned 
 | command_palette | query | Rank native command descriptors without a session; see below |
 | create | cols, rows; optional shell, cwd, headless, scrollback, shell_integration_dir, folder_history | Create session; absolute shell path; default login shell |
 | close | id | Stop/reap the child; idempotent |
-| snapshot | id; optional since, compact, allow_shift, cells | Current snapshot, changed=false, or a partial snapshot (below). `cells` is `"binary"` only together with `compact: true` |
+| snapshot | id; optional since, compact, allow_shift, cells, links_delta | Current snapshot, changed=false, or a partial snapshot (below). `cells` is `"binary"` only together with `compact: true` |
 | notify_fd | id | `{fd}` for the read end of the session's notification pipe. The core owns the descriptor and closes it with the session; the host duplicates it before close. Headless sessions return `headless session has no notification pipe`. Workspace connections reject this operation |
 | input | id, text; optional paste | UTF-8 input with optional bracketed-paste protection |
 | input_bytes | id, bytes | Raw byte input for terminal protocols, bounded to 64 KiB + delimiters |
@@ -245,6 +245,19 @@ asking again without `since`. The `links` table is complete in every snapshot an
 keeps its indices across partial ones, including shifted ones: a row that moved up
 keeps the `link` indices it already resolved.
 
+A client may request `"links_delta": true` on a snapshot call to stop receiving
+the targets it already holds. Omitting it or setting it to false keeps `links`
+complete in every snapshot. With the flag, a partial snapshot carries
+`"links_base": n` and `links` holds only the targets that follow the first `n`:
+the client's table becomes the first `n` targets it holds followed by `links`,
+and every `link` index, old or new, addresses that table. `n` is the size of the
+table in the snapshot the partial extends, so `links` is empty when no dirty row
+introduced a target. A client that holds fewer than `n` targets must not apply
+the partial and asks again without `since`. A full snapshot never carries
+`links_base` and its `links` is complete. The native Mac app opts in for
+sessions of the linked core, not for workspace helpers, which may predate the
+field and reject it.
+
 By default, every cell is a keyed object with `row`, `col`, `text`, `fg`, `bg`,
 `bold`, `italic`, `underline`, `selected`, and `wide`. Colours are three-byte RGB
 arrays. This remains the schema-1 format used by existing clients. Optional fields
@@ -278,7 +291,7 @@ entire payload, including the separator and cell block when present.
 Check for the separator on each reply. A later snapshot on the same
 connection can use JSON cells or report no changes.
 
-`link` indexes the complete snapshot `links` array, which is present even when empty.
+`link` indexes the complete `links` table (after a `links_delta` partial is merged), which is present even when empty.
 It holds at most 256 unique OSC 8 targets of at most 2,048 bytes with no control
 characters; others are dropped. The core does not judge schemes: Swift opens only
 http, https and mailto targets, and only on Command-click.

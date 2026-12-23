@@ -560,7 +560,7 @@ final class MetalTextRenderingTests: XCTestCase {
         let geometry = try XCTUnwrap(TextEligibility.geometry(size: size, scale: 2, cell: cell, fontName: "Menlo",
                                                               fontSize: 13, cols: cols, rows: rows))
         let face = CTFontCreateWithName("Menlo" as CFString, 13, nil)
-        let fg: [UInt8] = [218, 226, 239]
+        let fg: CellColor = [218, 226, 239]
         for wideFirst in [false, true] {
             let atlas = GlyphAtlas()
             var narrow: GlyphAtlas.Entry?, wide: GlyphAtlas.Entry?
@@ -588,7 +588,7 @@ final class MetalTextRenderingTests: XCTestCase {
         let geometry = try XCTUnwrap(TextEligibility.geometry(size: size, scale: 2, cell: cell, fontName: "Menlo",
                                                               fontSize: 13, cols: cols, rows: rows))
         let face = CTFontCreateWithName("Menlo" as CFString, 13, nil)
-        let fg: [UInt8] = [218, 226, 239]
+        let fg: CellColor = [218, 226, 239]
         guard case .entry? = atlas.fittedEntry(style: 0, text: "\u{FA10}", columns: 2,
                                                fg: fg, face: face, geometry: geometry) else {
             return XCTFail("U+FA10 must be fitted")
@@ -1948,6 +1948,80 @@ final class MetalTextRenderingTests: XCTestCase {
         let steady = try XCTUnwrap(compose(snapshot, composer: composer, damage: []))
         try presenter.updateText(steady, grid: GridGeometry(cols: cols, rows: rows, cell: cell, scale: 2))
         XCTAssertEqual(presenter.retiredAtlasCount, 0, "completed pages are pruned once the burst is over")
+    }
+
+    /// Dragging a window edge changes the grid on every frame, and nothing a mask depends on. The composer
+    /// re-encodes the rows and keeps its fonts and atlas; a new backing scale still rebuilds both.
+    @MainActor func testResizingTheGridKeepsTheGlyphAtlas() throws {
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        let composer = TextComposer()
+        func grid(_ cols: Int, _ rows: Int) throws -> (Snapshot, CGSize) {
+            var cells: [[Any]] = []
+            for row in 0..<rows { cells += line(row, "resize \(row % 10) abcdefghij") + [wire(row, 24, text: "│")] }
+            return (try snapshot(cells: cells, cols: cols, rows: rows),
+                    CGSize(width: CGFloat(cols) * cell.width + 16, height: CGFloat(rows) * cell.height + 16))
+        }
+        func frame(_ snapshot: Snapshot, _ size: CGSize, scale: CGFloat = 2, damage: Set<Int>? = []) -> TextFrame? {
+            composer.compose(snapshot: snapshot, damage: damage, size: size, scale: scale, fontName: "Menlo",
+                             fontSize: 13, cell: cell, cjkFontName: "", appearance: .standard)
+        }
+        let (first, firstSize) = try grid(40, 12)
+        let cold = try XCTUnwrap(frame(first, firstSize, damage: nil))
+        XCTAssertTrue(cold.resetAtlas)
+        try presenter.updateText(cold, grid: GridGeometry(cols: 40, rows: 12, cell: cell, scale: 2))
+        let entries = composer.atlasEntries, resets = composer.atlasResets
+        let generations = presenter.textAtlasGenerations
+
+        // Stale damage from the old grid must not limit the frame: every row moved.
+        for (cols, rows) in [(48, 14), (30, 9), (41, 12)] {
+            let (snapshot, size) = try grid(cols, rows)
+            let resized = try XCTUnwrap(frame(snapshot, size, damage: [0]), "\(cols)x\(rows)")
+            XCTAssertFalse(resized.resetAtlas, "\(cols)x\(rows)")
+            XCTAssertTrue(resized.uploads.isEmpty, "\(cols)x\(rows) rasterises no mask again")
+            XCTAssertEqual(resized.dirtyRows, Array(0..<rows), "\(cols)x\(rows) re-encodes every row")
+            XCTAssertEqual(composer.atlasEntries, entries)
+            XCTAssertEqual(composer.atlasResets, resets)
+            try presenter.updateText(resized, grid: GridGeometry(cols: cols, rows: rows, cell: cell, scale: 2))
+            XCTAssertEqual(presenter.textAtlasGenerations, generations, "the atlas texture is kept")
+            let gpu = try presenter.renderOffscreen(width: Int(ceil(size.width * 2)), height: Int(ceil(size.height * 2)))
+            let cpu = try GridRasterizer.make(snapshot: snapshot, size: size, scale: 2, fontName: "Menlo", fontSize: 13,
+                                              cellSize: cell, composition: "")
+            XCTAssertLessThanOrEqual(compare(cpu, gpu).max, 2, "\(cols)x\(rows) matches the software reference")
+            // A frame built from scratch at this size encodes the same quads.
+            let fresh = try XCTUnwrap(TextComposer().compose(snapshot: snapshot, damage: nil, size: size, scale: 2,
+                                                             fontName: "Menlo", fontSize: 13, cell: cell, cjkFontName: "",
+                                                             appearance: .standard))
+            XCTAssertEqual(resized.content.map { $0.map(\.destX) }, fresh.content.map { $0.map(\.destX) })
+            XCTAssertEqual(resized.content.map { $0.map(\.destY) }, fresh.content.map { $0.map(\.destY) })
+        }
+
+        let (last, lastSize) = try grid(41, 12)
+        XCTAssertTrue(try XCTUnwrap(frame(last, lastSize, scale: 1)).resetAtlas, "a new backing scale needs new masks")
+        XCTAssertGreaterThan(composer.atlasResets, resets)
+    }
+
+    /// The software renderer shapes a line with its font alone, so a new window size, grid or scale keeps the
+    /// faces and cached lines, and draws the same pixels as a renderer started at that size.
+    func testResizingTheGridKeepsTheSoftwareRendererFonts() throws {
+        let rasterizer = GridRasterizer()
+        func draw(_ cols: Int, _ rows: Int, scale: CGFloat = 2, fontSize: CGFloat = 13, reuse: Bool = true) throws {
+            var cells: [[Any]] = []
+            for row in 0..<rows { cells += line(row, "resize \(row % 10) abcdefghij") + [wire(row, 24, text: "漢")] }
+            let snapshot = try snapshot(cells: cells, cols: cols, rows: rows)
+            let size = CGSize(width: CGFloat(cols) * cell.width + 16, height: CGFloat(rows) * cell.height + 16)
+            let kept = try rasterizer.render(snapshot: snapshot, damage: [0], size: size, scale: scale, fontName: "Menlo",
+                                             fontSize: fontSize, cellSize: cell, composition: "", reuse: reuse).context
+            let fresh = try GridRasterizer.make(snapshot: snapshot, size: size, scale: scale, fontName: "Menlo",
+                                                fontSize: fontSize, cellSize: cell, composition: "")
+            XCTAssertEqual(bytes(kept), bytes(fresh), "\(cols)x\(rows) at \(scale)x")
+        }
+        try draw(40, 12)
+        XCTAssertEqual(rasterizer.fontBuilds, 1)
+        try draw(48, 14); try draw(30, 9); try draw(30, 9, scale: 1); try draw(41, 12, reuse: false); try draw(41, 12)
+        XCTAssertEqual(rasterizer.fontBuilds, 1, "no size, grid or scale change creates the faces again")
+        try draw(41, 12, fontSize: 15)
+        XCTAssertEqual(rasterizer.fontBuilds, 2, "a new font size does")
     }
 
     /// No two masks may claim the same atlas region in one frame.

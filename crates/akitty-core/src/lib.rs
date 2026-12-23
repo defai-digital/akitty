@@ -64,6 +64,8 @@ enum Request {
         allow_shift: Option<bool>,
         /// `binary` opts into the binary cell block; only honored together with `compact`.
         cells: Option<String>,
+        /// Lets a partial snapshot carry only the link targets the client does not hold yet.
+        links_delta: Option<bool>,
     },
     Input {
         id: u64,
@@ -368,7 +370,7 @@ fn dispatch_session(request: Request, session: &session::Session, allow_binary: 
         Request::ShellState { .. } => session.shell_state(),
         Request::RecentText { .. } => session.recent_text(),
         Request::CommandOutput { command_id, .. } => session.command_output(command_id),
-        Request::Snapshot { since, compact, allow_shift, cells, .. } => {
+        Request::Snapshot { since, compact, allow_shift, cells, links_delta, .. } => {
             let compact = compact.unwrap_or(false);
             // Binary is an opt-in negotiation and only replaces compact cells.
             let binary = compact && cells.as_deref() == Some("binary");
@@ -377,7 +379,7 @@ fn dispatch_session(request: Request, session: &session::Session, allow_binary: 
             if binary && !allow_binary {
                 return Err("binary cells require the C ABI response path".into());
             }
-            let (json, block) = session.snapshot_with(since, compact, allow_shift.unwrap_or(false), binary)?;
+            let (json, block) = session.snapshot_with(since, compact, allow_shift.unwrap_or(false), binary, links_delta.unwrap_or(false))?;
             return Ok(match block {
                 Some(binary) => Reply::JsonBinary { json, binary },
                 None => Reply::Json(json),
