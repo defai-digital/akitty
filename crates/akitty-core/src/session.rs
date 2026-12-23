@@ -2812,7 +2812,8 @@ mod tests {
         for _ in 0..4 {
             let session = Session::new(40, 8, Some("/bin/sh".into()), Some("/tmp".into()), false, 0, None).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(300));
-            session.input("exit\r".into(), false).unwrap();
+            // A bare `exit` reports the status of whatever the shell ran last, startup files included.
+            session.input("exit 0\r".into(), false).unwrap();
             let deadline = Instant::now() + std::time::Duration::from_secs(5);
             // Type into the closing terminal until the exit is published.
             while !lock_model(&session.model).exited {
