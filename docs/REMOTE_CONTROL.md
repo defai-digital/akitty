@@ -1,134 +1,67 @@
 # Remote Control with Cloudflare
 
-Remote Control lets you use up to 16 AkiTTY terminal panes from your phone's
-web browser. Scan a QR code, check that a 6-digit code matches, and click
-**Allow** on the Mac. You can share with up to 4 phones at once. Each phone
-share has its own QR code, 6-digit code, approval, Cloudflare tunnel and
-up to 16 panes. A pane is on one phone at a time. You tick the panes to include
-in the Remote Control panel and switch between them on the phone. The phone
-needs no app, and it does not have to be on the same Wi-Fi network as the Mac.
-AkiTTY starts and stops a temporary quick tunnel by default. One phone at a
-time can use [your own address](#use-your-own-address-optional).
+Use a phone browser to check a running job, copy output, or type in the
+same shell you use on your Mac. Start each share on the Mac. Keep it awake,
+unlocked, and connected to the internet, even when the shell runs on an
+SSH host. The phone can use cellular data or a different Wi-Fi network.
 
-**Before you start, know who can see the session.** Cloudflare terminates the
-tunnel's HTTPS, so Cloudflare can read the screen, the History text and
-everything you type while panes are shared. Do not share a pane that shows
-secrets you would not send through Cloudflare.
+**What you share** includes the live screen and up to 200 lines of earlier
+output from each selected pane. An approved phone can type and paste into
+those shells. Cloudflare terminates HTTPS and can read the session. Check
+for sensitive output before you select a pane.
 
-## Contents
+<a id="contents"></a>
 
-- [What you need](#what-you-need)
-- [Install cloudflared](#install-cloudflared)
-- [Use your own address (optional)](#use-your-own-address-optional)
-- [Share a pane](#share-a-pane)
-- [Share a detached workspace](#share-a-detached-workspace)
-- [Use the pane on your phone](#use-the-pane-on-your-phone)
-- [Stop sharing](#stop-sharing)
-- [How the connection is protected](#how-the-connection-is-protected)
-- [Limits](#limits)
-- [Troubleshooting](#troubleshooting)
+## Choose how to connect
+
+| Where is the shell? | On the Mac | When you finish |
+| --- | --- | --- |
+| Open in a window, including an attached workspace | [Share a pane](#share-a-pane). Add or remove panes while connected. | **Stop Sharing** leaves the window open. Detaching removes that workspace’s panes from the phone. |
+| Running in a detached workspace | [Share a detached workspace](#share-a-detached-workspace). Choose the panes before pairing. | **Stop Sharing** leaves the workspace detached. **Open on Mac** brings back all its panes. |
+| Already sharing with another phone | [Choose panes and phones](#choose-panes-and-phones). Start a separate share with an unshared pane. | Stop one phone from the menu bar or choose **Stop All Sharing**. |
+
+## First connection
+
+1. On your Apple Silicon Mac running macOS 27.2 or later, open AkiTTY and
+   choose the sharing command for your shell below. If prompted, click
+   **Download cloudflared**. AkiTTY starts a temporary tunnel for you.
+2. Wait for the QR code and scan it with the phone camera. Open the link
+   in a current browser such as Safari on iPhone or Chrome on Android.
+3. Compare the six digits on both screens. Click **Allow** on your Mac
+   only for your own matching request. Choose **Deny** for a mismatch or
+   unexpected request.
+4. Check the title on your phone. Tap the terminal to type. To check
+   earlier output, tap **History**. Choose **Stop Sharing** from the
+   Mac menu bar’s phone icon when you finish.
+
+[Phone controls](#use-the-pane-on-your-phone) ·
+[Reconnect](#reconnect-after-a-drop) · [Stop sharing](#stop-sharing) ·
+[Limits](#limits) · [Troubleshooting](#troubleshooting)
 
 ## What you need
 
-| | Requirement |
-| --- | --- |
-| Mac | AkiTTY on macOS 27.2 or later, with an internet connection |
-| Phone | A current browser, such as Safari on iPhone or Chrome on Android, with a camera to scan the QR code |
-| Tunnel | `cloudflared`, Cloudflare's tunnel program. AkiTTY can download it for you |
-| Panes | Up to 16 panes per phone, including attached local and SSH workspaces |
-| Phones | Up to 4 phones at once, each with its own share |
-| Account | None. Your own address is optional and needs a Cloudflare account and domain |
-
-## Install cloudflared
-
-AkiTTY looks for `cloudflared` in this order:
-
-1. `/opt/homebrew/bin/cloudflared`
-2. `/usr/local/bin/cloudflared`
-3. Each folder on your `PATH`
-4. The copy AkiTTY downloaded
-
-**Option A: let AkiTTY download it.** If `cloudflared` is missing, the Remote
-Control panel shows **Download cloudflared**. Click it to fetch Cloudflare's
-signed cloudflared 2026.12.2 (about 20 MB) from GitHub. AkiTTY checks the
-file against a pinned SHA-256 and Cloudflare's Developer ID signature, saves
-it at
-
-```text
-~/Library/Application Support/Akitty/cloudflared/2026.12.2/cloudflared
-```
-
-and then starts sharing. It checks the signature again before every launch.
-If the download fails, click **Retry download**.
-
-To prepare before you share, open **Settings → Remote Control**. It shows which
-copy AkiTTY will use, with its source, path and version, and can download it.
-**Remove Downloaded Copy** deletes only AkiTTY's own copy, including older
-versions. It is unavailable while any share uses that copy.
-
-**Option B: install it with Homebrew.** A Homebrew copy is used before the
-downloaded one, and Homebrew keeps it up to date. **Copy** in the panel copies
-this command; run it in a terminal, then click **Retry**.
-
-```sh
-brew install cloudflared
-```
-
-## Use your own address (optional)
-
-A temporary address needs no setup, but Cloudflare can take several minutes to
-publish it. If you have a domain on Cloudflare, you can set up a tunnel once
-and use a fixed address that is ready at once.
-
-1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/tunnels),
-   create a tunnel. Copy the install command it shows, but **do not run it**.
-   AkiTTY runs `cloudflared` itself, and only while you share.
-2. In AkiTTY, open **Settings → Remote Control**. Under **Your Own Address**,
-   enter the host name you want, for example `terminal.example.com`, and paste
-   the command or its token into **Tunnel token**. Click **Save**.
-3. In the dashboard, open the tunnel's **Routes** tab and add a **Published
-   application** with that host name and the service URL
-   `http://127.0.0.1:47831`. Do not put Cloudflare Access in front of it: it
-   would block AkiTTY's own check and the phone.
-
-The next share uses this address. One phone at a time can use it. If it is
-taken, the other phones get temporary addresses, and so does **Retry** on a
-share that lost it to another phone. If the address does not
-answer, the panel offers **Retry** and **Use Temporary Address**. AkiTTY never
-switches by itself.
-
-The token is stored in your keychain. Anyone who has it can answer at that
-address, so treat it like a password. **Remove** in Settings deletes it from
-the Mac; delete the tunnel in the dashboard to make the token useless. The host
-name is the same for every share and can be found in public certificate logs.
-Nothing answers there while you are not sharing, and each share still needs a
-new QR code and your approval.
+The default tunnel needs no Cloudflare account. AkiTTY can download the
+tunnel program when you first share. To prepare it in advance, see
+[Install cloudflared](#install-cloudflared). If you already have a domain
+on Cloudflare, you can [use your own address](#use-your-own-address-optional)
+for one phone.
 
 ## Share a pane
 
 1. Click in the terminal pane you want to use from the phone.
 2. Choose **Shell → Share Pane to Phone…**. You can also press **⇧⌘P**, type
    `remote` (or `phone`, `qr` or `cloudflare`), and choose **Remote Control…**.
-3. Wait for the QR code. The panel shows **Waiting for Cloudflare to publish
-   the address…** and how long it has waited. This usually takes seconds, but
-   Cloudflare can need many minutes, so AkiTTY waits up to 30. Keep waiting
-   rather than stopping: a new share gets a new address and the wait starts
-   over. You can close the panel; it returns when the QR code is ready. AkiTTY
-   keeps the display awake during this wait. Do not lock the Mac or close its
-   lid, because that ends the share.
-   AkiTTY shows the QR code only after the address resolves and answers, so a
-   scanned code opens right away.
-4. Scan the QR code with the phone's camera and open the link. The code works
-   once and expires after 5 minutes.
-5. Compare codes. The phone shows **Confirm on your Mac:** with a 6-digit code,
-   and the panel shows its own code. If they are the same, click **Allow**. If
-   they differ, or you did not just scan the code, click **Deny**. The panel
-   says **Check that your phone shows the same code. Allowing lets the phone
-   see the checked panes and their last 200 lines, and type or paste into
-   them.**
-6. The panel reads **Phone connected. It can see the checked panes and their
-   last 200 lines, and type or paste into them.** The phone now shows the
-   first shared pane live.
+3. Wait for the QR code. AkiTTY checks the address before displaying it.
+   Cloudflare can take up to 30 minutes to publish a temporary address.
+   Restarting the share restarts the wait. You can close the panel
+   while you wait. It reopens when the code is ready.
+4. Check the panes listed under **Shared panes**. Scan the single-use QR
+   code within five minutes and compare the six digits as described in
+   [First connection](#first-connection).
+5. After approval, look for **Phone connected** on the Mac. The phone
+   starts on the first pane you added. [Use the pane on your phone](#use-the-pane-on-your-phone).
+
+## Choose panes and phones
 
 When several phones are shared, each panel is titled with its phone, for
 example **Remote Control — Phone 2**, and its buttons read **Allow Phone 2**
@@ -188,7 +121,7 @@ While a share is active, the Shell menu changes:
   1** to **Phone 4** to stop one phone, and **Stop All Sharing** stops every
   phone.
 
-### Share a detached workspace
+## Share a detached workspace
 
 Use this when the persistent shells are running and you want to keep the
 terminal window closed. Closing an attached workspace window still removes
@@ -217,7 +150,7 @@ not start a replacement shell. Losing the connection, a selected pane
 exiting or a selected screen going stale ends the whole background share.
 After sleep, lock or quit you need to pair again.
 
-### See what is shared
+## See what is shared
 
 Closing the panel hides it; **sharing continues**. While a share is active:
 
@@ -231,9 +164,17 @@ Closing the panel hides it; **sharing continues**. While a share is active:
 
 ## Use the pane on your phone
 
-The page fits the selected pane's full width to the phone screen. The top bar
-shows the selected pane's title and three buttons: **Fit**, **Paste** and
-**History**.
+| To do this | On the phone |
+| --- | --- |
+| Follow two jobs | Tap the title, choose **Split**, and rotate to landscape for side-by-side views. |
+| Check several jobs | Choose **Grid** with three or more panes shared. Tap the tile you want to control. |
+| Read a wide line | Double-tap a tile to expand it. Pinch to zoom and tap **Fit** to restore the full width. |
+| Copy a result | Tap **History**, long-press the text, then tap **Done** to return. |
+| Send a command | Check the focused pane’s title, then tap the terminal to type or choose **Paste**. |
+
+[Keyboard](#type) · [Zoom](#zoom-and-move-around) ·
+[History](#read-and-copy-earlier-output) · [Paste](#paste) ·
+[Agent control](#when-an-agent-controls-the-pane)
 
 ### Switch panes
 
@@ -398,6 +339,71 @@ The phone then shows **Session ended**. To share again, choose **Share Pane
 to Phone…** or **Share Detached Workspace…** on the Mac and pair with a new
 QR code.
 
+## Install cloudflared
+
+AkiTTY looks for `cloudflared` in this order:
+
+1. `/opt/homebrew/bin/cloudflared`
+2. `/usr/local/bin/cloudflared`
+3. Each folder on your `PATH`
+4. The copy AkiTTY downloaded
+
+**Option A: let AkiTTY download it.** If `cloudflared` is missing, the Remote
+Control panel shows **Download cloudflared**. Click it to fetch Cloudflare's
+signed cloudflared 2026.12.2 (about 20 MB) from GitHub. AkiTTY checks the
+file against a pinned SHA-256 and Cloudflare's Developer ID signature, saves
+it at
+
+```text
+~/Library/Application Support/Akitty/cloudflared/2026.12.2/cloudflared
+```
+
+and then starts sharing. It checks the signature again before every launch.
+If the download fails, click **Retry download**.
+
+To prepare before you share, open **Settings → Remote Control**. It shows which
+copy AkiTTY will use, with its source, path and version, and can download it.
+**Remove Downloaded Copy** deletes only AkiTTY's own copy, including older
+versions. It is unavailable while any share uses that copy.
+
+**Option B: install it with Homebrew.** A Homebrew copy is used before the
+downloaded one, and you can update it with Homebrew. **Copy** in the panel copies
+this command; run it in a terminal, then click **Retry**.
+
+```sh
+brew install cloudflared
+```
+
+## Use your own address (optional)
+
+A temporary address needs no setup, but Cloudflare can take several minutes to
+publish it. If you have a domain on Cloudflare, you can set up a tunnel once
+and use a fixed address that is ready at once.
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/tunnels),
+   create a tunnel. Copy the install command it shows, but **do not run it**.
+   AkiTTY runs `cloudflared` itself, and only while you share.
+2. In AkiTTY, open **Settings → Remote Control**. Under **Your Own Address**,
+   enter the host name you want, for example `terminal.example.com`, and paste
+   the command or its token into **Tunnel token**. Click **Save**.
+3. In the dashboard, open the tunnel's **Routes** tab and add a **Published
+   application** with that host name and the service URL
+   `http://127.0.0.1:47831`. Do not put Cloudflare Access in front of it: it
+   would block AkiTTY's own check and the phone.
+
+The next share uses this address. One phone at a time can use it. If it is
+taken, the other phones get temporary addresses, and so does **Retry** on a
+share that lost it to another phone. If the address does not
+answer, the panel offers **Retry** and **Use Temporary Address**. AkiTTY never
+switches by itself.
+
+The token is stored in your keychain. Anyone who has it can answer at that
+address, so treat it like a password. **Remove** in Settings deletes it from
+the Mac; delete the tunnel in the dashboard to make the token useless. The host
+name is the same for every share and can be found in public certificate logs.
+Nothing answers there while you are not sharing, and each share still needs a
+new QR code and your approval.
+
 ## How the connection is protected
 
 ```text
@@ -443,6 +449,7 @@ it can read the session. End-to-end encryption is planned but not available.
 | Phones at once | Up to 4, each with its own share |
 | Phones per share | 1 |
 | Pane on more than one phone | Not allowed. A pane is on one phone at a time |
+| Session | Ends after 5 minutes idle or 60 minutes total |
 | QR code | One use, valid for 5 minutes, per phone share |
 | History | Last 200 lines of the selected pane, at most 16 KB, once every 2 seconds across that phone's panes |
 | Paste | 16 KB, 2 per second |

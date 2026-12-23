@@ -4,7 +4,13 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 3.0.0 release notes](releases/3.0.0.md) · [2.8.2](releases/2.8.2.md)
+[AkiTTY 3.0.1 release notes](releases/3.0.1.md) · [3.0.0](releases/3.0.0.md)
+
+## Remote Control
+
+- [Pair a phone with an open terminal](REMOTE_CONTROL.md#share-a-pane) or [share a detached workspace](REMOTE_CONTROL.md#share-a-detached-workspace).
+- [Choose panes for each phone](REMOTE_CONTROL.md#choose-panes-and-phones) and [switch between Single, Split, and Grid](REMOTE_CONTROL.md#switch-panes).
+- [Reconnect after a drop](REMOTE_CONTROL.md#reconnect-after-a-drop), [stop sharing](REMOTE_CONTROL.md#stop-sharing), or [troubleshoot the tunnel](REMOTE_CONTROL.md#troubleshooting).
 
 ## Use the app
 

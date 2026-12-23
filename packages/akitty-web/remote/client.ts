@@ -1006,12 +1006,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     renderer.setFontSize(size);
     return renderer.getMetrics().width;
   };
-  const stageContentWidth = (): number => {
-    const style = window.getComputedStyle(stage);
-    const left = Number.parseFloat(style.paddingLeft) || 0;
-    const right = Number.parseFloat(style.paddingRight) || 0;
-    return Math.max(0, stage.clientWidth - left - right);
-  };
+  let leftInset = 0;
+  let rightInset = 0;
   const updateFitButton = (): void => {
     fitButton.disabled = zoom === 1;
   };
@@ -1022,13 +1018,21 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return;
     }
     lastCols = dims.cols;
-    const base = fitFontSize(dims.cols, stageContentWidth(), measureCharWidth);
+    const style = window.getComputedStyle(stage);
+    leftInset = Number.parseFloat(style.paddingLeft) || 0;
+    rightInset = Number.parseFloat(style.paddingRight) || 0;
+    const available = Math.max(0, stage.clientWidth - leftInset - rightInset);
+    const base = fitFontSize(dims.cols, available, measureCharWidth);
     fitSize = base;
     const maxZoom = maxZoomForFit(base, MAX_FONT_SIZE);
     if (zoom > maxZoom) zoom = maxZoom;
     updateFitButton();
     const size = effectiveFontSize(base, zoom, MAX_FONT_SIZE);
-    stage.dataset.fit = String(zoom === 1);
+    // A wide pane can overflow even at the minimum font. Scale from its
+    // fitted width throughout a pinch so the first zoom step doesn't jump.
+    const scaleCanvas = available > 0 && dims.cols * renderer.getMetrics().width > available;
+    canvas.style.maxWidth = scaleCanvas ? `${zoom * 100}%` : '';
+    stage.dataset.scaled = String(scaleCanvas);
     renderer.setFontSize(size);
     renderer.render(buffer, true);
   };
@@ -1041,7 +1045,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const cursor = buffer.getCursor();
     const stageRect = stage.getBoundingClientRect();
     const canvasRect = canvas.getBoundingClientRect();
-    const metrics = layout.multiple && zoom === 1
+    const metrics = stage.dataset.scaled === 'true'
       ? { width: canvasRect.width / dims.cols, height: canvasRect.height / dims.rows }
       : renderer.getMetrics();
     const topInset = topbar.hidden ? 0 : Math.max(0, topbar.getBoundingClientRect().bottom - stageRect.top);
@@ -1049,8 +1053,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const cellTop = canvasRect.top - stageRect.top + cursor.y * metrics.height;
     let left = stage.scrollLeft;
     let top = stage.scrollTop;
-    if (cellLeft < 0) left += cellLeft;
-    else if (cellLeft + metrics.width > stage.clientWidth) left += cellLeft + metrics.width - stage.clientWidth;
+    const rightLimit = stage.clientWidth - rightInset;
+    if (cellLeft < leftInset) left += cellLeft - leftInset;
+    else if (cellLeft + metrics.width > rightLimit) left += cellLeft + metrics.width - rightLimit;
     const bottomLimit = Math.max(0, stage.clientHeight - agentInsetPx);
     if (cellTop < topInset) top += cellTop - topInset;
     else if (cellTop + metrics.height > bottomLimit) top += cellTop + metrics.height - bottomLimit;
@@ -1208,6 +1213,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     composing = false;
     input.value = '';
     pinchActive = false;
+    lastPinchAt = 0;
     lastInteractionAt = 0;
     stage.scrollLeft = ignoreScrollLeft = 0;
     stage.scrollTop = ignoreScrollTop = 0;

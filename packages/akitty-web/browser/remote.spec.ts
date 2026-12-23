@@ -106,7 +106,7 @@ test("Split and Grid show independent screens and only the focused pane accepts 
   const inputs: unknown[] = []
   let seq = 0
   const screen = (pane: string) => ({
-    t: "screen", pane, seq: ++seq, base: 0, cols: 80, rows: 24, title: "shell " + pane,
+    t: "screen", pane, seq: ++seq, base: 0, cols: pane === "2" ? 300 : 80, rows: 24, title: "shell " + pane,
     cursor: { row: 23, col: 2, visible: true }, fg: 0xcccccc, bg: 0x101010, cursorColor: 0xffffff,
     agent: false, exited: false, lines: [],
     cells: Array.from("$ job " + pane + " · " + seq, (ch, i) => [0, i, ch, 0x99eebb, 0x101010, 0]),
@@ -162,4 +162,7 @@ test("Split and Grid show independent screens and only the focused pane accepts 
   for (let i = 0; i < 2; i++) await page.touchscreen.tap(box.x + 50, box.y + 60)
   await expect(title).toContainText("shell 2")
   await expect(preview).toHaveCount(0)
+  // Even the smallest font is wider than the phone for this pane.
+  const stage = page.locator(".remote-stage")
+  await expect.poll(() => stage.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 })

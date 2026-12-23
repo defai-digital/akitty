@@ -2,26 +2,22 @@
 
 # AkiTTY
 
-**The persistent, high-performance macOS terminal for human-supervised AI agents.**
+AkiTTY is a native terminal for Apple Silicon Macs running macOS 27.2 or later.
+Run a build in one pane, watch logs in another, and check both from your
+phone. **Remote Control** opens the panes you choose in a phone browser.
+You can type in the same shells over Wi-Fi or cellular.
 
-Run AX Code, Claude Code, Codex, other coding agents, tests, servers, and
-ordinary shells side by side. Local and Linux SSH persistent workspaces keep
-running when you detach, and restore their tabs, splits, focus, and output
-when you attach again. Agent Overview brings reported activity and pending
-requests together, with opt-in native review and human control over terminal
-input. Ordinary and persistent workspace panes can also be shared with a phone browser.
+Persistent workspaces keep local and Linux SSH shells running when you detach.
+Agent Overview brings requests and activity from tools such as AX Code,
+Claude Code, and Codex into one window. You review approvals on the Mac.
 
-**Apple Silicon · macOS 27.2+ · Designed for ProMotion displays · MIT licensed**
+[Install](#install) · [Remote Control](#remote-control) ·
+[Workspaces](#persistent-workspaces) · [Terminal features](#everyday-terminal-features) ·
+[AI agents](#work-with-ai-agents) · [User guide](docs/USER_GUIDE.md) ·
+[All documentation](docs/README.md) ·
+[Latest release notes](https://github.com/defai-digital/akitty/releases/latest)
 
-[Install](#install) · [Workspaces](#persistent-workspaces) · [Features](#everyday-terminal-features) ·
-[Agents](#work-with-ai-agents) · [Phone](#use-a-pane-from-your-phone) · [User guide](docs/USER_GUIDE.md) ·
-[Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
-
-AkiTTY 3.0.0 adds phone split and grid views and sharing for persistent
-workspaces. Share selected panes from a detached workspace and reopen the
-same workspace on your Mac.
-[3.0.0 release notes](docs/releases/3.0.0.md) ·
-[Unreleased changes](docs/releases/unreleased.md)
+<a id="quick-start"></a>
 
 ## Install
 
@@ -43,6 +39,42 @@ AkiTTY checks for updates in the background and shows a reminder in the title
 bar; choose **AkiTTY → Check for Updates…** to check now. On a ProMotion
 display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 
+<a id="use-a-pane-from-your-phone"></a>
+
+## Remote Control
+
+Start at your Mac with your phone nearby. AkiTTY creates a temporary
+Cloudflare tunnel. The phone needs a browser and a camera. You can use the
+default address without a Cloudflare account.
+
+**Before you share**, check the pane and its recent output. The phone can
+read up to 200 lines of History and send keystrokes and pasted text.
+Cloudflare terminates HTTPS and can read this traffic.
+
+1. Click the pane on your Mac and choose **Shell → Share Pane to Phone…**.
+   If prompted, click **Download cloudflared**.
+2. Scan the QR code within five minutes. Compare the six digits on both
+   screens. Click **Allow** on the Mac only if they match and you initiated
+   the connection. Otherwise click **Deny**.
+3. To follow a second shell, check it under **Shared panes**. Tap the title
+   on the phone and choose **Split**. With three or more panes, **Grid**
+   shows up to four at once. Tap a tile to move the blue focus border.
+   Typing, **Paste**, and **History** follow that border.
+4. Choose **Stop Sharing** from the phone icon in the Mac menu bar when
+   you finish. Closing the panel leaves an approved share active. Locking
+   the Mac, putting it to sleep, or quitting AkiTTY ends all shares.
+
+| What you want to do | Where to start |
+| --- | --- |
+| Read a wide log | Double-tap the tile, pinch to zoom, then tap **Fit** to see the full width. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
+| Keep a workspace window closed | Choose **Shell → Share Detached Workspace…** on the Mac. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |
+| Connect another phone | Focus an unshared pane and choose **Shell → Share Pane to Another Phone…**. Each of up to four phones gets its own approval and up to 16 panes. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
+| Reconnect after a network change | Keep the page open. An approved phone retries for up to two minutes. [Connection help](docs/REMOTE_CONTROL.md#troubleshooting) |
+
+[Remote Control manual](docs/REMOTE_CONTROL.md) ·
+[Use a fixed address](docs/REMOTE_CONTROL.md#use-your-own-address-optional) ·
+[Session limits](docs/REMOTE_CONTROL.md#limits)
+
 ## Persistent workspaces
 
 Create a workspace for a project and use up to eight independently running
@@ -60,7 +92,6 @@ on each attachment. SSH approval support remains a separate preview.
 [Workspace user guide](docs/USER_GUIDE.md#keep-a-workspace-running) ·
 [Qualification results](docs/WORKSPACE_QUALIFICATION.md)
 
-<a id="quick-start"></a>
 <a id="what-is-implemented"></a>
 
 ## Everyday terminal features
@@ -87,45 +118,6 @@ Metal and falls back to a software renderer. Paste and clipboard-write
 confirmation are on by default. [Compatibility and test coverage](docs/COMPATIBILITY.md) ·
 [Keyboard shortcuts](docs/USER_GUIDE.md#keyboard-shortcuts) ·
 [Accessibility](docs/ACCESSIBILITY.md)
-
-## Use a pane from your phone
-
-**Remote Control** lets you keep working in a terminal pane from your phone's
-browser, even when the phone is on a different network.
-
-1. Click in the pane and choose **Shell → Share Pane to Phone…**.
-   If `cloudflared` is missing, click **Download cloudflared** or run
-   `brew install cloudflared`.
-2. Scan the QR code with your phone's camera. It works once, for 5 minutes.
-3. Check that the phone and the Mac show the same 6-digit code, then click
-   **Allow** on the Mac.
-
-Choose up to 16 panes under **Shared panes** on the Mac, including attached
-local and SSH workspace panes. Tap the title on your phone to choose
-**Single**, **Split** (two panes) or **Grid** (up to four). Tap a pane to
-focus it or double-tap to expand it. Only the focused pane receives input.
-Other visible panes refresh more slowly. Pinch to zoom, hold an
-arrow to repeat it, tap **History** for up to 200 lines, or **Paste** to
-send the clipboard. If the connection drops after approval, the phone has
-up to 2 minutes to reconnect. Sharing ends when you click **Stop Sharing**,
-the Mac sleeps or locks, or AkiTTY quits. A phone icon stays in the menu bar
-while sharing is active.
-
-To connect another phone, focus an unshared pane and choose **Shell → Share
-Pane to Another Phone…**. Each pane belongs to one phone at a time.
-
-AkiTTY uses a temporary Cloudflare quick tunnel by default. You can configure
-a fixed address for one phone in **Settings → Remote Control**. Cloudflare
-can read the session while it is shared.
-
-Detaching a workspace window removes its panes from the phone. To share
-without a terminal window, choose **Shell → Share Detached Workspace…**
-on the Mac. Select a local or SSH workspace and check the panes to include.
-**Stop Sharing** leaves the shells running. **Open on Mac** ends phone
-access and opens the whole workspace. The Mac handles all SSH connections.
-
-[Remote Control manual](docs/REMOTE_CONTROL.md) ·
-[Troubleshooting](docs/REMOTE_CONTROL.md#troubleshooting)
 
 <a id="agent-protocols"></a>
 <a id="why-akitty"></a>

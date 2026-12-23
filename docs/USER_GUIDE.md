@@ -1,11 +1,15 @@
 # AkiTTY user guide
 
-AkiTTY is a terminal for Apple Silicon Macs running macOS 27.2 or later.
-Open the app and start with your usual shell. Use **⌘T** for a tab, **⌘D**
-for a split, and **⌘,** for Settings. To keep shells running after you close
-the window, use **Shell → New Workspace…**. To type in the focused ordinary
-pane from a phone, use **Shell → Share Pane to Phone…**.
-[Install AkiTTY](../README.md#quick-start)
+[Install AkiTTY](../README.md#install) on an Apple Silicon Mac running
+macOS 27.2 or later. Open the app and use your usual shell.
+
+| I want to… | Start here |
+| --- | --- |
+| Work from my phone | [Share a terminal](#use-a-terminal-from-your-phone) |
+| Keep a job running after closing a window | [Create a persistent workspace](#keep-a-workspace-running) |
+| Work in several shells | Press **⌘T** for a tab or **⌘D** for a split. [Organize a project](#organize-a-project) |
+| Review a coding agent’s request | [Work with an agent](#work-with-an-agent) |
+| Change fonts, colours, or shortcuts | Press **⌘,** for Settings. [Customize AkiTTY](#make-the-terminal-work-the-way-you-want) |
 
 ## Open folders and programs
 
@@ -534,138 +538,42 @@ shells, tabs, and scrollback available next time you show it.
 
 ## Use a terminal from your phone
 
-The [Remote Control manual](REMOTE_CONTROL.md) walks through setup, the phone
-controls and troubleshooting step by step.
+Suppose you started a test suite and want to follow its progress alongside
+a server log. Leave the Mac awake and unlocked with AkiTTY running. Your
+phone can use a different network. Cloudflare handles the connection and can
+read the screen, History, and anything you type or paste.
 
-Choose **Shell → Share Pane to Phone…**, or **Remote Control…** in the command
-palette (**⇧⌘P**), to share a terminal pane. You can share with up to
-4 phones at once, each with its own QR code, code, approval, tunnel and up to 16
-panes. A pane is on one phone at a time. You can share attached local and
-SSH workspace panes once they have live screens. Confirm the SSH destination
-on the Mac. The phone uses that connection and shows an **SSH** marker.
-Detach, connection loss, a stale screen or exit removes the pane. Reattach
-and share again to resume.
+### Follow two running shells
 
-To work without an open terminal window, choose **Shell → Share Detached
-Workspace…** on the Mac. Leave the host blank for this Mac or enter the SSH
-destination. Choose an available workspace and check the panes by tab and
-pane number. The Mac reserves the whole workspace for this phone share and
-keeps agent requests off. Pair and approve as usual. **Stop Sharing** releases
-the workspace and keeps its shells running. **Open on Mac** ends sharing
-and opens the full layout in a terminal window.
-[Background sharing and recovery](REMOTE_CONTROL.md#share-a-detached-workspace)
+1. Focus the tests on the Mac. Choose **Shell → Share Pane to Phone…**.
+   Click **Download cloudflared** if prompted. Wait for the QR code, then
+   scan it with the phone camera.
+2. Check that the six digits match on both devices. Click **Allow** on
+   the Mac for your own matching request. Deny unexpected requests.
+3. In **Shared panes**, check the server log. For an SSH pane, verify the
+   destination on the Mac. The phone uses the Mac’s existing connection.
+4. Tap the title on the phone and choose **Split**. Rotate the phone to
+   see the terminals side by side. Tap the tests to focus them. Check the
+   blue border before sending a key such as **^C**.
+5. Tap **History** to copy recent output from the focused pane. Tap **Done**
+   to return to the live screen. Agent approvals and SSH permission reviews
+   take place on the Mac. Input pauses while an agent controls the pane.
+6. Use the Mac menu bar’s phone icon to stop sharing. To keep just the
+   tests on the phone, uncheck the log in **Shared panes**.
 
-If `cloudflared` is not installed, the panel offers two choices.
-Click **Download cloudflared** to fetch Cloudflare's signed cloudflared
-2026.12.2 (about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and
-Cloudflare signature before installing it at `~/Library/Application
-Support/Akitty/cloudflared/2026.12.2/cloudflared`, then tries again
-automatically. To set it up before you share, use **Settings → Remote Control**.
-Or install it with Homebrew:
+### Leave a persistent workspace detached
 
-```sh
-brew install cloudflared
-```
+Detaching an open workspace removes its panes from an ordinary share.
+To use it with the window closed, choose **Shell → Share Detached Workspace…**
+on the Mac. Choose the host, workspace, and panes, then pair the phone.
+The Mac reserves the whole workspace. **Stop Sharing** leaves it detached.
+**Open on Mac** ends the share and brings back all its panes.
 
-A Homebrew or `PATH` installation still works and takes precedence over the
-app-managed copy, which is checked against its Cloudflare signature before
-every launch.
-
-The Remote Control panel shows a QR code once Cloudflare has published the
-tunnel address. This usually takes seconds, but AkiTTY waits up to 30 minutes
-and shows the time. Scan the code with your phone's camera; the
-code works once and expires after 5 minutes. Compare the 6-digit code on your
-phone with the one in the panel, then click **Allow** to let the phone see the
-checked panes and their last 200 lines and type or paste into them. With
-several phones shared, each panel is titled with its phone, for example
-**Remote Control — Phone 2**, and its buttons read **Allow Phone 2** and **Deny
-Phone 2**. **Return** does not approve while several panels are open, so a
-keypress cannot approve the wrong phone. Panels open slightly offset from each
-other.
-
-Use **Shared panes** in the panel to choose up to 16 panes for that
-phone. Each checkbox is labelled with the pane's current title (**Terminal**
-when it has none). Ticking adds the pane; unticking removes it and revokes
-access immediately. The checkbox of the only remaining shared pane is disabled,
-and unchecked boxes are disabled when 16 panes are shared. With several phones
-shared, panes on another phone appear unchecked and disabled with that phone's
-number, for example **zsh — Phone 2**. **Shell → Share Pane to Another Phone…**
-starts another phone share for the focused pane, up to 4 phones. **Add Pane to
-Phone Share** adds the focused pane. With several phones, **Add**, **Show** and
-**Stop** list **Phone 1** to **Phone 4**, and **Stop** also has **Stop All
-Sharing**. The panel's checkboxes and the Shell menu add panes when several
-phones are shared; the palette's **Add Pane to Phone Share** works with one
-phone only. **Show Remote Control…** only opens the panels. Closing a panel
-does not stop sharing: a phone icon stays in the menu bar, and shared panes and
-their tabs are marked, until you stop that phone share. Stopping one phone
-leaves the others running. The phone starts in **Single** on the first pane
-added. Tap the title for **Split** (two panes) or **Grid** (three or four).
-Tap to focus a pane or double-tap to expand it. The focused pane has a blue
-border and receives all input, Paste and History. Other tiles refresh more slowly.
-
-On the phone, the page fits the selected pane to the phone's width with sharp
-text. Pinch with two fingers to zoom in (up to 4x) and drag to pan; while
-zoomed, the view follows the cursor unless you panned in the last 3 seconds.
-Tap **Fit** in the top bar to return to the fitted width. The top bar also shows
-the pane's title and the **Paste** and **History** buttons.
-
-When more than one pane is shared, the title button ends with **▾ 1/3**; a
-pane without a title is shown as **Terminal 2** (its number). Tapping it opens
-a pane list, and narrow **‹** and **›** buttons on either side switch to the
-previous or next pane, wrapping around. Swiping left or right across the top
-bar also switches panes. Each row shows the pane's title with **Agent** and
-**Exited** badges when they apply; pick a different pane to switch, pick the
-current pane to just close the list, or tap **Close**. Each pane remembers its
-own zoom. Switching resets the pan position, closes History and any paste
-sheet, cancels a clipboard read and clears **Ctrl** and **Alt**. Finish
-composing text before switching. A pane change or disconnect discards
-unfinished text and stops held keys. The phone accepts up to 4 switches
-per second and returns to the last accepted pane if you switch too fast.
-
-- **History** fetches up to 200 recent lines of the selected pane from the Mac
-  on request, at most once every 2 seconds across all shared panes, and shows
-  them as plain text without colours (at most 16 KB). Those lines are sent to
-  the phone, so they also pass through Cloudflare. Long-press to select and
-  copy text, or tap **Copy All**.
-- **Paste** reads the phone clipboard for the selected pane; the browser may
-  ask for permission or show a Paste button. If the browser does not allow it,
-  a paste sheet opens: long-press in it, choose Paste, then **Send**. With a
-  hardware keyboard, ⌘V or Ctrl-V also pastes. Pastes are limited to 16 KB and
-  2 per second, use the pane's bracketed paste, and text with line breaks or
-  control characters asks for confirmation on the phone first. Like typing,
-  pasting is refused while an agent controls the pane.
-
-The key bar above the keyboard sends **Esc**, **Tab**, **Ctrl**, **Alt**,
-arrows, **^C**, **Home**, **End**, **PgUp**, **PgDn**, and `| ~ / -`, and
-scrolls sideways. **Alt** prefixes the next input with ESC and can combine
-with **Ctrl**. Hold the arrow keys to repeat. While an agent controls the
-selected pane, a bar above the key bar says typing is paused and approvals
-stay on the Mac.
-
-After you click **Allow**, the phone reconnects by itself for up to 2
-minutes if the connection drops, for example when the phone locks, you
-switch apps, the network changes, or Safari reloads the page. The phone
-keeps the last screen visible but dimmed, shows **Reconnecting…**, and
-blocks typing, pasting, History and pane switching until it is back.
-Nothing typed while disconnected is queued or sent later. The Mac panel
-shows **Phone disconnected. Waiting up to 2 minutes for it to reconnect.**
-while **Stop Sharing** and the shared pane list remain available. After
-a successful reconnect, the phone shows the live screen again and the
-panel returns to its normal live message.
-
-**Cloudflare can read this session while it is shared.** The phone still
-cannot use approvals, resize the pane, or scroll the live screen into older
-scrollback beyond the 200-line History view, and typing and pasting are not
-sent while an agent controls the selected pane. Choose **Stop Sharing** to end
-that phone's share; stopping one phone leaves the others running. Sleeping the
-Mac, locking the screen or quitting AkiTTY stops every phone share, and **Stop
-Remote Control** in the Dock menu stops them all. If the phone does not
-reconnect within 2 minutes, or the connection drops before you click **Allow**,
-that phone's share ends immediately and the phone shows **Session ended**; scan
-a new QR code on the Mac to share again. The session's 5-minute idle or
-60-minute total limit also ends that share. Closing one shared pane removes it
-from that phone, and sharing with that phone ends when its last shared pane
-closes.
+For pairing help, choose **Help → Remote Control Guide** on the Mac.
+[Share a detached workspace](REMOTE_CONTROL.md#share-a-detached-workspace) ·
+[Keyboard, zoom, and paste](REMOTE_CONTROL.md#use-the-pane-on-your-phone) ·
+[Reconnect](REMOTE_CONTROL.md#reconnect-after-a-drop) ·
+[Troubleshooting](REMOTE_CONTROL.md#troubleshooting)
 
 ## Make the terminal work the way you want
 

@@ -975,6 +975,25 @@ describe('startRemoteClient', () => {
     expect(two.defaultPrevented).toBe(true);
   });
 
+  test('zoomed cursor tracking keeps the first column inside the phone safe area', async () => {
+    const { root, socket } = await goLive();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    const canvas = root.querySelector('canvas')!;
+    stage.style.paddingLeft = '20px';
+    setStageSize(stage, 300);
+    vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(20 - stage.scrollLeft, 0));
+    socket.message(screenMessage({ seq: 8, cols: 40, lines: [] }));
+    stage.dispatchEvent(touchEvent('touchstart', [[30, 50], [130, 50]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[0, 50], [160, 50]]));
+    stage.dispatchEvent(touchEvent('touchend', []));
+    await nextFrame();
+    stage.scrollLeft = 10;
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 4000);
+    socket.message(screenMessage({ seq: 9, cols: 40, lines: [], cursor: { row: 0, col: 0, visible: true } }));
+    expect(stage.scrollLeft).toBe(0);
+  });
+
   test('Fit resets horizontal scroll and keeps the cursor row visible programmatically', async () => {
     const { root } = setup();
     await flush();
@@ -1946,6 +1965,23 @@ describe('startRemoteClient', () => {
     expect(overlay.hidden).toBe(false);
     expect(root.querySelector('.remote-history-text')!.textContent).toBe('new pane');
     expect(history.textContent).toBe('History');
+  });
+
+  test('a pinch suppresses accidental taps only in the pane that was zoomed', async () => {
+    const { root, socket } = await goLive();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    const input = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    const items = ['1', '2'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items }));
+    stage.dispatchEvent(touchEvent('touchstart', [[50, 100], [150, 100]]));
+    stage.dispatchEvent(touchEvent('touchend', []));
+    stage.click();
+    expect(document.activeElement === input).toBe(false);
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0 }));
+    stage.click();
+    expect(document.activeElement === input).toBe(true);
   });
 
   test('remembers each pane zoom and restores it when switching back', async () => {
