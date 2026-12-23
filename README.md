@@ -2,22 +2,25 @@
 
 # AkiTTY
 
-**A native macOS terminal for everyday shell work and AI coding agents.**
+**The persistent, high-performance macOS terminal for human-supervised AI agents.**
 
-Organize projects in windows, tabs, and split panes. Find output across open
-terminals, keep a quick terminal one shortcut away, and use Agent Overview to
-see what your coding agents report. When an agent asks AkiTTY to run a command,
-you review the exact command before anything is sent to the shell. Away from
-the desk, scan a QR code to keep using a pane from your phone.
+Run AX Code, Claude Code, Codex, other coding agents, tests, servers, and
+ordinary shells side by side. Local and Linux SSH persistent workspaces keep
+running when you detach, and restore their tabs, splits, focus, and output
+when you attach again. Agent Overview brings reported activity and pending
+requests together, with opt-in native review and human control over terminal
+input. Ordinary terminal panes can also be shared with a phone browser.
 
 **Apple Silicon · macOS 27.2+ · Designed for ProMotion displays · MIT licensed**
 
-[Install](#install) · [Features](#everyday-terminal-features) ·
+[Install](#install) · [Workspaces](#persistent-workspaces) · [Features](#everyday-terminal-features) ·
 [Agents](#work-with-ai-agents) · [Phone](#use-a-pane-from-your-phone) · [User guide](docs/USER_GUIDE.md) ·
 [Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
 
-AkiTTY 2.8.2 supports up to four phones at once. Each phone has its own
-panes, approval and sharing controls. You can also use your own Cloudflare address.
+AkiTTY 2.8.2 brings independent phone shares, updated macOS menus, and clearer
+compact terminal tabs. Each phone has its own panes, approval and sharing
+controls. Up to four phones can connect at once, and one can use a configured
+Cloudflare address.
 [2.8.2 release notes](docs/releases/2.8.2.md) ·
 [Unreleased changes](docs/releases/unreleased.md)
 
@@ -40,6 +43,23 @@ Use **⌘T** to open a tab, **⌘D** to split a pane, and **⌘,** to open Setti
 AkiTTY checks for updates in the background and shows a reminder in the title
 bar; choose **AkiTTY → Check for Updates…** to check now. On a ProMotion
 display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
+
+## Persistent workspaces
+
+Create a workspace for a project and use up to eight independently running
+panes with a compatible local or Linux SSH helper. On the Mac, the three- and
+five-pane starting layouts make it easy to keep an agent, tests, and logs together.
+
+- **Detach** keeps the processes running in the workspace daemon.
+- **Attach** returns to the same live shell sessions and layout.
+- **End Workspace** explicitly terminates its processes.
+
+Persistence requires the host and workspace daemon to remain alive. If they
+stop unexpectedly, AkiTTY reports the lost session. Local approval is opt-in
+on each attachment. SSH approval support remains a separate preview.
+
+[Workspace user guide](docs/USER_GUIDE.md#keep-a-workspace-running) ·
+[Qualification results](docs/WORKSPACE_QUALIFICATION.md)
 
 <a id="quick-start"></a>
 <a id="what-is-implemented"></a>

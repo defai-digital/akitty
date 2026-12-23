@@ -569,17 +569,18 @@ final class CalmChromeTests: XCTestCase {
     @MainActor func testCompactTabsKeepSpaceForTheTitle() throws {
         _ = NSApplication.shared
         let chip = TabChip()
-        chip.label = "project"
+        chip.label = "project with a long descriptive title"
         chip.shortcut = "⌘1"
         chip.activity = .blocked
-        let title = try XCTUnwrap(chip.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "project" })
+        let title = try XCTUnwrap(chip.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == chip.label })
         for shared in [false, true, false] {
             chip.sharedWithPhone = shared
-            for width: CGFloat in [240, 119, 100, 84, 64, 56, 64, 120, 240] {
+            for width: CGFloat in [240, 120, 119, 100, 84, 83, 64, 63, 56, 64, 83, 84, 119, 120, 240] {
                 chip.frame = NSRect(x: 0, y: 0, width: width, height: 32)
                 chip.layoutSubtreeIfNeeded()
                 let context = "title at \(width) points, shared: \(shared)"
                 XCTAssertGreaterThanOrEqual(title.frame.width, 12, context)
+                XCTAssertLessThanOrEqual(title.frame.maxX, chip.bounds.maxX - 6, context)
                 XCTAssertFalse(title.frame.intersects(chip.closeButton.frame), context)
                 if !chip.activityMark.isHidden {
                     XCTAssertFalse(title.frame.intersects(chip.activityMark.frame), context)
@@ -593,6 +594,20 @@ final class CalmChromeTests: XCTestCase {
                 XCTAssertTrue(chip.accessibilityLabel()?.contains("program reports waiting for you") == true)
             }
         }
+        chip.shortcut = ""
+        chip.frame.size.width = 72
+        chip.layoutSubtreeIfNeeded()
+        chip.sharedWithPhone = true
+        chip.activity = .none
+        chip.activity = .blocked
+        chip.layoutSubtreeIfNeeded()
+        XCTAssertTrue(chip.activityMark.isHidden)
+        XCTAssertFalse(chip.sharedMark.isHidden)
+        XCTAssertFalse(title.frame.intersects(chip.sharedMark.frame))
+        chip.sharedWithPhone = false
+        chip.layoutSubtreeIfNeeded()
+        XCTAssertFalse(chip.activityMark.isHidden)
+        XCTAssertFalse(title.frame.intersects(chip.activityMark.frame))
     }
 
     @MainActor func testTabsLeaveTitleBarSpaceToMoveTheWindow() throws {
