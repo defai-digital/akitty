@@ -344,6 +344,10 @@ pub enum FindDirection {
     Next,
     Previous,
 }
+/// Bytes one engine feed takes in [`Model::advance`], and so the most events one feed buffers.
+const ADVANCE_CHUNK: usize = 4096;
+/// Event slots [`Model::advance`] keeps between feeds.
+const EVENT_SCRATCH_RETAINED: usize = 1024;
 /// First bytes a filter window covers after the unfiltered prefix stops; see [`Model::feed`].
 const FILTER_WINDOW: usize = 64;
 
@@ -810,21 +814,25 @@ impl Model {
         self.term.cell_pixels = (self.cell_px.0.max(1), self.cell_px.1.max(1));
         if self.cell_px.0 == 0 { self.term.cell_pixels = (8, 16); }
         // Bound temporary events (at most one per byte) while always applying content
-        // movement, even after reply overflow. 1 KiB keeps a full-size PTY read to a
-        // handful of feeds instead of one per 64 bytes, with a still-tiny event vector.
-        // The engine has no cross-thread event queue, so the state machine cannot dispatch
-        // while it holds the terminal: events are buffered here and reused across chunks.
+        // movement, even after reply overflow. The engine has no cross-thread event queue,
+        // so the state machine cannot dispatch while it holds the terminal: events are
+        // buffered here and reused across chunks. A chunk boundary inside a synchronized
+        // frame hides the frame's end from the engine, which then queues the frame instead
+        // of writing it directly, so chunks are as large as the event bound allows.
         // Time is read once per feed: the chunks bound the event batch, not the clock.
         let now = clock_ms();
         let mut events = std::mem::take(&mut self.event_scratch);
         let mut discarded = Vec::new();
-        for slice in data.chunks(1024) {
+        for slice in data.chunks(ADVANCE_CHUNK) {
             events.clear();
             self.term.feed(slice, now, |event| events.push(event));
             let destination = if *overflowed { &mut discarded } else { &mut *replies };
             *overflowed |= self.handle_events(&mut events, destination);
         }
         events.clear();
+        // Ordinary output raises a few events per chunk. A run of bare line feeds raises one
+        // per byte; its storage is released instead of staying with an idle session.
+        if events.capacity() > EVENT_SCRATCH_RETAINED { events.shrink_to(EVENT_SCRATCH_RETAINED); }
         self.event_scratch = events;
     }
     fn graphics_command(&mut self, payload: &[u8], replies: &mut Vec<u8>, overflowed: &mut bool) {
@@ -2046,6 +2054,17 @@ mod tests {
         }
         assert_eq!(model.event_scratch.capacity(), capacity, "later feeds reuse the buffer");
         assert_eq!(model.bell_counts(), (9, 0));
+    }
+
+    #[test]
+    fn a_line_feed_flood_does_not_pin_its_event_storage() {
+        let mut model = Model::new(Size::validate(20, 3).unwrap(), 100);
+        // One scroll event per byte: the largest batch a feed can raise.
+        model.feed(&vec![b'\n'; 4 * ADVANCE_CHUNK]);
+        assert!(model.event_scratch.capacity() <= EVENT_SCRATCH_RETAINED, "{}", model.event_scratch.capacity());
+        model.feed(b"after\x07");
+        assert_eq!(model.bell_counts(), (1, 0));
+        assert_eq!(model.snapshot(None)["lines"][2].as_str().unwrap().trim_end(), "after");
     }
 
     #[test]

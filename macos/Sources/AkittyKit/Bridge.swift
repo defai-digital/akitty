@@ -64,8 +64,8 @@ public struct Cell: Codable, Sendable {
     public let strike: Bool?
     /// Index into `Snapshot.links` for OSC 8 hyperlinks.
     public let link: Int?
-    /// A copy without the selection attribute. The core ABI has no deselect operation, so the
-    /// host, which is the only caller of `select`, clears the cached mark when it drops a selection.
+    /// A copy without the selection attribute. The host clears the cached mark when it drops a
+    /// selection, without waiting for the snapshot that follows the core's own `select` clear.
     func clearingSelection() -> Cell {
         guard selected else { return self }
         let attrs: UInt16 = (bold ? 1 : 0) | (italic ? 2 : 0) | (underline ? 4 : 0) | (wide ? 16 : 0)
@@ -494,7 +494,7 @@ public struct Snapshot: Codable, Sendable {
     }
 
     /// Drops `selected` marks from this cached snapshot. Used when the host has no selection but
-    /// the core still holds one, because schema 1 has no deselect request.
+    /// the core still reports one, before the core's own `select` clear has landed.
     mutating func clearSelectionMarks() -> Bool {
         guard cells.contains(where: \.selected) else { return false }
         cells = cells.map { $0.clearingSelection() }

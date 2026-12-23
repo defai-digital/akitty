@@ -105,6 +105,22 @@ final class AccessibilityTests: XCTestCase {
         XCTAssertEqual(terminal.accessibilitySelectedTextRange(), NSRange(location: 0, length: 4))
     }
 
+    @MainActor func testClickingAwayAlsoDropsTheSelectionInTheCore() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true)
+        defer { terminal.shutdown() }
+        _ = try terminal.session.call("feed", ["text": "same"])
+        try await waitForSnapshot(terminal) { $0.text.hasPrefix("same") }
+        terminal.selectCells(from: (0, 0), to: (0, 3))
+        try await waitForSnapshot(terminal) { $0.cells.contains(where: \.selected) }
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero,
+            modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        terminal.mouseDown(with: click)
+        // A fresh full snapshot is the core's own view, without the marks this view hid locally.
+        let core = try XCTUnwrap(try terminal.session.snapshot(since: nil, base: nil))
+        XCTAssertFalse(core.cells.contains(where: \.selected), "the core kept a selection nobody can see")
+    }
+
     @MainActor func testAccessibleSelectionFollowsItsRowThroughOutputAndScrollback() async throws {
         _ = NSApplication.shared
         let terminal = try TerminalView(headless: true, forceSoftware: true)

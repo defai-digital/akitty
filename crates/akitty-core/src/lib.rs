@@ -90,12 +90,15 @@ enum Request {
         width: u32,
         height: u32,
     },
+    /// Either the four coordinates, or `clear` alone to drop the selection.
     Select {
         id: u64,
-        start_row: usize,
-        start_col: usize,
-        end_row: usize,
-        end_col: usize,
+        start_row: Option<usize>,
+        start_col: Option<usize>,
+        end_row: Option<usize>,
+        end_col: Option<usize>,
+        #[serde(default)]
+        clear: bool,
     },
     Find {
         id: u64,
@@ -404,13 +407,15 @@ fn dispatch_session(request: Request, session: &session::Session, allow_binary: 
             session.set_cell_size(width, height)?;
             Ok(json!({}))
         }
-        Request::Select {
-            start_row,
-            start_col,
-            end_row,
-            end_col,
-            ..
-        } => session.select(start_row, start_col, end_row, end_col),
+        Request::Select { start_row, start_col, end_row, end_col, clear, .. } => {
+            match (clear, start_row, start_col, end_row, end_col) {
+                (true, None, None, None, None) => session.deselect(),
+                (false, Some(start_row), Some(start_col), Some(end_row), Some(end_col)) => {
+                    session.select(start_row, start_col, end_row, end_col)
+                }
+                _ => Err("select takes four coordinates, or clear alone".into()),
+            }
+        }
         Request::Find { text, direction, clear, .. } => session.find(&text, direction.as_deref(), clear),
         Request::FindMatches { text, limit, before_row_id, before_generation, max_lines, .. } => {
             let before = match (before_row_id, before_generation) {

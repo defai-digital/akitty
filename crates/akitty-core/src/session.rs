@@ -27,6 +27,8 @@ pub struct Session {
     commands: Option<mpsc::SyncSender<Command>>,
     stop: Arc<AtomicBool>,
     pending: Arc<AtomicUsize>,
+    /// Host calls waiting for the model lock; see [`yield_to_host`].
+    host_waiting: Arc<AtomicUsize>,
     /// Serializes snapshot build/commit pairs. Held across serialization, which runs outside the model lock:
     /// without it two hosts could commit events a snapshot never carried.
     snapshot_lock: Mutex<()>,
@@ -110,6 +112,20 @@ struct Wakes {
     wake: Arc<Wake>,
     notify: Arc<Wake>,
 }
+/// Longest the parser stands aside for host calls before one parse batch.
+const HOST_YIELD: Duration = Duration::from_micros(200);
+
+/// Let a waiting host call take the model lock before the next parse batch. The mutex hands
+/// nothing over: a parser that unlocks and locks again at once wins every time against a
+/// waiter that still has to wake, so during parser-bound output a snapshot or a keystroke
+/// could wait for many batches. The wait is bounded, so hosts cannot stall output either.
+fn yield_to_host(waiting: &AtomicUsize) {
+    if waiting.load(Ordering::Relaxed) == 0 { return; }
+    let start = Instant::now();
+    while waiting.load(Ordering::Relaxed) != 0 && start.elapsed() < HOST_YIELD {
+        std::thread::yield_now();
+    }
+}
 /// Worker-side access to the terminal state. A host panic may poison the mutex, but the exit path
 /// still has to publish `exited`, so the worker reuses whatever state the panic left behind.
 fn lock_model(model: &Mutex<Model>) -> std::sync::MutexGuard<'_, Model> {
@@ -173,12 +189,14 @@ impl Session {
         let model = Arc::new(Mutex::new(initial));
         let stop = Arc::new(AtomicBool::new(false));
         let pending = Arc::new(AtomicUsize::new(0));
+        let host_waiting = Arc::new(AtomicUsize::new(0));
         if headless {
             return Ok(Self {
                 model,
                 commands: None,
                 stop,
                 pending,
+                host_waiting,
                 snapshot_lock: Mutex::new(()),
                 wake: None,
                 notify: None,
@@ -262,6 +280,7 @@ impl Session {
         let model_worker = model.clone();
         let stop_worker = stop.clone();
         let pending_worker = pending.clone();
+        let waiting_worker = host_waiting.clone();
         let wake_worker = wake.clone();
         let notify_worker = notify.clone();
         let panic_model = model.clone();
@@ -281,6 +300,7 @@ impl Session {
                         model_worker,
                         stop_worker,
                         pending_worker,
+                        waiting_worker,
                         Wakes { wake: wake_worker, notify: notify_worker },
                     )
                 }));
@@ -327,6 +347,7 @@ impl Session {
             commands: Some(tx),
             stop,
             pending,
+            host_waiting,
             snapshot_lock: Mutex::new(()),
             wake: Some(wake),
             notify: Some(notify),
@@ -338,7 +359,10 @@ impl Session {
     /// Host-side model access. A poisoned lock means a host panic left the state behind, so fail
     /// closed into a restartable session instead of reporting "unavailable" on every later call.
     fn state(&self) -> Result<std::sync::MutexGuard<'_, Model>, String> {
-        match self.model.lock() {
+        self.host_waiting.fetch_add(1, Ordering::SeqCst);
+        let locked = self.model.lock();
+        self.host_waiting.fetch_sub(1, Ordering::SeqCst);
+        match locked {
             Ok(guard) => Ok(guard),
             Err(poisoned) => {
                 let mut state = poisoned.into_inner();
@@ -743,6 +767,13 @@ impl Session {
         model.term.screen_mut().select(Position { row: sr, col: sc }, Position { row: er, col: ec });
         model.revision += 1;
         Ok(json!({"text": model.term.screen().selection_text()}))
+    }
+    /// Drop the selection. Until then every snapshot resolves its anchors
+    /// against scrollback, and scrolling output makes it read every visible row again.
+    pub fn deselect(&self) -> Result<Value, String> {
+        let mut model = self.state()?;
+        if model.term.screen_mut().selection.take().is_some() { model.revision += 1; }
+        Ok(json!({"text": ""}))
     }
     pub fn find(&self, text: &str, direction: Option<&str>, clear: bool) -> Result<Value, String> {
         let mut model = self.state()?;
@@ -1170,7 +1201,7 @@ impl Ring {
         self.ready.notify_all();
         self.space.notify_all();
     }
-    #[cfg(test)]
+    /// Whether the reader has stopped, whatever is still waiting to be parsed.
     fn ended(&self) -> bool {
         self.lock().end.is_some()
     }
@@ -1344,6 +1375,21 @@ impl ReaderControl {
 /// terminal state held. A close and a child exit both end in a bounded drain that still publishes
 /// what the program wrote, then close the ring so the parser can finish.
 fn read_loop(fd: i32, ring: &Ring, control: &ReaderControl, wake: &Wake, delivered: &AtomicBool) {
+    /// The worker sleeps in `poll`, which the ring's condition variable does not interrupt, and
+    /// macOS reports no hangup for a descriptor polled with no events. Without a wake the end of
+    /// the stream would wait out the idle timeout before the exit is observed. A reader that
+    /// unwinds ends the ring too, so the pane fails visibly instead of going silent.
+    struct End<'a>(&'a Ring, &'a Wake);
+    impl Drop for End<'_> {
+        fn drop(&mut self) {
+            if std::thread::panicking() { self.0.end(Err("PTY reader panicked".into())); }
+            self.1.signal();
+        }
+    }
+    let _end = End(ring, wake);
+    read_until_end(fd, ring, control, wake, delivered);
+}
+fn read_until_end(fd: i32, ring: &Ring, control: &ReaderControl, wake: &Wake, delivered: &AtomicBool) {
     let mut hung_up = false;
     loop {
         if control.abandon.load(Ordering::SeqCst) {
@@ -1469,6 +1515,11 @@ struct Pump<'a> {
     /// starts a fresh settle window for a descendant to read its answer.
     delivered: Arc<AtomicBool>,
     fd: i32,
+    host_waiting: &'a AtomicUsize,
+    /// When the model next needs the worker without new output, as of the last parsed batch:
+    /// a synchronized update that batch opened, or a status it set, must not wait out a
+    /// deadline computed before the batch was parsed.
+    deadline: Option<Instant>,
 }
 
 impl Pump<'_> {
@@ -1478,9 +1529,12 @@ impl Pump<'_> {
     /// or a queued command is never held behind a whole 64 KiB slot.
     fn feed(&mut self, bytes: &[u8]) {
         for piece in bytes.chunks(PARSE_BATCH) {
+            yield_to_host(self.host_waiting);
             let mut state = lock_model(self.model);
             let replies = state.feed(piece);
             queue_parser_replies(&mut state, &mut self.output, &mut self.response_pending, replies);
+            let now_ms = chrome::now_ms();
+            self.deadline = earliest(state.sync_deadline(), chrome_deadline(state.chrome_expiry(now_ms), now_ms));
         }
     }
     /// Consume ready slots for one pass, up to the per-pass budget. Returns whether any byte was
@@ -1908,6 +1962,7 @@ fn run(
     model: Arc<Mutex<Model>>,
     stop: Arc<AtomicBool>,
     pending: Arc<AtomicUsize>,
+    host_waiting: Arc<AtomicUsize>,
     Wakes { wake, notify }: Wakes,
 ) -> Result<(), String> {
     let fd = pty.fd;
@@ -1923,12 +1978,14 @@ fn run(
         pending,
         delivered: pty.delivered,
         fd,
+        host_waiting: &host_waiting,
+        deadline: None,
     };
     let mut io_error = None;
     let mut last_wait = Instant::now();
     let mut chrome_signalled = None;
     while !stop.load(Ordering::SeqCst) {
-        let deadline = expire_and_queue(&model, &mut pump.output, &mut pump.response_pending, &notify, &mut chrome_signalled);
+        let mut deadline = expire_and_queue(&model, &mut pump.output, &mut pump.response_pending, &notify, &mut chrome_signalled);
         let batch: Vec<Command> = rx.try_iter().take(MAX_COMMANDS_PER_PASS).collect();
         // Test-only: unwind with the state held, exactly like a parser panic during model.feed.
         #[cfg(test)]
@@ -1941,6 +1998,7 @@ fn run(
             wake.signal();
         }
         let (inputs, resize) = coalesce(batch);
+        let typed = !inputs.is_empty();
         for bytes in inputs {
             pump.output.push_back((bytes, 0, true));
         }
@@ -1959,10 +2017,18 @@ fn run(
             // A resize reflows rows the host has not seen; it is a host-visible revision.
             notify.signal();
         }
+        // Input goes out before this pass parses up to a ring of output, not after it, and after a
+        // resize in the same batch so the program reads it at the new size. The write does not
+        // block. Whatever the PTY does not take, or refuses, stays queued for the POLLOUT path
+        // below, which alone decides what a failed write means: once the reader has ended, the
+        // shell is going and late input is dropped by the drain instead of failing a clean exit.
+        if typed && !ring.ended() { let _ = pump.write(); }
         // Stage two applies the whole published batch here, so the host is woken once for it
         // instead of once per parsed chunk. Each model lock still covers at most `PARSE_BATCH`.
         if pump.parse_pass() {
             notify.signal();
+            // The batch may have opened a synchronized update or set a timed status.
+            deadline = pump.deadline;
         }
         // Every published byte is applied and the reader has stopped: no output can follow.
         if ring.idle() { break; }
@@ -2647,6 +2713,121 @@ mod tests {
     }
 
     #[test]
+    fn a_dropped_selection_stops_scrolling_output_from_rescanning_the_grid() {
+        let session = Session::new(10, 4, None, None, true, 100, None).unwrap();
+        let revision = |json: String| serde_json::from_str::<Value>(&json).unwrap()["revision"].as_u64().unwrap();
+        session.feed(b"one\r\ntwo\r\nthree\r\nfour").unwrap();
+        session.select(0, 0, 0, 2).unwrap();
+        let mut held = revision(session.snapshot(None, true, true).unwrap());
+        // The selection is anchored in scrollback, so each scrolled frame reads every row again.
+        session.feed(b"\r\nfive").unwrap();
+        held = revision(session.snapshot(Some(held), true, true).unwrap());
+        assert_eq!(lock_model(&session.model).scanned_cells, 40);
+        session.deselect().unwrap();
+        held = revision(session.snapshot(Some(held), true, true).unwrap());
+        session.feed(b"\r\nsix").unwrap();
+        session.snapshot(Some(held), true, true).unwrap();
+        assert_eq!(lock_model(&session.model).scanned_cells, 10, "only the new row is read");
+    }
+
+    #[test]
+    fn a_shell_exit_is_reported_before_the_idle_poll_expires() {
+        // The reader sees the hangup at once, but the worker sleeps in a poll that no hangup
+        // interrupts on macOS. The best of three keeps a loaded machine from failing this.
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..3 {
+            let session = Session::new(40, 8, Some("/bin/sh".into()), Some("/tmp".into()), false, 0, None).unwrap();
+            // Past startup output, so the worker is in its idle poll with nothing queued.
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let started = Instant::now();
+            session.input("exit\r".into(), false).unwrap();
+            let deadline = started + std::time::Duration::from_secs(5);
+            while !lock_model(&session.model).exited {
+                assert!(Instant::now() < deadline, "the shell never exited");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            best = best.min(started.elapsed());
+            let _ = session.close();
+        }
+        assert!(best.as_millis() < IDLE_POLL_MS as u128 * 3 / 5, "exit waited for the idle poll: {best:?}");
+    }
+
+    #[test]
+    fn a_synchronized_update_left_open_is_shown_at_its_own_deadline() {
+        // The pass that parses the opening sets a 150 ms deadline. A poll timeout computed
+        // before that pass would hold the frame for the whole idle interval instead.
+        let mut best = std::time::Duration::MAX;
+        for _ in 0..3 {
+            let session = Session::new(40, 8, Some("/bin/sh".into()), Some("/tmp".into()), false, 0, None).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let started = Instant::now();
+            // The echoed command line spells the marker with a quote pair in it.
+            session.input("printf '\\033[?2026hHE''LD'; sleep 2\r".into(), false).unwrap();
+            let deadline = started + std::time::Duration::from_secs(5);
+            while !session.snapshot(None, true, false).unwrap().contains("HELD") {
+                assert!(Instant::now() < deadline, "the held frame never appeared");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            best = best.min(started.elapsed());
+            let _ = session.close();
+        }
+        assert!(best.as_millis() < 215, "the frame waited for the idle poll: {best:?}");
+    }
+
+    #[test]
+    fn a_timed_status_set_by_a_program_wakes_the_host_when_it_expires() {
+        // The pass that parses the status is the last one before the worker sleeps: its poll
+        // must end at the expiry, not at an idle timeout chosen before the status existed.
+        let mut best = i128::MAX;
+        for _ in 0..3 {
+            let session = Session::new(60, 8, Some("/bin/sh".into()), Some("/tmp".into()), false, 0, None).unwrap();
+            let notify = session.notify.as_ref().unwrap().clone();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let expires = chrome::now_ms() + 150;
+            let command = format!(
+                "printf '\\033]771;{{\"status\":{{\"text\":\"held\",\"tone\":\"info\",\"expires\":{expires}}}}}\\007'; sleep 2\r"
+            );
+            session.input(command, false).unwrap();
+            let shown = || {
+                let snapshot: Value = serde_json::from_str(&session.snapshot(None, true, false).unwrap()).unwrap();
+                snapshot["chrome"]["status"]["text"] == "held"
+            };
+            while !shown() {
+                assert!(chrome::now_ms() < expires, "the status never reached a snapshot before it expired");
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            // The wakes so far announced output. The next one can only be the expiry.
+            notify.drain();
+            let mut poll = [libc::pollfd { fd: notify.read_fd(), events: libc::POLLIN, revents: 0 }];
+            // SAFETY: poll references one valid pollfd owned by this test.
+            assert_eq!(unsafe { libc::poll(poll.as_mut_ptr(), 1, 2000) }, 1, "the expiry never woke the host");
+            best = best.min(chrome::now_ms() as i128 - expires as i128);
+            let _ = session.close();
+        }
+        assert!(best < 60, "the expiry waited for the idle poll: {best} ms late");
+    }
+
+    #[test]
+    fn keys_typed_while_the_shell_exits_do_not_turn_a_clean_exit_into_an_error() {
+        for _ in 0..4 {
+            let session = Session::new(40, 8, Some("/bin/sh".into()), Some("/tmp".into()), false, 0, None).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            session.input("exit\r".into(), false).unwrap();
+            let deadline = Instant::now() + std::time::Duration::from_secs(5);
+            // Type into the closing terminal until the exit is published.
+            while !lock_model(&session.model).exited {
+                assert!(Instant::now() < deadline, "the shell never exited");
+                let _ = session.input("x".into(), false);
+                std::thread::sleep(std::time::Duration::from_micros(100));
+            }
+            let state = lock_model(&session.model);
+            assert_eq!((state.error.as_deref(), state.exit_code), (None, Some(0)));
+            drop(state);
+            let _ = session.close();
+        }
+    }
+
+    #[test]
     fn a_worker_panic_with_output_in_flight_still_exits_bounded() {
         let dir = std::env::temp_dir().join(format!("akitty-panic-inflight-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -3215,6 +3396,8 @@ mod reply_tests {
             pending: Arc::new(AtomicUsize::new(0)),
             delivered: delivered.clone(),
             fd,
+            host_waiting: &session.host_waiting,
+            deadline: None,
         };
         (pump, delivered)
     }

@@ -186,6 +186,52 @@ import XCTest
         XCTAssertFalse(terminal.hasCoreWakeSource)
         XCTAssertFalse(terminal.coreWakePaused)
     }
+    func testFramesWithNothingToDrawStartNoRaster() async throws {
+        _ = NSApplication.shared
+        let terminal = try TerminalView(headless: true, forceSoftware: true, forceShaderFailure: false, initial: TerminalPreferences())
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 240), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false; window.contentView = terminal
+        defer { terminal.shutdown(); window.close() }
+        var rasters = 0, handoffs: [UInt64] = []
+        terminal.onNativeFrameEvent = {
+            if case .rasterStarted = $0 { rasters += 1 }
+            if case .handedOff(let revision) = $0 { handoffs.append(revision) }
+        }
+        func settle(_ done: () -> Bool) async throws {
+            let deadline = Date().addingTimeInterval(2)
+            while !done(), Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
+            XCTAssertTrue(done())
+            // Let a raster in flight hand its frame off, so the next snapshot meets an idle renderer.
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        _ = try terminal.session.call("feed", ["text": "TEXT"])
+        terminal.poll()
+        try await settle { terminal.snapshot?.text.contains("TEXT") == true && rasters > 0 }
+
+        // A title is not drawn in the grid: the frame on screen is already current.
+        var drawn = rasters
+        _ = try terminal.session.call("feed", ["text": "\u{1b}]0;renamed\u{07}"])
+        terminal.poll()
+        try await settle { terminal.snapshot?.title == "renamed" }
+        XCTAssertEqual(rasters, drawn, "a title change repainted an unchanged grid")
+        XCTAssertEqual(handoffs.last, terminal.snapshot?.revision, "observers still learn the revision is on screen")
+
+        // A committed character reaches the screen as the program's echo, not as a frame of its own.
+        terminal.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(rasters, drawn, "typing drew a frame before any output changed")
+        // Replacing a composition does change the screen.
+        terminal.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await settle { rasters > drawn }
+        drawn = rasters
+        terminal.insertText("か", replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await settle { rasters > drawn }
+
+        // Text still draws.
+        drawn = rasters
+        _ = try terminal.session.call("feed", ["text": "MORE"])
+        terminal.poll()
+        try await settle { terminal.snapshot?.text.contains("MORE") == true && rasters > drawn }
+    }
     func testHiddenPaneAppliesSnapshotsWithoutRasterAndRestoresRendering() async throws {
         _ = NSApplication.shared
         let terminal = try TerminalView(headless: true, forceSoftware: true, forceShaderFailure: false, initial: TerminalPreferences())

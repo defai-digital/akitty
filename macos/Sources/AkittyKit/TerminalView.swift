@@ -12,7 +12,8 @@ private let hiddenPollInterval: Double = 0.25
 enum NativeUploadResource: String { case bitmap, atlasMask, colourTile, textRows, imageTexture }
 /// A frame terminates on the path that produced it: the CPU bitmap path reports `rasterCompleted`,
 /// while atlas and layered frames have no CPU terminal and end at `gpuCompleted`. The probe picks
-/// one per renderer mode, so it never mixes the two semantics in a comparison.
+/// one per renderer mode, so it never mixes the two semantics in a comparison. A snapshot with nothing
+/// to draw reports `handedOff` alone on either path: the frame on screen already shows that revision.
 enum NativeFrameEvent {
     case snapshotStarted, snapshotFinished(UInt64?), rasterStarted(UInt64), rasterReady(UInt64), rasterCompleted(UInt64)
     case uploaded(bytes: Int, full: Bool, resource: NativeUploadResource), handedOff(UInt64)
@@ -226,6 +227,10 @@ struct RenderReuse: Equatable {
     private var mousePressReports: [Int: TrackedMousePress] = [:]
     private var selectionStart: (Int, Int)?
     private var hasSelection = false
+    /// The host does not know `select` with `clear`, so it is not asked again.
+    private var selectClearRefused = false
+    /// One clear is outstanding; snapshots that still carry marks meanwhile do not queue another.
+    private var selectClearInFlight = false
     private var selectionNotificationPending = false
     private var selectedText = ""
     private var pendingClipboard: [String] = []
@@ -641,6 +646,8 @@ struct RenderReuse: Equatable {
         let next = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.timerTick() }
         }
+        // A safety net, not a clock: let the system fire the ticks of idle panes together.
+        next.tolerance = interval * 0.1
         RunLoop.main.add(next, forMode: .common)
         timer = next
     }
@@ -736,7 +743,12 @@ struct RenderReuse: Equatable {
         requestAutomaticRefresh()
         // The scheduled poll covers all later model changes. Let the bounded
         // nonblocking pipe collect hints until then instead of waking AppKit for each.
-        if automaticRefresh.hasPendingRefresh { wakeSource?.pause() }
+        // A focused pane polls at once, so under heavy output the poll or raster already in
+        // flight owes one more poll: until that runs and resumes the source, a wake per
+        // worker pass would only set the same flag again.
+        if automaticRefresh.hasPendingRefresh || (pollInFlight && pollAgain) || (rasterInFlight && pollDeferred) {
+            wakeSource?.pause()
+        }
     }
     fileprivate func displayTick(_ link: CADisplayLink) {
         guard !stopped, paneVisible else { link.isPaused = true; return }
@@ -876,7 +888,11 @@ struct RenderReuse: Equatable {
                 if changedGrid { resetSelection() }
                 // Unrelated partial updates can still reuse locally cleared rows.
                 if next.partial != true { selectionMarksHidden = false }
-                if !hasSelection, snapshot?.clearSelectionMarks() == true { selectionMarksHidden = true }
+                if !hasSelection, snapshot?.clearSelectionMarks() == true {
+                    selectionMarksHidden = true
+                    // The core still holds a selection this view dropped, such as one left on the other screen.
+                    if !selectionInFlight { dropCoreSelection() }
+                }
                 // Callbacks can synchronously request another redraw; they must never see new cells with old damage.
                 gridDamage.merge(next)
                 if lostSelection { NSAccessibility.post(element: self, notification: .selectedTextChanged) }
@@ -907,7 +923,9 @@ struct RenderReuse: Equatable {
                 // prompt is open, keeping the approval queue bounded.
                 if let text = next.clipboard.last { pendingClipboard = [text] }
                 if next.bell == true { ringBell(); onBell?() }
-                redraw(imageOnly: Self.isImageOnlyUpdate(previous: previous, next: next))
+                let imageOnly = Self.isImageOnlyUpdate(previous: previous, next: next)
+                let sameGrid = previous?.cols == next.cols && previous?.rows == next.rows
+                redraw(imageOnly: imageOnly, noImages: imageOnly && sameGrid && (previous?.images ?? []).isEmpty && (next.images ?? []).isEmpty)
                 updateAccessibility(previous: previous, next: next)
                 if let onRemoteSnapshot, let snapshot {
                     if canShareWithPhone { onRemoteSnapshot(snapshot) }
@@ -1005,11 +1023,19 @@ struct RenderReuse: Equatable {
         }
         return true
     }
-    private func redraw(imageOnly: Bool = false) {
+    private func redraw(imageOnly: Bool = false, noImages: Bool = false) {
         guard let snapshot, bounds.width > 0, bounds.height > 0, !stopped else { return }
         // Hidden panes still apply snapshot side effects, but retain no pixels and do no raster work.
         // Visibility restoration redraws the latest snapshot in full.
         guard paneVisible else { pendingDamage = nil; return }
+        // A title, bell, mode or status revision with no rows, cursor or images to draw: the frame on screen
+        // is already this one. Of a snapshot the renderers read only cells, the cursor and images; a change
+        // of size, scale, theme, visibility or composition calls redraw() itself or leaves damage pending.
+        // A raster in flight may still be refused and ask for a full repaint, so it keeps the ordinary path.
+        if imageOnly, noImages, pendingDamage == [], gridDamage.scroll == 0, !lastLayered, !rasterInFlight {
+            onNativeFrameEvent?(.handedOff(snapshot.revision))
+            return
+        }
         // An image-only frame goes straight to the GPU: new placements and textures, redraw, no text work.
         if imageOnly, let presenter, presenter.layered, !(snapshot.images ?? []).isEmpty, pendingDamage == [], !rasterInFlight {
             do {
@@ -1411,7 +1437,11 @@ struct RenderReuse: Equatable {
     public func insertText(_ string: Any, replacementRange: NSRange) {
         guard acceptsInteraction else { return }
         let text = (string as? NSAttributedString)?.string ?? (string as? String ?? "")
-        send(composition.commit(text)); redraw()
+        // Only a composition being replaced changes what is on screen; the echo arrives as a snapshot.
+        // An extra frame here would sit ahead of that snapshot's poll for every typed character.
+        let hadComposition = !composition.text.isEmpty
+        send(composition.commit(text))
+        if hadComposition { redraw() }
     }
     public func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         guard acceptsInteraction else { return }
@@ -1570,10 +1600,27 @@ struct RenderReuse: Equatable {
         selectionNotificationPending = false
         selectionStart = nil; hasSelection = false; selectedText = ""
     }
-    /// Schema 1 has no deselect request, so a plain click also hides cached marks.
+    /// Tells the core to forget its selection. While it keeps one, every snapshot resolves the anchors
+    /// against scrollback, and scrolling output reads every visible row again instead of the new ones.
+    /// A workspace host from before `clear` refuses the request; the cached marks are hidden either way.
+    private func dropCoreSelection() {
+        guard !stopped, acceptsInteraction, !selectClearRefused, !selectClearInFlight else { return }
+        selectClearInFlight = true
+        terminalRequest("select", ["clear": true]) { [weak self] result in
+            guard let self else { return }
+            self.selectClearInFlight = false
+            // Only a host that rejects the field is given up on. A full queue or a dropped
+            // connection is retried by the next snapshot that still carries marks.
+            if case .failure(let error) = result, error.localizedDescription.contains("unknown field") {
+                self.selectClearRefused = true
+            }
+        }
+    }
+    /// A plain click hides the cached marks at once; the core drops its selection when the request lands.
     private func clearSelection() {
         let hadSelection = hasSelection
         resetSelection()
+        if hadSelection || selectionInFlight { dropCoreSelection() }
         if snapshot?.clearSelectionMarks() == true {
             selectionMarksHidden = true
             pendingDamage = nil

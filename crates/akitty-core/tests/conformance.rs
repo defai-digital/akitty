@@ -501,6 +501,35 @@ fn unchanged_generation_returns_no_frame() {
     );
 }
 #[test]
+fn select_clear_drops_the_selection() {
+    let t = Terminal::new(16, 6);
+    t.feed("one\r\ntwo");
+    let selected = call(json!({"op":"select","id":t.0,"start_row":0,"start_col":0,"end_row":0,"end_col":2}));
+    assert_eq!(selected["text"], "one");
+    let marked = |snapshot: &Value| {
+        // Compact cells carry `selected` as attribute bit 8.
+        snapshot["cells"].as_array().unwrap().iter().filter(|cell| cell[5].as_u64().unwrap() & 8 != 0).count()
+    };
+    let held = t.snapshot();
+    assert_eq!(marked(&held), 3);
+    assert_eq!(call(json!({"op":"select","id":t.0,"clear":true}))["text"], "");
+    let cleared = call(json!({"op":"snapshot","id":t.0,"since":held["revision"],"compact":true}));
+    assert_eq!(cleared["dirty"], json!([0]), "only the row that lost its marks is resent: {cleared}");
+    assert_eq!(marked(&cleared), 0);
+    // A second clear has nothing to drop and is not a revision.
+    call(json!({"op":"select","id":t.0,"clear":true}));
+    let idle = call(json!({"op":"snapshot","id":t.0,"since":cleared["revision"],"compact":true}));
+    assert_eq!(idle, json!({"changed":false}));
+    for mixed in [
+        json!({"op":"select","id":t.0}),
+        json!({"op":"select","id":t.0,"clear":true,"start_row":0}),
+        json!({"op":"select","id":t.0,"start_row":0,"start_col":0,"end_row":0}),
+        json!({"op":"select","id":t.0,"clear":false}),
+    ] {
+        assert_eq!(response(mixed.clone())["ok"], false, "{mixed}");
+    }
+}
+#[test]
 fn selection_and_find() {
     let t = Terminal::new(20, 3);
     t.feed("hello world");
