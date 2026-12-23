@@ -566,6 +566,35 @@ final class CalmChromeTests: XCTestCase {
         XCTAssertLessThanOrEqual(tabsFrame.maxY, window.contentLayoutRect.maxY + 0.5)
     }
 
+    @MainActor func testCompactTabsKeepSpaceForTheTitle() throws {
+        _ = NSApplication.shared
+        let chip = TabChip()
+        chip.label = "project"
+        chip.shortcut = "⌘1"
+        chip.activity = .blocked
+        let title = try XCTUnwrap(chip.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "project" })
+        for shared in [false, true, false] {
+            chip.sharedWithPhone = shared
+            for width: CGFloat in [240, 119, 100, 84, 64, 56, 64, 120, 240] {
+                chip.frame = NSRect(x: 0, y: 0, width: width, height: 32)
+                chip.layoutSubtreeIfNeeded()
+                let context = "title at \(width) points, shared: \(shared)"
+                XCTAssertGreaterThanOrEqual(title.frame.width, 12, context)
+                XCTAssertFalse(title.frame.intersects(chip.closeButton.frame), context)
+                if !chip.activityMark.isHidden {
+                    XCTAssertFalse(title.frame.intersects(chip.activityMark.frame), context)
+                }
+                if !chip.sharedMark.isHidden {
+                    XCTAssertFalse(title.frame.intersects(chip.sharedMark.frame), context)
+                }
+                XCTAssertEqual(chip.sharedMark.isHidden, !shared || width < 64, context)
+                XCTAssertEqual(chip.activityMark.isHidden, width < (shared && width >= 64 ? 84 : 64), context)
+                XCTAssertTrue(chip.accessibilityLabel()?.contains("project") == true)
+                XCTAssertTrue(chip.accessibilityLabel()?.contains("program reports waiting for you") == true)
+            }
+        }
+    }
+
     @MainActor func testTabsLeaveTitleBarSpaceToMoveTheWindow() throws {
         _ = NSApplication.shared
         let controller = try TerminalWindow(app: AkittyApplication(), headless: true)

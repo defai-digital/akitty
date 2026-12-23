@@ -357,9 +357,16 @@ enum TabTitle {
         let showsShared = sharedWithPhone && bounds.width >= 64 && workspacePaneNumber == nil && workspaceMark == nil
         if sharedMark.isHidden != !showsShared { sharedMark.isHidden = !showsShared }
         if workspacePaneNumber == nil && workspaceMark == nil {
-            // Beside a ⌘-number the badge pushes the activity mark left; on compact tabs it takes the number's space.
-            let inset: CGFloat = showsShared && !shortcutLabel.isHidden ? -46 : -28
+            // Compact tabs can use the space reserved for the hidden shortcut. If both marks
+            // cannot fit alongside a readable title, preserve the phone badge and expose
+            // the activity through the chip's accessibility label.
+            let compact = shortcutLabel.isHidden
+            let crowded = compact && bounds.width < (showsShared ? 84 : 64)
+            let inset: CGFloat = compact ? (showsShared ? -22 : -6) : (showsShared ? -46 : -28)
             if activityEnd.constant != inset { activityEnd.constant = inset }
+            let gap: CGFloat = crowded ? 12 : -4
+            if titleEnd.constant != gap { titleEnd.constant = gap }
+            activityMark.isHidden = crowded || activity == .none
         }
         if workspacePaneNumber != nil || workspaceMark != nil {
             // Use the shortcut's space on compact tabs. Wider tabs show both.
