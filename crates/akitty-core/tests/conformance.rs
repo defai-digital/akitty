@@ -32,6 +32,59 @@ impl Drop for Terminal {
     }
 }
 
+// Real shell tests must not source the developer's login files or modify user
+// history. A subprocess gives each test its own environment without changing
+// the environment of other tests running in parallel.
+fn shell_test_home() -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let home = std::env::temp_dir().join(format!("akitty-conformance-{}-{nonce}-{serial}", std::process::id()));
+    std::fs::DirBuilder::new().mode(0o700).create(&home).unwrap();
+    home
+}
+
+fn rerun_with_clean_shell_home() -> bool {
+    let thread = std::thread::current();
+    let name = thread.name().expect("named conformance test");
+    const CHILD: &str = "AKITTY_CONFORMANCE_SHELL_CHILD";
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        return false;
+    }
+    let home = shell_test_home();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env_clear()
+        .env(CHILD, name)
+        .env("HOME", &home)
+        .env("ZDOTDIR", &home)
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("LANG", "en_US.UTF-8")
+        .env("AKITTY_FOLDER_HISTORY", "1")
+        .status();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(status.unwrap().success(), "isolated shell test failed: {name}");
+    true
+}
+
+#[test]
+fn integrated_shell_conformance_ignores_caller_startup_files() {
+    let home = shell_test_home();
+    for file in [".bash_profile", ".zshenv"] {
+        std::fs::write(home.join(file), "exit 77\n").unwrap();
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "actual_bash_and_zsh_integration_tracks_cwd_exit_and_output", "--nocapture"])
+        .env_remove("AKITTY_CONFORMANCE_SHELL_CHILD")
+        .env("HOME", &home)
+        .env("ZDOTDIR", &home)
+        .status();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(status.unwrap().success(), "caller startup files affected shell conformance");
+}
+
 #[test]
 fn command_palette_is_bounded_deterministic_and_session_independent() {
     let all = call(json!({"op":"command_palette","query":""}));
@@ -950,6 +1003,7 @@ fn normal_shell_exit_preserves_success_status_for_native_pane_cleanup() {
 
 #[test]
 fn bare_exit_after_failure_preserves_status_with_shell_integration() {
+    if rerun_with_clean_shell_home() { return; }
     let directory = format!(
         "{}/../../macos/Sources/AkittyKit/Resources/shell-integration",
         env!("CARGO_MANIFEST_DIR")
@@ -1526,6 +1580,7 @@ fn shell_history_is_bounded_and_invalid_notifications_cannot_replace_cwd() {
 
 #[test]
 fn actual_bash_and_zsh_integration_tracks_cwd_exit_and_output() {
+    if rerun_with_clean_shell_home() { return; }
     for shell in ["/bin/bash", "/bin/zsh"] {
         let directory = format!(
             "{}/../../macos/Sources/AkittyKit/Resources/shell-integration",
@@ -1542,6 +1597,7 @@ fn actual_bash_and_zsh_integration_tracks_cwd_exit_and_output() {
             std::thread::sleep(Duration::from_millis(10));
         }
         call(json!({"op":"input","id":t.0,"text":"printf 'AKITTY-RESULT\\n'; (exit 7)\r"}));
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let h = call(json!({"op":"command_history","id":t.0}));
             if h["commands"]
@@ -1578,6 +1634,7 @@ fn actual_bash_and_zsh_integration_tracks_cwd_exit_and_output() {
 
 #[test]
 fn actual_shells_record_subshell_only_lines_once_with_output_and_status() {
+    if rerun_with_clean_shell_home() { return; }
     for shell in ["/bin/bash", "/bin/zsh"] {
         let directory = format!(
             "{}/../../macos/Sources/AkittyKit/Resources/shell-integration",
@@ -1597,6 +1654,7 @@ fn actual_shells_record_subshell_only_lines_once_with_output_and_status() {
         call(
             json!({"op":"input","id":t.0,"text":"( printf 'PIPE-OUT\\n' ) | cat\r(cd / && printf 'SUB-OUT\\n'; exit 4)\r"}),
         );
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let h = call(json!({"op":"command_history","id":t.0}));
             let commands = h["commands"].as_array().unwrap();
@@ -1691,22 +1749,22 @@ fn agent_control_requires_exact_host_approval_and_human_can_reclaim() {
 
 #[test]
 fn folder_history_switch_reaches_the_integrated_shell() {
+    if rerun_with_clean_shell_home() { return; }
     let directory = format!(
         "{}/../../macos/Sources/AkittyKit/Resources/shell-integration",
         env!("CARGO_MANIFEST_DIR")
     );
-    // bash has no folder store, so checking the default never reads or compacts the user's real zsh history.
-    let inherited = std::env::var("AKITTY_FOLDER_HISTORY").unwrap_or_else(|_| "unset".into());
-    for (shell, setting, expected) in [("/bin/zsh", json!(false), "FOLDER-HISTORY=0".to_owned()),
-        ("/bin/bash", json!(null), format!("FOLDER-HISTORY={inherited}"))] {
+    // zsh disables folder history explicitly; bash preserves the fixture's inherited value.
+    for (shell, setting, expected) in [("/bin/zsh", json!(false), "FOLDER-HISTORY=0"),
+        ("/bin/bash", json!(null), "FOLDER-HISTORY=1")] {
         let t = Terminal(call(json!({"op":"create","cols":100,"rows":20,"shell":shell,"cwd":"/tmp","shell_integration_dir":directory,"folder_history":setting}))["id"].as_u64().unwrap());
         let deadline = Instant::now() + Duration::from_secs(10);
         while t.snapshot()["shell"]["ready"] != true {
             assert!(Instant::now() < deadline, "initial prompt missing: {}", t.snapshot());
             std::thread::sleep(Duration::from_millis(10));
         }
-        // The leading space keeps the line out of the folder history in the real home.
         call(json!({"op":"input","id":t.0,"text":" printf 'FOLDER-HISTORY=%s\\n' \"${AKITTY_FOLDER_HISTORY-unset}\"\r"}));
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let h = call(json!({"op":"command_history","id":t.0}));
             if let Some(cmd) = h["commands"].as_array().unwrap().iter().find(|c| c["exit_code"] == 0) {
@@ -1714,7 +1772,7 @@ fn folder_history_switch_reaches_the_integrated_shell() {
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(out["output_base64"].as_str().unwrap())
                     .unwrap();
-                assert!(String::from_utf8_lossy(&bytes).contains(&expected), "{setting}: {out}");
+                assert!(String::from_utf8_lossy(&bytes).contains(expected), "{setting}: {out}");
                 break;
             }
             assert!(Instant::now() < deadline, "missing completion: {h}");
@@ -1725,6 +1783,7 @@ fn folder_history_switch_reaches_the_integrated_shell() {
 
 #[test]
 fn actual_agent_dispatch_is_once_only_and_retains_control_until_released() {
+    if rerun_with_clean_shell_home() { return; }
     let directory = format!(
         "{}/../../macos/Sources/AkittyKit/Resources/shell-integration",
         env!("CARGO_MANIFEST_DIR")
@@ -1748,6 +1807,7 @@ fn actual_agent_dispatch_is_once_only_and_retains_control_until_released() {
         )["ok"],
         false
     );
+    let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let h = call(json!({"op":"command_history","id":t.0}));
         if h["commands"]
