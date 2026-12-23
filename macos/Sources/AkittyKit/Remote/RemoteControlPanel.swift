@@ -12,6 +12,15 @@ struct RemotePaneItem {
 /// Floating panel for one Remote Control share. It only renders state and forwards button
 /// actions; the controller owns the session. Closing the panel during a share only hides it.
 @MainActor final class RemoteControlPanel: NSPanel, NSWindowDelegate {
+    var onOpenOnMac: (() -> Void)?
+    var backgroundTitle: String? {
+        didSet {
+            backgroundLabel.stringValue = backgroundTitle.map { "Background workspace\n" + $0 } ?? ""
+            backgroundLabel.toolTip = backgroundTitle
+        }
+    }
+    private let backgroundLabel = NSTextField(wrappingLabelWithString: "")
+    private let openOnMac = NSButton(title: "Open on Mac", target: nil, action: nil)
     var onAllow: (() -> Void)?
     var onDeny: (() -> Void)?
     var onStop: (() -> Void)?
@@ -177,6 +186,15 @@ struct RemotePaneItem {
             closeButton.isHidden = false
         }
         applyDownloadState(download)
+        backgroundLabel.isHidden = backgroundTitle == nil || !panesVisible
+        openOnMac.isHidden = backgroundLabel.isHidden
+        if backgroundTitle != nil && isFailedState {
+            stopButton.isHidden = true
+            closeButton.isHidden = false
+            retryButton.isHidden = true
+            useTemporaryButton.isHidden = true
+            if !isNotInstalled { failureLabel.stringValue += " The workspace was released. Choose Share Detached Workspace… to try again." }
+        }
         applyPanesVisibility()
         fit()
         syncPublishTimer()
@@ -228,8 +246,20 @@ struct RemotePaneItem {
             view.removeFromSuperview()
         }
         for (index, item) in items.enumerated() {
+            if backgroundTitle != nil {
+                // A background share has a fixed selection. Keep it legible and
+                // avoid offering controls the owner cannot change in this panel.
+                let label = NSTextField(labelWithString: "✓  " + item.title)
+                label.lineBreakMode = .byTruncatingTail
+                label.toolTip = item.title
+                label.setAccessibilityLabel("Shared " + item.title)
+                label.translatesAutoresizingMaskIntoConstraints = false
+                panesStack.addArrangedSubview(label)
+                continue
+            }
             let button = NSButton(checkboxWithTitle: item.title, target: self, action: #selector(paneToggled(_:)))
             button.tag = index
+            button.toolTip = item.title
             button.state = item.shared ? .on : .off
             button.isEnabled = item.enabled
             button.translatesAutoresizingMaskIntoConstraints = false
@@ -244,6 +274,7 @@ struct RemotePaneItem {
     func renderDownload(_ state: CloudflaredManager.DownloadState) {
         guard isNotInstalled else { return }
         applyDownloadState(state)
+        if backgroundTitle != nil { retryButton.isHidden = true }
         fit()
     }
 
@@ -382,6 +413,12 @@ struct RemotePaneItem {
         }
         // Monospaced digits keep the elapsed time from shifting the sentence as it counts up.
         publishingLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
+        configure(backgroundLabel, weight: .semibold)
+        backgroundLabel.maximumNumberOfLines = 2
+        backgroundLabel.lineBreakMode = .byTruncatingMiddle
+        backgroundLabel.isHidden = true
+        openOnMac.isHidden = true
+        openOnMac.toolTip = "Stop sharing and open the entire workspace on this Mac."
         sharedPanesLabel.alignment = .left
         configure(codeLabel, size: 44, weight: .bold)
         codeLabel.font = .monospacedDigitSystemFont(ofSize: 44, weight: .bold)
@@ -410,12 +447,13 @@ struct RemotePaneItem {
         qrImageView.imageAlignment = .alignCenter
         qrImageView.setAccessibilityLabel("QR code for Remote Control")
 
-        for button in [allowButton, denyButton, stopButton, closeButton, copyButton, retryButton,
+        for button in [openOnMac, allowButton, denyButton, stopButton, closeButton, copyButton, retryButton,
                        useTemporaryButton, downloadButton, retryDownloadButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.bezelStyle = .rounded
             button.target = self
         }
+        openOnMac.action = #selector(openOnMacClicked)
         allowButton.action = #selector(allowClicked)
         allowButton.keyEquivalent = "\r"
         denyButton.action = #selector(denyClicked)
@@ -507,9 +545,9 @@ struct RemotePaneItem {
         failureButtons.orientation = .horizontal
         failureButtons.alignment = .centerY
         failureButtons.spacing = 10
-        let root = NSStackView(views: [startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup,
+        let root = NSStackView(views: [backgroundLabel, startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup,
                                        reconnectingGroup, panesGroup, failureGroup, installGroup, failureButtons,
-                                       footnote, stopButton, closeButton])
+                                       footnote, openOnMac, stopButton, closeButton])
         root.orientation = .vertical
         root.alignment = .centerX
         root.spacing = 14
@@ -527,6 +565,7 @@ struct RemotePaneItem {
             qrImageView.widthAnchor.constraint(equalToConstant: 240),
             qrImageView.heightAnchor.constraint(equalToConstant: 240),
             installField.widthAnchor.constraint(greaterThanOrEqualToConstant: 220),
+            backgroundLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             startingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
             publishingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
             publishingDetailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
@@ -572,6 +611,7 @@ struct RemotePaneItem {
         }
     }
 
+    @objc private func openOnMacClicked() { onOpenOnMac?() }
     @objc private func allowClicked() { onAllow?() }
     @objc private func denyClicked() { onDeny?() }
     @objc private func stopClicked() { onStop?() }

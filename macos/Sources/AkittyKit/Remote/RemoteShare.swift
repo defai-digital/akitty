@@ -30,9 +30,13 @@ func loadRemoteAsset(_ name: String) -> Data? {
     /// This share's stable number in 1...RemoteControlController.maxShares.
     let number: Int
     private let candidates: () -> [TerminalView]
-    private var session: RemoteShareSession?
+    private(set) var session: RemoteShareSession?
     private var paneTerminals: [String: WeakTerminal] = [:]
     private var nextPaneNumber = 1
+    private var background: RemoteWorkspaceLease?
+    private var mountWorkspace: ((WorkspaceOpening) throws -> Void)?
+    var backgroundTarget: WorkspaceTarget? { background?.target }
+
     private var panel: RemoteControlPanel?
     private var anchoredWindow: NSWindow?
     private let cloudflared: CloudflaredManager
@@ -116,7 +120,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
 
     /// Whether an explicit Add would share this pane with the phone.
     func canAdd(_ terminal: TerminalView) -> Bool {
-        hasActiveShare && !terminal.isShutdown && terminal.session.workspace == nil && !isShared(terminal)
+        background == nil && !terminal.isBackgroundPhonePane && hasActiveShare && terminal.canShareWithPhone && !isShared(terminal)
             && otherShareNumber(self, terminal) == nil
             && (session?.paneIDs.count ?? 0) < RemoteShareSession.maxPanes
     }
@@ -135,6 +139,32 @@ func loadRemoteAsset(_ name: String) -> Data? {
     /// Starts a share of this pane.
     func begin(with terminal: TerminalView, anchor window: NSWindow?) {
         restart(with: [terminal], anchor: window)
+    }
+
+    func begin(background lease: RemoteWorkspaceLease, mount: @escaping (WorkspaceOpening) throws -> Void) {
+        restart(with: lease.panes, anchor: nil, lease: lease, mount: mount)
+    }
+
+    func openOnMac() throws {
+        guard let lease = background, let mount = mountWorkspace else { return }
+        background = nil
+        mountWorkspace = nil
+        stop()
+        try lease.transfer(to: mount)
+    }
+
+    func requestOpenOnMac() {
+        do { try openOnMac() }
+        catch {
+            let alert = NSAlert()
+            alert.messageText = "Phone access ended. Couldn’t open the workspace."
+            alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: "Attach Workspace…")
+            alert.addButton(withTitle: "Cancel")
+            if alert.runModal() == .alertFirstButtonReturn {
+                NSApp.sendAction(#selector(AkittyApplication.attachPersistentWorkspace(_:)), to: NSApp.delegate, from: nil)
+            }
+        }
     }
 
     /// Stops this share. During app termination the session ends normally and the tunnel is
@@ -185,7 +215,8 @@ func loadRemoteAsset(_ name: String) -> Data? {
         }
     }
 
-    private func restart(with terminals: [TerminalView], anchor window: NSWindow?, temporary: Bool = false) {
+    private func restart(with terminals: [TerminalView], anchor window: NSWindow?, temporary: Bool = false,
+                         lease: RemoteWorkspaceLease? = nil, mount: ((WorkspaceOpening) throws -> Void)? = nil) {
         isRestarting = true
         defer {
             isRestarting = false
@@ -197,12 +228,10 @@ func loadRemoteAsset(_ name: String) -> Data? {
             existing.stop()
         }
         finishSession()
-        if terminals.contains(where: { $0.session.workspace != nil }) {
-            Self.presentWorkspaceAlert(in: window)
-            return
-        }
-        let valid = terminals.filter { !$0.isShutdown }
-        guard !valid.isEmpty else { return }
+        let valid = terminals.filter { $0.canShareWithPhone }
+        guard !valid.isEmpty, lease == nil || valid.count == terminals.count else { lease?.release(); return }
+        background = lease
+        mountWorkspace = mount
         nextPaneNumber = 1
         var panes: [RemoteSharedPane] = []
         var assignments: [(id: String, terminal: TerminalView)] = []
@@ -239,6 +268,10 @@ func loadRemoteAsset(_ name: String) -> Data? {
         let panel = RemoteControlPanel()
         panel.phoneNumber = panelNumber(self)
         panel.namedHostname = namedHostname
+        if let lease {
+            panel.backgroundTitle = lease.target.title
+            panel.onOpenOnMac = { [weak self] in self?.requestOpenOnMac() }
+        }
         panel.onAllow = { [weak self] in self?.session?.allow() }
         panel.onDeny = { [weak self] in self?.session?.deny() }
         panel.onStop = { [weak self] in self?.stop() }
@@ -284,21 +317,13 @@ func loadRemoteAsset(_ name: String) -> Data? {
 
     private func makeSharedPane(for terminal: TerminalView, id: String) -> RemoteSharedPane {
         RemoteSharedPane(
-            id: id,
+            id: id, isSSH: terminal.session.workspace?.host != nil,
             input: { [weak terminal] text, paste in
-                guard let terminal, !terminal.isShutdown, terminal.snapshot?.exited != true else { return .unavailable }
-                if terminal.snapshot?.control?.agent == true { return .agentControls }
-                if paste {
-                    terminal.send(text, paste: true)
-                } else {
-                    let translated = RemoteInputMapping.translate(text, appCursor: terminal.snapshot?.app_cursor == true)
-                    terminal.send(translated)
-                }
-                return .sent
+                terminal?.sendFromPhone(text, paste: paste) ?? .unavailable
             },
-            history: { [weak terminal] in
-                guard let terminal, !terminal.isShutdown else { return nil }
-                return try? terminal.session.recentText()
+            readHistory: { [weak terminal] reply in
+                guard let terminal else { reply(nil); return }
+                terminal.phoneHistory(reply)
             }
         )
     }
@@ -344,6 +369,11 @@ func loadRemoteAsset(_ name: String) -> Data? {
             } else {
                 detachEndedSession()
             }
+        case .failed where background != nil:
+            // A failed tunnel cannot keep the entire workspace busy for a possible Retry.
+            clearPaneCallbacks()
+            if !isPanelVisible { showPanel(anchor: nil, takingKeyboard: false) }
+            notifyChange()
         case .waitingForScan, .awaitingApproval, .failed:
             // All need the user, who may have closed the panel after scanning or during a long
             // tunnel wait. The QR expires in 5 minutes, so a hidden panel must come back for it.
@@ -425,6 +455,9 @@ func loadRemoteAsset(_ name: String) -> Data? {
             box.value?.onRemoteShutdown = nil
         }
         paneTerminals.removeAll()
+        background?.release()
+        background = nil
+        mountWorkspace = nil
     }
 
     private func paneID(for terminal: TerminalView) -> String? {
@@ -437,7 +470,8 @@ func loadRemoteAsset(_ name: String) -> Data? {
     }
 
     private func candidateTerminals() -> [TerminalView] {
-        candidates().filter { !$0.isShutdown && $0.session.workspace == nil }
+        if let background { return background.panes.filter { $0.canShareWithPhone } }
+        return candidates().filter { !$0.isBackgroundPhonePane && $0.canShareWithPhone }
     }
 
     private func refreshPanelPanes() {
@@ -452,10 +486,16 @@ func loadRemoteAsset(_ name: String) -> Data? {
             let shared = isShared(terminal)
             let foreignNumber = shared ? nil : otherShareNumber(self, terminal)
             let rawTitle = terminal.snapshot?.title ?? ""
-            let baseTitle = rawTitle.isEmpty ? "Terminal" : rawTitle
+            var baseTitle = rawTitle.isEmpty ? "Terminal" : rawTitle
+            if background != nil, let id = terminal.session.workspacePane?.id {
+                baseTitle = "Pane \(id) — \(baseTitle)"
+            } else if let workspace = terminal.session.workspace {
+                let location = workspace.host.map { "SSH · \($0)" } ?? "Local"
+                baseTitle = "\(location) · \(workspace.name) · \(terminal.session.workspacePane?.id ?? 1) — \(baseTitle)"
+            }
             let title = foreignNumber.map { "\(baseTitle) — Phone \($0)" } ?? baseTitle
             let enabled: Bool
-            if foreignNumber != nil {
+            if background != nil || foreignNumber != nil {
                 enabled = false
             } else if shared && sharedCount <= 1 {
                 enabled = false
@@ -473,7 +513,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
     func refreshOpenPanelPanes() { refreshPanelPanes() }
 
     private func togglePane(_ identifier: ObjectIdentifier, share: Bool) {
-        guard let session else { return }
+        guard background == nil, let session else { return }
         guard let terminal = candidateTerminals().first(where: { ObjectIdentifier($0) == identifier }) else { return }
         if share {
             if !isShared(terminal), session.paneIDs.count < RemoteShareSession.maxPanes {
@@ -487,9 +527,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
 
     @discardableResult
     private func addSharedPane(_ terminal: TerminalView) -> Bool {
-        guard let session, hasActiveShare, !terminal.isShutdown, terminal.session.workspace == nil else { return false }
-        guard session.paneIDs.count < RemoteShareSession.maxPanes, !isShared(terminal) else { return false }
-        guard otherShareNumber(self, terminal) == nil else { return false }
+        guard let session, canAdd(terminal) else { return false }
         let id = allocatePaneID()
         let pane = makeSharedPane(for: terminal, id: id)
         let initial: (snapshot: Snapshot, appearance: RenderAppearance)? = terminal.snapshot.map {
@@ -523,6 +561,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
     }
 
     private func paneShutdown(id: String) {
+        if background != nil { stop(); return }
         guard let session else { return }
         if let terminal = paneTerminals[id]?.value {
             terminal.onRemoteSnapshot = nil
@@ -540,7 +579,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
 
     static func presentWorkspaceAlert(in window: NSWindow?) {
         let alert = NSAlert()
-        alert.messageText = "Remote Control does not support persistent workspaces yet."
+        alert.messageText = "Choose an ordinary pane or an attached workspace with a live screen."
         alert.addButton(withTitle: "OK")
         if let window, window.isVisible {
             alert.beginSheetModal(for: window) { _ in }

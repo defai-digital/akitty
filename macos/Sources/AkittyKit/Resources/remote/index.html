@@ -13,6 +13,32 @@
     body { overscroll-behavior: none; }
     #app { height: 100%; display: flex; flex-direction: column; padding-bottom: calc(60px + var(--keyboard-inset, 0px) + var(--agent-inset, 0px) + env(safe-area-inset-bottom)); }
     .remote-stage { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; display: flex; align-items: flex-start; justify-content: flex-start; touch-action: pan-x pan-y; padding: calc(56px + env(safe-area-inset-top)) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+    .remote-layout, .remote-focused { display: contents; }
+    .remote-layout-picker:not([hidden]) { display: flex; gap: 4px; padding: 8px; }
+    .remote-layout-picker button { flex: 1; background: #242428; border: 0; border-radius: 8px; color: #eee; font: inherit; min-height: 44px; }
+    .remote-layout-picker [aria-pressed="true"] { background: #1263bf; color: white; }
+    .remote-layout:is([data-layout="Split"], [data-layout="Grid"]) {
+      display: grid; flex: 1; min-height: 0; gap: 5px; background: #101012;
+      padding: calc(62px + env(safe-area-inset-top)) calc(5px + env(safe-area-inset-right)) 4px calc(5px + env(safe-area-inset-left));
+      grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
+    }
+    .remote-layout[data-layout="Grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    @media (orientation: landscape) {
+      .remote-layout[data-layout="Split"] { grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); }
+    }
+    .remote-layout:is([data-layout="Split"], [data-layout="Grid"]) .remote-focused, .remote-preview {
+      display: flex; flex-direction: column; align-items: stretch; padding: 0; min-width: 0; min-height: 0;
+      border: 2px solid #39393e; border-radius: 8px; background: #19191c; color: #ddd; overflow: hidden;
+    }
+    .remote-layout:is([data-layout="Split"], [data-layout="Grid"]) .remote-focused { border-color: #55aeff; }
+    .remote-layout:is([data-layout="Split"], [data-layout="Grid"]) .remote-stage { padding: 0; }
+    .remote-layout:is([data-layout="Split"], [data-layout="Grid"]) .remote-stage[data-fit="true"] canvas { max-width: 100%; height: auto !important; }
+    .remote-tile-label { flex: none; background: #29292e; color: inherit; border: 0; padding: 7px 9px; font: 13px/18px -apple-system, sans-serif; text-align: left; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .remote-focused .remote-tile-label { background: #153e68; color: white; }
+    .remote-preview, .remote-tile-label { touch-action: manipulation; }
+    .remote-preview-screen { display: flex; align-items: flex-start; flex: 1; min-height: 0; overflow: hidden; }
+    .remote-preview canvas { width: 100% !important; height: auto !important; max-height: 100%; object-fit: cover; }
+    .remote-tile-hint { margin: auto; font-size: 13px; color: #ccc; }
     .remote-canvas { display: block; }
     .remote[data-state="reconnecting"] .remote-stage { opacity: .35; }
     .remote[data-state="reconnecting"] .remote-status { background: transparent; }

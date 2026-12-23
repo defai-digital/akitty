@@ -35,7 +35,7 @@ preferences. [Agent contracts](AGENT_NATIVE.md) ·
 
 | Component | Technology |
 | --- | --- |
-| AkiTTY native Mac app | `akitty-vt` engine + Rust PTYs + Swift/AppKit/CoreText/Metal. One ordinary pane can be shared with a phone. |
+| AkiTTY native Mac app | `akitty-vt` engine + Rust PTYs + Swift/AppKit/CoreText/Metal. Remote Control supports ordinary panes and attached local or SSH workspaces. |
 | Persistent workspace helper | `akitty-workspace` in `akitty-core`: up to eight panes in a named workspace, a per-account daemon, a local socket, and an SSH stdio relay |
 | AkiTTY Web | The same Rust engine compiled to WebAssembly + DOM/Canvas |
 
@@ -660,8 +660,30 @@ requests. See [Siri and Shortcuts](SIRI.md).
 ## Remote Control
 
 Choose **Shell → Share Pane to Phone…** or the palette's **Remote Control…** to
-share up to 16 ordinary terminal panes with a phone. Persistent workspaces are
-refused. Up to four shares run at once, one phone each. A share has its own
+share up to 16 panes with a phone. Local and SSH workspaces require a current
+screen and a connected writer whose host matches the target. For layouts,
+the attachment also checks the target, writer object and live pane ID. The
+Mac revokes sharing on disconnect, stale display, exit or detach. The phone
+never opens an SSH connection. Only the Mac panel adds the destination and
+workspace identifiers. The phone receives an SSH prefix on the pane title.
+Titles and screen content remain shell-controlled.
+
+For a detached workspace, `RemoteWorkspaceLease` attaches by workspace ID
+with agent requests disabled. It retains the complete opening. Only reviewed
+pane IDs get an offscreen terminal view and a screen reader. These views poll
+without mounting a window, subscribing to workspace updates or writing sizes.
+The pane list is fixed for the share. Every end path releases the writer,
+including failure before pairing. A local takeover revokes the phone first,
+retires the views and transfers the same opening to the ordinary window
+controller. A failed mount discards the attachment. Shells remain in the
+workspace daemon. The phone cannot initiate a new attachment.
+
+Workspace History uses the serial input queue and the attached helper’s
+bounded `recent_text` call. The reply requires the same socket, pane and
+selection generation. Pending SSH permission reviews block phone typing and
+paste on that pane. Review decisions remain on the Mac.
+
+Up to four shares run at once, one phone each. A share has its own
 Cloudflare quick tunnel, listener, pairing, approval, resume token and panel,
 and a pane belongs to at most one share.
 
@@ -693,7 +715,7 @@ never reused within the share, at most 16). Exactly one selected pane streams
 `screen` frames; it starts as the first pane added. Nothing about the panes is
 sent before the Mac user clicks **Allow**.
 
-The panel offers every ordinary terminal pane as a checkbox under **Shared
+The panel offers every eligible terminal pane as a checkbox under **Shared
 panes**. Ticking adds a pane; unticking removes it and revokes access
 immediately. The checkbox of the only remaining pane is disabled, as are
 unchecked boxes when 16 panes are shared and panes that belong to another
@@ -788,7 +810,7 @@ reason "replaced"; its later messages and close events are ignored because
 they no longer match the owner id.
 
 Right after **Allow**, before the first screen, the Mac sends
-`{"t":"panes","active":"1","items":[{"id":"1","title":"zsh","agent":false,"exited":false},…]}`
+`{"t":"panes","previews":true,"active":"1","items":[{"id":"1","title":"zsh","agent":false,"exited":false},…]}`
 and resends it whenever (while live and hello received) the pane set or
 selected pane changes or a pane's title, agent flag or exited flag changes,
 skipping messages identical to the last one sent on the connection. `items`
@@ -815,9 +837,22 @@ rows that changed since the acknowledged frame; `seq` stays one global
 counter per share. A frame not acknowledged after 15 seconds is resent as a
 fresh full frame, the share ends with an error after 60 seconds without any
 acknowledgement, and a phone that cannot apply a delta sends `resync` and
-receives a fresh full frame. Unselected panes only store their latest
-snapshot and appearance and never encode screen rows, but a title, agent or
-exited change sends an updated `panes` message while live. While the Mac
+receives a fresh full frame. Unselected panes store their latest snapshot
+and appearance. A title, agent or exited change sends an updated `panes` message.
+
+The optional `previews` capability enables Split and Grid in the v2 client.
+The phone polls visible background tiles in turn at 400 ms intervals, with
+one request outstanding and a three-second timeout. It sends
+`{"t":"preview","pane":"2","request":1,"version":0}`, using the last displayed
+version or zero. The Mac accepts up to four requests per second and encodes
+one preview at a time. Replies identify the pane and request. Status is
+`same`, `paused`, `waiting`, `large` or `ready`. Only `ready` includes a full
+`screen` with empty `lines` and a per-pane version in `seq`. A preview has at
+most 320 columns, 160 rows, 24,000 cells and 512 KiB. It never advances
+the selected stream or requires an acknowledgment. Removing a tile, hiding
+the page or losing the connection discards its preview state.
+
+While the Mac
 viewport of the selected pane shows scrollback, the phone view pauses and
 receives one notice until the Mac returns to the live screen. Input is
 bounded, rate limited per phone connection (64 inputs per second, 2 pastes
@@ -936,7 +971,7 @@ the queued `end` message and close before it goes away, for at most 2 seconds.
 Cloudflare terminates the tunnel and can read
 session traffic in this version. If the tunnel exits after reporting its URL,
 the share fails and that phone's panel offers Retry. Remote Control exports
-only the selected pane's visible screen, the last 200 lines of recent text,
+visible screens of shared panes, the selected pane’s last 200 lines of recent text,
 shared pane titles and flags, and typed or pasted input: clipboard, older
 scrollback, approvals, image transfer and pane resize are unavailable remotely.
 

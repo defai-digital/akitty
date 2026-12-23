@@ -264,6 +264,80 @@ extension AkittyApplication {
                                        rememberHost: !source.fromShortcuts && !form.reattaching && !source.fromOverview)
     }
 
+    @objc func shareDetachedWorkspace(_ sender: Any?) {
+        remoteControl.chooseBackground { [weak self] in
+            guard let self, self.allowsTabTransfer, !self.choosingWorkspace, NSApp.modalWindow == nil else { return }
+            self.choosingWorkspace = true
+            defer { self.choosingWorkspace = false }
+            do { try await self.chooseBackgroundWorkspace() }
+            catch is CancellationError {}
+            catch { if !Task.isCancelled { self.presentWorkspaceError(error) } }
+        }
+    }
+
+    private func chooseBackgroundWorkspace() async throws {
+        let hostField = Self.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
+        let prompt = NSAlert()
+        prompt.window.identifier = NSUserInterfaceItemIdentifier("background-host")
+        prompt.messageText = "Share Detached Workspace"
+        prompt.informativeText = "Choose the machine running your workspace. You have two minutes to finish setup."
+        Self.workspaceFields([hostField], in: prompt)
+        prompt.window.initialFirstResponder = hostField
+        prompt.addButton(withTitle: "List Workspaces")
+        prompt.addButton(withTitle: "Cancel")
+        try await confirmWorkspaceDialog(prompt, in: nil)
+        let host = hostField.stringValue.isEmpty ? nil : hostField.stringValue
+        let entries = try await workspaceClient.list(host: host).filter(RemoteWorkspaceLease.eligible)
+        try Task.checkCancellation()
+        guard allowsTabTransfer, NSApp.modalWindow == nil else { throw CancellationError() }
+        guard !entries.isEmpty else {
+            throw AkittyError.core("No available detached workspaces. Check that a shell is running, the workspace is detached and the helper supports workspace IDs.")
+        }
+
+        let picker = NSPopUpButton(frame: .zero)
+        picker.widthAnchor.constraint(equalToConstant: 420).isActive = true
+        picker.setAccessibilityIdentifier("detached-workspace")
+        picker.addItems(withTitles: entries.map(\.pickerTitle))
+        let choice = NSAlert()
+        choice.window.identifier = NSUserInterfaceItemIdentifier("background-picker")
+        choice.messageText = "Choose a workspace on \(host ?? "this Mac")"
+        choice.informativeText = "The workspace will be busy while you choose panes and until sharing stops. Cancel to release it."
+        Self.workspaceFields([picker], in: choice)
+        choice.addButton(withTitle: "Choose Panes")
+        choice.addButton(withTitle: "Cancel")
+        try await confirmWorkspaceDialog(choice, in: nil)
+        guard entries.indices.contains(picker.indexOfSelectedItem) else { throw CancellationError() }
+        let entry = entries[picker.indexOfSelectedItem]
+        let lease = try await RemoteWorkspaceLease.acquire(entry, host: host, client: workspaceClient) { layout in
+            guard self.allowsTabTransfer, NSApp.modalWindow == nil else { throw CancellationError() }
+            let review = NSAlert()
+            review.window.identifier = NSUserInterfaceItemIdentifier("background-review")
+            review.messageText = "Share panes in \(entry.name) on \(host ?? "this Mac")?"
+            review.informativeText = "Select one or more panes. After you approve pairing, the phone can type and see each selected screen and its last 200 lines. Cloudflare can read this traffic. Agent requests stay off. Stop sharing to change panes."
+            let boxes = layout.tabs.enumerated().flatMap { index, tab in
+                tab.panes.map { id in
+                    let box = NSButton(checkboxWithTitle: "Tab \(index + 1) · Pane \(id)", target: nil, action: nil)
+                    box.setAccessibilityIdentifier("background-pane-\(id)")
+                    return box
+                }
+            }
+            Self.workspaceFields(boxes, in: review)
+            review.addButton(withTitle: "Start Pairing")
+            review.addButton(withTitle: "Cancel")
+            try await self.confirmWorkspaceDialog(review, in: nil)
+            return Set(zip(layout.ids, boxes).compactMap { $1.state == .on ? $0 : nil })
+        }
+        guard allowsTabTransfer, NSApp.modalWindow == nil else { lease.release(); throw CancellationError() }
+        try remoteControl.startBackground(lease) { [weak self] opening in
+            guard let self, self.allowsTabTransfer else { throw CancellationError() }
+            try self.showWorkspaceTerminal(opening)
+            self.windows.filter {
+                $0.workspace == WorkspaceTarget(host: host, name: entry.name) && $0.active?.session.workspaceDisconnected == true &&
+                    $0.active?.session.workspacePane?.attachment.workspaceID == entry.workspace_id
+            }.forEach { $0.window?.close() }
+        }
+    }
+
     private func confirmWorkspaceDialog(_ prompt: NSAlert, in parent: NSWindow?) async throws {
         let window = prompt.window
         try await withTaskCancellationHandler {

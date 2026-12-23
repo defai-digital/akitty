@@ -73,6 +73,25 @@ extension WorkspaceTests {
         let lowerScreen = try await waitForScreen(lower) { $0.lines.contains { $0.hasPrefix("LOWER_") } }
         let lowerID = try XCTUnwrap(lowerScreen.lines.first { $0.hasPrefix("LOWER_") }).trimmingCharacters(in: .whitespaces)
         XCTAssertNotNil(Int(lowerID.dropFirst(6)))
+        // Use the real Linux writer with a private phone panel. No public tunnel.
+        let phone = RemoteControlController(candidates: { window.panes.map(\.terminal) },
+                                            makeTunnel: { WorkspacePhoneTunnel() }, assets: { _ in Data("page".utf8) })
+        defer { phone.stop() }
+        XCTAssertTrue(lower.canShareWithPhone)
+        phone.start(for: lower, anchor: nil)
+        XCTAssertTrue(phone.isSharing(lower))
+        XCTAssertFalse(phone.isSharing(first))
+        XCTAssertEqual(lower.sendFromPhone("printf '\\n%s%s\\n' PHONE_ SSH", paste: true), .sent)
+        XCTAssertEqual(lower.sendFromPhone("\r", paste: false), .sent)
+        _ = try await waitForScreen(lower) { $0.lines.contains { $0.hasPrefix("PHONE_SSH") } }
+        let history = await withCheckedContinuation { continuation in
+            lower.phoneHistory { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(history?.contains("PHONE_SSH") == true)
+        XCTAssertFalse(first.snapshot?.text.contains("PHONE_SSH") == true)
+        phone.stop()
+        XCTAssertFalse(lower.session.workspaceDisconnected)
+        window.window?.makeKeyAndOrderFront(nil)
         let list = try await ListWorkspacePanesIntent().perform()
         XCTAssertEqual(list.value?.count, 3)
         let selected = try XCTUnwrap(list.value?.first { $0.name == "linux-test · Pane 1" })
@@ -131,6 +150,10 @@ extension WorkspaceTests {
             }
             try await waitForSSH("permission sheet") { host.attachedSheet != nil }
             let (sheet, pending) = try review(agent, tag: tag)
+            let inputs = first.inputCount
+            XCTAssertEqual(first.sendFromPhone("x", paste: false), .pendingReview)
+            XCTAssertEqual(first.sendFromPhone("x", paste: true), .pendingReview)
+            XCTAssertEqual(first.inputCount, inputs)
             XCTAssertEqual(window.tabChips[0].workspaceSummary?.mark, .pending(1))
             XCTAssertTrue(window.tabChips[0].accessibilityLabel()?.contains("Pane 1, 1 pending review") == true)
             XCTAssertFalse(window.tabChips[0].toolTip?.contains(command) == true)
@@ -181,16 +204,22 @@ extension WorkspaceTests {
                 try await waitForSSH("new review connection") { first.sshReview?.connected == true }
             }
         }
-        var detached = false
-        for _ in 0..<20 {
-            let listings = try await client.list(host: target.host)
-            if listings.contains(where: { $0.name == target.name && !$0.attached && $0.pane_count == 3 }) {
-                detached = true
-                break
-            }
-            try await Task.sleep(for: .milliseconds(50))
+        let entry = try await detachedEntry(client, target: target)
+        XCTAssertEqual(entry.pane_count, 3)
+        let lease = try await RemoteWorkspaceLease.acquire(entry, host: target.host, client: client) { layout in
+            XCTAssertEqual(layout.ids, [1, 2, 3])
+            return [3]
         }
-        guard detached else { return XCTFail("Expected a detached three-pane workspace on the Linux host.") }
+        try phone.startBackground(lease) { _ in XCTFail("Unexpected Mac takeover") }
+        let background = try XCTUnwrap(lease.panes.first)
+        XCTAssertTrue(phone.isSharing(background))
+        XCTAssertEqual(phone.sharedPaneCount, 1)
+        XCTAssertNil(background.sshReview)
+        XCTAssertEqual(background.sendFromPhone("printf '\\nBG_%d\\n' \"$$\"\r", paste: false), .sent)
+        _ = try await waitForScreen(background) { $0.lines.contains { $0.hasPrefix("BG_" + lowerID.dropFirst(6)) } }
+        phone.stop()
+        let released = try await detachedEntry(client, target: target)
+        XCTAssertEqual(released.workspace_id, entry.workspace_id)
         let picker = WorkspaceApprovalTests.Picker([true, true], target: target)
         defer { picker.stop() }
         let attached = try await AttachWorkspaceIntent().perform()
@@ -244,6 +273,14 @@ extension WorkspaceTests {
         let attachment = try XCTUnwrap(pane.session.workspacePane?.attachment)
         let identity = try XCTUnwrap(attachment.workspaceID)
         let saved = try XCTUnwrap(owner.workspaceLayout())
+        let phone = RemoteControlController(candidates: { owner.panes.map(\.terminal) },
+                                            makeTunnel: { WorkspacePhoneTunnel() }, assets: { _ in Data("page".utf8) })
+        defer { phone.stop() }
+        phone.start(for: pane, anchor: nil)
+        let sibling = try XCTUnwrap(owner.panes.first { $0.terminal !== pane }?.terminal)
+        phone.add(sibling, anchor: nil)
+        XCTAssertEqual(phone.sharedPaneCount, 2)
+        owner.window?.makeKeyAndOrderFront(nil)
         let count = max(128, (pane.snapshot?.rows ?? 24) * 3)
         pane.send("""
             printf '\\n%s%s\\n' BEFORE_ LOSS; sleep 2; \
@@ -258,6 +295,9 @@ extension WorkspaceTests {
         try await waitForSSH("all disconnected panes") {
             owner.panes.allSatisfy { $0.terminal.workspaceDisconnectReported }
         }
+        XCTAssertFalse(phone.isActive)
+        XCTAssertFalse(phone.isSharing(sibling))
+        XCTAssertEqual(pane.sendFromPhone("x", paste: false), .unavailable)
         let window = try XCTUnwrap(owner.window), bar = try XCTUnwrap(owner.workspaceBar)
         XCTAssertEqual(bar.location.stringValue, "SSH")
         bar.lastScreen.performClick(nil)
@@ -284,6 +324,9 @@ extension WorkspaceTests {
         XCTAssertTrue(restored.panes.allSatisfy { $0.terminal.sshReview == nil })
         let live = try XCTUnwrap(restored.active)
         let latest = try await waitForScreen(live) { $0.lines.contains { $0.hasPrefix("RESUMED_" + shell) } }
+        XCTAssertTrue(live.canShareWithPhone)
+        XCTAssertFalse(phone.isSharing(live))
+        XCTAssertNil(live.onRemoteSnapshot)
         let lines = try await readWorkspacePages(live, from: min(latest.history, count + 2))
         let numbered = lines.filter { $0.hasPrefix("ssh-row-") }.map { $0.trimmingCharacters(in: .whitespaces) }
         XCTAssertEqual(numbered, (1...count).map { String(format: "ssh-row-%04d", $0) })

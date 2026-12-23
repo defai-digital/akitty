@@ -39,6 +39,24 @@ fn reattach(daemon: &Daemon) -> (Client, Value) {
 }
 
 #[test]
+fn recent_text_belongs_only_to_the_attached_pane() {
+    let daemon = Daemon::start();
+    let mut writer = layout(&daemon);
+    writer.add(1, "split");
+    let mut other = daemon.connect();
+    let read = json!({"op":"pane_call","pane":1,"request":{"op":"recent_text","id":0}});
+    assert_eq!(other.rpc(read)["ok"], false);
+    writer.pane_call(1, json!({"op":"input","text":"printf '\\n%s%s\\n' PHONE_ HISTORY\r"}));
+    wait(|| {
+        let response = writer.pane_call(1, json!({"op":"recent_text"}));
+        response["text"].as_str()?.contains("PHONE_HISTORY").then_some(())
+    });
+    let sibling = writer.pane_call(2, json!({"op":"recent_text"}));
+    assert!(!sibling["text"].as_str().unwrap().contains("PHONE_HISTORY"));
+    assert_eq!(writer.rpc(json!({"op":"pane_call","pane":3,"request":{"op":"recent_text","id":0}}))["ok"], false);
+}
+
+#[test]
 fn only_mac_layout_writers_retain_bounded_window_dimensions() {
     let daemon = Daemon::start();
     let mut client = daemon.connect();

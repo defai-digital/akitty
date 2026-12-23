@@ -57,6 +57,15 @@ struct RenderReuse: Equatable {
         }
     }
 
+    // The background owner can revoke queued work before handing the writer to a window.
+    private final class Borrow: @unchecked Sendable {
+        private let lock = NSLock()
+        private var revoked = false
+        var active: Bool { lock.withLock { !revoked } }
+        func revoke() { lock.withLock { revoked = true } }
+    }
+    private var phoneBorrow: Borrow?
+    var isBackgroundPhonePane: Bool { phoneBorrow != nil }
     private var sessionStorage: TerminalSession?
     public var session: TerminalSession { sessionStorage! }
     public var onExit: (() -> Void)?
@@ -247,6 +256,44 @@ struct RenderReuse: Equatable {
     private var reportedModifierKeys: Set<UInt16> = []
     private var stopped = false
     var isShutdown: Bool { stopped }
+
+    /// Only the current attachment may supply a workspace pane to a phone.
+    var phoneShareDisabledReason: String? {
+        if stopped { return "This terminal pane has closed." }
+        guard session.workspace != nil else { return nil }
+        guard session.hasMatchingWorkspaceWriter,
+              workspaceDisplayState == .notifications || workspaceDisplayState == .polling
+        else { return "Phone sharing needs an attached workspace with a live screen and matching writer." }
+        return nil
+    }
+
+    var canShareWithPhone: Bool { phoneShareDisabledReason == nil }
+
+    func sendFromPhone(_ text: String, paste: Bool) -> RemoteInputResult {
+        guard canShareWithPhone, snapshot?.exited != true else { return .unavailable }
+        guard sshReview?.current == nil else { return .pendingReview }
+        guard snapshot?.control?.agent != true else { return .agentControls }
+        guard session.workspace == nil || workspaceRequests < Self.workspaceRequestLimit else { return .unavailable }
+        send(paste ? text : RemoteInputMapping.translate(text, appCursor: snapshot?.app_cursor == true), paste: paste)
+        return .sent
+    }
+
+    func phoneHistory(_ reply: @escaping RemoteSharedPane.HistoryReply) {
+        guard canShareWithPhone else { reply(nil); return }
+        let session = self.session
+        guard session.workspace != nil else { reply(try? session.recentText()); return }
+        enqueueWorkspace({ try session.recentText() }) { [weak self] result in
+            guard self?.canShareWithPhone == true else { reply(nil); return }
+            reply(try? result.get())
+        }
+    }
+
+    private func retirePhoneShare() {
+        let notify = onRemoteShutdown
+        onRemoteShutdown = nil
+        onRemoteSnapshot = nil
+        notify?()
+    }
     private let shutdownGroup = DispatchGroup()
     private var fontSize: CGFloat = 14
     private var preferences = TerminalPreferences()
@@ -361,6 +408,28 @@ struct RenderReuse: Equatable {
         NotificationCenter.default.addObserver(self, selector: #selector(windowKeyChanged), name: NSWindow.didResignKeyNotification, object: nil)
         setAccessibilityIdentifier("akitty-terminal")
     }
+    /// No window, renderer, resize, settings writes, agent bindings or update subscriptions.
+    /// The lease owns the full layout and lends us just the reviewed pane until stop or takeover.
+    init(borrowing session: TerminalSession, screen: Snapshot, preferences: TerminalPreferences) {
+        preferenceDefaults = .standard
+        profileID = nil
+        suppliedPasteboard = nil
+        startingDirectory = ""
+        shellPath = ""
+        shellIntegrated = false
+        super.init(frame: .zero)
+        sessionStorage = session
+        self.preferences = preferences
+        phoneBorrow = Borrow()
+        snapshot = screen
+        workspaceScreenDeadline = WorkspaceScreenDeadline { [weak self] in self?.workspacePollDelayed() }
+        if let lifetime = session.workspaceWriterLifetime {
+            NotificationCenter.default.addObserver(self, selector: #selector(writerDidEnd),
+                                                   name: WorkspaceConnection.writerEnded, object: lifetime)
+        }
+        scheduleRefreshTimer()
+    }
+
     required init?(coder: NSCoder) { nil }
     deinit {
         timer?.invalidate(); refreshLink?.invalidate()
@@ -383,7 +452,7 @@ struct RenderReuse: Equatable {
         if !stopped {
             sshReview?.stop()
             onWillShutdown?(); onWillShutdown = nil
-            onRemoteShutdown?(); onRemoteShutdown = nil
+            retirePhoneShare()
             stopped = true
             if session.workspace != nil { Self.wakingPanes.remove(self) }
             automaticRefresh.invalidate()
@@ -396,7 +465,8 @@ struct RenderReuse: Equatable {
             // The cancel handler closes the duplicate; the core closes its own pipe with the session.
             wakeSource = nil
             cancelTransfers()
-            let cleanup = session.prepareClose(), group = shutdownGroup
+            phoneBorrow?.revoke()
+            let cleanup = phoneBorrow == nil ? session.prepareClose() : nil, group = shutdownGroup
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async {
                 defer { group.leave() }
@@ -616,12 +686,14 @@ struct RenderReuse: Equatable {
               let snapshot, !snapshot.exited, snapshot.error == nil else { return }
         if session.workspaceDisconnected { reportWorkspaceDisconnect(); return }
         workspaceSnapshotStale = true
+        retirePhoneShare()
         publishStatus(WorkspaceDisplayState.delayedInput, kind: .problem)
         onWorkspaceStateChange?()
     }
     private func reportWorkspaceDisconnect() {
         guard !stopped, !workspaceDisconnectReported else { return }
         workspaceDisconnectReported = true
+        retirePhoneShare()
         Self.wakingPanes.remove(self)
         workspaceSnapshotStale = false
         workspaceScreenDeadline = nil
@@ -721,10 +793,12 @@ struct RenderReuse: Equatable {
         let restoreMarks = selectionMarksHidden && hasSelection
         let notifySelection = selectionNotificationPending ? selectionRequest : nil
         let session = self.session, base = restoreMarks ? nil : snapshot, since = base?.revision, store = imageStore
+        let borrow = phoneBorrow
         snapshotQueue.async { [weak self] in
+            guard borrow?.active != false else { return }
             let result = Result { try session.snapshot(since: since, base: base) }
             // Pixels are fetched here, off the main thread, before the frame is drawn.
-            if case let .success(.some(next)) = result { store.sync(next.images ?? [], session: session) }
+            if borrow == nil, case let .success(.some(next)) = result { store.sync(next.images ?? [], session: session) }
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.workspaceScreenDeadline?.finish()
@@ -779,6 +853,12 @@ struct RenderReuse: Equatable {
                 workspaceSnapshotStale = false
             }
             if let next {
+                if phoneBorrow != nil {
+                    snapshot = next
+                    if canShareWithPhone { onRemoteSnapshot?(next) }
+                    else { retirePhoneShare() }
+                    return
+                }
                 let previous = snapshot
                 if previous?.mouse_mode == true, !next.mouse_mode {
                     mousePressReports = mousePressReports.mapValues { _ in .suppressed }
@@ -829,7 +909,10 @@ struct RenderReuse: Equatable {
                 if next.bell == true { ringBell(); onBell?() }
                 redraw(imageOnly: Self.isImageOnlyUpdate(previous: previous, next: next))
                 updateAccessibility(previous: previous, next: next)
-                if let snapshot { onRemoteSnapshot?(snapshot) }
+                if let onRemoteSnapshot, let snapshot {
+                    if canShareWithPhone { onRemoteSnapshot(snapshot) }
+                    else { retirePhoneShare() }
+                }
             } else if before == .stale, let snapshot {
                 // An unchanged revision also confirms the last screen is current.
                 publishSnapshotStatus(snapshot)
@@ -846,6 +929,7 @@ struct RenderReuse: Equatable {
                 // A missed refresh cannot undo a confirmed exit or failure.
                 guard !snapshot.exited, snapshot.error == nil else { return }
                 workspaceSnapshotStale = true
+                retirePhoneShare()
                 publishStatus(error.localizedDescription, kind: .problem, display: WorkspaceDisplayState.stale.label)
                 if before != .stale { playErrorSound() }
                 return
@@ -1130,7 +1214,9 @@ struct RenderReuse: Equatable {
             return
         }
         workspaceRequests += 1
+        let borrow = phoneBorrow
         inputQueue.async { [weak self] in
+            guard borrow?.active != false else { return }
             let result = Result(catching: action)
             DispatchQueue.main.async {
                 guard let self else { return }

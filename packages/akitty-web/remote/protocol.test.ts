@@ -413,3 +413,20 @@ describe('encodeHello', () => {
     expect(encodeHello({ resume: 'r'.repeat(129) })).toBeNull();
   });
 });
+
+test('preview replies require the requested pane and a bounded full frame without text history', () => {
+  const reply = { t: 'preview', request: 8, pane: '1' };
+  expect(parse(panes({ previews: true }))).toEqual(panes({ previews: true }));
+  expect(parse(panes({ previews: 'yes' }))).toEqual(panes());
+  for (const status of ['same', 'paused', 'waiting', 'large']) {
+    expect(parse({ ...reply, status })).toEqual({ ...reply, status });
+  }
+  const ready = { ...reply, status: 'ready', screen: screen({ base: 0, lines: [] }) };
+  expect(parse(ready)).toEqual(ready);
+  expect(parse({ ...ready, request: 0 })).toBeNull();
+  expect(parse({ ...ready, status: 'same' })).toBeNull();
+  for (const bad of [{ pane: '2' }, { seq: 0 }, { base: 1, changed: [0] }, { lines: ['one', 'two'] },
+    { cols: 321 }, { rows: 161 }, { cols: 300, rows: 81 }]) {
+    expect(parse({ ...ready, screen: { ...ready.screen, ...bad } })).toBeNull();
+  }
+});

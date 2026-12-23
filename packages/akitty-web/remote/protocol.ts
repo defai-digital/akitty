@@ -89,7 +89,13 @@ export interface PanesMessage {
   t: 'panes';
   active: string;
   items: RemotePaneItem[];
+  previews?: boolean;
 }
+
+export type PreviewMessage = { t: 'preview'; pane: string; request: number } & (
+  | { status: 'ready'; screen: ScreenMessage }
+  | { status: 'same' | 'waiting' | 'large' | 'paused' }
+);
 
 export type ServerMessage =
   | PendingMessage
@@ -100,6 +106,7 @@ export type ServerMessage =
   | ResumedMessage
   | EndMessage
   | HistoryMessage
+  | PreviewMessage
   | PanesMessage;
 
 export type HelloMessage =
@@ -114,6 +121,7 @@ export type ClientMessage =
   | { t: 'ping' }
   | { t: 'history'; pane: string; historyId: number }
   | { t: 'paste'; data: string; pane?: string }
+  | { t: 'preview'; pane: string; request: number; version: number }
   | { t: 'select'; pane: string };
 
 const END_REASONS: readonly EndReason[] = ['stopped', 'denied', 'expired', 'closed', 'replaced', 'error'];
@@ -233,7 +241,20 @@ function parsePanes(raw: Record<string, unknown>): PanesMessage | null {
     items.push({ id, title, agent, exited });
   }
   if (!seen.has(active)) return null;
-  return { t: 'panes', active, items };
+  return { t: 'panes', active, items, ...(raw.previews === true ? { previews: true } : {}) };
+}
+
+function parsePreview(raw: Record<string, unknown>): PreviewMessage | null {
+  const { pane, request, status } = raw;
+  if (!isPaneID(pane) || !isInteger(request, 1, Number.MAX_SAFE_INTEGER)) return null;
+  if (status === 'same' || status === 'waiting' || status === 'large' || status === 'paused') {
+    return raw.screen === undefined ? { t: 'preview', pane, request, status } : null;
+  }
+  if (status !== 'ready' || !isRecord(raw.screen) || raw.screen.t !== 'screen') return null;
+  const screen = parseScreen(raw.screen);
+  if (!screen || screen.pane !== pane || screen.seq === 0 || screen.base !== 0 || screen.lines.length ||
+      screen.cols > 320 || screen.rows > 160 || screen.cols * screen.rows > 24000) return null;
+  return { t: 'preview', pane, request, status, screen };
 }
 
 /** Parse and strictly validate one Mac-to-phone JSON text frame. */
@@ -252,6 +273,8 @@ export function parseServerMessage(text: string): ServerMessage | null {
       return { t: 'pending', code: raw.code };
     case 'screen':
       return parseScreen(raw);
+    case 'preview':
+      return parsePreview(raw);
     case 'panes':
       return parsePanes(raw);
     case 'notice':

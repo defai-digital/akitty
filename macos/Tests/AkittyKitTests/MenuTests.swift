@@ -73,7 +73,8 @@ final class MenuTests: XCTestCase {
                 submenu("New Window with Profile"), submenu("New Tab with Profile"), sep,
                 item("Split Pane", "d", [.command]), item("Close Pane", "w", [.command]),
                 item("Restart Terminal", "r", [.command, .shift]), sep,
-                item("Share Pane to Phone…"), item("Share Pane to Another Phone…", hidden: true), item("Show Remote Control…", hidden: true), item("Stop Sharing", hidden: true), sep,
+                item("Share Pane to Phone…"), item("Share Pane to Another Phone…", hidden: true), item("Show Remote Control…", hidden: true), item("Stop Sharing", hidden: true),
+                item("Share Detached Workspace…"), sep,
                 item("New Workspace…"), item("Attach Workspace…"),
                 submenu("Current Workspace", [
                     item("Split Workspace Pane Below"),

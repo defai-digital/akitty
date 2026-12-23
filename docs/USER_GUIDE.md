@@ -538,10 +538,24 @@ The [Remote Control manual](REMOTE_CONTROL.md) walks through setup, the phone
 controls and troubleshooting step by step.
 
 Choose **Shell → Share Pane to Phone…**, or **Remote Control…** in the command
-palette (**⇧⌘P**), to share an ordinary terminal pane. You can share with up to
+palette (**⇧⌘P**), to share a terminal pane. You can share with up to
 4 phones at once, each with its own QR code, code, approval, tunnel and up to 16
-panes. A pane is on one phone at a time. Persistent workspaces are not
-supported. If `cloudflared` is not installed, the panel offers two choices.
+panes. A pane is on one phone at a time. You can share attached local and
+SSH workspace panes once they have live screens. Confirm the SSH destination
+on the Mac. The phone uses that connection and shows an **SSH** marker.
+Detach, connection loss, a stale screen or exit removes the pane. Reattach
+and share again to resume.
+
+To work without an open terminal window, choose **Shell → Share Detached
+Workspace…** on the Mac. Leave the host blank for this Mac or enter the SSH
+destination. Choose an available workspace and check the panes by tab and
+pane number. The Mac reserves the whole workspace for this phone share and
+keeps agent requests off. Pair and approve as usual. **Stop Sharing** releases
+the workspace and keeps its shells running. **Open on Mac** ends sharing
+and opens the full layout in a terminal window.
+[Background sharing and recovery](REMOTE_CONTROL.md#share-a-detached-workspace)
+
+If `cloudflared` is not installed, the panel offers two choices.
 Click **Download cloudflared** to fetch Cloudflare's signed cloudflared
 2026.12.2 (about 20 MB) from GitHub; AkiTTY checks its pinned SHA-256 and
 Cloudflare signature before installing it at `~/Library/Application
@@ -569,7 +583,7 @@ Phone 2**. **Return** does not approve while several panels are open, so a
 keypress cannot approve the wrong phone. Panels open slightly offset from each
 other.
 
-Use **Shared panes** in the panel to choose up to 16 ordinary panes for that
+Use **Shared panes** in the panel to choose up to 16 panes for that
 phone. Each checkbox is labelled with the pane's current title (**Terminal**
 when it has none). Ticking adds the pane; unticking removes it and revokes
 access immediately. The checkbox of the only remaining shared pane is disabled,
@@ -584,8 +598,10 @@ phones are shared; the palette's **Add Pane to Phone Share** works with one
 phone only. **Show Remote Control…** only opens the panels. Closing a panel
 does not stop sharing: a phone icon stays in the menu bar, and shared panes and
 their tabs are marked, until you stop that phone share. Stopping one phone
-leaves the others running. The phone starts on the first pane added and
-receives the screen of the selected pane only.
+leaves the others running. The phone starts in **Single** on the first pane
+added. Tap the title for **Split** (two panes) or **Grid** (three or four).
+Tap to focus a pane or double-tap to expand it. The focused pane has a blue
+border and receives all input, Paste and History. Other tiles refresh more slowly.
 
 On the phone, the page fits the selected pane to the phone's width with sharp
 text. Pinch with two fingers to zoom in (up to 4x) and drag to pan; while

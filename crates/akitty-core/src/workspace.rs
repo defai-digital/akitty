@@ -655,6 +655,7 @@ fn handle_action<'a>(
             // Authority comes only from this connection's attachment.
             return match request {
                 Request::Snapshot { .. }
+                | Request::RecentText { .. }
                 | Request::Theme { .. }
                 | Request::ProgramChrome { .. }
                 | Request::Input { .. }

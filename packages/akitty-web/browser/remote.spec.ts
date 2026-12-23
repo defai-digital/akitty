@@ -96,3 +96,70 @@ test("a shared pane cancels unfinished input on switch and repeats a held arrow 
   }
   for (const message of inputs.slice(2)) expect(message).toEqual(arrow)
 })
+
+test("Split and Grid show independent screens and only the focused pane accepts input", async ({ page }) => {
+  const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
+  const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
+  await page.route("**/phone", route => route.fulfill({ contentType: "text/html", body }))
+  await page.route("**/pair", route => route.fulfill({ json: { ticket: "t".repeat(43), code: "123456" } }))
+  const items = ["1", "2", "3", "4", "5"].map(id => ({ id, title: "shell " + id, agent: false, exited: false }))
+  const inputs: unknown[] = []
+  let seq = 0
+  const screen = (pane: string) => ({
+    t: "screen", pane, seq: ++seq, base: 0, cols: 80, rows: 24, title: "shell " + pane,
+    cursor: { row: 23, col: 2, visible: true }, fg: 0xcccccc, bg: 0x101010, cursorColor: 0xffffff,
+    agent: false, exited: false, lines: [],
+    cells: Array.from("$ job " + pane + " · " + seq, (ch, i) => [0, i, ch, 0x99eebb, 0x101010, 0]),
+  })
+  await page.routeWebSocket("**/ws", ws => {
+    ws.onMessage(raw => {
+      const message = JSON.parse(String(raw))
+      if (message.t === "hello" || message.t === "select") {
+        const active = message.pane || "1"
+        ws.send(JSON.stringify({ t: "panes", active, items, previews: true }))
+        ws.send(JSON.stringify(screen(active)))
+      }
+      if (message.t === "preview") {
+        ws.send(JSON.stringify({ ...message, status: "ready", screen: screen(message.pane) }))
+      }
+      if (message.t === "input") inputs.push(message)
+    })
+  })
+  await page.goto("/phone#" + "a".repeat(43))
+  const title = page.locator(".remote-title")
+  const focus = page.locator(".remote-focused")
+  const preview = page.locator(".remote-preview")
+  const choose = async (mode: string) => {
+    await title.tap()
+    await page.locator(`.remote-layout-picker [data-layout="${mode}"]`).tap()
+  }
+  await expect(title).toContainText("shell 1")
+  await choose("Split")
+  await expect(preview.locator("canvas")).toBeVisible()
+  expect((await preview.boundingBox())!.y).toBeGreaterThan((await focus.boundingBox())!.y)
+  const pixels = () => preview.locator("canvas").evaluate((el: HTMLCanvasElement) => el.toDataURL())
+  const initial = await pixels()
+  await expect.poll(pixels).not.toBe(initial)
+  await page.setViewportSize({ width: 844, height: 390 })
+  await expect.poll(async () => (await preview.boundingBox())!.x).toBeGreaterThan(390)
+  await choose("Grid")
+  await expect(preview.locator("canvas:visible")).toHaveCount(3)
+  await expect.poll(() => page.locator(".remote-stage").evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  const images = await page.locator("canvas").evaluateAll(els => els.map(el => (el as HTMLCanvasElement).toDataURL()))
+  expect(new Set(images).size).toBe(4)
+  await page.locator('.remote-preview[data-pane="3"]').tap()
+  await expect(title).toContainText("shell 3")
+  const interrupt = page.locator('.remote-keybar [data-key="ctrl-c"]')
+  await interrupt.tap()
+  await expect.poll(() => inputs.slice()).toEqual([{ t: "input", pane: "3", data: "\x03" }])
+  await title.tap()
+  await page.locator('.remote-panes [data-pane="5"]').tap()
+  await expect(title).toContainText("shell 5")
+  await expect(page.locator('.remote-preview[data-pane="1"]')).toHaveCount(0)
+  await expect(preview).toHaveCount(3)
+  const box = (await page.locator('.remote-preview[data-pane="2"]').boundingBox())!
+  for (let i = 0; i < 2; i++) await page.touchscreen.tap(box.x + 50, box.y + 60)
+  await expect(title).toContainText("shell 2")
+  await expect(preview).toHaveCount(0)
+})

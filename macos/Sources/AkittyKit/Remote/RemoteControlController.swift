@@ -14,6 +14,7 @@ extension Notification.Name {
     /// Shares sorted by number, including failed or ended shares whose panel is still open.
     private(set) var shares: [RemoteShare] = []
     private var observers: [NSObjectProtocol] = []
+    private var backgroundSelection: Task<Void, Never>?
     private let candidates: () -> [TerminalView]
     private let makeTunnel: () -> any RemoteTunnel
     private let namedTunnel: () -> RemoteNamedTunnel?
@@ -108,8 +109,7 @@ extension Notification.Name {
         let active = activeShares
         return !active.isEmpty
             && active.count < Self.maxShares
-            && !terminal.isShutdown
-            && terminal.session.workspace == nil
+            && !terminal.isBackgroundPhonePane && terminal.canShareWithPhone
             && !active.contains { $0.contains(terminal) }
     }
 
@@ -128,16 +128,51 @@ extension Notification.Name {
         share.begin(with: terminal, anchor: window)
     }
 
+    /// Cover the picker and the interval before the first share exists with
+    /// the same lock, sleep and termination cancellation as an active phone.
+    func chooseBackground(timeoutInterval: TimeInterval = 120, _ operation: @escaping @MainActor () async -> Void) {
+        guard backgroundSelection == nil, activeShares.count < Self.maxShares else { return }
+        if observers.isEmpty { installObservers() }
+        backgroundSelection = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.backgroundSelection = nil
+                if self.shares.isEmpty { self.removeObservers() }
+            }
+            // The review alert runs a nested modal loop. Its deadline also applies
+            // while the workspace writer is reserved and the owner is deciding.
+            let timeout = Timer(fire: Date(timeIntervalSinceNow: timeoutInterval), interval: 0, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.backgroundSelection?.cancel() }
+            }
+            RunLoop.main.add(timeout, forMode: .modalPanel)
+            RunLoop.main.add(timeout, forMode: .default)
+            defer { timeout.invalidate() }
+            if !Task.isCancelled { await operation() }
+        }
+    }
+
+    func startBackground(_ lease: RemoteWorkspaceLease, mount: @escaping (WorkspaceOpening) throws -> Void) throws {
+        try lease.claim()
+        guard !Task.isCancelled, lease.ready, let number = allocateNumber() else {
+            lease.release()
+            throw AkittyError.core("Check the workspace connection and the four-phone sharing limit.")
+        }
+        let share = makeShare(number: number)
+        shares.append(share)
+        shares.sort { $0.number < $1.number }
+        share.begin(background: lease, mount: mount)
+    }
+
     /// Starts a share of this pane. During a share it only shows a panel: giving a phone
     /// another pane takes an explicit `add` or `startAnother`.
     func start(for terminal: TerminalView, anchor window: NSWindow?) {
         if activeShares.isEmpty {
             // Refuse first: a pane that cannot be shared must not cost the user an open Retry panel.
-            guard terminal.session.workspace == nil else {
+            guard !terminal.isShutdown, !terminal.isBackgroundPhonePane else { return }
+            guard terminal.canShareWithPhone else {
                 presentWorkspaceAlert(window)
                 return
             }
-            guard !terminal.isShutdown else { return }
             for share in shares where !share.isFailed { share.stop() }
             beginShare(for: terminal, anchor: window)
             return
@@ -157,11 +192,13 @@ extension Notification.Name {
 
     /// Stops what is being shared now. A failed share keeps its panel, so its Retry stays available.
     func stopActive() {
+        backgroundSelection?.cancel()
         for share in activeShares { share.stop() }
     }
 
     /// Stops every share, including failed ones. During app termination all tunnels wait together.
     func stop(terminating: Bool = false) {
+        backgroundSelection?.cancel()
         let all = shares
         if terminating {
             let tunnels = all.compactMap { $0.stop(terminating: true) }
@@ -262,7 +299,7 @@ extension Notification.Name {
         for share in shares { share.panelPhoneNumber = several ? share.number : nil }
         for share in shares { share.refreshOpenPanelPanes() }
         updateAwakeActivity()
-        if shares.isEmpty {
+        if shares.isEmpty && backgroundSelection == nil {
             removeObservers()
         } else if observers.isEmpty {
             installObservers()
@@ -291,7 +328,7 @@ extension Notification.Name {
     private func installObservers() {
         removeObservers()
         let handler: @Sendable (Notification) -> Void = { [weak self] _ in
-            Task { @MainActor in self?.stop() }
+            MainActor.assumeIsolated { self?.stop() }
         }
         let workspace = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,

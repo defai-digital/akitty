@@ -101,8 +101,11 @@ browser, even when the phone is on a different network.
 3. Check that the phone and the Mac show the same 6-digit code, then click
    **Allow** on the Mac.
 
-Choose up to 16 ordinary panes under **Shared panes** on the Mac. Tap the
-title or swipe the top bar on your phone to switch. Pinch to zoom, hold an
+Choose up to 16 panes under **Shared panes** on the Mac, including attached
+local and SSH workspace panes. Tap the title on your phone to choose
+**Single**, **Split** (two panes) or **Grid** (up to four). Tap a pane to
+focus it or double-tap to expand it. Only the focused pane receives input.
+Other visible panes refresh more slowly. Pinch to zoom, hold an
 arrow to repeat it, tap **History** for up to 200 lines, or **Paste** to
 send the clipboard. If the connection drops after approval, the phone has
 up to 2 minutes to reconnect. Sharing ends when you click **Stop Sharing**,
@@ -115,7 +118,13 @@ Pane to Another Phone…**. Each pane belongs to one phone at a time.
 AkiTTY uses a temporary Cloudflare quick tunnel by default. You can configure
 a fixed address for one phone in **Settings → Remote Control**. Cloudflare
 can read the session while it is shared.
-Persistent workspaces cannot be shared yet.
+
+Detaching a workspace window removes its panes from the phone. To share
+without a terminal window, choose **Shell → Share Detached Workspace…**
+on the Mac. Select a local or SSH workspace and check the panes to include.
+**Stop Sharing** leaves the shells running. **Open on Mac** ends phone
+access and opens the whole workspace. The Mac handles all SSH connections.
+
 [Remote Control manual](docs/REMOTE_CONTROL.md) ·
 [Troubleshooting](docs/REMOTE_CONTROL.md#troubleshooting)
 

@@ -2962,3 +2962,76 @@ describe('remote page styles', () => {
     expect(remoteHtml).toMatch(/\.remote\[data-state="reconnecting"\] \.remote-status \{[^}]*background: transparent/);
   });
 });
+
+describe('phone layouts', () => {
+  const items = ['1', '2'].map(id => ({ id, title: 'pane ' + id, agent: false, exited: false }));
+  const panes = panesMessage({ items, previews: true });
+  const previews = (socket: FakeSocket) => parsedMessages(socket).filter(m => m.t === 'preview');
+  const choose = (root: HTMLElement, mode: string) => {
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>(`button[data-layout="${mode}"]`)!.click();
+  };
+
+  test('polls once per visible tile, skips unchanged screens and drops late replies on removal', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.message(panesMessage({ items }));
+    expect(root.querySelector<HTMLElement>('.remote-layout-picker')!.hidden).toBe(true);
+    socket.message(panes);
+    vi.advanceTimersByTime(800);
+    expect(previews(socket)).toHaveLength(0);
+    choose(root, 'Split');
+    vi.advanceTimersByTime(1200);
+    expect(previews(socket)).toEqual([{ t: 'preview', pane: '2', request: 1, version: 0 }]);
+    const ready = { t: 'preview', pane: '2', request: 1, status: 'ready',
+      screen: screenMessage({ lines: [], pane: '2', seq: 44 }) };
+    socket.message({ ...ready, request: 9 });
+    const canvas = root.querySelector<HTMLCanvasElement>('.remote-preview canvas')!;
+    expect(canvas.hidden).toBe(true);
+    socket.message(ready);
+    expect(canvas.hidden).toBe(false);
+    vi.advanceTimersByTime(400);
+    expect(previews(socket)[1].version).toBe(44);
+    socket.message({ t: 'preview', pane: '2', request: 2, status: 'paused' });
+    expect(canvas.hidden).toBe(true);
+    vi.advanceTimersByTime(400);
+    expect(previews(socket)[2].version).toBe(0);
+    socket.message(panesMessage());
+    socket.message({ ...ready, request: 3 });
+    vi.advanceTimersByTime(4000);
+    expect(root.querySelectorAll('canvas')).toHaveLength(1);
+    expect(previews(socket)).toHaveLength(3);
+    expect(parsedMessages(socket).filter(m => m.t === 'ack' || m.t === 'select')).toEqual([{ t: 'ack', seq: 7 }]);
+  });
+
+  test('suspends previews while hidden, disconnected and in Single, restarting with a fresh version', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.message(panes);
+    choose(root, 'Split');
+    vi.advanceTimersByTime(400);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await wakeVisible();
+    vi.advanceTimersByTime(4000);
+    expect(previews(socket)).toHaveLength(1);
+    visibility.mockReturnValue('visible');
+    await wakeVisible();
+    socket.message({ t: 'pong' });
+    vi.advanceTimersByTime(400);
+    expect(previews(socket)[1]).toMatchObject({ request: 2, version: 0 });
+    socket.close();
+    expect(root.querySelector('.remote-preview')).toBeNull();
+    vi.advanceTimersByTime(1000);
+    const resumed = FakeSocket.instances[1];
+    resumed.open();
+    resumed.message({ t: 'resumed' });
+    resumed.message(panes);
+    resumed.message(screenMessage());
+    vi.advanceTimersByTime(400);
+    expect(previews(resumed)[0]).toMatchObject({ request: 3, version: 0 });
+    choose(root, 'Single');
+    vi.advanceTimersByTime(4000);
+    expect(previews(resumed)).toHaveLength(1);
+    expect(root.querySelector('.remote-preview')).toBeNull();
+  });
+});

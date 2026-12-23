@@ -21,6 +21,7 @@ secrets you would not send through Cloudflare.
 - [Install cloudflared](#install-cloudflared)
 - [Use your own address (optional)](#use-your-own-address-optional)
 - [Share a pane](#share-a-pane)
+- [Share a detached workspace](#share-a-detached-workspace)
 - [Use the pane on your phone](#use-the-pane-on-your-phone)
 - [Stop sharing](#stop-sharing)
 - [How the connection is protected](#how-the-connection-is-protected)
@@ -34,7 +35,7 @@ secrets you would not send through Cloudflare.
 | Mac | AkiTTY on macOS 27.2 or later, with an internet connection |
 | Phone | A current browser, such as Safari on iPhone or Chrome on Android, with a camera to scan the QR code |
 | Tunnel | `cloudflared`, Cloudflare's tunnel program. AkiTTY can download it for you |
-| Panes | Up to 16 ordinary terminal panes per phone. Persistent workspaces cannot be shared yet |
+| Panes | Up to 16 panes per phone, including attached local and SSH workspaces |
 | Phones | Up to 4 phones at once, each with its own share |
 | Account | None. Your own address is optional and needs a Cloudflare account and domain |
 
@@ -141,7 +142,7 @@ Sharing its last pane elsewhere closes that panel. When all four phone
 numbers are taken, a new share reuses an ended panel first. If only failed
 panels are available, it replaces the lowest-numbered one.
 
-Use **Shared panes** in the panel to choose which ordinary panes that phone can
+Use **Shared panes** in the panel to choose which panes that phone can
 see, up to 16. Each pane has a checkbox labelled with its current title
 (**Terminal** when it has none). Tick a pane to add it to the share; untick it
 to remove it and revoke access immediately. The checkbox of the only remaining
@@ -150,20 +151,33 @@ shared pane is disabled; use **Stop Sharing** to end that share instead. When
 phones shared, panes on another phone are listed unchecked and disabled, with
 that phone's number after the title, for example **zsh — Phone 2**. A pane can
 be on only one phone at a time, so you cannot tick a pane that is on another
-active phone. The phone starts on the first pane you added and receives the
-screen of the selected pane only.
+active phone. The phone starts on the first pane you added.
+
+For persistent workspaces, the Mac shows **Local** or **SSH**, the workspace
+name and the pane number. Check the SSH destination on the Mac before sharing.
+Hover over a truncated row to see the full label. The phone adds **SSH** to
+the terminal title. The shell itself can show your account or host in the
+title, output or History.
+
+Share each pane explicitly. A split you create later
+stays private until you add it. Sharing a persistent shell can expose output
+from before you attached, including through **History**. Stopping the phone
+share leaves the shell running. Detaching the Mac, losing its connection,
+a stale screen or shell exit removes that pane. After reattaching or recovering,
+add the pane again. The phone uses the Mac’s existing SSH connection and
+cannot attach to a detached workspace or open its own SSH connection.
 
 While a share is active, the Shell menu changes:
 
 - **Share Pane to Another Phone…** starts another phone share for the focused
   pane, up to 4 phones. It is disabled if the pane is already shared, 4 phones
-  are active, or the pane belongs to a persistent workspace.
+  are active, or the pane is unavailable for sharing.
 - **Add Pane to Phone Share** gives the phone the focused pane. With one
   phone, it is disabled if the pane is already shared, 16 panes are shared, or
-  the pane belongs to a persistent workspace. With several phones, **Add**
+  the pane is unavailable for sharing. With several phones, **Add**
   lists **Phone 1** to **Phone 4**; each entry adds the focused pane to that
   phone and is disabled when the pane is on a phone, that phone has 16 panes,
-  or the pane belongs to a persistent workspace. The panel's checkboxes also
+  or the pane is unavailable for sharing. The panel's checkboxes also
   add panes when several phones are shared. The palette's **Add Pane to Phone
   Share** works with one phone only.
 - **Show Remote Control…** opens the panel and never adds a pane. With several
@@ -174,13 +188,42 @@ While a share is active, the Shell menu changes:
   1** to **Phone 4** to stop one phone, and **Stop All Sharing** stops every
   phone.
 
+### Share a detached workspace
+
+Use this when the persistent shells are running and you want to keep the
+terminal window closed. Closing an attached workspace window still removes
+its panes from any ordinary phone share.
+
+1. On the Mac, choose **Shell → Share Detached Workspace…**. Leave the
+   SSH host blank for this Mac or enter the destination and choose **List
+   Workspaces**. The Mac must be able to connect to the SSH host.
+2. Choose an available workspace and click **Choose Panes**. Busy and
+   finished workspaces are omitted. The helper must support workspace IDs
+   and layouts. The Mac reserves the entire workspace while you choose.
+   Setup allows two minutes. Cancelling releases the reservation.
+3. Check the tab and pane numbers you want the phone to access. Initially
+   all are unchecked. Click **Start Pairing**. Scan the QR code, compare
+   the codes and approve on the Mac. Only checked panes are available,
+   including their recent output. The share cannot accept agent requests.
+4. Use the **Background workspace** label in the panel or menu bar to check
+   the destination. This share uses one phone slot. To change its pane list,
+   stop and pair again. The workspace stays busy until you release it.
+
+**Stop Sharing** disconnects the phone and leaves the workspace detached.
+**Open on Mac** ends sharing first and opens the whole layout using the same
+shells, including panes the phone could not see. If opening fails, use
+**Attach Workspace…** to check the workspace and reconnect. AkiTTY does
+not start a replacement shell. Losing the connection, a selected pane
+exiting or a selected screen going stale ends the whole background share.
+After sleep, lock or quit you need to pair again.
+
 ### See what is shared
 
 Closing the panel hides it; **sharing continues**. While a share is active:
 
 - A phone icon stays in the menu bar. Its menu shows the state and the number
   of shared panes, and can show or stop each phone, or stop all sharing.
-- Each shared pane has a phone mark in its top-left corner, and its tab has a
+- Each shared pane in a terminal window has a phone mark in its top-left corner, and its tab has a
   phone badge. VoiceOver reads both.
 - The panel opens again by itself when a phone waits for your approval or its
   share fails. It never takes the keyboard when it reopens. Closing a panel
@@ -200,6 +243,20 @@ button to open the pane list. Each row shows the pane's title and, when they
 apply, **Agent** and **Exited** badges; the current pane is marked. Pick a
 different pane to switch, pick the current pane to just close the list, or
 tap **Close**. With only one pane shared, the title is not a button.
+
+Choose a layout in the pane list.
+
+- **Single** fills the display with the focused pane. This is the default.
+- **Split** shows two panes stacked in portrait or side by side in landscape.
+- **Grid** appears with three or more panes and shows up to four at once.
+
+Tap another tile to focus it. The blue border marks the pane that receives
+keystrokes, Paste and History. Double-tap to expand a tile to Single, or tap
+the focused tile’s title. Use the pane list to bring other panes into view.
+The layout leaves terminal dimensions on the Mac unchanged. Background tiles
+refresh in turn and stop updating when the page is hidden. **Mac scrolling**
+means the Mac is viewing scrollback. **Tap to view** means the screen is
+too large for a preview.
 
 When more than one pane is shared, narrow **‹** and **›** buttons appear on
 either side of the title. They switch to the previous or next pane in list
@@ -287,6 +344,10 @@ pane: **An agent controls this pane. Typing is paused; approve on the Mac.**
 The phone also shows **An agent controls this terminal. Input was not sent.**
 when it refuses input. Approvals stay on the Mac.
 
+If an SSH permission review is pending for the pane, the Mac also rejects
+phone typing and pastes until the review is resolved. The phone receives a
+notice. It cannot approve the request.
+
 ### Reconnect after a drop
 
 After you approve a share, the phone reconnects by itself for up to 2
@@ -320,9 +381,9 @@ happens:
   every phone. Closing a panel does not stop sharing.
 - You click **Deny** on that phone, or close its panel while its phone waits
   for approval.
-- The last shared pane on that phone closes or its shell exits. Closing one
-  shared pane removes it from that phone's share; sharing with that phone ends
-  only when none remain.
+- In an ordinary share, the last shared pane on that phone closes or its shell
+  exits. In a background workspace share, losing any selected pane stops
+  the entire share. **Open on Mac** also stops that share.
 - The Mac sleeps, its display sleeps, the screen locks, or you switch users.
   This stops every phone share.
 - You quit AkiTTY. Every phone share stops together.
@@ -333,8 +394,8 @@ happens:
 - The QR code expires before it is scanned, or that phone's session reaches its
   5-minute idle or 60-minute total limit.
 
-The phone then shows **Session ended**. To share again, choose
-**Remote Control…** again: every share uses a new tunnel address and a new
+The phone then shows **Session ended**. To share again, choose **Share Pane
+to Phone…** or **Share Detached Workspace…** on the Mac and pair with a new
 QR code.
 
 ## How the connection is protected
@@ -377,7 +438,8 @@ it can read the session. End-to-end encryption is planned but not available.
 
 | | Limit |
 | --- | --- |
-| Panes shared at once | Up to 16 ordinary panes per phone, chosen on the Mac |
+| Panes shared at once | Up to 16 per phone, chosen on the Mac |
+| Background workspace | One detached workspace per dedicated share, up to the workspace’s 8 panes |
 | Phones at once | Up to 4, each with its own share |
 | Phones per share | 1 |
 | Pane on more than one phone | Not allowed. A pane is on one phone at a time |
@@ -387,7 +449,7 @@ it can read the session. End-to-end encryption is planned but not available.
 | Typing | 64 inputs per second |
 | Pane switches | At most 4 per second |
 | Reconnect | Up to 2 minutes after an approved share drops; nothing typed while disconnected is sent later |
-| Not available from the phone | Approvals, resizing the pane, live scrollback beyond History, persistent workspaces |
+| Not available from the phone | Approvals, resizing the pane, live scrollback beyond History, attaching a workspace |
 
 Each shared pane keeps its size on the Mac, so a wide pane appears small on
 the phone until you zoom. Making the pane narrower on the Mac makes the text
@@ -405,13 +467,14 @@ larger on the phone.
 | **Cloudflare did not accept the tunnel token…** | The token is wrong, or its tunnel was deleted. Copy the token again from the Cloudflare dashboard and save it in **Settings → Remote Control**. |
 | **Port 47831 is in use by another app…** | Quit the app that uses the port, or click **Use Temporary Address**. |
 | **The Cloudflare tunnel stopped. Try again.** | `cloudflared` exited, often because the network dropped. Click **Retry**. |
-| **Remote Control does not support persistent workspaces yet.** | Use an ordinary pane (**⌘T** or **⌘D**) instead of a workspace pane. |
+| A workspace pane is missing | For a background share, check the selected panes and start a new share to change them. Otherwise attach on the Mac and wait for a live screen. If the SSH connection dropped, reconnect on the Mac and share the pane again. |
+| History is unavailable for a workspace | Older running helpers may lack History. You can keep using the live pane. Upgrade the workspace helper when you can safely restart it. |
 | The phone shows **Error: invalid or expired** | The QR code was already used or is older than 5 minutes. Stop that phone share and start again for a new code. |
 | The phone shows **Error: too many attempts** | Wait a moment, then stop that phone share and start a new one. |
 | The phone shows **Reconnecting…** | The phone locked, switched apps, changed networks, or reloaded the page. Keep the page open; AkiTTY retries for up to 2 minutes and Safari reloads reconnect without a new QR code. |
 | The phone shows **Session ended** with **Scan a new QR code on the Mac to reconnect.** | The phone did not reconnect within 2 minutes. Choose **Remote Control…** on the Mac and scan a new code. |
 | The phone shows **This page was replaced by another connection.** | Another page replaced this connection. Continue in that page, or stop that phone share and start a new share. |
-| A pane cannot be added to a phone | The pane is on another active phone, that phone has 16 panes, or the pane is a persistent workspace. Untick it on the other phone or stop that share. |
+| A pane cannot be added to a phone | The pane is on another active phone, that phone has 16 panes, or the pane is unavailable. Check the Mac connection and whether another phone owns the pane. |
 | **Phone disconnected. Waiting up to 2 minutes for it to reconnect.** on the Mac panel | The phone lost its connection. Wait for it to reconnect, or click **Stop Sharing** to end that phone's share now. |
 | **The Mac is showing scrollback. The phone view is paused.** | Someone scrolled the pane back on the Mac. Scroll to the bottom on the Mac to resume. |
 | **Input is arriving too fast; some input was dropped.** | Typing or pasting exceeded the limits above. Send it again more slowly. |

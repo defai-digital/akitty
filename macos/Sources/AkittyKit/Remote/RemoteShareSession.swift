@@ -5,14 +5,28 @@ enum RemoteEndReason: String, Equatable, Sendable {
 }
 
 enum RemoteInputResult: Equatable, Sendable {
-    case sent, agentControls, unavailable
+    case sent, agentControls, pendingReview, unavailable
 }
 
 /// One terminal pane shared with the phone. `input` receives `(text, isPaste)`.
 struct RemoteSharedPane {
     let id: String
+    let isSSH: Bool
     let input: (String, Bool) -> RemoteInputResult
-    let history: () -> String?
+    typealias HistoryReply = @MainActor @Sendable (String?) -> Void
+    typealias HistoryReader = @MainActor (@escaping HistoryReply) -> Void
+    let readHistory: HistoryReader
+
+    init(id: String, isSSH: Bool = false, input: @escaping (String, Bool) -> RemoteInputResult, readHistory: @escaping HistoryReader) {
+        self.id = id
+        self.isSSH = isSSH
+        self.input = input
+        self.readHistory = readHistory
+    }
+
+    init(id: String, input: @escaping (String, Bool) -> RemoteInputResult, history: @escaping () -> String?) {
+        self.init(id: id, input: input, readHistory: { reply in reply(history()) })
+    }
 }
 
 /// How a share reaches the phone: a temporary Cloudflare address on any loopback port, or the
@@ -75,8 +89,9 @@ struct RemoteRoute: Equatable {
         }
 
         let id: String
+        let isSSH: Bool
         let input: (String, Bool) -> RemoteInputResult
-        let history: () -> String?
+        let readHistory: RemoteSharedPane.HistoryReader
         var screen: Screen?
         var screenVersion = 0
         var scrollbackPaused = false
@@ -86,8 +101,9 @@ struct RemoteRoute: Equatable {
 
         init(_ pane: RemoteSharedPane) {
             id = pane.id
+            isSSH = pane.isSSH
             input = pane.input
-            history = pane.history
+            readHistory = pane.readHistory
         }
     }
 
@@ -298,6 +314,9 @@ struct RemoteRoute: Equatable {
     private var lastHistoryAt: Date?
     private var historyRateNoticeSent = false
     private var waitingHistoryNotice: (number: Int, task: Task<Void, Never>)?
+    private var selectionGeneration = 0
+    private var lastPreviewAt: Date?
+    private var encodingPreview = false
     private var selectTimes: [Date] = []
     private var selectNoticeSent = false
     private var malformedCount = 0
@@ -769,6 +788,8 @@ struct RemoteRoute: Equatable {
             handleHistory(object, id: id)
         case "paste":
             handlePaste(object, id: id)
+        case "preview":
+            handlePreview(object, id: id)
         case "select":
             handleSelect(object, id: id)
         case "ping":
@@ -977,11 +998,20 @@ struct RemoteRoute: Equatable {
         }
         lastHistoryAt = current
         resetHistoryNotices()
-        guard let text = target.history() else {
-            sendHistory("notice", "History is not available.", number, on: id)
-            return
+        // A workspace reads history on its serial input queue. Recheck ownership
+        // after suspension so a late reply cannot cross a switch, removal or reconnect.
+        let generation = selectionGeneration
+        target.readHistory { [weak self, weak target] text in
+            guard let self, let target, self.selectionGeneration == generation,
+                  self.state == .live, self.websocketID == id, self.helloReceived,
+                  self.lastHistoryAt == current, self.selectedPaneID == target.id,
+                  self.paneStates[target.id] === target, self.shared.authenticateStoredCookie() else { return }
+            if let text {
+                self.sendHistory("history", Self.boundedHistory(text), number, on: id, pane: target.id)
+            } else {
+                self.sendHistory("notice", "History is not available.", number, on: id)
+            }
         }
-        sendHistory("history", Self.boundedHistory(text), number, on: id, pane: target.id)
     }
 
     private func sendHistory(_ type: String, _ text: String, _ number: Int?, on id: ConnectionID, pane: String? = nil) {
@@ -1020,6 +1050,45 @@ struct RemoteRoute: Equatable {
             self.sendHistory("notice", text, latest, on: id)
         }
         waitingHistoryNotice = (number, task)
+    }
+
+    /// One low-rate, independently decodable tile. Never change the foreground
+    /// acknowledgment chain or encode all sixteen panes on each snapshot.
+    private func handlePreview(_ object: [String: Any], id: ConnectionID) {
+        guard state == .live, helloReceived else { return }
+        guard shared.authenticateStoredCookie() else { end(.expired); return }
+        guard let paneID = object["pane"] as? String,
+              let request = Self.jsonInt(object["request"]), request > 0,
+              let known = Self.jsonInt(object["version"]), known >= 0 else { malformed(id); return }
+        guard let pane = paneStates[paneID], paneID != selectedPaneID else { return }
+        let current = now()
+        guard !encodingPreview, lastPreviewAt.map({ current.timeIntervalSince($0) >= 0.25 }) ?? true else { return }
+        lastPreviewAt = current
+        let version = pane.screenVersion
+        func report(_ status: String) {
+            send(RemoteScreen.message("preview", ["request": request, "pane": paneID, "status": status]), on: id)
+        }
+        guard !pane.scrollbackPaused else { report("paused"); return }
+        guard let screen = pane.screen else { report("waiting"); return }
+        guard known != version else { report("same"); return }
+        encodingPreview = true
+        let job = Task.detached(priority: .utility) {
+            RemoteScreen.preview(screen.snapshot, appearance: screen.appearance,
+                                 pane: paneID, version: version, request: request)
+        }
+        Task { @MainActor [weak self, weak pane] in
+            let data = await job.value
+            guard let self else { return }
+            self.encodingPreview = false
+            guard let pane, self.paneStates[paneID] === pane, self.selectedPaneID != paneID,
+                  self.state == .live, self.helloReceived, self.websocketID == id,
+                  self.shared.authenticateStoredCookie() else { return }
+            if pane.scrollbackPaused {
+                self.send(RemoteScreen.message("preview", ["request": request, "pane": paneID, "status": "paused"]), on: id)
+            } else {
+                self.send(data, on: id)
+            }
+        }
     }
 
     private func handleSelect(_ object: [String: Any], id: ConnectionID) {
@@ -1109,6 +1178,8 @@ struct RemoteRoute: Equatable {
             break
         case .agentControls:
             send(RemoteScreen.message("notice", ["text": "An agent controls this terminal. Input was not sent."]), on: id)
+        case .pendingReview:
+            send(RemoteScreen.message("notice", ["text": "Review the pending request on the Mac. Input was not sent."]), on: id)
         case .unavailable:
             send(RemoteScreen.message("notice", ["text": "The terminal is not available."]), on: id)
         }
@@ -1200,6 +1271,7 @@ struct RemoteRoute: Equatable {
 
     private func switchSelectedPane(to paneID: String) {
         guard let pane = paneStates[paneID] else { return }
+        selectionGeneration &+= 1
         selectedPaneID = paneID
         acked = nil
         inFlight = nil
@@ -1242,7 +1314,10 @@ struct RemoteRoute: Equatable {
         for id in paneOrder {
             guard let pane = paneStates[id] else { continue }
             let meta = Self.metadata(for: pane)
-            items.append(PanesMessage.Item(id: id, title: meta.title, agent: meta.agent, exited: meta.exited))
+            // Expose only the transport kind. Host and workspace labels stay in the Mac panel.
+            let label = meta.title.isEmpty ? "Terminal \(id)" : meta.title
+            let title = pane.isSSH ? Self.truncatedTitle("SSH · " + label) : meta.title
+            items.append(PanesMessage.Item(id: id, title: title, agent: meta.agent, exited: meta.exited))
         }
         guard !items.isEmpty else { return nil }
         return PanesMessage(active: active, items: items)
@@ -1263,7 +1338,7 @@ struct RemoteRoute: Equatable {
         let items: [[String: Any]] = message.items.map {
             ["id": $0.id, "title": $0.title, "agent": $0.agent, "exited": $0.exited]
         }
-        send(RemoteScreen.message("panes", ["active": message.active, "items": items]), on: id)
+        send(RemoteScreen.message("panes", ["active": message.active, "items": items, "previews": true]), on: id)
     }
 
     private func malformed(_ id: ConnectionID) {

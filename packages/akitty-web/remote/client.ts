@@ -1,4 +1,5 @@
 /** Phone-side remote control client: pairing, WebSocket stream, renderer and input. */
+import { PhonePaneLayout, hex, paneDisplayTitle } from './pane-layout';
 import { CanvasRenderer } from '../lib/renderer';
 import { applyCtrl, keyBarBytes, softKeyboardBytes } from './key-bar';
 import type { KeyBarKey } from './key-bar';
@@ -82,8 +83,6 @@ const REPEAT_INTERVAL = 80;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-
-const hex = (color: number): string => `#${color.toString(16).padStart(6, '0')}`;
 
 const fallbackError = (status: number | undefined): string => {
   if (status === 401) return 'invalid or expired';
@@ -1029,19 +1028,22 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (zoom > maxZoom) zoom = maxZoom;
     updateFitButton();
     const size = effectiveFontSize(base, zoom, MAX_FONT_SIZE);
+    stage.dataset.fit = String(zoom === 1);
     renderer.setFontSize(size);
     renderer.render(buffer, true);
   };
   const followCursor = (allowAtZoomOne = false, skipFollowPause = false): void => {
     const typingWithKeyboard = keyboardInsetPx > 0 && document.activeElement === input;
-    if (zoom <= 1 && !allowAtZoomOne && !typingWithKeyboard) return;
+    if (zoom <= 1 && !allowAtZoomOne && !typingWithKeyboard && !layout.multiple) return;
     if (!skipFollowPause && Date.now() - lastInteractionAt < FOLLOW_PAUSE) return;
     const dims = buffer.getDimensions();
     if (dims.cols <= 0 || dims.rows <= 0) return;
     const cursor = buffer.getCursor();
-    const metrics = renderer.getMetrics();
     const stageRect = stage.getBoundingClientRect();
     const canvasRect = canvas.getBoundingClientRect();
+    const metrics = layout.multiple && zoom === 1
+      ? { width: canvasRect.width / dims.cols, height: canvasRect.height / dims.rows }
+      : renderer.getMetrics();
     const topInset = topbar.hidden ? 0 : Math.max(0, topbar.getBoundingClientRect().bottom - stageRect.top);
     const cellLeft = canvasRect.left - stageRect.left + cursor.x * metrics.width;
     const cellTop = canvasRect.top - stageRect.top + cursor.y * metrics.height;
@@ -1158,7 +1160,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const handleResize = (): void => {
     applyLayout();
-    followCursor();
+    // A rotation can clamp scrollTop and emit a scroll event before this resize.
+    followCursor(false, layout.multiple && zoom === 1);
   };
   const visualViewport = window.visualViewport ?? null;
   const updateKeyboardInset = (): void => {
@@ -1175,8 +1178,6 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (!ended && !disposed && keyboardInsetPx > 0) followCursor(true, true);
   });
 
-  const paneDisplayTitle = (item: RemotePaneItem): string =>
-    item.title.length > 0 ? item.title : `Terminal ${item.id}`;
   const updateTitle = (): void => {
     const index = activePane === null ? -1 : paneItems.findIndex((item) => item.id === activePane);
     const multiple = paneItems.length > 1 && index >= 0;
@@ -1229,11 +1230,20 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     updateFitButton();
     updateTitle();
     refreshAgent();
+    layout.sync(paneItems, paneId, previews);
     if (userInitiated) {
       const encoded = encodeSelect(paneId);
       if (encoded !== null) sendMessage(encoded);
     }
   };
+  let previews = false;
+  const layout = new PhonePaneLayout(stage, paneSheetList, {
+    live: () => !disposed && !ended && !reconnecting && root.dataset.state === 'live',
+    send: sendMessage,
+    select: id => switchPane(id, true),
+    resize: handleResize,
+    closePicker: closePaneSheet,
+  });
   const stepPane = (direction: number): boolean => {
     if (ended || disposed || reconnecting || activePane === null || paneItems.length <= 1) return false;
     const index = paneItems.findIndex((item) => item.id === activePane);
@@ -1341,6 +1351,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
   const handlePanes = (message: PanesMessage): void => {
     paneItems = message.items;
+    previews = message.previews === true;
     for (const id of zoomByPane.keys()) {
       if (!paneItems.some((item) => item.id === id)) zoomByPane.delete(id);
     }
@@ -1348,6 +1359,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       switchPane(message.active, false);
       return;
     }
+    layout.sync(paneItems, message.active, previews);
     updateTitle();
     renderPaneSheet();
     refreshAgent();
@@ -1420,6 +1432,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const cleanupSessionUi = (): void => {
+    layout.pause();
     composing = false;
     input.value = '';
     stopTimers();
@@ -1509,6 +1522,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     switch (message.t) {
       case 'pending': showPending(message.code); break;
       case 'screen': handleScreen(message); break;
+      case 'preview': layout.receive(message); break;
       case 'panes': handlePanes(message); break;
       case 'notice':
         if (message.historyId === undefined) showNotice(message.text);
@@ -1649,7 +1663,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const onVisibilityChange = (): void => {
-    if (document.visibilityState !== 'hidden') handleWake();
+    if (document.visibilityState === 'hidden') {
+      layout.pause();
+      return;
+    }
+    handleWake();
+    if (activePane && !reconnecting && !disposed && !ended) layout.sync(paneItems, activePane, previews);
   };
 
   const handleSocketClose = (socketRef: RemoteSocket, event?: unknown): void => {
@@ -1777,6 +1796,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       zoomFrame = undefined;
     }
     detachSocket();
+    layout.pause();
     renderer.dispose();
   };
 

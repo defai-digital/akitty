@@ -231,9 +231,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     lazy var remoteControl = RemoteControlController(candidates: { [weak self] in
         guard let self else { return [] }
         return self.windows
-            .filter { $0.workspace == nil }
             .flatMap { $0.panes.map(\.terminal) }
-            .filter { !$0.isShutdown }
+            .filter { $0.canShareWithPhone }
     }, namedTunnel: { RemoteNamedTunnelSettings.shared.tunnel })
     /// The menu bar item for the share above; it only exists while a share is active.
     private var remoteControlStatus: RemoteControlStatusItem?
@@ -366,12 +365,14 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     private func remoteMenuTarget() -> TerminalView? { remoteMenuWindow()?.focusedTerminal }
     private func shareablePane(_ terminal: TerminalView?) -> Bool {
         guard let terminal else { return false }
-        return !terminal.isShutdown && terminal.session.workspace == nil
+        return terminal.canShareWithPhone
     }
     private func remoteShareDisabledReason(_ terminal: TerminalView?, share: RemoteShare? = nil) -> String {
+        if (share ?? remoteControl.activeShares.first)?.backgroundTarget != nil {
+            return "Stop sharing and choose Share Detached Workspace… to change the selected panes."
+        }
         guard let terminal else { return "Click a terminal pane to share it with the phone." }
-        if terminal.isShutdown { return "This terminal pane has closed." }
-        if terminal.session.workspace != nil { return "Remote Control does not support persistent workspaces yet." }
+        if let reason = terminal.phoneShareDisabledReason { return reason }
         if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
         let count = share?.paneCount ?? remoteControl.sharedPaneCount
         if count >= RemoteShareSession.maxPanes { return "The phone share already has the maximum number of panes." }
@@ -379,8 +380,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     private func shareAnotherDisabledReason(_ terminal: TerminalView?) -> String {
         guard let terminal else { return "Click a terminal pane to share it with the phone." }
-        if terminal.isShutdown { return "This terminal pane has closed." }
-        if terminal.session.workspace != nil { return "Remote Control does not support persistent workspaces yet." }
+        if let reason = terminal.phoneShareDisabledReason { return reason }
         if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
         if remoteControl.activeShares.count >= RemoteControlController.maxShares {
             return "Remote Control supports at most \(RemoteControlController.maxShares) phones."
@@ -1188,6 +1188,8 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let stopRemote = RemoteMenuItem(title: "Stop Sharing", action: #selector(stopRemoteControl(_:)), keyEquivalent: "")
         stopRemote.target = self; stopRemote.isHidden = true
         file.addItem(stopRemote)
+        let detached = file.addItem(withTitle: "Share Detached Workspace…", action: #selector(shareDetachedWorkspace(_:)), keyEquivalent: "")
+        detached.target = self
         remoteShareItem = share; remoteAnotherItem = another; showRemoteItem = showRemote; stopRemoteItem = stopRemote
         file.addItem(.separator())
         let newWorkspace = file.addItem(withTitle: "New Workspace…", action: #selector(newPersistentWorkspace(_:)), keyEquivalent: ""); newWorkspace.target = self
@@ -1288,6 +1290,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
 extension AkittyApplication: NSMenuItemValidation {
     /// The app menu keeps automatic validation on, so Check for Updates and the rest still validate themselves.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(shareDetachedWorkspace(_:)) {
+            return allowsTabTransfer && !choosingWorkspace && NSApp.modalWindow == nil &&
+                remoteControl.activeShares.count < RemoteControlController.maxShares
+        }
         if item.action == #selector(attachPersistentWorkspace(_:)) || item.action == #selector(newPersistentWorkspace(_:)) {
             return allowsTabTransfer && !choosingWorkspace && NSApp.modalWindow == nil
         }

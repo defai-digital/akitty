@@ -100,6 +100,11 @@ extension WorkspaceTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(views.allSatisfy(\.hasWorkspaceUpdateSource))
+        let phone = RemoteControlController(candidates: { views }, makeTunnel: { WorkspacePhoneTunnel() },
+                                            assets: { _ in Data("page".utf8) })
+        defer { phone.stop() }
+        phone.start(for: input, anchor: nil)
+        XCTAssertTrue(phone.isSharing(input))
         // Suspend only the dedicated helper. The PTYs and data socket stay open.
         guard daemon.suspend() else { throw AkittyError.core("Could not pause the test daemon") }
         var paused = true
@@ -118,6 +123,8 @@ extension WorkspaceTests {
         }
         XCTAssertEqual(views.filter { $0.workspaceDisplayState == .stale }.count, 3)
         XCTAssertTrue(views.allSatisfy { !$0.workspaceDisconnectReported })
+        XCTAssertFalse(phone.isSharing(input))
+        XCTAssertEqual(input.sendFromPhone("exit\r", paste: false), .unavailable)
         let bar = try XCTUnwrap(owner.workspaceBar)
         XCTAssertEqual(bar.status.stringValue, "Stale screen · Input may lag")
         XCTAssertEqual(bar.status.toolTip, WorkspaceDisplayState.delayedInput)
@@ -141,6 +148,8 @@ extension WorkspaceTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(views.allSatisfy { $0.workspaceDisplayState == .notifications })
+        XCTAssertTrue(input.canShareWithPhone)
+        XCTAssertFalse(phone.isSharing(input), "Recovery needs an explicit share")
         XCTAssertFalse(owner.panes.contains { $0.status.stringValue.contains("Stale screen") })
         XCTAssertFalse(bar.status.stringValue.contains("Stale"))
         XCTAssertNotEqual(bar.status.toolTip, WorkspaceDisplayState.delayedInput)
@@ -197,9 +206,9 @@ extension WorkspaceTests {
     }
 }
 
-/// A failed Remote Control share keeps its Retry panel when the next start comes from a workspace pane.
+/// A failed Remote Control share keeps its Retry panel when the next pane has no workspace screen yet.
 extension WorkspaceTests {
-    @MainActor func testRemoteControlRefusesAWorkspacePaneWithoutDiscardingAFailedShare() async throws {
+    @MainActor func testRemoteControlRefusesAnUnreadyWorkspaceWithoutDiscardingAFailedShare() async throws {
         let (helper, env) = try await privateWorkspaceHelper()
         let client = WorkspaceClient(helper: helper, environment: env)
         let group = try await client.open(.init(host: nil, name: "remote"), create: true, directory: nil,
@@ -221,5 +230,85 @@ extension WorkspaceTests {
         XCTAssertTrue(controller.shares.first === failed)
         XCTAssertTrue(controller.isPanelVisible)
         XCTAssertTrue(failed.hasPanes, "Retry still has its pane")
+    }
+}
+
+final class WorkspacePhoneTunnel: RemoteTunnel {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {}
+    func stop() {}
+    func stopForTermination() {}
+}
+
+extension WorkspaceTests {
+    @MainActor func testPhoneRejectsAnSSHLabelOnALocalWriter() async throws {
+        let (app, _, _) = try await newWorkspace(displayHost: "user@private.example")
+        defer { app.windows.forEach { $0.window?.close() } }
+        let view = try XCTUnwrap(app.windows.last?.active)
+        _ = try await waitForScreen(view) { !$0.exited }
+        XCTAssertFalse(view.canShareWithPhone)
+        XCTAssertEqual(view.sendFromPhone("exit", paste: true), .unavailable)
+    }
+
+    @MainActor func testSharingEndsOnShellExitWithoutRetiringSiblingWriters() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let group = try await client.open(.init(host: nil, name: "phone"), create: true, directory: nil,
+                                          instance: nil, allowRequests: false, preferences: .init(), starter: .three)
+        defer { group.discard() }
+        let first = try TerminalView(forceSoftware: true, workspaceSession: group.sessions[0])
+        let sibling = try TerminalView(forceSoftware: true, workspaceSession: group.sessions[1])
+        let phone = RemoteControlController(candidates: { [first, sibling] },
+                                            makeTunnel: { WorkspacePhoneTunnel() }, assets: { _ in Data("page".utf8) })
+        defer { phone.stop(); first.shutdown(); sibling.shutdown() }
+        for terminal in [first, sibling] { _ = try await waitForScreen(terminal) { !$0.exited } }
+        phone.start(for: first, anchor: nil)
+        phone.add(sibling, anchor: nil)
+        XCTAssertEqual(phone.sharedPaneCount, 2)
+        XCTAssertEqual(first.sendFromPhone("exit\r", paste: false), .sent)
+        _ = try await waitForScreen(first) { $0.exited }
+        XCTAssertFalse(first.canShareWithPhone)
+        XCTAssertNil(first.onRemoteSnapshot)
+        XCTAssertFalse(phone.isSharing(first))
+        XCTAssertTrue(phone.isSharing(sibling))
+        XCTAssertTrue(sibling.canShareWithPhone)
+        XCTAssertEqual(phone.sharedPaneCount, 1)
+    }
+
+    @MainActor func testPhoneSharesOnlyLiveLocalWorkspacePanesAndReleasesLostWriter() async throws {
+        let (helper, env) = try await privateWorkspaceHelper()
+        let client = WorkspaceClient(helper: helper, environment: env)
+        let group = try await client.open(.init(host: nil, name: "phone"), create: true, directory: nil,
+                                          instance: nil, allowRequests: false, preferences: .init())
+        let session = try XCTUnwrap(group.sessions.first)
+        let workspace = try TerminalView(forceSoftware: true, workspaceSession: session)
+        let ordinary = try TerminalView(headless: true, forceSoftware: true)
+        let controller = RemoteControlController(candidates: { [ordinary, workspace] },
+                                                 makeTunnel: { WorkspacePhoneTunnel() }, assets: { _ in Data("page".utf8) })
+        defer { controller.stop(); ordinary.shutdown(); workspace.shutdown() }
+        XCTAssertFalse(workspace.canShareWithPhone)
+        _ = try await waitForScreen(workspace) { !$0.exited }
+        XCTAssertTrue(workspace.canShareWithPhone)
+        controller.start(for: workspace, anchor: nil)
+        XCTAssertTrue(controller.isSharing(workspace))
+        XCTAssertFalse(controller.canStartAnother(workspace))
+        XCTAssertEqual(workspace.sendFromPhone("printf 'phone-%s\\n' alive\r", paste: false), .sent)
+        _ = try await waitForScreen(workspace) { $0.lines.contains { $0.contains("phone-alive") } }
+        let history = await withCheckedContinuation { continuation in
+            workspace.phoneHistory { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(history?.contains("phone-alive") == true)
+        controller.stop()
+        XCTAssertNil(workspace.onRemoteSnapshot)
+        XCTAssertFalse(session.workspaceDisconnected)
+        controller.start(for: ordinary, anchor: nil)
+        controller.add(workspace, anchor: nil)
+        XCTAssertEqual(controller.sharedPaneCount, 2)
+        try XCTUnwrap(session.workspacePane?.attachment).disconnect()
+        XCTAssertEqual(workspace.sendFromPhone("exit\r", paste: false), .unavailable)
+        workspace.poll()
+        XCTAssertFalse(controller.isSharing(workspace))
+        XCTAssertTrue(controller.isSharing(ordinary))
+        XCTAssertFalse(controller.canAdd(workspace))
+        XCTAssertNil(workspace.onRemoteSnapshot)
     }
 }

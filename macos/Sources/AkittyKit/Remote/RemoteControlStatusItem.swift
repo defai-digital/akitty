@@ -151,6 +151,7 @@ import AppKit
         let panes = NSMenuItem(title: count == 1 ? "1 shared pane" : "\(count) shared panes", action: nil, keyEquivalent: "")
         panes.isEnabled = false
         menu.addItem(panes)
+        if let share = active.first { addBackgroundAction(share, to: menu) }
         menu.addItem(.separator())
         let show = NSMenuItem(title: "Show Remote Control…", action: #selector(showRemoteControl), keyEquivalent: "")
         show.target = self
@@ -171,6 +172,7 @@ import AppKit
             let panes = NSMenuItem(title: count == 1 ? "1 shared pane" : "\(count) shared panes", action: nil, keyEquivalent: "")
             panes.isEnabled = false
             submenu.addItem(panes)
+            addBackgroundAction(share, to: submenu)
             let show = NSMenuItem(title: "Show Remote Control…", action: #selector(showShare(_:)), keyEquivalent: "")
             show.target = self
             show.representedObject = WeakRemoteShare(share)
@@ -190,6 +192,21 @@ import AppKit
         stopAll.target = self
         stopAll.isEnabled = true
         menu.addItem(stopAll)
+    }
+
+    private func addBackgroundAction(_ share: RemoteShare, to menu: NSMenu) {
+        guard let target = share.backgroundTarget else { return }
+        let label = menu.addItem(withTitle: "Background workspace · " + target.title, action: nil, keyEquivalent: "")
+        label.isEnabled = false
+        let open = menu.addItem(withTitle: "Open on Mac", action: #selector(openOnMac(_:)), keyEquivalent: "")
+        open.target = self
+        open.representedObject = WeakRemoteShare(share)
+        open.isEnabled = true
+    }
+
+    @objc private func openOnMac(_ sender: NSMenuItem) {
+        NSApp.activate(ignoringOtherApps: true)
+        liveShare(sender)?.requestOpenOnMac()
     }
 
     private func liveShare(_ sender: NSMenuItem) -> RemoteShare? {

@@ -114,7 +114,7 @@ public enum LocalSocket {
     /// Runs blocking socket I/O on a dispatch queue. A frame read may wait seconds for a slow or idle
     /// client, and with up to `maxConcurrentRequests` of them waiting on Swift's cooperative executor,
     /// every other task in the process (MCP, App Intents) would stall behind them.
-    static func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    package static func blocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
         }

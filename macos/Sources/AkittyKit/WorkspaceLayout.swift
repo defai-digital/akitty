@@ -397,6 +397,11 @@ final class WorkspaceAttachment: @unchecked Sendable {
         }
     }
 
+    /// A detached pane must not borrow the writer still serving its siblings.
+    func owns(_ pane: UInt32, target: WorkspaceTarget, writer: WorkspaceConnection) -> Bool {
+        self.target == target && data === writer && lock.withLock { !detached && live.contains(pane) }
+    }
+
     func save(_ layout: WorkspaceLayout) throws {
         try layout.validate()
         guard layout.ids.count <= paneLimit else { throw AkittyError.core(limitMessage) }

@@ -663,6 +663,14 @@ public final class TerminalSession: @unchecked Sendable {
         return WorkspaceUpdates(workspaceName: workspace.name, data: connection, pane: workspacePane?.id)
     }
 
+    /// Older single-pane writers have no layout. Their connection owns the sole pane.
+    var hasMatchingWorkspaceWriter: Bool {
+        guard let workspace, let connection, workspace.host == connection.sshHost,
+              !workspaceDisconnected else { return false }
+        guard let workspacePane else { return true }
+        return workspacePane.attachment.owns(workspacePane.id, target: workspace, writer: connection)
+    }
+
     var sshReviewTransport: WorkspaceConnection? {
         guard let host = workspace?.host, host == connection?.sshHost, workspacePane != nil,
               !workspaceDisconnected else { return nil }

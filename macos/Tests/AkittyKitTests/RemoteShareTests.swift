@@ -1682,6 +1682,159 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(session.state, .ended(.closed))
     }
 
+    func testBackgroundWorkspaceServesOnlyReviewedPanesThroughLoopback() async throws {
+        let (helper, environment) = try await WorkspaceTests.privateWorkspaceHelper(for: self)
+        let client = WorkspaceClient(helper: helper, environment: environment)
+        let target = WorkspaceTarget(host: nil, name: "loopback")
+        let initial = try await client.open(target, create: true, directory: nil, instance: nil,
+                                            allowRequests: false, preferences: .init(), starter: .three)
+        defer { initial.discard() }
+        try await Task.detached {
+            for (pane, title) in zip(initial.sessions, ["one", "private", "three"]) {
+                try pane.input("printf '\\033]2;\(title)\\007'\r")
+                for _ in 0..<100 {
+                    if try pane.snapshot()?.title == title { break }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTAssertEqual(try pane.snapshot()?.title, title)
+            }
+        }.value
+        initial.discard()
+        var listing: WorkspaceListing?
+        for _ in 0..<40 {
+            listing = try await client.list(host: nil).first { RemoteWorkspaceLease.eligible($0) }
+            if listing != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let lease = try await RemoteWorkspaceLease.acquire(XCTUnwrap(listing), host: nil, client: client) { _ in [1, 3] }
+        let tunnel = FakeTunnel()
+        let assets = bundledAssets
+        let controller = RemoteControlController(makeTunnel: { tunnel }, assets: { assets[$0] },
+                                                 makeReadiness: { ImmediateReadiness() })
+        defer { controller.stop() }
+        try controller.startBackground(lease) { _ in XCTFail() }
+        let session = try XCTUnwrap(controller.activeShares.first?.session)
+        await waitForState(session, isWaitingForScan)
+        guard case .waitingForScan(let url) = session.state else { return XCTFail("No QR code") }
+        let port = try XCTUnwrap(tunnel.port)
+        let paired = try await pairPhone(port: port, token: XCTUnwrap(url.fragment))
+        let phone = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        let socket = phone.socket
+        await waitForState(session) { $0 == .awaitingApproval(code: phone.code) }
+        session.allow()
+        _ = try await readJSON(socket)
+        let list = try await readJSON(socket)
+        let listed = try XCTUnwrap(list["items"] as? [[String: Any]])
+        XCTAssertEqual(listed.compactMap { $0["title"] as? String }, ["one", "three"])
+        let front = try await readJSON(socket)
+        XCTAssertEqual(front["title"] as? String, "one")
+        try await socket.sendText(#"{"t":"preview","pane":"2","request":1,"version":0}"#)
+        let preview = try await readJSON(socket)
+        let screen = try XCTUnwrap(preview["screen"] as? [String: Any])
+        XCTAssertEqual(screen["title"] as? String, "three")
+        XCTAssertEqual(session.selectedPaneID, "1")
+        try await socket.sendText(#"{"t":"input","pane":"1","data":"printf 'LOOP_%s\\n' BACK\r"}"#)
+        for _ in 0..<100 where lease.panes[0].snapshot?.text.contains("LOOP_BACK") != true {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(lease.panes[0].snapshot?.text.contains("LOOP_BACK") == true)
+        XCTAssertFalse(lease.panes[1].snapshot?.text.contains("LOOP_BACK") == true)
+    }
+
+    func testBackgroundPreviewDoesNotSelectOrAcknowledgeTheFocusedPane() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let log = InputLog()
+        let panes = ["1", "2"].map { id in
+            RemoteSharedPane(id: id, isSSH: id == "2", input: { text, _ in
+                log.values.append(id + text)
+                return .sent
+            }, readHistory: { $0(nil) })
+        }
+        let (session, url, port) = try await startWaitingMultiSession(tunnel: FakeTunnel(), panes: panes, now: { clock.now })
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(url.fragment))
+        let phone = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        let socket = phone.socket
+        await waitForState(session) { $0 == .awaitingApproval(code: phone.code) }
+        session.updateScreen(try makeSnapshot(title: "front"), appearance: .standard, pane: "1")
+        session.updateScreen(try makeTwoRowSnapshot(title: "back", firstRowText: "B"), appearance: .standard, pane: "2")
+        let preview = #"{"t":"preview","pane":"2","request":1,"version":0}"#
+        try await socket.sendText(preview)
+        try await socket.sendText(#"{"t":"ping"}"#)
+        let ping = try await readJSON(socket)
+        XCTAssertEqual(ping["t"] as? String, "pong")
+        session.allow()
+        _ = try await readJSON(socket)
+        let list = try await readJSON(socket)
+        XCTAssertEqual(list["previews"] as? Bool, true)
+        let listed = try XCTUnwrap(list["items"] as? [[String: Any]])
+        XCTAssertEqual(listed.compactMap { $0["title"] as? String }, ["front", "SSH · back"])
+        let front = try await readJSON(socket)
+        XCTAssertEqual(front["seq"] as? Int, 1)
+        try await socket.sendText(preview)
+        let result = try await readJSON(socket)
+        XCTAssertEqual(result["t"] as? String, "preview")
+        XCTAssertEqual(result["request"] as? Int, 1)
+        let screen = try XCTUnwrap(result["screen"] as? [String: Any])
+        XCTAssertEqual(screen["pane"] as? String, "2")
+        XCTAssertEqual(screen["title"] as? String, "back")
+        XCTAssertEqual(screen["base"] as? Int, 0)
+        XCTAssertEqual(session.selectedPaneID, "1")
+        try await socket.sendText(#"{"t":"input","pane":"2","data":"x"}"#)
+        try await socket.sendText(#"{"t":"input","pane":"1","data":"y"}"#)
+        clock.advance(1)
+        try await socket.sendText(#"{"t":"preview","pane":"2","request":2,"version":1}"#)
+        let same = try await readJSON(socket)
+        XCTAssertEqual(same["status"] as? String, "same")
+        XCTAssertEqual(log.values, ["1y"])
+        try await socket.sendText(preview)
+        try await socket.sendText(#"{"t":"ping"}"#)
+        let rateLimited = try await readJSON(socket)
+        XCTAssertEqual(rateLimited["t"] as? String, "pong")
+        clock.advance(1)
+        session.updateScreen(try makeSnapshot(title: "back", offset: 1), appearance: .standard, pane: "2")
+        try await socket.sendText(preview)
+        let paused = try await readJSON(socket)
+        XCTAssertEqual(paused["status"] as? String, "paused")
+        XCTAssertNil(paused["screen"])
+        session.removePane(id: "2")
+        _ = try await readJSON(socket)
+        clock.advance(1)
+        try await socket.sendText(preview)
+        try await socket.sendText(#"{"t":"ping"}"#)
+        let after = try await readJSON(socket)
+        XCTAssertEqual(after["t"] as? String, "pong")
+    }
+
+    func testDelayedHistoryCannotReturnAfterSwitchingAwayAndBack() async throws {
+        try requireLoopbackBind()
+        var reply: RemoteSharedPane.HistoryReply?
+        let panes = [
+            RemoteSharedPane(id: "1", input: { _, _ in .sent }, readHistory: { reply = $0 }),
+            RemoteSharedPane(id: "2", input: { _, _ in .sent }, history: { nil })
+        ]
+        let (session, url, port) = try await startWaitingMultiSession(tunnel: FakeTunnel(), panes: panes)
+        defer { session.stop() }
+        let paired = try await pairPhone(port: port, token: try XCTUnwrap(url.fragment))
+        let phone = try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket)
+        await waitForState(session) { $0 == .awaitingApproval(code: phone.code) }
+        session.allow()
+        let socket = phone.socket
+        _ = try await readJSON(socket)
+        _ = try await readJSON(socket)
+        try await socket.sendText(#"{"t":"history","pane":"1","historyId":1}"#)
+        for id in ["2", "1"] {
+            try await socket.sendText(#"{"t":"select","pane":"\#(id)"}"#)
+            let list = try await readJSON(socket)
+            XCTAssertEqual(list["active"] as? String, id)
+        }
+        try XCTUnwrap(reply)("old output")
+        try await socket.sendText(#"{"t":"ping"}"#)
+        let after = try await readJSON(socket)
+        XCTAssertEqual(after["t"] as? String, "pong")
+    }
+
     func testMultiPaneSwitchInputHistoryAndRemoval() async throws {
         try requireLoopbackBind()
         let tunnel = FakeTunnel()

@@ -187,6 +187,24 @@ enum RemoteScreen {
         return object
     }
 
+    /// Preview frames are full and bounded independently of the selected stream.
+    /// Oversized terminals remain available by selecting them.
+    static func preview(_ snapshot: Snapshot, appearance: RenderAppearance,
+                        pane: String, version: Int, request: Int) -> Data {
+        let fields: [String: Any] = ["pane": pane, "request": request, "status": "large"]
+        guard (2...320).contains(snapshot.cols), (1...160).contains(snapshot.rows),
+              snapshot.cols * snapshot.rows <= 24_000, snapshot.cells.count <= 24_000 else {
+            return message("preview", fields)
+        }
+        let rows = encodedRows(snapshot, appearance: appearance)
+        var object = commonFields(rows, seq: version, pane: pane)
+        object["base"] = 0
+        object["lines"] = []
+        object["cells"] = rows.cells.flatMap { $0.map { $0.jsonArray() } }
+        let data = message("preview", ["pane": pane, "request": request, "status": "ready", "screen": object])
+        return data.isEmpty || data.count > 524_288 ? message("preview", fields) : data
+    }
+
     private static func full(_ rows: RemoteScreenRows, seq: Int, pane: String?) -> Data {
         var object = commonFields(rows, seq: seq, pane: pane)
         object["base"] = 0
