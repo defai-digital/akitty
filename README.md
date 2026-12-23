@@ -9,7 +9,7 @@ ordinary shells side by side. Local and Linux SSH persistent workspaces keep
 running when you detach, and restore their tabs, splits, focus, and output
 when you attach again. Agent Overview brings reported activity and pending
 requests together, with opt-in native review and human control over terminal
-input. Ordinary terminal panes can also be shared with a phone browser.
+input. Ordinary and persistent workspace panes can also be shared with a phone browser.
 
 **Apple Silicon · macOS 27.2+ · Designed for ProMotion displays · MIT licensed**
 
@@ -17,11 +17,10 @@ input. Ordinary terminal panes can also be shared with a phone browser.
 [Agents](#work-with-ai-agents) · [Phone](#use-a-pane-from-your-phone) · [User guide](docs/USER_GUIDE.md) ·
 [Latest release notes](https://github.com/defai-digital/akitty/releases/latest) · [All documentation](docs/README.md)
 
-AkiTTY 2.8.2 brings independent phone shares, updated macOS menus, and clearer
-compact terminal tabs. Each phone has its own panes, approval and sharing
-controls. Up to four phones can connect at once, and one can use a configured
-Cloudflare address.
-[2.8.2 release notes](docs/releases/2.8.2.md) ·
+AkiTTY 3.0.0 adds phone split and grid views and sharing for persistent
+workspaces. Share selected panes from a detached workspace and reopen the
+same workspace on your Mac.
+[3.0.0 release notes](docs/releases/3.0.0.md) ·
 [Unreleased changes](docs/releases/unreleased.md)
 
 ## Install

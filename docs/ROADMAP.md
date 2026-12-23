@@ -36,6 +36,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Phone Remote Control, eight-pane persistent workspaces, and workspace Shortcuts | 2.8.0 | [2.8.0 notes](releases/2.8.0.md) |
 | Share up to 16 ordinary panes with a phone and reconnect after a brief drop | 2.8.1 | [2.8.1 notes](releases/2.8.1.md) |
 | Independent phone shares, optional fixed address and menu changes | 2.8.2 | [2.8.2 notes](releases/2.8.2.md) |
+| Phone split and grid views, and sharing attached and detached persistent workspaces | 3.0.0 | [3.0.0 notes](releases/3.0.0.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 
