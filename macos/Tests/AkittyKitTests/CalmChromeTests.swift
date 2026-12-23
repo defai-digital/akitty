@@ -573,6 +573,7 @@ final class CalmChromeTests: XCTestCase {
         chip.shortcut = "⌘1"
         chip.activity = .blocked
         let title = try XCTUnwrap(chip.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == chip.label })
+        let shortcut = try XCTUnwrap(chip.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == chip.shortcut })
         for shared in [false, true, false] {
             chip.sharedWithPhone = shared
             for width: CGFloat in [240, 120, 119, 100, 84, 83, 64, 63, 56, 64, 83, 84, 119, 120, 240] {
@@ -587,6 +588,12 @@ final class CalmChromeTests: XCTestCase {
                 }
                 if !chip.sharedMark.isHidden {
                     XCTAssertFalse(title.frame.intersects(chip.sharedMark.frame), context)
+                }
+                XCTAssertEqual(shortcut.isHidden, width < 120, context)
+                if !shortcut.isHidden {
+                    XCTAssertFalse(title.frame.intersects(shortcut.frame), context)
+                    if !chip.activityMark.isHidden { XCTAssertFalse(chip.activityMark.frame.intersects(shortcut.frame), context) }
+                    if !chip.sharedMark.isHidden { XCTAssertFalse(chip.sharedMark.frame.intersects(shortcut.frame), context) }
                 }
                 XCTAssertEqual(chip.sharedMark.isHidden, !shared || width < 64, context)
                 XCTAssertEqual(chip.activityMark.isHidden, width < (shared && width >= 64 ? 84 : 64), context)
