@@ -64,6 +64,7 @@ final class RemoteLiveTunnelTests: XCTestCase {
 
         let code: String
         var socket: URLSessionWebSocketTask?
+        var channel: RemoteSecureChannel?
         if let browserDirectory {
             try qrURL.absoluteString.write(to: browserDirectory.appendingPathComponent("url"), atomically: true, encoding: .utf8)
             code = try await waitFor(timeout: 120, "browser pairing") { () -> String? in
@@ -77,7 +78,7 @@ final class RemoteLiveTunnelTests: XCTestCase {
             pair.httpMethod = "POST"
             pair.setValue("application/json", forHTTPHeaderField: "Content-Type")
             pair.setValue(origin, forHTTPHeaderField: "Origin")
-            pair.httpBody = try JSONSerialization.data(withJSONObject: ["token": token])
+            pair.httpBody = try JSONSerialization.data(withJSONObject: ["token": try RemoteTestPhone.pairingToken(token)])
             let configuration = URLSessionConfiguration.ephemeral
             configuration.httpCookieStorage = HTTPCookieStorage()
             let urlSession = URLSession(configuration: configuration)
@@ -98,8 +99,12 @@ final class RemoteLiveTunnelTests: XCTestCase {
             let task = urlSession.webSocketTask(with: upgrade)
             task.resume()
             socket = task
-            try await task.send(.string(#"{"t":"hello","ticket":"\#(ticket)","v":2}"#))
-            let pending = try await receiveJSON(task)
+            let nonce = RemoteTestPhone.makeNonce()
+            try await task.send(.string(String(decoding: RemoteTestPhone.keyMessage(nonce: nonce), as: UTF8.self)))
+            guard case .string(let reply) = try await task.receive() else { XCTFail("expected the Mac's nonce"); return nil }
+            channel = try RemoteTestPhone.channel(fragment: token, phoneNonce: nonce, reply: Data(reply.utf8))
+            try await send(#"{"t":"hello","ticket":"\#(ticket)","v":2}"#, on: task, channel)
+            let pending = try await receiveJSON(task, channel)
             XCTAssertEqual(pending["t"] as? String, "pending")
             XCTAssertEqual(pending["code"] as? String, code)
         }
@@ -114,35 +119,35 @@ final class RemoteLiveTunnelTests: XCTestCase {
 
         if let socket {
             // The resume token and the pane list arrive before the first screen.
-            var frame = try await receiveJSON(socket)
-            for _ in 0..<8 where frame["t"] as? String != "screen" { frame = try await receiveJSON(socket) }
+            var frame = try await receiveJSON(socket, channel)
+            for _ in 0..<8 where frame["t"] as? String != "screen" { frame = try await receiveJSON(socket, channel) }
             XCTAssertEqual(frame["t"] as? String, "screen")
             let text = ((frame["cells"] as? [[Any]]) ?? []).compactMap { $0[2] as? String }.joined()
             XCTAssertTrue(text.contains("LIVE-OK"), text)
-            try await socket.send(.string(#"{"t":"ack","seq":\#((frame["seq"] as? NSNumber)?.intValue ?? 0)}"#))
-            try await socket.send(.string(#"{"t":"history"}"#))
+            try await send(#"{"t":"ack","seq":\#((frame["seq"] as? NSNumber)?.intValue ?? 0)}"#, on: socket, channel)
+            try await send(#"{"t":"history"}"#, on: socket, channel)
             var historyText: String?
             while historyText == nil {
-                let message = try await receiveJSON(socket)
+                let message = try await receiveJSON(socket, channel)
                 switch message["t"] as? String {
                 case "history":
                     historyText = message["text"] as? String
                 case "screen":
-                    try await socket.send(.string(#"{"t":"ack","seq":\#((message["seq"] as? NSNumber)?.intValue ?? 0)}"#))
+                    try await send(#"{"t":"ack","seq":\#((message["seq"] as? NSNumber)?.intValue ?? 0)}"#, on: socket, channel)
                 default:
                     break
                 }
             }
             XCTAssertTrue(historyText?.contains("HISTORY-LINE-1") ?? false, historyText ?? "nil")
-            try await socket.send(.string(#"{"t":"paste","data":"pasted-from-phone"}"#))
-            try await socket.send(.string(#"{"t":"input","data":"echo phone\r"}"#))
+            try await send(#"{"t":"paste","data":"pasted-from-phone"}"#, on: socket, channel)
+            try await send(#"{"t":"input","data":"echo phone\r"}"#, on: socket, channel)
         }
         _ = try await waitFor(timeout: browserDirectory == nil ? 20 : 120, "phone history, paste and input") { () -> Bool? in
             historyCalls >= 1 && pastes.contains("pasted-from-phone") && inputs.joined().contains("echo phone") ? true : nil
         }
         session.stop()
         if let socket {
-            let end = try await receiveJSON(socket)
+            let end = try await receiveJSON(socket, channel)
             XCTAssertEqual(end["t"] as? String, "end")
             XCTAssertEqual(end["reason"] as? String, "stopped")
         }
@@ -161,11 +166,15 @@ final class RemoteLiveTunnelTests: XCTestCase {
         throw LiveTimeout(what: what)
     }
 
-    private func receiveJSON(_ task: URLSessionWebSocketTask) async throws -> [String: Any] {
+    private func send(_ text: String, on task: URLSessionWebSocketTask, _ channel: RemoteSecureChannel?) async throws {
+        try await task.send(.data(try XCTUnwrap(channel?.seal(Data(text.utf8)))))
+    }
+
+    private func receiveJSON(_ task: URLSessionWebSocketTask, _ channel: RemoteSecureChannel?) async throws -> [String: Any] {
         while true {
             let message = try await task.receive()
-            guard case .string(let text) = message,
-                  let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { continue }
+            guard case .data(let sealed) = message, let plain = channel?.open(sealed),
+                  let object = try JSONSerialization.jsonObject(with: plain) as? [String: Any] else { continue }
             if object["t"] as? String == "pong" { continue }
             return object
         }

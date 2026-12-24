@@ -90,6 +90,7 @@ import AppKit
         case .reconnecting(let deadline):
             let remaining = max(0, deadline.timeIntervalSince(now))
             let seconds = Int(ceil(remaining))
+            if seconds >= 3600 { return "Reconnecting, up to \(seconds / 3600) hr \(seconds % 3600 / 60) min left" }
             return "Reconnecting, up to \(seconds / 60):\(String(format: "%02d", seconds % 60)) left"
         case .publishingAddress(let since):
             let seconds = Int(max(0, now.timeIntervalSince(since)))

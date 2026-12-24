@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreGraphics
 
 extension Notification.Name {
     /// Posted on the main thread after a share's phase or its set of shared panes changes.
@@ -24,6 +25,12 @@ extension Notification.Name {
     private let beginAwake: () -> NSObjectProtocol
     private let endAwake: (NSObjectProtocol) -> Void
     private var awakeActivity: NSObjectProtocol?
+    private let beginKeepAlive: () -> NSObjectProtocol
+    private var keepAliveActivity: NSObjectProtocol?
+    private let isScreenLocked: () -> Bool
+    private var screenLocked = false
+    private var lockObserver: ScreenLockObserver?
+    private var displayAsleep = false
     private let cloudflared: CloudflaredManager
     private var downloadObserver: AnyCancellable?
     /// Replaceable so tests do not open a modal alert.
@@ -40,7 +47,15 @@ extension Notification.Name {
              ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled],
                                                    reason: "Waiting for a Remote Control address")
          },
-         endAwake: @escaping (NSObjectProtocol) -> Void = { ProcessInfo.processInfo.endActivity($0) }) {
+         beginKeepAlive: @escaping () -> NSObjectProtocol = {
+             ProcessInfo.processInfo.beginActivity(options: [.userInitiated],
+                                                   reason: "Keeping a phone connected with Remote Control")
+         },
+         endAwake: @escaping (NSObjectProtocol) -> Void = { ProcessInfo.processInfo.endActivity($0) },
+         isScreenLocked: @escaping () -> Bool = {
+             let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+             return session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+         }) {
         let cloudflared = cloudflared ?? .shared
         self.candidates = candidates
         self.makeTunnel = makeTunnel
@@ -50,6 +65,8 @@ extension Notification.Name {
         self.makeReadiness = makeReadiness
         self.beginAwake = beginAwake
         self.endAwake = endAwake
+        self.beginKeepAlive = beginKeepAlive
+        self.isScreenLocked = isScreenLocked
         self.cloudflared = cloudflared
         cloudflared.pathsInUse = { [weak self] in
             guard let self else { return [] }
@@ -304,6 +321,8 @@ extension Notification.Name {
         } else if observers.isEmpty {
             installObservers()
         }
+        // A share that starts while nobody is at the Mac is view only from its first frame.
+        updateViewOnly()
         notifyChange()
     }
 
@@ -319,6 +338,24 @@ extension Notification.Name {
             awakeActivity = nil
             endAwake(activity)
         }
+        // An idle Mac would otherwise sleep or slow the app down and drop the phone.
+        if shares.contains(where: \.staysWhileLocked) {
+            if keepAliveActivity == nil { keepAliveActivity = beginKeepAlive() }
+        } else if let activity = keepAliveActivity {
+            keepAliveActivity = nil
+            endAwake(activity)
+        }
+    }
+
+    /// Nobody is at the Mac: end the shares that were not asked to stay and stop input to the rest.
+    private func macWentAway() {
+        backgroundSelection?.cancel()
+        for share in shares where !share.staysWhileLocked { share.stop() }
+        updateViewOnly()
+    }
+
+    private func updateViewOnly() {
+        for share in shares { share.setViewOnly(screenLocked || displayAsleep) }
     }
 
     private func notifyChange() {
@@ -331,23 +368,60 @@ extension Notification.Name {
             MainActor.assumeIsolated { self?.stop() }
         }
         let workspace = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
-                     NSWorkspace.sessionDidResignActiveNotification] {
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             observers.append(workspace.addObserver(forName: name, object: nil, queue: .main, using: handler))
         }
-        observers.append(DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"),
-                                                                              object: nil, queue: .main, using: handler))
+        screenLocked = isScreenLocked()
+        displayAsleep = false
+        func observe(_ center: NotificationCenter, _ name: Notification.Name,
+                     _ body: @escaping @MainActor (RemoteControlController) -> Void) {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { if let self { body(self) } }
+            })
+        }
+        observe(workspace, NSWorkspace.screensDidSleepNotification) { $0.displayAsleep = true; $0.macWentAway() }
+        observe(workspace, NSWorkspace.screensDidWakeNotification) {
+            $0.displayAsleep = false
+            // The lock can start with the display off; never trust a wake alone to allow typing.
+            $0.screenLocked = $0.screenLocked || $0.isScreenLocked()
+            $0.updateViewOnly()
+        }
+        lockObserver = ScreenLockObserver { [weak self] in self?.screenLockChanged($0) }
+    }
+
+    /// Internal so tests need not post the real system notification, which other apps act on.
+    func screenLockChanged(_ locked: Bool) {
+        screenLocked = locked
+        if locked { macWentAway() } else { updateViewOnly() }
     }
 
     private func removeObservers() {
         let workspace = NSWorkspace.shared.notificationCenter
-        let distributed = DistributedNotificationCenter.default()
-        for token in observers {
-            workspace.removeObserver(token)
-            distributed.removeObserver(token)
-        }
+        for token in observers { workspace.removeObserver(token) }
         observers.removeAll()
+        lockObserver = nil
     }
+}
+
+/// Reports screen lock and unlock at once. The block-based API may hold distributed notifications
+/// back while the app is in the background, and input from a phone must stop as soon as the Mac locks.
+@MainActor private final class ScreenLockObserver: NSObject {
+    private let onChange: (Bool) -> Void
+
+    init(onChange: @escaping (Bool) -> Void) {
+        self.onChange = onChange
+        super.init()
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(self, selector: #selector(locked), name: Notification.Name("com.apple.screenIsLocked"),
+                           object: nil, suspensionBehavior: .deliverImmediately)
+        center.addObserver(self, selector: #selector(unlocked), name: Notification.Name("com.apple.screenIsUnlocked"),
+                           object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    deinit { DistributedNotificationCenter.default().removeObserver(self) }
+
+    @objc private func locked() { onChange(true) }
+    @objc private func unlocked() { onChange(false) }
 }
 
 /// Carries tunnels across `DispatchQueue.concurrentPerform`'s @Sendable closure.

@@ -166,6 +166,7 @@ private final class UpgradeDelegate: RemoteLoopbackServerDelegate, @unchecked Se
     func didOpenWebSocket(id: ConnectionID) { opened.signal() }
 
     func didReceiveText(id: ConnectionID, _ text: String) {}
+    func didReceiveBinary(id: ConnectionID, _ data: Data) {}
 
     func didCloseWebSocket(id: ConnectionID) {}
 }

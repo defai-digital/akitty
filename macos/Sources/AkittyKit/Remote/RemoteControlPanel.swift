@@ -30,6 +30,7 @@ struct RemotePaneItem {
     var onClose: (() -> Void)?
     var onTogglePane: ((ObjectIdentifier, Bool) -> Void)?
     var onRefreshPanes: (() -> Void)?
+    var onKeepConnected: ((Bool) -> Void)?
 
     private let spinner = NSProgressIndicator()
     private let startingLabel = NSTextField(labelWithString: "Starting a Cloudflare tunnel…")
@@ -42,7 +43,7 @@ struct RemotePaneItem {
     private let allowButton = NSButton(title: "Allow", target: nil, action: nil)
     private let denyButton = NSButton(title: "Deny", target: nil, action: nil)
     private let liveLabel = NSTextField(labelWithString: "Phone connected. It can see the checked panes and their last 200 lines, and type or paste into them.")
-    private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected. Waiting up to 2 minutes for it to reconnect.")
+    private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected or asleep. It reconnects by itself when the page is open again.")
     private let failureLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
     private let useTemporaryButton = NSButton(title: "Use Temporary Address", target: nil, action: nil)
@@ -55,10 +56,13 @@ struct RemotePaneItem {
     private let downloadingLabel = NSTextField(labelWithString: "Downloading cloudflared…")
     private let downloadErrorLabel = NSTextField(labelWithString: "")
     private let retryDownloadButton = NSButton(title: "Retry download", target: nil, action: nil)
-    private let footnote = NSTextField(labelWithString: "Cloudflare can read this session while it is shared.")
+    private let footnote = NSTextField(labelWithString: "Your screen and typing are encrypted between this Mac and the phone. Cloudflare delivers the phone page and can see when data is sent.")
     private let stopButton = NSButton(title: "Stop Sharing", target: nil, action: nil)
     private let closeButton = NSButton(title: "Close", target: nil, action: nil)
     private let sharedPanesLabel = NSTextField(labelWithString: "Shared panes")
+    private let keepButton = NSButton(checkboxWithTitle: "Keep sharing for up to 8 hours", target: nil, action: nil)
+    private let keepDetail = NSTextField(labelWithString: "Sharing also continues while this Mac is locked. The phone still sees new output but cannot type until you unlock. Otherwise sharing ends after 1 hour or when the Mac locks.")
+    private let keepGroup = NSStackView()
     private let panesStack = NSStackView()
     private let panesGroup = NSStackView()
 
@@ -128,7 +132,7 @@ struct RemotePaneItem {
         publishTimer?.invalidate()
         publishTimer = nil
         for group in [startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup,
-                      failureGroup, installGroup, panesGroup] {
+                      failureGroup, installGroup, panesGroup, keepGroup] {
             group.isHidden = true
         }
         retryButton.isHidden = true
@@ -154,14 +158,18 @@ struct RemotePaneItem {
             spinner.startAnimation(nil)
         case .waitingForScan(let url):
             qrGroup.isHidden = false
+            keepGroup.isHidden = false
             qrImageView.image = Self.qrImage(for: url)
         case .awaitingApproval(let code):
             approvalGroup.isHidden = false
+            keepGroup.isHidden = false
             codeLabel.stringValue = code
         case .live:
             liveGroup.isHidden = false
+            keepGroup.isHidden = false
         case .reconnecting:
             reconnectingGroup.isHidden = false
+            keepGroup.isHidden = false
         case .failed(let message):
             panesVisible = false
             isFailedState = true
@@ -408,7 +416,7 @@ struct RemotePaneItem {
         }
         for field in [startingLabel, publishingLabel, publishingDetailLabel, scanLabel, approvalLabel, liveLabel,
                       reconnectingLabel, failureLabel, installLabel, downloadExplanation, downloadingLabel,
-                      downloadErrorLabel, footnote, sharedPanesLabel] {
+                      downloadErrorLabel, footnote, sharedPanesLabel, keepDetail] {
             configure(field)
         }
         // Monospaced digits keep the elapsed time from shifting the sentence as it counts up.
@@ -420,6 +428,11 @@ struct RemotePaneItem {
         openOnMac.isHidden = true
         openOnMac.toolTip = "Stop sharing and open the entire workspace on this Mac."
         sharedPanesLabel.alignment = .left
+        keepDetail.alignment = .left
+        keepDetail.font = .systemFont(ofSize: 11)
+        keepDetail.textColor = .secondaryLabelColor
+        keepButton.target = self
+        keepButton.action = #selector(keepConnectedChanged)
         configure(codeLabel, size: 44, weight: .bold)
         codeLabel.font = .monospacedDigitSystemFont(ofSize: 44, weight: .bold)
         codeLabel.isSelectable = true
@@ -514,6 +527,12 @@ struct RemotePaneItem {
         panesGroup.addArrangedSubview(sharedPanesLabel)
         panesGroup.addArrangedSubview(panesStack)
 
+        keepGroup.orientation = .vertical
+        keepGroup.alignment = .leading
+        keepGroup.spacing = 4
+        keepGroup.addArrangedSubview(keepButton)
+        keepGroup.addArrangedSubview(keepDetail)
+
         failureGroup.orientation = .vertical
         failureGroup.alignment = .centerX
         failureGroup.addArrangedSubview(failureLabel)
@@ -546,7 +565,7 @@ struct RemotePaneItem {
         failureButtons.alignment = .centerY
         failureButtons.spacing = 10
         let root = NSStackView(views: [backgroundLabel, startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup,
-                                       reconnectingGroup, panesGroup, failureGroup, installGroup, failureButtons,
+                                       reconnectingGroup, panesGroup, keepGroup, failureGroup, installGroup, failureButtons,
                                        footnote, openOnMac, stopButton, closeButton])
         root.orientation = .vertical
         root.alignment = .centerX
@@ -579,6 +598,7 @@ struct RemotePaneItem {
             downloadErrorLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadProgress.widthAnchor.constraint(equalToConstant: 120),
             footnote.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            keepDetail.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             panesGroup.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             panesStack.widthAnchor.constraint(lessThanOrEqualToConstant: 320)
         ])
@@ -619,6 +639,9 @@ struct RemotePaneItem {
     @objc private func retryClicked() { onRetry?() }
     @objc private func useTemporaryClicked() { onUseTemporaryAddress?() }
     @objc private func downloadClicked() { onDownload?() }
+    @objc private func keepConnectedChanged() {
+        onKeepConnected?(keepButton.state == .on)
+    }
     @objc private func paneToggled(_ sender: NSButton) {
         guard sender.tag >= 0, sender.tag < paneItems.count else { return }
         let item = paneItems[sender.tag]

@@ -539,9 +539,12 @@ shells, tabs, and scrollback available next time you show it.
 ## Use a terminal from your phone
 
 Suppose you started a test suite and want to follow its progress alongside
-a server log. Leave the Mac awake and unlocked with AkiTTY running. Your
-phone can use a different network. Cloudflare handles the connection and can
-read the screen, History, and anything you type or paste.
+a server log. Leave the Mac awake with AkiTTY running. Your
+phone can use a different network. Cloudflare carries the connection, and the
+screen, History and typing are encrypted between the Mac and the phone. If the
+phone sleeps, open the page again and it reconnects. To keep watching while the
+Mac is locked, check [**Keep sharing for up to 8
+hours**](REMOTE_CONTROL.md#keep-sharing-for-longer) in the panel.
 
 On a phone or tablet, **Text** wraps output to fit by default, and **Screen** shows the Mac layout.
 

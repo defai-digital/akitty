@@ -10,6 +10,8 @@ export const MAX_PASTE_FRAME_BYTES = 60000;
 export const MAX_PANES = 16;
 export const MAX_PANE_ID = 64;
 export const MAX_RESUME_TOKEN = 128;
+export const DEFAULT_GRACE = 120;
+export const MAX_GRACE = 28800;
 
 export type EndReason = 'stopped' | 'denied' | 'expired' | 'closed' | 'replaced' | 'error';
 
@@ -65,6 +67,12 @@ export interface PongMessage {
 export interface ResumeMessage {
   t: 'resume';
   token: string;
+  grace?: number;
+}
+
+export interface AccessMessage {
+  t: 'access';
+  input: boolean;
 }
 
 export interface ResumedMessage {
@@ -109,6 +117,7 @@ export type ServerMessage =
   | ScreenMessage
   | NoticeMessage
   | PongMessage
+  | AccessMessage
   | ResumeMessage
   | ResumedMessage
   | EndMessage
@@ -301,6 +310,10 @@ export function parseServerMessage(text: string): ServerMessage | null {
   } catch {
     return null;
   }
+  return parseServerValue(raw);
+}
+
+export function parseServerValue(raw: unknown): ServerMessage | null {
   if (!isRecord(raw)) return null;
   switch (raw.t) {
     case 'pending':
@@ -324,9 +337,13 @@ export function parseServerMessage(text: string): ServerMessage | null {
     }
     case 'pong':
       return { t: 'pong' };
+    case 'access':
+      return isBoolean(raw.input) ? { t: 'access', input: raw.input } : null;
     case 'resume':
       if (!isString(raw.token) || raw.token.length < 1 || raw.token.length > MAX_RESUME_TOKEN) return null;
-      return { t: 'resume', token: raw.token };
+      if (raw.grace === undefined) return { t: 'resume', token: raw.token };
+      if (!isInteger(raw.grace, DEFAULT_GRACE, MAX_GRACE)) return null;
+      return { t: 'resume', token: raw.token, grace: raw.grace };
     case 'resumed':
       return { t: 'resumed' };
     case 'end':

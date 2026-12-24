@@ -313,7 +313,7 @@ extension AkittyApplication {
             let review = NSAlert()
             review.window.identifier = NSUserInterfaceItemIdentifier("background-review")
             review.messageText = "Share panes in \(entry.name) on \(host ?? "this Mac")?"
-            review.informativeText = "Select one or more panes. After you approve pairing, the phone can type and see each selected screen and its last 200 lines. Cloudflare can read this traffic. Agent requests stay off. Stop sharing to change panes."
+            review.informativeText = "Select one or more panes. After you approve pairing, the phone can type and see each selected screen and its last 200 lines. The screen and typing are encrypted between the Mac and the phone. Agent requests stay off. Stop sharing to change panes."
             let boxes = layout.tabs.enumerated().flatMap { index, tab in
                 tab.panes.map { id in
                     let box = NSButton(checkboxWithTitle: "Tab \(index + 1) · Pane \(id)", target: nil, action: nil)

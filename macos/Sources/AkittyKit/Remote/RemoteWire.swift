@@ -171,8 +171,8 @@ enum RemoteWebSocket {
     }
 
     /// Decode one client frame. Client frames must be masked and unfragmented; the remote
-    /// protocol carries only single text frames, so anything else closes with the closest
-    /// RFC 6455 status code.
+    /// protocol carries only single text and binary frames, so anything else closes with the
+    /// closest RFC 6455 status code.
     static func decode(_ buffer: Data, maxPayload: Int = 65536) -> Decode {
         let bytes = Array(buffer)
         guard bytes.count >= 2 else { return .incomplete }
@@ -187,8 +187,9 @@ enum RemoteWebSocket {
         if !masked { return .failure(1002) }
         let opcode: Opcode
         switch opcodeBits {
-        case 0, 2: return .failure(1003)
+        case 0: return .failure(1003)
         case 1: opcode = .text
+        case 2: opcode = .binary
         case 8: opcode = .close
         case 9: opcode = .ping
         case 10: opcode = .pong

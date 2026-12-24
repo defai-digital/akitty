@@ -37,6 +37,7 @@ what each feature is tested against, see [compatibility](COMPATIBILITY.md).
 | Share up to 16 ordinary panes with a phone and reconnect after a brief drop | 2.8.1 | [2.8.1 notes](releases/2.8.1.md) |
 | Independent phone shares, optional fixed address and menu changes | 2.8.2 | [2.8.2 notes](releases/2.8.2.md) |
 | Phone split and grid views, and sharing attached and detached persistent workspaces | 3.0.0 | [3.0.0 notes](releases/3.0.0.md) |
+| Phone screen fitting, cursor tracking and wrapped **Text** view | 3.0.1, 3.0.2 | [3.0.1 notes](releases/3.0.1.md) · [3.0.2 notes](releases/3.0.2.md) |
 
 See the [release notes](releases/) for the exact version of each change.
 
@@ -85,6 +86,17 @@ for individual remote Bash hooks. The local agent socket stays private to
 this Mac. Remote command dispatch and input leases remain out of scope
 for the permission channel.
 
+### Candidates: Remote Control
+
+Neither item is scheduled.
+
+- **Notifications.** Tell the phone when a job finishes or an agent waits. An
+  iPhone allows web notifications only for a page added to the Home Screen, and
+  that needs a fixed address.
+- **Approving agent requests from the phone.** Approvals happen only on the Mac
+  today. A phone version would allow or deny one request at a time, never
+  **Always Allow**, and never while the Mac is locked.
+
 ### P1: accessibility
 
 Agent Overview, approval sheets, and terminal text are exposed through AppKit
@@ -121,7 +133,7 @@ verification. SSH review and Web distribution have separate release decisions.
 | [Review locally](USER_GUIDE.md#review-requests-in-a-local-workspace) | Opt in when attaching. Check the target pane, deny, approve once or reclaim input. | **Run Once** queues input at an idle prompt. **Allow Once** answers an agent's permission request. Neither confirms execution. |
 | [Review over SSH](USER_GUIDE.md#review-a-remote-bash-permission-request) | In Preview, configure the Claude Code or Codex Bash hook on the trusted Linux host. Choose **Review This Pane** on the Mac. | Review covers one selected pane. Detach, reclaim or disconnect stops it. Start again explicitly. |
 | [Check a receipt](USER_GUIDE.md#find-a-request-and-check-its-receipt) | For a request from this launch, re-enable review in the original workspace or SSH pane to check delivery. | Optional local summaries omit commands, paths, hostnames and workspace names. They support neither receipt checks nor retries. Up to 1,024 are kept for 30 days. |
-| [Share a pane with a phone](USER_GUIDE.md#use-a-terminal-from-your-phone) | **Remote Control…** shares up to 16 panes per phone with up to 4 phones at once. Each phone has its own QR code, 6-digit confirmation and Cloudflare quick tunnel. One phone at a time can use a fixed address on your own Cloudflare domain instead. Choose ordinary panes and attached local or SSH workspace panes and display up to four together. Use **Share Detached Workspace…** to reserve a workspace for a phone without a terminal window. | Only the Mac can choose a workspace. Background shares keep a fixed set of panes. A pane is on one phone at a time. One phone per share. Cloudflare can read the session. Typing and paste wait while an agent holds input. |
+| [Share a pane with a phone](USER_GUIDE.md#use-a-terminal-from-your-phone) | **Remote Control…** shares up to 16 panes per phone with up to 4 phones at once. Each phone has its own QR code, 6-digit confirmation and Cloudflare quick tunnel. One phone at a time can use a fixed address on your own Cloudflare domain instead. Choose ordinary panes and attached local or SSH workspace panes and display up to four together. Use **Share Detached Workspace…** to reserve a workspace for a phone without a terminal window. | Only the Mac can choose a workspace. Background shares keep a fixed set of panes. A pane is on one phone at a time. One phone per share. Cloudflare cannot read the session but delivers the phone page. Typing and paste wait while an agent holds input. |
 | [Embed the Web terminal](../packages/akitty-web/README.md#reproduce-a-desktop-source-import) | Pin a private source export or build a standalone browser module from the shared VT engine. | The host owns the PTY and permission decisions. Public package distribution requires approval. |
 
 Shortcuts can open the attachment picker, list, inspect and focus panes.

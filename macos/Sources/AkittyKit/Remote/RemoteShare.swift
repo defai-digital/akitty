@@ -93,6 +93,15 @@ func loadRemoteAsset(_ name: String) -> Data? {
     var isActive: Bool { hasActiveShare }
     /// The active share's state, or nil when nothing is shared.
     var state: RemoteShareSession.State? { hasActiveShare ? session?.state : nil }
+    /// Whether this share outlives a lock: the user asked for it and approved the phone.
+    var staysWhileLocked: Bool {
+        guard let session, session.keepsConnected else { return false }
+        switch session.state {
+        case .live, .reconnecting: return true
+        default: return false
+        }
+    }
+    func setViewOnly(_ viewOnly: Bool) { session?.viewOnly = viewOnly }
     var paneCount: Int { hasActiveShare ? session?.paneIDs.count ?? 0 : 0 }
     var isPanelVisible: Bool { panel?.isVisible == true }
     /// Whether a session object exists, including a failed one whose panel explains it.
@@ -281,6 +290,10 @@ func loadRemoteAsset(_ name: String) -> Data? {
         panel.onClose = { [weak self] in self?.panelClosed() }
         panel.onTogglePane = { [weak self] identifier, share in self?.togglePane(identifier, share: share) }
         panel.onRefreshPanes = { [weak self] in self?.refreshPanelPanes() }
+        panel.onKeepConnected = { [weak self] keep in
+            self?.session?.keepsConnected = keep
+            self?.notifyChange()
+        }
         self.panel = panel
         for assignment in assignments {
             attachCallbacks(for: assignment.terminal, id: assignment.id)
@@ -441,6 +454,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
             panel.onClose = nil
             panel.onTogglePane = nil
             panel.onRefreshPanes = nil
+            panel.onKeepConnected = nil
             panel.delegate = nil
             panel.orderOut(nil)
             panel.close()

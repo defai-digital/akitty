@@ -16,6 +16,7 @@ private final class RawSocket: @unchecked Sendable {
     private var fd: Int32
     private let queue = DispatchQueue(label: "akitty.tests.remote.socket")
     private var inbox: [UInt8] = []
+    private var channel: RemoteSecureChannel?
 
     init(port: UInt16) throws {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
@@ -78,7 +79,25 @@ private final class RawSocket: @unchecked Sendable {
     }
 
     func sendText(_ text: String) async throws {
-        let frame = Self.clientFrame(opcode: 1, payload: Data(text.utf8))
+        let frame: Data
+        if let channel {
+            frame = Self.clientFrame(opcode: 2, payload: try XCTUnwrap(channel.seal(Data(text.utf8))))
+        } else {
+            frame = Self.clientFrame(opcode: 1, payload: Data(text.utf8))
+        }
+        try await sendFrame(frame)
+    }
+
+    /// Swap nonces so that `sendText` and `readFrame` carry the encrypted protocol from here on.
+    func secure(fragment: String) throws {
+        let nonce = RemoteTestPhone.makeNonce()
+        try writeSync(Self.clientFrame(opcode: 1, payload: RemoteTestPhone.keyMessage(nonce: nonce)))
+        let reply = try readFrameSync()
+        XCTAssertEqual(reply.0, 1)
+        channel = try RemoteTestPhone.channel(fragment: fragment, phoneNonce: nonce, reply: reply.1)
+    }
+
+    func sendFrame(_ frame: Data) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 do {
@@ -135,10 +154,12 @@ private final class RawSocket: @unchecked Sendable {
             for index in payload.indices { payload[index] ^= mask[index & 3] }
         }
         inbox.removeFirst(offset + length)
+        // Callers see the message as the text it was before sealing.
+        if opcode == 2, let channel { return (1, try XCTUnwrap(channel.open(Data(payload)))) }
         return (opcode, Data(payload))
     }
 
-    private static func clientFrame(opcode: UInt8, payload: Data, mask: [UInt8] = [0x12, 0x34, 0x56, 0x78]) -> Data {
+    static func clientFrame(opcode: UInt8, payload: Data, mask: [UInt8] = [0x12, 0x34, 0x56, 0x78]) -> Data {
         var frame = Data([0x80 | opcode])
         let count = payload.count
         if count <= 125 {
@@ -322,6 +343,9 @@ private func openRawWebSocket(port: UInt16, raw: String) async throws -> (socket
                     header.append(try socket.readChunkSync())
                 }
                 let response = try RawHTTPResponse(header)
+                if response.status == 101, let fragment = RemoteTestPhone.fragment(forUpgrade: raw) {
+                    try socket.secure(fragment: fragment)
+                }
                 continuation.resume(returning: (socket, response))
             } catch {
                 continuation.resume(throwing: error)
@@ -506,11 +530,12 @@ final class RemoteShareTests: XCTestCase {
     private func pairPhone(port: UInt16, token: String) async throws -> (cookie: String, ticket: String, code: String) {
         let pairHeaders = [("Content-Type", "application/json"), ("Origin", tunnelOrigin)]
         let paired = try await sendRawHTTP(port: port, raw: httpRequest("POST", "/pair", host: tunnelHost,
-                                                                          headers: pairHeaders, body: "{\"token\":\"\(token)\"}"))
+                                                                          headers: pairHeaders, body: "{\"token\":\"\(try RemoteTestPhone.pairingToken(token))\"}"))
         XCTAssertEqual(paired.status, 200)
         let cookieHeader = try XCTUnwrap(paired.headers["set-cookie"])
         let cookie = try XCTUnwrap(cookieHeader.components(separatedBy: ";").first?
             .split(separator: "=", maxSplits: 1).last.map(String.init))
+        RemoteTestPhone.remember(cookie: cookie, fragment: token)
         let pairBody = try XCTUnwrap(JSONSerialization.jsonObject(with: paired.body) as? [String: Any])
         return (cookie: cookie, ticket: try XCTUnwrap(pairBody["ticket"] as? String),
                 code: try XCTUnwrap(pairBody["code"] as? String))
@@ -596,7 +621,9 @@ final class RemoteShareTests: XCTestCase {
         let port = try XCTUnwrap(tunnel.port)
         XCTAssertEqual(qrURL.scheme, "https")
         XCTAssertEqual(qrURL.host, tunnelHost)
-        let token = try XCTUnwrap(qrURL.fragment)
+        let fragment = try XCTUnwrap(qrURL.fragment)
+        let token = try RemoteTestPhone.pairingToken(fragment)
+        XCTAssertNotEqual(token, fragment, "the phone must not send the QR secret")
         XCTAssertEqual(token.utf8.count, 43)
         XCTAssertTrue(token.utf8.allSatisfy { byte in
             (byte >= 0x30 && byte <= 0x39) || (byte >= 0x41 && byte <= 0x5a) || (byte >= 0x61 && byte <= 0x7a)
@@ -644,6 +671,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(ticket.utf8.count, 43)
         XCTAssertEqual(code.count, 6)
         XCTAssertTrue(code.allSatisfy { $0.isNumber })
+        RemoteTestPhone.remember(cookie: cookie, fragment: fragment)
         XCTAssertTrue(isWaitingForScan(session.state), "pairing does not approve the phone before hello")
 
         let secondPair = try await sendRawHTTP(port: port, raw: httpRequest("POST", "/pair", host: tunnelHost, headers: pairHeaders,
@@ -896,7 +924,7 @@ final class RemoteShareTests: XCTestCase {
             return .sent
         })
         defer { inputSession.stop() }
-        inputClock.advance(RemotePairing.sessionIdleLimit + 1)
+        inputClock.advance(RemotePairing.sessionLifetime + 1)
         try await inputSocket.sendText("{\"t\":\"input\",\"data\":\"x\"}")
         await waitForState(inputSession) { $0 == .ended(.expired) }
         XCTAssertEqual(inputSession.state, .ended(.expired))
@@ -905,7 +933,7 @@ final class RemoteShareTests: XCTestCase {
         let screenClock = TestClock()
         let (screenSession, _, _, _, _) = try await connectLive(now: { screenClock.now })
         defer { screenSession.stop() }
-        screenClock.advance(RemotePairing.sessionIdleLimit + 1)
+        screenClock.advance(RemotePairing.sessionLifetime + 1)
         screenSession.updateScreen(try makeSnapshot(title: "late"), appearance: .standard)
         XCTAssertEqual(screenSession.state, .ended(.expired))
     }
@@ -946,7 +974,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(session.state, .live)
     }
 
-    func testNoAckForSixtySecondsEndsSessionWithError() async throws {
+    func testNoAckForSixtySecondsAsksThePhoneToReconnect() async throws {
         try requireLoopbackBind()
         let clock = TestClock()
         let (session, _, socket, _, _) = try await connectLive(now: { clock.now })
@@ -965,7 +993,7 @@ final class RemoteShareTests: XCTestCase {
         let pong = try await readJSON(socket)
         XCTAssertEqual(pong["t"] as? String, "pong")
         session.checkExpiry()
-        XCTAssertEqual(session.state, .ended(.error))
+        guard case .reconnecting = session.state else { return XCTFail("a stalled phone may come back") }
     }
 
     func testTunnelExitFailsWaitingForScanSession() async throws {
@@ -1086,6 +1114,7 @@ final class RemoteShareTests: XCTestCase {
             func shouldUpgrade(request: RemoteHTTPRequest) -> Bool { true }
             func didOpenWebSocket(id: ConnectionID) { self.id = id; opened.signal() }
             func didReceiveText(id: ConnectionID, _ text: String) {}
+            func didReceiveBinary(id: ConnectionID, _ data: Data) {}
             func didCloseWebSocket(id: ConnectionID) {}
         }
         let delegate = Delegate()
@@ -1104,7 +1133,7 @@ final class RemoteShareTests: XCTestCase {
         let blocker = try RawSocket(port: port)
         try blocker.writeSync(Data(httpRequest("GET", "/", host: tunnelHost).utf8))
         XCTAssertEqual(delegate.blocked.wait(timeout: .now() + 2), .success)
-        server?.send(Data("end".utf8), on: id)
+        server?.send(Data("end".utf8), as: .text, on: id)
         server?.close(id, code: 1000, reason: "")
         server?.stop()
         server = nil
@@ -2699,7 +2728,7 @@ final class RemoteShareTests: XCTestCase {
 
         connected.socket.disconnect()
         await waitForReconnecting(session)
-        XCTAssertEqual(session.state, .reconnecting(deadline: clock.now.addingTimeInterval(120)))
+        guard case .reconnecting = session.state else { return XCTFail("expected reconnecting") }
         XCTAssertEqual(session.selectedPaneID, "2")
 
         // Per-pane screens keep updating in memory while the share waits for the phone.
@@ -2738,7 +2767,7 @@ final class RemoteShareTests: XCTestCase {
         defer { live.session.stop() }
         live.socket.disconnect()
         await waitForReconnecting(live.session)
-        let deadline = clock.now.addingTimeInterval(120)
+        let deadline = clock.now.addingTimeInterval(RemotePairing.sessionLifetime)
         XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
 
         let wrong = try await openRawWebSocket(
@@ -2790,14 +2819,14 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(panes["t"] as? String, "panes")
     }
 
-    func testReconnectDeadlineEndsClosedAndPairedAtCleared() async throws {
+    func testSleepingPhoneMayReturnUntilTheShareEnds() async throws {
         try requireLoopbackBind()
         let clock = TestClock()
         let live = try await connectLiveDetailed(now: { clock.now })
         defer { live.session.stop() }
         live.socket.disconnect()
         await waitForReconnecting(live.session)
-        let deadline = clock.now.addingTimeInterval(120)
+        let deadline = clock.now.addingTimeInterval(RemotePairing.sessionLifetime)
         XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
 
         // Past the 60 s ticket TTL, a hello'd share must not expire for ticket TTL.
@@ -2805,23 +2834,23 @@ final class RemoteShareTests: XCTestCase {
         live.session.checkExpiry()
         XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
 
-        clock.advance(58)
+        clock.advance(RemotePairing.sessionLifetime - 62)
         live.session.checkExpiry()
         XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
 
         clock.advance(1)
         live.session.checkExpiry()
-        XCTAssertEqual(live.session.state, .ended(.closed))
+        XCTAssertEqual(live.session.state, .ended(.expired))
     }
 
-    func testIdleCookieExpiryDuringGraceEndsExpired() async throws {
+    func testShareLimitEndsAReconnectingShare() async throws {
         try requireLoopbackBind()
         let clock = TestClock()
         let live = try await connectLiveDetailed(now: { clock.now })
         defer { live.session.stop() }
         live.socket.disconnect()
         await waitForReconnecting(live.session)
-        clock.advance(RemotePairing.sessionIdleLimit + 1)
+        clock.advance(RemotePairing.sessionLifetime + 1)
         live.session.checkExpiry()
         XCTAssertEqual(live.session.state, .ended(.expired))
     }
@@ -2836,7 +2865,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(screen["t"] as? String, "screen")
         live.socket.disconnect()
         await waitForReconnecting(live.session)
-        let deadline = clock.now.addingTimeInterval(120)
+        let deadline = clock.now.addingTimeInterval(RemotePairing.sessionLifetime)
         clock.advance(70)
         live.session.checkExpiry()
         XCTAssertEqual(live.session.state, .reconnecting(deadline: deadline))
@@ -2865,13 +2894,14 @@ final class RemoteShareTests: XCTestCase {
         try requireLoopbackBind()
         let clock = TestClock()
         let live = try await connectLiveDetailed(now: { clock.now })
+        let end = clock.now.addingTimeInterval(RemotePairing.sessionLifetime)
         defer { live.session.stop() }
         clock.advance(44)
         live.session.checkExpiry()
         XCTAssertEqual(live.session.state, .live)
         clock.advance(1)
         live.session.checkExpiry()
-        XCTAssertEqual(live.session.state, .reconnecting(deadline: clock.now.addingTimeInterval(120)))
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: end))
         let close = try await readClose(live.socket)
         XCTAssertEqual(close.code, 1001)
         XCTAssertEqual(close.reason, "timeout")
@@ -2881,6 +2911,7 @@ final class RemoteShareTests: XCTestCase {
         try requireLoopbackBind()
         let clock = TestClock()
         let live = try await connectLiveDetailed(now: { clock.now })
+        let end = clock.now.addingTimeInterval(RemotePairing.sessionLifetime)
         defer { live.session.stop() }
         clock.advance(44)
         try await live.socket.sendText("{\"t\":\"ping\"}")
@@ -2891,7 +2922,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(live.session.state, .live)
         clock.advance(1)
         live.session.checkExpiry()
-        XCTAssertEqual(live.session.state, .reconnecting(deadline: clock.now.addingTimeInterval(120)))
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: end))
     }
 
     func testCandidateSupersedesOwnerAndSecondCandidateConflicts() async throws {
@@ -2955,5 +2986,188 @@ final class RemoteShareTests: XCTestCase {
         let resumedNotice = try await readJSON(socket)
         XCTAssertEqual(resumedNotice["t"] as? String, "notice")
         XCTAssertEqual(resumedNotice["text"] as? String, "The Mac is showing scrollback. The phone view is paused.")
+    }
+
+    func testEncryptionIsRequiredOnEverySocket() async throws {
+        try requireLoopbackBind()
+        let live = try await connectLiveDetailed()
+        defer { live.session.stop() }
+
+        // Plaintext, even a correct resume hello, never reaches the protocol.
+        let plain = RawSocket.clientFrame(opcode: 1, payload: Data("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}".utf8))
+        let candidate = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        try await candidate.socket.sendFrame(plain)
+        let rejected = try await readClose(candidate.socket)
+        XCTAssertEqual(rejected.code, 1002)
+        XCTAssertEqual(live.session.state, .live, "a bad second socket must not disturb the phone")
+
+        // Damage on the live socket costs a reconnect, not the share.
+        try await live.socket.sendFrame(RawSocket.clientFrame(opcode: 2, payload: Data(repeating: 7, count: 40)))
+        await waitForReconnecting(live.session)
+        let back = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        try await back.socket.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}")
+        let resumed = try await readJSON(back.socket)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        XCTAssertEqual(live.session.state, .live)
+    }
+
+    func testKeepSharingExtendsTheLimitAndTellsThePhone() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let start = clock.now
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        clock.advance(600)
+        // The fake clock jumped, so show the phone is still there before the limit is checked.
+        try await live.socket.sendText("{\"t\":\"ping\"}")
+        let alive = try await readJSON(live.socket)
+        XCTAssertEqual(alive["t"] as? String, "pong")
+        live.session.keepsConnected = true
+        let extended = try await readJSON(live.socket)
+        XCTAssertEqual(extended["t"] as? String, "resume")
+        XCTAssertEqual(extended["token"] as? String, live.resumeToken)
+        XCTAssertEqual((extended["grace"] as? NSNumber)?.intValue, 8 * 3600 - 600)
+
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: start.addingTimeInterval(8 * 3600)))
+        live.session.keepsConnected = false
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: start.addingTimeInterval(3600)))
+
+        // The phone missed that change, so it hears the new limit when it returns.
+        let back = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        try await back.socket.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}")
+        let resumed = try await readJSON(back.socket)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        let shortened = try await readJSON(back.socket)
+        XCTAssertEqual(shortened["t"] as? String, "resume")
+        XCTAssertEqual((shortened["grace"] as? NSNumber)?.intValue, 3000)
+
+        // Skip the panes and screen that follow a resume.
+        func next(_ type: String) async throws -> [String: Any] {
+            while true {
+                let message = try await readJSON(back.socket)
+                if message["t"] as? String == type { return message }
+            }
+        }
+        live.session.keepsConnected = true
+        _ = try await next("resume")
+        clock.advance(3600)
+        try await back.socket.sendText("{\"t\":\"ping\"}")
+        _ = try await next("pong")
+        live.session.keepsConnected = false
+        XCTAssertEqual(live.session.state, .ended(.expired), "one hour has already passed")
+        _ = try await next("end")
+    }
+
+    func testViewOnlyBlocksInputOnTheMacAndSurvivesAReconnect() async throws {
+        try requireLoopbackBind()
+        let log = InputLog()
+        let live = try await connectLiveDetailed(input: { text, _ in log.values.append(text); return .sent })
+        defer { live.session.stop() }
+        live.session.viewOnly = true
+        let locked = try await readJSON(live.socket)
+        XCTAssertEqual(locked["t"] as? String, "access")
+        XCTAssertEqual(locked["input"] as? Bool, false)
+        for type in ["input", "paste"] {
+            try await live.socket.sendText("{\"t\":\"\(type)\",\"data\":\"rm\"}")
+            let notice = try await readJSON(live.socket)
+            XCTAssertEqual(notice["text"] as? String, "Your Mac is locked. Input was not sent.")
+        }
+
+        live.socket.disconnect()
+        await waitForReconnecting(live.session)
+        let back = try await openRawWebSocket(
+            port: live.port, raw: upgradeRequest(host: tunnelHost, origin: tunnelOrigin, cookie: live.cookie))
+        try await back.socket.sendText("{\"t\":\"hello\",\"v\":2,\"resume\":\"\(live.resumeToken)\"}")
+        let resumed = try await readJSON(back.socket)
+        XCTAssertEqual(resumed["t"] as? String, "resumed")
+        let still = try await readJSON(back.socket)
+        XCTAssertEqual(still["input"] as? Bool, false)
+        let panes = try await readJSON(back.socket)
+        XCTAssertEqual(panes["t"] as? String, "panes")
+        XCTAssertTrue(log.values.isEmpty)
+
+        live.session.viewOnly = false
+        let unlocked = try await readJSON(back.socket)
+        XCTAssertEqual(unlocked["input"] as? Bool, true)
+        try await back.socket.sendText("{\"t\":\"input\",\"data\":\"ls\"}")
+        try await back.socket.sendText("{\"t\":\"ping\"}")
+        let pong = try await readJSON(back.socket)
+        XCTAssertEqual(pong["t"] as? String, "pong")
+        XCTAssertEqual(log.values, ["ls"])
+    }
+
+    /// Lock, display sleep and unlock drive two real shares: one that was asked to stay, one not.
+    func testLockKeepsOnlyTheShareAskedToStayAndMakesItViewOnly() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminals = try (0..<2).map { _ in try TerminalView(headless: true, forceSoftware: true) }
+        let tunnels = [FakeTunnel(), FakeTunnel()]
+        var supply = tunnels
+        let assets = bundledAssets
+        var keepAlives = 0, ends = 0, macIsLocked = false
+        let controller = RemoteControlController(
+            candidates: { terminals }, makeTunnel: { supply.removeFirst() }, assets: { assets[$0] },
+            makeReadiness: { ImmediateReadiness() }, beginAwake: { NSObject() },
+            beginKeepAlive: { keepAlives += 1; return NSObject() },
+            endAwake: { _ in ends += 1 }, isScreenLocked: { macIsLocked })
+        defer { controller.stop(); terminals.forEach { $0.shutdown() } }
+        func waitUntil(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertTrue(condition())
+        }
+        controller.start(for: terminals[0], anchor: nil)
+        controller.startAnother(for: terminals[1], anchor: nil)
+        var phones: [RawSocket] = []
+        defer { phones.forEach { $0.disconnect() } }
+        for (index, share) in controller.shares.enumerated() {
+            var fragment: String?
+            try await waitUntil {
+                if case .waitingForScan(let url)? = share.state { fragment = url.fragment }
+                return fragment != nil
+            }
+            let port = try XCTUnwrap(tunnels[index].port)
+            let paired = try await pairPhone(port: port, token: try XCTUnwrap(fragment))
+            phones.append(try await connectPhone(port: port, cookie: paired.cookie, ticket: paired.ticket).socket)
+            share.session?.allow()
+            XCTAssertEqual(share.state, .live)
+        }
+        let kept = controller.shares[0], ordinary = controller.shares[1]
+        try await waitUntil { kept.state == .live && ordinary.state == .live }
+        let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? RemoteControlPanel }.first { $0.isVisible && $0.phoneNumber == 1 })
+        func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
+        let keep = try XCTUnwrap(panel.contentView.map(buttons)?.first { $0.title == "Keep sharing for up to 8 hours" })
+        XCTAssertEqual(keep.state, .off, "sharing past a lock is always a choice")
+        XCTAssertFalse(keep.isHiddenOrHasHiddenAncestor)
+        keep.performClick(nil)
+        XCTAssertEqual(kept.session?.keepsConnected, true)
+        XCTAssertEqual(keepAlives, 1)
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        XCTAssertFalse(ordinary.isActive, "an ordinary share still ends")
+        XCTAssertTrue(kept.isActive)
+        XCTAssertEqual(kept.session?.viewOnly, true)
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertEqual(kept.session?.viewOnly, false, "the display woke before the Mac locked")
+
+        workspace.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        macIsLocked = true
+        workspace.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+        XCTAssertEqual(kept.session?.viewOnly, true, "a wake alone must not allow typing on a locked Mac")
+        controller.screenLockChanged(false)
+        XCTAssertEqual(kept.session?.viewOnly, false)
+        controller.screenLockChanged(true)
+        XCTAssertTrue(kept.isActive)
+        XCTAssertEqual(kept.session?.viewOnly, true)
+
+        workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
+        XCTAssertFalse(controller.isActive, "system sleep ends every share")
+        XCTAssertGreaterThanOrEqual(ends, 1)
     }
 }

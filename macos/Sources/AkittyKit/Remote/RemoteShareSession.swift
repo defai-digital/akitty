@@ -179,6 +179,26 @@ struct RemoteRoute: Equatable {
             return result
         }
 
+        func openChannel(phoneNonce: String) -> (nonce: String, channel: RemoteSecureChannel)? {
+            lock.lock(); defer { lock.unlock() }
+            return pairing?.openChannel(phoneNonce: phoneNonce)
+        }
+
+        func setExtended(_ extended: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            pairing?.extended = extended
+        }
+
+        func endsAt() -> Date? {
+            lock.lock(); defer { lock.unlock() }
+            return pairing?.endsAt
+        }
+
+        func currentResumeToken() -> String? {
+            lock.lock(); defer { lock.unlock() }
+            return resumeToken
+        }
+
         func consumeTicket(_ ticket: String) -> Bool {
             lock.lock(); defer { lock.unlock() }
             return pairing?.consumeTicket(ticket) ?? false
@@ -193,11 +213,6 @@ struct RemoteRoute: Equatable {
             lock.lock(); defer { lock.unlock() }
             guard let pairing, let cookie else { return false }
             return pairing.authenticate(cookie: cookie)
-        }
-
-        func touch() {
-            lock.lock(); defer { lock.unlock() }
-            pairing?.touch()
         }
 
         func setResumeToken(_ token: String) {
@@ -263,13 +278,15 @@ struct RemoteRoute: Equatable {
 
     private static let ackTimeout: TimeInterval = 15
     private static let ackGiveUpTimeout: TimeInterval = 60
-    private static let reconnectGrace: TimeInterval = 120
+    /// The shortest wait the phone is told, so a share about to end still allows a brief drop.
+    private static let minimumGrace: TimeInterval = 120
     private static let livenessTimeout: TimeInterval = 45
     private static let maxPasteBytes = 16_384
     private static let maxHistoryBytes = 16_384
     private static let maxPastesPerSecond = 2
     private static let historyInterval: TimeInterval = 2
     private static let maxSelectsPerSecond = 4
+    private static let lockedText = "Your Mac is locked. Input was not sent."
     private static let scrollbackPauseText = "The Mac is showing scrollback. The phone view is paused."
     private let tunnel: RemoteTunnel
     private let readiness: RemoteTunnelReadiness
@@ -299,8 +316,10 @@ struct RemoteRoute: Equatable {
     private var websocketID: ConnectionID?
     private var candidateID: ConnectionID?
     private var violationIDs: Set<ConnectionID> = []
+    private var channels: [ConnectionID: RemoteSecureChannel] = [:]
     private var helloReceived = false
     private var resumeTokenSent = false
+    private var announcedEnd: Date?
     private var paneOrder: [String] = []
     private var paneStates: [String: PaneState] = [:]
     private var lastPanesMessage: PanesMessage?
@@ -326,6 +345,28 @@ struct RemoteRoute: Equatable {
 
     var paneIDs: [String] { paneOrder }
     private(set) var selectedPaneID: String?
+
+    /// The user's choice to share for up to eight hours, including while the Mac is locked.
+    /// Off for every new share.
+    var keepsConnected = false {
+        didSet {
+            guard keepsConnected != oldValue, !finished else { return }
+            shared.setExtended(keepsConnected)
+            // Going back to one hour can end an older share now.
+            checkExpiry()
+            guard !finished else { return }
+            if case .reconnecting = state { setState(.reconnecting(deadline: reconnectDeadline())) }
+            if resumeTokenSent, state == .live, helloReceived, let id = websocketID { sendResumeToken(id: id) }
+        }
+    }
+
+    /// While the Mac is locked the phone can watch, but nothing it types reaches a shell.
+    var viewOnly = false {
+        didSet {
+            guard viewOnly != oldValue, state == .live, helloReceived, let id = websocketID else { return }
+            sendAccess(id: id)
+        }
+    }
 
     init(tunnel: RemoteTunnel,
          assets: @escaping (String) -> Data?,
@@ -427,6 +468,7 @@ struct RemoteRoute: Equatable {
         lastReceivedAt = now()
         if let id = websocketID {
             sendResumeTokenIfNeeded(id: id)
+            if viewOnly { sendAccess(id: id) }
             sendPanesIfNeeded(id: id)
         }
         sendScreenIfPossible()
@@ -448,7 +490,7 @@ struct RemoteRoute: Equatable {
         guard !finished else { return }
         finished = true
         if let id = websocketID {
-            server.send(RemoteScreen.message("end", ["reason": reason.rawValue]), on: id)
+            send(RemoteScreen.message("end", ["reason": reason.rawValue]), on: id)
             server.close(id, code: 1000, reason: "")
         }
         stopRuntime(terminating: terminating)
@@ -557,6 +599,7 @@ struct RemoteRoute: Equatable {
             fail("Could not create pairing secrets.")
             return
         }
+        pairing.extended = keepsConnected
         shared.setPairing(pairing)
         scanDeadline = now().addingTimeInterval(RemotePairing.tokenTTL)
         guard let host = shared.host(),
@@ -605,6 +648,7 @@ struct RemoteRoute: Equatable {
         lastReceivedAt = nil
         candidateID = nil
         violationIDs.removeAll()
+        channels.removeAll()
         resumeTokenSent = false
         shared.revoke()
         if terminating {
@@ -686,7 +730,8 @@ struct RemoteRoute: Equatable {
         if let inFlight {
             let currentTime = now()
             if currentTime.timeIntervalSince(unackedSince ?? inFlight.sentAt) >= Self.ackGiveUpTimeout {
-                end(.error)
+                if let id = websocketID { server.close(id, code: 1001, reason: "timeout") }
+                enterReconnecting()
                 return
             }
             if currentTime.timeIntervalSince(inFlight.sentAt) > Self.ackTimeout {
@@ -756,11 +801,43 @@ struct RemoteRoute: Equatable {
             pane.scrollbackPauseNoticeSent = false
         }
         resetRateLimits()
-        let deadline = now().addingTimeInterval(Self.reconnectGrace)
-        setState(.reconnecting(deadline: deadline))
+        setState(.reconnecting(deadline: reconnectDeadline()))
+    }
+
+    private func reconnectDeadline() -> Date {
+        shared.endsAt() ?? now()
     }
 
     // MARK: WebSocket protocol
+
+    /// The only plaintext a socket carries: each side's nonce, once, before anything else.
+    private func receiveKey(_ text: String, on id: ConnectionID) {
+        guard !finished, candidateID == id || websocketID == id else { return }
+        guard channels[id] == nil, let object = Self.parseObject(text), object["t"] as? String == "key",
+              Self.jsonInt(object["v"]) == 1, let phoneNonce = object["nonce"] as? String,
+              let opened = shared.openChannel(phoneNonce: phoneNonce) else {
+            rejectFrame(on: id)
+            return
+        }
+        channels[id] = opened.channel
+        server.send(RemoteScreen.message("key", ["v": 1, "nonce": opened.nonce]), as: .text, on: id)
+    }
+
+    private func receiveSealed(_ data: Data, on id: ConnectionID) {
+        guard !finished, candidateID == id || websocketID == id else { return }
+        guard let message = channels[id]?.open(data), let text = String(data: message, encoding: .utf8) else {
+            rejectFrame(on: id)
+            return
+        }
+        receive(text, on: id)
+    }
+
+    /// A frame the phone's page did not seal. A live phone reconnects with new keys, so damage in
+    /// transit does not end its share.
+    private func rejectFrame(on id: ConnectionID) {
+        channels.removeValue(forKey: id)
+        server.close(id, code: 1002, reason: "")
+    }
 
     private func receive(_ text: String, on id: ConnectionID) {
         guard !finished else { return }
@@ -795,7 +872,6 @@ struct RemoteRoute: Equatable {
         case "select":
             handleSelect(object, id: id)
         case "ping":
-            shared.touch()
             send(RemoteScreen.message("pong"), on: id)
         case "ack":
             if let seq = Self.jsonInt(object["seq"]) {
@@ -861,7 +937,6 @@ struct RemoteRoute: Equatable {
 
     private func completeResumeHello(id: ConnectionID, candidate: Bool) {
         cancelHelloTask(id)
-        shared.touch()
         let oldOwner = websocketID.flatMap { $0 == id ? nil : $0 }
         shared.promoteToOwner(id)
         if candidate { candidateID = nil }
@@ -885,6 +960,8 @@ struct RemoteRoute: Equatable {
         }
         setState(.live)
         send(RemoteScreen.message("resumed"), on: id)
+        if viewOnly { sendAccess(id: id) }
+        if announcedEnd != shared.endsAt() { sendResumeToken(id: id) }
         sendPanesIfNeeded(id: id, force: true)
         sendScreenIfPossible()
     }
@@ -894,7 +971,21 @@ struct RemoteRoute: Equatable {
         guard let token = RemotePairing.makeResumeToken() else { return }
         resumeTokenSent = true
         shared.setResumeToken(token)
-        send(RemoteScreen.message("resume", ["token": token]), on: id)
+        sendResumeToken(id: id)
+    }
+
+    /// `grace` is the time left in the share, for as long as the phone may keep trying to return.
+    /// Repeated with the same token when the user changes the limit.
+    private func sendResumeToken(id: ConnectionID) {
+        guard let token = shared.currentResumeToken() else { return }
+        let remaining = reconnectDeadline().timeIntervalSince(now()).rounded(.up)
+        let grace = Int(min(max(remaining, Self.minimumGrace), RemotePairing.extendedLifetime))
+        announcedEnd = shared.endsAt()
+        send(RemoteScreen.message("resume", ["token": token, "grace": grace]), on: id)
+    }
+
+    private func sendAccess(id: ConnectionID) {
+        send(RemoteScreen.message("access", ["input": !viewOnly]), on: id)
     }
 
     private func afterHello(_ id: ConnectionID) {
@@ -943,6 +1034,7 @@ struct RemoteRoute: Equatable {
             malformed(id)
             return
         }
+        guard !viewOnly else { sendLockedNotice(id); return }
         guard takeInputRateSlot(id) else { return }
         sendInputResult(target.input(data, false), id: id)
     }
@@ -962,6 +1054,7 @@ struct RemoteRoute: Equatable {
             malformed(id)
             return
         }
+        guard !viewOnly else { sendLockedNotice(id); return }
         let current = now()
         guard pasteWindowHasRoom(current) else {
             if !pasteNoticeSent {
@@ -1183,6 +1276,10 @@ struct RemoteRoute: Equatable {
         return selectTimes.count < Self.maxSelectsPerSecond
     }
 
+    private func sendLockedNotice(_ id: ConnectionID) {
+        send(RemoteScreen.message("notice", ["text": Self.lockedText]), on: id)
+    }
+
     private func sendInputResult(_ result: RemoteInputResult, id: ConnectionID) {
         switch result {
         case .sent:
@@ -1367,8 +1464,9 @@ struct RemoteRoute: Equatable {
         }
     }
 
-    private func send(_ data: Data, on id: ConnectionID) {
-        server.send(data, on: id)
+    private func send(_ message: Data, on id: ConnectionID) {
+        guard let sealed = channels[id]?.seal(message) else { return }
+        server.send(sealed, as: .binary, on: id)
     }
 
     private func webSocketOpened(_ id: ConnectionID, role: SharedState.ConnectionRole) {
@@ -1413,6 +1511,7 @@ struct RemoteRoute: Equatable {
 
     private func webSocketClosed(_ id: ConnectionID) {
         let wasViolation = violationIDs.remove(id) != nil
+        channels.removeValue(forKey: id)
         if candidateID == id {
             candidateID = nil
             shared.clearWebSocket(id)
@@ -1511,7 +1610,11 @@ extension RemoteShareSession: RemoteLoopbackServerDelegate {
     }
 
     nonisolated func didReceiveText(id: ConnectionID, _ text: String) {
-        remoteOnMain { [weak self] in self?.receive(text, on: id) }
+        remoteOnMain { [weak self] in self?.receiveKey(text, on: id) }
+    }
+
+    nonisolated func didReceiveBinary(id: ConnectionID, _ data: Data) {
+        remoteOnMain { [weak self] in self?.receiveSealed(data, on: id) }
     }
 
     nonisolated func didCloseWebSocket(id: ConnectionID) {

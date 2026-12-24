@@ -1,11 +1,14 @@
+import { createScreenLock } from './screen-lock';
 /** Phone-side remote control client: pairing, WebSocket stream, renderer and input. */
 import { PhonePaneLayout, hex, paneDisplayTitle } from './pane-layout';
 import { CanvasRenderer } from '../lib/renderer';
 import { applyCtrl, keyBarBytes, softKeyboardBytes } from './key-bar';
 import type { KeyBarKey } from './key-bar';
-import { MAX_PASTE_BYTES, MAX_RESUME_TOKEN, encodeHello, encodeInput, encodePaste, encodeSelect, parseServerMessage } from './protocol';
+import { DEFAULT_GRACE, MAX_GRACE, MAX_PASTE_BYTES, MAX_RESUME_TOKEN, encodeHello, encodeInput, encodePaste, encodeSelect, parseServerValue } from './protocol';
 import type { ClientMessage, PanesMessage, RemotePaneItem, ScreenMessage, ServerMessage } from './protocol';
 import { hasSelectionInside, ReaderView } from './reader';
+import { secureChannel, validSecret } from './secure-channel';
+import type { Channel, ChannelFactory } from './secure-channel';
 import { RemoteScreenBuffer } from './screen-buffer';
 import { effectiveFontSize, fitFontSize, keyboardInset, maxZoomForFit, pinchZoom } from './viewport';
 
@@ -37,7 +40,8 @@ export interface RemoteSocket {
   onclose?: ((event?: unknown) => void) | null;
   onerror?: ((event?: unknown) => void) | null;
   addEventListener?(type: string, listener: (event: any) => void): void;
-  send(data: string): void;
+  binaryType?: BinaryType;
+  send(data: string | ArrayBuffer): void;
   close(): void;
 }
 
@@ -58,6 +62,7 @@ export interface RemoteClientDeps {
   fetch?: RemoteFetch;
   WebSocket?: RemoteWebSocketConstructor;
   storage?: RemoteStorage;
+  channel?: ChannelFactory;
 }
 
 export interface RemoteClientHandle {
@@ -66,8 +71,11 @@ export interface RemoteClientHandle {
 
 const PING_INTERVAL = 20000;
 const RESUME_STORAGE_KEY = 'akitty-remote-resume';
-const RECONNECT_DEADLINE_KEY = 'akitty-remote-reconnect-deadline';
-const RECONNECT_DEADLINE = 120000;
+const ENDS_AT_KEY = 'akitty-remote-ends-at';
+const SECRET_KEY = 'akitty-remote-secret';
+const STALE_SOCKET_AFTER = 45000;
+const LONG_RETRY_AFTER = 120000;
+const LAST_TRY = 15000;
 const RESUME_OPEN_TIMEOUT = 10000;
 const RECONNECT_BACKOFF = [1000, 2000, 4000, 8000, 8000] as const;
 const WAKE_PING_TIMEOUT = 3000;
@@ -144,70 +152,65 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const OPEN = WebSocketImpl.OPEN ?? 1;
   const storage = deps.storage ?? defaultStorage();
   const pageLoadedAt = Date.now();
+  const screenLock = createScreenLock();
 
-  let memoryResumeToken = '';
-  let resumeToken = '';
-  const readStoredResumeToken = (): string => {
-    if (memoryResumeToken.length > 0) return memoryResumeToken;
-    if (!storage) return '';
+  const factory = deps.channel ?? secureChannel;
+  const readStored = (key: string): string => {
     try {
-      const value = storage.getItem(RESUME_STORAGE_KEY);
-      if (typeof value === 'string' && value.length >= 1 && value.length <= MAX_RESUME_TOKEN) return value;
+      const value = storage?.getItem(key);
+      return typeof value === 'string' ? value : '';
     } catch {
-      // Storage is unavailable; keep the in-memory fallback only.
-    }
-    return '';
-  };
-  const rememberResumeToken = (value: string): void => {
-    memoryResumeToken = value;
-    resumeToken = value;
-    if (!storage) return;
-    try {
-      storage.setItem(RESUME_STORAGE_KEY, value);
-    } catch {
-      // Keep the token in memory for this page.
+      return '';
     }
   };
-  const storeDeadline = (deadline: number | null): void => {
-    if (!storage) return;
-    try {
-      if (deadline === null) storage.removeItem(RECONNECT_DEADLINE_KEY);
-      else storage.setItem(RECONNECT_DEADLINE_KEY, String(deadline));
-    } catch {
-      // The deadline still applies in memory if sessionStorage is unavailable.
-    }
-  };
-  const reloadDeadline = (): number => {
-    const limit = pageLoadedAt + RECONNECT_DEADLINE;
-    try {
-      const value = storage?.getItem(RECONNECT_DEADLINE_KEY);
-      if (value && value.length <= 16 && /^\d+$/.test(value)) {
-        // A reload may shorten the local wait. It cannot extend the Mac's window.
-        return Math.min(limit, Number(value));
-      }
-    } catch {
-      // Without a saved deadline, start from this page load.
-    }
-    return limit;
-  };
-  const clearResumeToken = (): void => {
-    storeDeadline(null);
-    memoryResumeToken = '';
-    resumeToken = '';
-    if (!storage) return;
-    try {
-      storage.removeItem(RESUME_STORAGE_KEY);
-    } catch {
-      // Ignore storage failures.
-    }
-  };
-
-  const rawHash = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
-  const token = rawHash;
-  const storedResumeToken = token ? '' : readStoredResumeToken();
-  if (token) clearResumeToken();
-  // The token must never remain in the address bar or history, even before pairing starts.
+  let secret = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash;
+  const hasHash = secret.length > 0;
   history.replaceState(null, '', location.pathname);
+  if (!hasHash) secret = readStored(SECRET_KEY);
+  let resumeToken = hasHash ? '' : readStored(RESUME_STORAGE_KEY);
+  if (resumeToken.length > MAX_RESUME_TOKEN) resumeToken = '';
+  const storedEnd = hasHash ? '' : readStored(ENDS_AT_KEY);
+  const savedEnd = /^\d{1,16}$/.test(storedEnd) ? Number(storedEnd) : 0;
+  let endsAt = savedEnd > 0 && savedEnd <= pageLoadedAt + MAX_GRACE * 1000
+    ? savedEnd : pageLoadedAt + DEFAULT_GRACE * 1000;
+
+  const storeEnd = (): void => {
+    try {
+      storage?.setItem(ENDS_AT_KEY, String(endsAt));
+    } catch {
+      // The end time still applies in memory if sessionStorage is unavailable.
+    }
+  };
+  const rememberResumeToken = (value: string, deadline: number): void => {
+    resumeToken = value;
+    endsAt = deadline;
+    storeEnd();
+    try {
+      storage?.setItem(SECRET_KEY, secret);
+      storage?.setItem(RESUME_STORAGE_KEY, value);
+    } catch {
+      // Storage is optional. This page still has the credentials in memory.
+    }
+    if (reconnecting) armReconnectDeadline();
+  };
+  const removeStored = (keys: string[]): void => {
+    for (const key of keys) {
+      try {
+        storage?.removeItem(key);
+      } catch {
+        // Storage is optional.
+      }
+    }
+  };
+  removeStored(['akitty-remote-grace', 'akitty-remote-reconnect-deadline']);
+  const clearStoredResume = (): void => removeStored([RESUME_STORAGE_KEY, SECRET_KEY, ENDS_AT_KEY]);
+  if (hasHash) clearStoredResume();
+  const clearResumeToken = (): void => {
+    secret = '';
+    resumeToken = '';
+    endsAt = 0;
+    clearStoredResume();
+  };
 
   root.textContent = '';
   root.classList.add('remote');
@@ -244,12 +247,14 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   agentBar.className = 'remote-agent';
   agentBar.setAttribute('role', 'status');
   agentBar.setAttribute('aria-live', 'polite');
-  agentBar.textContent = AGENT_BANNER;
+  let inputAllowed = true;
   agentBar.hidden = true;
   let agentControlsActive = false;
   let agentInsetPx = 0;
   const updateAgentBanner = (): void => {
-    agentBar.hidden = !(root.dataset.state === 'live' && agentControlsActive);
+    const banner = inputAllowed ? AGENT_BANNER : 'Your Mac is locked. You can watch but not type.';
+    if (agentBar.textContent !== banner) agentBar.textContent = banner;
+    agentBar.hidden = root.dataset.state !== 'live' || (inputAllowed && !agentControlsActive);
     const height = agentBar.hidden ? 0 : Math.max(0, Math.round(agentBar.getBoundingClientRect().height));
     agentInsetPx = height;
     const value = `${height}px`;
@@ -391,6 +396,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     updateAgentBanner();
   };
   const showPending = (code: string): void => {
+    screenLock.live(false);
     root.dataset.state = 'pending';
     topbar.hidden = true;
     paneSheet.hidden = true;
@@ -403,7 +409,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     updateAgentBanner();
   };
   const showLive = (): void => {
+    const entering = root.dataset.state !== 'live';
     root.dataset.state = 'live';
+    if (entering) screenLock.live(true);
     topbar.hidden = false;
     status.hidden = true;
     statusText.textContent = '';
@@ -458,12 +466,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   let socket: RemoteSocket | null = null;
   let socketOpened = false;
-  let helloPayload = '';
+  let channel: Channel | null = null;
   let ended = false;
   let disposed = false;
-  let helloSent = false;
+  let reconnectStarted = 0;
+  let lastTryUntil = 0;
   let reconnecting = false;
-  let reconnectDeadline = 0;
+  let lastFrameAt = pageLoadedAt;
   let reconnectFailures = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let openingTimer: ReturnType<typeof setTimeout> | undefined;
@@ -504,7 +513,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const secondaryTouch = (event: PointerEvent) => event.pointerType === 'touch' && !event.isPrimary;
   keybar.addEventListener('pointerdown', (event) => {
     if (secondaryTouch(event)) return;
-    if (event.target) pressGenerations.set(event.target, reconnecting ? -1 : keyGeneration);
+    if (event.target) pressGenerations.set(event.target, reconnecting || !inputAllowed ? -1 : keyGeneration);
   }, true);
   keybar.addEventListener('click', (event) => {
     if (!event.target || event.detail === 0) return;
@@ -637,16 +646,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const sendMessage = (message: ClientMessage | string): void => {
-    if (!socket || ended || disposed) return;
-    if (!socketOpened && socket.readyState !== undefined && socket.readyState !== OPEN) return;
-    try {
-      socket.send(typeof message === 'string' ? message : JSON.stringify(message));
-    } catch {
-      // The socket can close between the ready check and send; the close event ends the UI.
-    }
+    if (!socket || !socketOpened || ended || disposed) return;
+    channel?.send(typeof message === 'string' ? message : JSON.stringify(message));
   };
+  const inputBlocked = (): boolean => !inputAllowed || ended || disposed || reconnecting;
   const sendInput = (data: string): void => {
-    if (!data || activePane === null || ended || disposed || reconnecting) return;
+    if (!data || activePane === null || inputBlocked()) return;
     const encoded = encodeInput(data, activePane);
     if (encoded === null) {
       showNotice('Input too long');
@@ -657,7 +662,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const pasteText = (text: string): boolean => {
-    if (ended || disposed || reconnecting || activePane === null) return false;
+    if (inputBlocked() || activePane === null) return false;
     const cleaned = text.replace(/\u0000/g, '');
     if (cleaned.length === 0) return false;
     if (utf8Encoder.encode(cleaned).length > MAX_PASTE_BYTES) {
@@ -708,7 +713,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
   };
   const openPasteSheet = (): void => {
-    if (ended || disposed || reconnecting) return;
+    if (inputBlocked()) return;
     cancelClipboardRead();
     pasteInput.value = '';
     pasteButton.disabled = true;
@@ -717,10 +722,10 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const closePasteSheet = (): void => {
     pasteInput.value = '';
     pasteSheet.hidden = true;
-    pasteButton.disabled = false;
+    pasteButton.disabled = !inputAllowed;
   };
   const pasteFromClipboard = async (): Promise<void> => {
-    if (ended || disposed || reconnecting || !pasteSheet.hidden) return;
+    if (inputBlocked() || !pasteSheet.hidden) return;
     cancelClipboardRead();
     const attempt = pasteAttempt;
     const clipboard = clipboardApi();
@@ -816,7 +821,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     altButton.classList.toggle('active', latched);
   };
   const sendTypedInput = (text: string): void => {
-    if (!text || ended || disposed || reconnecting) return;
+    if (!text || inputBlocked()) return;
     const controlled = ctrlLatched ? applyCtrl(text) : text;
     const output = altLatched ? `\x1b${controlled}` : controlled;
     if (ctrlLatched) setCtrl(false);
@@ -824,7 +829,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     sendInput(output);
   };
   const pressKeyBarKey = (key: KeyBarKey, throughLatches: boolean): void => {
-    if (ended || disposed || reconnecting) return;
+    if (inputBlocked()) return;
     const bytes = keyBarBytes(key);
     if (!bytes) return;
     if (throughLatches) {
@@ -870,7 +875,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
         suppressClick = false;
       };
       button.addEventListener('pointerdown', (rawEvent) => {
-        if (ended || disposed || reconnecting) return;
+        if (inputBlocked()) return;
         const event = rawEvent as PointerEvent;
         if (secondaryTouch(event) || (event.button !== undefined && event.button > 0)) return;
         // Prevent WebKit's mouse press from blurring a focused arrow. Cancelling
@@ -936,13 +941,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   appendKey('esc', 'Esc');
   appendKey('tab', 'Tab');
   ctrlButton.addEventListener('click', () => {
-    if (ended || disposed || reconnecting) return;
+    if (inputBlocked()) return;
     setCtrl(!ctrlLatched);
     input.focus();
   });
   keybar.appendChild(ctrlButton);
   altButton.addEventListener('click', () => {
-    if (ended || disposed || reconnecting) return;
+    if (inputBlocked()) return;
     setAlt(!altLatched);
     input.focus();
   });
@@ -976,7 +981,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   stage.addEventListener('click', focusInput);
 
   input.addEventListener('compositionstart', () => {
-    if (ended || disposed || reconnecting) {
+    if (inputBlocked()) {
       composing = false;
       input.value = '';
       return;
@@ -994,7 +999,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   });
   input.addEventListener('paste', (rawEvent) => {
     const event = rawEvent as ClipboardEvent;
-    if (ended || disposed || reconnecting) {
+    if (inputBlocked()) {
       event.preventDefault();
       input.value = '';
       return;
@@ -1012,7 +1017,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   });
   input.addEventListener('beforeinput', (rawEvent) => {
     const event = rawEvent as InputEvent;
-    if (ended || disposed || reconnecting) {
+    if (inputBlocked()) {
       event.preventDefault();
       input.value = '';
       return;
@@ -1659,6 +1664,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     cancelOpeningTimer();
     const current = socket;
     socket = null;
+    channel = null;
     socketOpened = false;
     if (current) {
       try { current.close(); } catch { /* already closed */ }
@@ -1686,6 +1692,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const cleanupSessionUi = (): void => {
+    if (!ended) screenLock.live(false);
     layout.pause();
     composing = false;
     input.value = '';
@@ -1699,6 +1706,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const endSession = (detail: string): void => {
     if (ended || disposed) return;
     ended = true;
+    screenLock.dispose();
     reconnecting = false;
     clearReconnectTimers();
     clearResumeToken();
@@ -1712,6 +1720,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const failSession = (message: string): void => {
     if (ended || disposed) return;
     ended = true;
+    screenLock.dispose();
     reconnecting = false;
     clearReconnectTimers();
     clearResumeToken();
@@ -1722,32 +1731,43 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     detachSocket();
   };
 
+  const retryUntil = (): number => Math.max(endsAt, lastTryUntil);
+
   // On wake, browser events can run before the overdue deadline timer.
   const expireReconnect = (): boolean => {
-    if (!reconnecting || Date.now() < reconnectDeadline) return false;
+    if (!reconnecting || Date.now() < retryUntil()) return false;
+    // Decide when someone is looking; a wake runs this again.
+    if (document.visibilityState === 'hidden') return true;
+    if (lastTryUntil === 0) {
+      // The Mac may have extended the share while this phone slept, so ask it before giving up.
+      lastTryUntil = Date.now() + LAST_TRY;
+      if (reconnectTimer !== undefined) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+        scheduleReconnect(0);
+      }
+      armReconnectDeadline();
+      return false;
+    }
     endSession('Scan a new QR code on the Mac to reconnect.');
     return true;
   };
 
   const armReconnectDeadline = (): void => {
-    if (deadlineTimer !== undefined) {
-      clearTimeout(deadlineTimer);
-      deadlineTimer = undefined;
+    if (ended || disposed || !reconnecting || expireReconnect()) return;
+    clearTimeout(deadlineTimer);
+    const now = Date.now();
+    const hintAt = reconnectStarted + LONG_RETRY_AFTER;
+    if (now >= hintAt) {
+      statusDetail.textContent = 'Still trying. Check that your Mac is awake, online and still sharing.';
+      statusDetail.hidden = false;
     }
-    if (ended || disposed || !reconnecting) return;
-    const remaining = reconnectDeadline - Date.now();
-    if (remaining <= 0) {
-      endSession('Scan a new QR code on the Mac to reconnect.');
-      return;
-    }
-    deadlineTimer = setTimeout(() => {
-      deadlineTimer = undefined;
-      if (ended || disposed || !reconnecting) return;
-      if (!expireReconnect()) armReconnectDeadline();
-    }, remaining);
+    const next = now < hintAt ? Math.min(hintAt, retryUntil()) : retryUntil();
+    deadlineTimer = setTimeout(armReconnectDeadline, Math.min(next - now, MAX_GRACE * 1000));
   };
 
   const nextReconnectDelay = (): number => {
+    if (lastTryUntil === 0 && Date.now() - reconnectStarted >= LONG_RETRY_AFTER) return 30000;
     const index = Math.min(reconnectFailures, RECONNECT_BACKOFF.length - 1);
     reconnectFailures++;
     return RECONNECT_BACKOFF[index];
@@ -1757,9 +1777,22 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     endSession(reason);
   };
 
-  const handleResumeToken = (value: string): void => {
-    if (ended || disposed) return;
-    rememberResumeToken(value);
+  const setAccess = (allowed: boolean): void => {
+    if (inputAllowed === allowed) return;
+    inputAllowed = allowed;
+    if (!allowed) {
+      composing = false;
+      input.value = '';
+      cancelClipboardRead();
+      closePasteSheet();
+      setCtrl(false);
+      setAlt(false);
+      cancelKeyPresses();
+    }
+    input.disabled = !allowed;
+    pasteButton.disabled = !allowed;
+    keybar.querySelectorAll('button').forEach((button) => { button.disabled = !allowed; });
+    updateAgentBanner();
   };
 
   const handleResumed = (): void => {
@@ -1768,8 +1801,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     pendingSelection = null;
     reconnecting = false;
     reconnectFailures = 0;
-    reconnectDeadline = 0;
-    storeDeadline(null);
+    lastTryUntil = 0;
+    setAccess(true);
     clearReconnectTimers();
     showLive();
   };
@@ -1778,7 +1811,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (wakePingTimer !== undefined) clearWakePing();
   };
 
-  const handleServerMessage = (message: ServerMessage): void => {
+  const handleServerMessage = (message: ServerMessage, receivedAt: number): void => {
     switch (message.t) {
       case 'pending': showPending(message.code); break;
       case 'screen': handleScreen(message); break;
@@ -1788,8 +1821,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
         if (message.historyId === undefined) showNotice(message.text);
         else if (finishHistoryRequest(message.historyId)) showNotice(message.text, true);
         break;
+      case 'access': setAccess(message.input); break;
       case 'pong': handlePong(); break;
-      case 'resume': handleResumeToken(message.token); break;
+      case 'resume':
+        rememberResumeToken(message.token, receivedAt + (message.grace ?? DEFAULT_GRACE) * 1000);
+        break;
       case 'resumed': handleResumed(); break;
       case 'end': handleEnd(message.reason); break;
       case 'history':
@@ -1798,11 +1834,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
   };
 
-  const sendHello = (): void => {
-    if (helloSent || ended || disposed) return;
-    if (!helloPayload) return;
-    helloSent = true;
-    sendMessage(helloPayload);
+  const sendHello = (payload: string): void => {
+    sendMessage(payload);
     if (pingTimer === undefined) {
       pingTimer = setInterval(() => {
         if (!expireReconnect()) sendMessage({ t: 'ping' });
@@ -1813,61 +1846,48 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const scheduleReconnect = (delay: number): void => {
     if (ended || disposed || !reconnecting) return;
     if (reconnectTimer !== undefined) return;
-    const remaining = reconnectDeadline - Date.now();
-    if (remaining <= 0) {
-      endSession('Scan a new QR code on the Mac to reconnect.');
-      return;
-    }
+    if (expireReconnect()) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = undefined;
       if (ended || disposed || !reconnecting) return;
       openResumeSocket();
-    }, Math.min(delay, remaining));
+    }, delay);
   };
-
-  const knownResumeToken = (): string => resumeToken || readStoredResumeToken();
 
   const openResumeSocket = (): void => {
     if (ended || disposed || !reconnecting) return;
     if (expireReconnect() || socket !== null) return;
-    const known = knownResumeToken();
-    if (!known) {
+    if (!resumeToken) {
       endSession('Scan a new QR code on the Mac to reconnect.');
       return;
     }
-    resumeToken = known;
-    memoryResumeToken = known;
-    const payload = encodeHello({ resume: known });
+    const payload = encodeHello({ resume: resumeToken });
     if (payload === null) return;
     createSocket(payload, true);
   };
 
   const handleReconnectAttemptFailed = (): void => {
     if (ended || disposed || !reconnecting) return;
-    if (expireReconnect()) return;
-    scheduleReconnect(nextReconnectDelay());
+    armReconnectDeadline();
+    if (!ended) scheduleReconnect(nextReconnectDelay());
   };
 
-  const beginReconnecting = (immediate: boolean, fromPageLoad = false): void => {
+  const beginReconnecting = (immediate: boolean): void => {
     if (ended || disposed) return;
-    const known = knownResumeToken();
-    if (!known) {
+    if (!resumeToken) {
       endSession('Scan a new QR code on the Mac to reconnect.');
       return;
     }
-    resumeToken = known;
-    memoryResumeToken = known;
     if (!reconnecting) {
       reconnecting = true;
       reconnectFailures = 0;
-      reconnectDeadline = fromPageLoad ? reloadDeadline() : Date.now() + RECONNECT_DEADLINE;
-      storeDeadline(reconnectDeadline);
-      armReconnectDeadline();
-      if (ended) return;
+      reconnectStarted = Date.now();
     }
+    if (expireReconnect()) return;
     clearWakePing();
     cleanupSessionUi();
     showReconnecting();
+    armReconnectDeadline();
     detachSocket();
     if (immediate) {
       if (reconnectTimer !== undefined) {
@@ -1883,11 +1903,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const sendWakePing = (target: RemoteSocket): void => {
     clearWakePing();
     wakePingSocket = target;
-    try {
-      target.send(JSON.stringify({ t: 'ping' }));
-    } catch {
-      // The timeout below reconnects if the socket cannot carry the ping.
-    }
+    sendMessage({ t: 'ping' });
     wakePingTimer = setTimeout(() => {
       wakePingTimer = undefined;
       if (wakePingSocket !== target) return;
@@ -1895,6 +1911,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       if (ended || disposed) return;
       if (socket !== target) return;
       socket = null;
+      channel = null;
       socketOpened = false;
       if (pingTimer !== undefined) {
         clearInterval(pingTimer);
@@ -1910,11 +1927,18 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const handleWake = (): void => {
-    if (ended || disposed || expireReconnect()) return;
-    const state = root.dataset.state;
-    if (state !== 'live' && !reconnecting) return;
+    if (ended || disposed) return;
+    if (reconnecting) {
+      armReconnectDeadline();
+      if (ended) return;
+    } else if (root.dataset.state !== 'live') return;
+    if (socket && Date.now() - lastFrameAt >= STALE_SOCKET_AFTER) {
+      beginReconnecting(true);
+      return;
+    }
     if (socket && (socket.readyState === undefined || socket.readyState === OPEN)) {
-      sendWakePing(socket);
+      screenLock.refresh();
+      if (socketOpened) sendWakePing(socket);
       return;
     }
     // Keep a pending handshake. A closing socket may not have delivered its close event yet.
@@ -1924,6 +1948,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const onVisibilityChange = (): void => {
     if (document.visibilityState === 'hidden') {
+      screenLock.refresh();
       layout.pause();
       return;
     }
@@ -1935,6 +1960,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (socket !== socketRef) return;
     cancelOpeningTimer();
     socket = null;
+    channel = null;
     socketOpened = false;
     if (ended || disposed) return;
     if (pingTimer !== undefined) {
@@ -1967,6 +1993,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (ended || disposed) return;
     cancelOpeningTimer();
     socket = null;
+    channel = null;
     socketOpened = false;
     if (pingTimer !== undefined) {
       clearInterval(pingTimer);
@@ -1985,12 +2012,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   };
 
   const createSocket = (payload: string, resumeAttempt: boolean): void => {
-    helloPayload = payload;
-    helloSent = false;
     socketOpened = false;
     let nextSocket: RemoteSocket;
     try {
       nextSocket = new WebSocketImpl(`wss://${location.host}/ws`);
+      nextSocket.binaryType = 'arraybuffer';
     } catch {
       if (resumeAttempt) {
         handleReconnectAttemptFailed();
@@ -2000,6 +2026,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return;
     }
     socket = nextSocket;
+    lastFrameAt = Date.now();
     if (resumeAttempt) {
       // A network change can leave the browser connecting without an error event.
       // Bound this attempt independently of the original reconnect deadline.
@@ -2008,31 +2035,50 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
         handleSocketError(nextSocket);
       }, RESUME_OPEN_TIMEOUT);
     }
+    const current = (): boolean => socket === nextSocket && !ended && !disposed && !expireReconnect();
+    const nextChannel = factory.connect(secret, {
+      write(frame) {
+        if (current() && (nextSocket.readyState === undefined || nextSocket.readyState === OPEN)) nextSocket.send(frame);
+      },
+      ready() {
+        if (!current()) return;
+        cancelOpeningTimer();
+        socketOpened = true;
+        sendHello(payload);
+      },
+      message(value, receivedAt) {
+        if (!current()) return;
+        const message = parseServerValue(value);
+        if (message) handleServerMessage(message, receivedAt);
+      },
+      error() { handleSocketError(nextSocket); },
+    });
+    channel = nextChannel;
+    let opened = false;
     const onOpen = (): void => {
-      if (socket !== nextSocket) return;
-      if (ended || disposed || expireReconnect()) return;
-      cancelOpeningTimer();
-      socketOpened = true;
-      sendHello();
+      if (opened || !current()) return;
+      opened = true;
+      try { nextChannel.open(); } catch { handleSocketError(nextSocket); }
     };
     listen(nextSocket, 'open', onOpen);
     listen(nextSocket, 'message', (event: { data?: unknown }) => {
-      if (socket !== nextSocket) return;
-      if (ended || disposed || expireReconnect()) return;
-      const data = event?.data;
-      if (typeof data !== 'string') return;
-      const message = parseServerMessage(data);
-      if (!message) return;
-      handleServerMessage(message);
+      if (!current()) return;
+      lastFrameAt = Date.now();
+      nextChannel.receive(event?.data);
     });
-    listen(nextSocket, 'close', (event?: unknown) => { handleSocketClose(nextSocket, event); });
-    listen(nextSocket, 'error', () => { handleSocketError(nextSocket); });
+    listen(nextSocket, 'close', (event?: unknown) => {
+      nextChannel.finish(() => handleSocketClose(nextSocket, event));
+    });
+    listen(nextSocket, 'error', () => {
+      nextChannel.finish(() => handleSocketError(nextSocket));
+    });
     if (nextSocket.readyState === undefined || nextSocket.readyState === OPEN) onOpen();
   };
 
   const dispose = (): void => {
     if (disposed) return;
     disposed = true;
+    screenLock.dispose();
     ended = true;
     reconnecting = false;
     clearReconnectTimers();
@@ -2061,10 +2107,20 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     renderer.dispose();
   };
 
-  if (!token && !storedResumeToken) {
+  if (!hasHash && resumeToken && !validSecret(secret)) {
+    endSession('Scan a new QR code on the Mac to reconnect.');
+    return { dispose };
+  }
+  if (!validSecret(secret) || (!hasHash && !resumeToken)) {
     ended = true;
+    screenLock.dispose();
     clearResumeToken();
     showError('missing pairing token');
+    return { dispose };
+  }
+
+  if (factory === secureChannel && !globalThis.crypto?.subtle) {
+    failSession('Web Crypto is unavailable. Open this page in a secure browser context.');
     return { dispose };
   }
 
@@ -2079,15 +2135,16 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     updateKeyboardInset();
   }
 
-  if (!token) {
-    resumeToken = storedResumeToken;
-    memoryResumeToken = storedResumeToken;
-    beginReconnecting(true, true);
+  if (!hasHash) {
+    storeEnd();
+    beginReconnecting(true);
     return { dispose };
   }
 
   void (async (): Promise<void> => {
     try {
+      const token = await factory.pairToken(secret);
+      if (disposed) return;
       const response = await fetchImpl('/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

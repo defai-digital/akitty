@@ -49,7 +49,8 @@ default address without a Cloudflare account.
 
 **Before you share**, check the pane and its recent output. The phone can
 read up to 200 lines of History and send keystrokes and pasted text.
-Cloudflare terminates HTTPS and can read this traffic.
+The session is encrypted between the Mac and the phone, and Cloudflare carries
+it without the keys. [What encryption covers](docs/REMOTE_CONTROL.md#how-the-connection-is-protected)
 
 1. Click the pane on your Mac and choose **Shell → Share Pane to Phone…**.
    If prompted, click **Download cloudflared**.
@@ -62,14 +63,15 @@ Cloudflare terminates HTTPS and can read this traffic.
    Typing, **Paste**, and **History** follow that border.
 4. Choose **Stop Sharing** from the phone icon in the Mac menu bar when
    you finish. Closing the panel leaves an approved share active. Locking
-   the Mac, putting it to sleep, or quitting AkiTTY ends all shares.
+   the Mac, putting it to sleep, or quitting AkiTTY ends all shares. To watch
+   a long job while the Mac is locked, check **Keep sharing for up to 8 hours**.
 
 | What you want to do | Where to start |
 | --- | --- |
 | Read a wide log | Double-tap the tile to expand it. **Text** wraps long lines to fit your phone. Tap **Screen** for the Mac layout and pinch to zoom. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
 | Keep a workspace window closed | Choose **Shell → Share Detached Workspace…** on the Mac. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |
 | Connect another phone | Focus an unshared pane and choose **Shell → Share Pane to Another Phone…**. Each of up to four phones gets its own approval and up to 16 panes. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
-| Reconnect after a network change | Keep the page open. An approved phone retries for up to two minutes. [Connection help](docs/REMOTE_CONTROL.md#troubleshooting) |
+| Come back after the phone sleeps | Open the page again. An approved phone reconnects by itself until the share ends. [Reconnect](docs/REMOTE_CONTROL.md#reconnect-after-a-drop) |
 
 [Remote Control manual](docs/REMOTE_CONTROL.md) ·
 [Use a fixed address](docs/REMOTE_CONTROL.md#use-your-own-address-optional) ·

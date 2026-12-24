@@ -703,8 +703,10 @@ that crosses them:
   Share** needs a target when several shares are active, so the Shell menu lists
   the phones and the palette hides the command.
 - **Stopping.** Stop, Deny, expiry and tunnel failure end one share. Sleep,
-  display sleep, screen lock, session resign, quit, **Stop All Sharing** and the
-  Dock's **Stop Remote Control** end all of them, including failed ones. Quit
+  session resign, quit, **Stop All Sharing** and the Dock's **Stop Remote
+  Control** end all of them, including failed ones. Display sleep and screen
+  lock end every share except an approved one with **Keep sharing for up to 8
+  hours** on, which becomes view only (see below). Quit
   stops every tunnel in parallel before any terminal closes, so it waits about
   one second in total for `cloudflared` instead of one second per share.
 - **cloudflared.** The downloaded copy cannot be removed while any active share
@@ -733,8 +735,7 @@ bar status item, the pane markers and the tab badges follow it.
 
 The Mac opens an HTTP/WebSocket listener on `127.0.0.1` only while a share is
 active, including while `.reconnecting`; each share has its own listener. It
-closes when that share stops, the last shared pane shuts down, the Mac sleeps or
-its screens lock, the session resigns active, or the app quits. The listener
+closes when that share stops, for any of the reasons above. The listener
 accepts at most 16 connections, times out plain HTTP connections after 10
 seconds, and serves one request per connection.
 Every request must name the assigned `*.trycloudflare.com` host in `Host`;
@@ -744,7 +745,37 @@ cookie, and answers `204 No Content` with an empty body and the same headers.
 Responses carry no-store and restrictive CSP headers; requests that fail the
 allowlist receive a generic 403.
 
-The QR code contains a one-use pairing token valid for 5 minutes. `POST /pair`
+**Encryption.** The QR fragment is a random 32-byte secret, base64url encoded.
+The phone never sends it. Both sides use HKDF-SHA256 with the secret as input:
+
+| Output (32 bytes) | Salt | Info |
+| --- | --- | --- |
+| Pairing token | empty | `akitty-remote v1 pair` |
+| Phone-to-Mac key | phone nonce, then Mac nonce | `akitty-remote v1 phone-to-mac` |
+| Mac-to-phone key | phone nonce, then Mac nonce | `akitty-remote v1 mac-to-phone` |
+
+Each WebSocket starts with one text frame from each side,
+`{"t":"key","v":1,"nonce":"…"}`, phone first, with a fresh 32-byte nonce. Every
+later message is a binary frame of AES-256-GCM ciphertext and its 16-byte tag.
+The GCM nonce is four zero bytes and a 64-bit big-endian counter that starts at
+0 for each direction and is not sent, so a dropped, repeated, reordered or
+reflected frame fails to open. Fresh keys per socket mean a counter never
+repeats under one key. There is no plaintext fallback: a frame that is
+malformed or does not open closes that socket with 1002, and a live phone
+reconnects with new keys. All messages below, including the hello, are the
+encrypted content. `RemoteSecureChannel.swift` and `secure-channel.ts` are
+tested with the same vectors.
+
+Cloudflare terminates HTTPS, so it still sees `/pair` (the derived token, the
+cookie, the ticket and the six digits), and frame sizes and times. It also
+serves the page. An edge that altered the JavaScript could take the secret;
+this design protects against reading and logging, not against that. There is no
+Diffie-Hellman step: the secret never leaves the two devices, and a page that
+could be altered could defeat it too. Someone who learns the secret later and
+kept the traffic could decrypt it, so the Mac forgets the secret when the share
+ends and the phone keeps it only in `sessionStorage` until then.
+
+The pairing token is valid once, for 5 minutes. `POST /pair`
 redeems it for an HttpOnly, Secure, SameSite=Strict cookie, a single-use
 ticket and a six-digit code; pairing alone does not open approval. The
 WebSocket at `/ws` requires that cookie and protocol v2. Before **Allow**, it
@@ -761,20 +792,21 @@ hello, the Mac clears `pairedAt`; the ticket-TTL check in `checkExpiry` tests
 `!helloReceived`, so it cannot fire after pairing completes.
 
 After **Allow** the session is `.live`. Only an approved share survives a
-disconnect. Closing the owner socket, or the liveness timeout below, while
-`.live` moves the session to `.reconnecting(deadline)` with a fixed deadline
-120 seconds after the disconnect; failed reconnects never extend it. The
+disconnect. Closing the owner socket, the liveness timeout below, or 60 seconds
+without an acknowledgement moves a `.live` session to
+`.reconnecting(deadline)`. The deadline is the end of the share: 1 hour after
+pairing, or 8 hours with **Keep sharing for up to 8 hours**. Phones sleep
+within a minute or two, so there is no shorter idle or reconnect limit. The
 tunnel and listener keep running. The Mac clears `acked`, `inFlight`,
 `unackedSince`, `lastPanesMessage` and every pane's `reported` state and
 resets the rate-limit windows, so the 60-second acknowledgement give-up cannot
 fire; per-pane screens keep updating in memory. `checkExpiry` ends the share
-`.closed` when now reaches the deadline, and still ends it `.expired` if the
-cookie's 5-minute idle or 60-minute absolute limit passes first. A disconnect
+`.expired` at the deadline. A disconnect
 before **Allow**, a Mac-initiated 1008 protocol close (`malformed`, `resync` or
-`hello required`), **Stop**, **Deny**, sleep, screen lock, quit, an empty pane
+`hello required`), **Stop**, **Deny**, sleep, quit, an empty pane
 set or expiry ends that share immediately.
 
-The Mac records `lastReceivedAt` for any text frame from the owner socket,
+The Mac records `lastReceivedAt` for any message from the owner socket,
 including `ping`. In `checkExpiry`, before the acknowledgement-timeout checks,
 if the session is `.live` and `now - lastReceivedAt >= 45 s`, the Mac closes
 the owner socket with code 1001 and reason `timeout` and enters
@@ -785,21 +817,33 @@ Each share has one resume token generated with the same RNG and encoding as
 Remote Pairing tokens: 32 random bytes encoded as 43 base64url characters.
 When the session first becomes `.live` with a hello'd socket (after **Allow**,
 or immediately in `afterHello` if already live), the Mac sends
-`{"t":"resume","token":"…"}` exactly once. The token stays the same for the
+`{"t":"resume","token":"…","grace":3600}`. `grace` is the number of seconds
+until the share ends, 120–28,800. The Mac repeats the message with the same
+token when the user changes the limit. The token stays the same for the
 whole share (no rotation), lives in `SharedState` under the lock, is compared
 in constant time, and is set to nil in `stopRuntime` and `revoke`. The
 additive protocol v2 messages are Mac-to-phone `resume` (token 1–128
-characters) and `resumed`; a phone hello may carry `resume` instead of
+characters), `resumed` and `access`; a phone hello may carry `resume` instead of
 `ticket`.
 
 A WebSocket upgrade that passes the existing Host, Origin and cookie checks
 may then send a resume hello within 10 seconds. A resume hello is accepted
 only while the session is `.reconnecting` or `.live`, the token matches, and
-`shared.authenticateStoredCookie()` still passes. On success the Mac calls
-`shared.touch()`, makes that socket the owner, sets `helloReceived = true`,
+`shared.authenticateStoredCookie()` still passes. On success the Mac
+makes that socket the owner, sets `helloReceived = true`,
 returns to `.live`, sends `{"t":"resumed"}`, force-sends `panes`, then sends a
 full `screen` frame (`base:0`) of the selected pane, or its scrollback notice
 if that pane is paused. No new approval is shown.
+
+**Lock and display sleep.** `RemoteControlController` ends every share that the
+user did not ask to keep, or whose phone is not approved yet. It sets
+`viewOnly` on the others and sends `{"t":"access","input":false}`. The session
+itself refuses `input` and `paste` while `viewOnly` is set, whatever the phone
+sends; `select`, `history` and `resync` still work. Unlocking sends
+`"input":true`. A display wake does not lift the limit if the Mac is locked. A
+phone assumes input is allowed after `resumed`, and the Mac repeats `access`
+when it is not. A `.userInitiated` activity prevents idle system sleep while
+such a share exists; the display may still sleep.
 
 While the session is `.live` or `.reconnecting`, one extra authenticated
 upgrade (candidate) is allowed even if an owner socket exists; a second
@@ -835,8 +879,8 @@ carrying its required `pane` id. It sends a full frame and then, with one
 frame in flight until the phone acknowledges its sequence number, only the
 rows that changed since the acknowledged frame; `seq` stays one global
 counter per share. A frame not acknowledged after 15 seconds is resent as a
-fresh full frame, the share ends with an error after 60 seconds without any
-acknowledgement, and a phone that cannot apply a delta sends `resync` and
+fresh full frame, 60 seconds without any acknowledgement closes the socket so
+the phone reconnects, and a phone that cannot apply a delta sends `resync` and
 receives a fresh full frame. Unselected panes store their latest snapshot
 and appearance. A title, agent or exited change sends an updated `panes` message.
 
@@ -880,8 +924,7 @@ and `history` may carry `pane`; when absent it targets the selected pane,
 when present and not equal to the selected id the message is dropped
 silently, not counted as malformed (a non-string `pane` is malformed), and the
 phone always sends it. `ack`, `resync` and
-`ping` are unchanged. Session authentication expires after 5 minutes idle or
-60 minutes absolute. The phone can request the selected pane's recent text
+`ping` are unchanged. The phone can request the selected pane's recent text
 with `history` and receives a `history` reply (with its required `pane` id)
 at most once every 2 seconds across all panes of that share. In `akitty-core`,
 `recent_text` joins soft-wrapped rows across scrollback and the live screen
@@ -913,9 +956,10 @@ pause state and last reported title/flags; the share keeps one `seq`, `acked`,
 `inFlight`, `unackedSince`, malformed and resync counters, and the input, paste,
 History and select rate limits.
 
-The phone stores the resume token in `sessionStorage` under
-`akitty-remote-resume`, wrapping every access in `try`/`catch`; if storage
-fails it keeps the token in memory only. It clears the token on `end`, on a
+The phone stores the resume token, the QR secret and the end of the share in
+`sessionStorage` (`akitty-remote-resume`, `akitty-remote-secret` and
+`akitty-remote-ends-at`), wrapping every access in `try`/`catch`; if storage
+fails it keeps them in memory only. It clears all three on `end`, on a
 pairing error and when the session is declared ended. On load, a pairing
 token in the URL hash clears any stored token and runs normal pairing;
 otherwise a stored token skips `/pair` and connects with a resume hello while
@@ -928,21 +972,27 @@ pane switching, stops key repeats, clears the latches and cancels clipboard
 reads. A live close with code 1008 ends the session at once and clears the
 token, as does a live close when no resume token is known; a 1008 during a
 resume attempt stays on the retry path. It retries with 1, 2, 4, 8, then
-8-second backoff, and immediately on a visible `visibilitychange`, `pageshow`
+8-second backoff for two minutes, then every 30 seconds with a hint to check
+the Mac, and immediately on a visible `visibilitychange`, `pageshow`
 or `online`, one attempt at a time and ignoring events from stale sockets by
 identity. Each resume socket has 10 seconds to open before the next backoff.
-This limit ends on open and does not apply to initial pairing. On wake, the
-phone first checks the overall deadline. For a current open socket it sends
-a ping and reconnects if no pong arrives within 3 seconds. The 120-second
-deadline runs from the disconnect. During retries the phone stores it in
-`sessionStorage` under `akitty-remote-reconnect-deadline`. A reload uses
-the earlier of that deadline and 120 seconds from page load. With no saved
-deadline the local timer starts at page load. The Mac enforces its own
-deadline throughout. The phone checks the local deadline before sending a
-resume hello or accepting a delayed reply, even if sleep suspended timers.
-At expiry it shows **Session ended** and **Scan a new QR code on the Mac
-to reconnect.** and clears both stored values. On `resumed` it clears the
-saved deadline, hides the overlay and keeps the current screen buffer and
+This limit ends once the keys are exchanged and does not apply to initial
+pairing. On wake, a phone that received nothing for 45 seconds reconnects at
+once, because the Mac has already dropped that socket. Otherwise it sends
+a ping and reconnects if no pong arrives within 3 seconds. The phone stops
+trying at the end of the share, computed from `grace` when it arrives, so a drop
+or reload never extends it. The user may have extended the share while the phone
+slept, so past that time a visible page keeps trying for 15 more seconds before
+it gives up. A saved time more than 8 hours ahead is not
+trusted; without a valid one the phone tries for 120 seconds from page load. The
+Mac enforces its own deadline throughout. The phone checks the local deadline
+before sending a resume hello or accepting a delayed reply, even if sleep
+suspended timers. At expiry it shows **Session ended** and **Scan a new QR code
+on the Mac to reconnect.** and clears the stored values.
+
+While the session is live and the page is visible, the phone holds a screen wake
+lock where the browser has one, and releases it 10 minutes after the last touch
+or key press. On `resumed` it hides the overlay and keeps the current screen buffer and
 canvas. The following full frame
 (base 0) replaces the buffer, and only a `panes` change of the active pane
 resets it. It keeps `activePane` until `panes` says otherwise and keeps
@@ -965,7 +1015,7 @@ many minutes to publish a name and a restart gets a new one. The probe polls
 every 2 seconds for the first minute, then every 5, and asks Cloudflare's and
 Google's DNS-over-HTTPS services together so one blocked service does not fail
 the share. The controller keeps the display awake only while a share is in this
-state, because display sleep ends every share. A hidden panel returns when
+state, because display sleep ends a share that is not approved. A hidden panel returns when
 the QR code is ready.
 
 `RemoteNamedTunnelSettings` holds an optional tunnel on the user's own domain:
@@ -987,8 +1037,7 @@ start time, is still `cloudflared` and has lost its parent. The keychain is
 read off the tunnel's queue, so a keychain prompt cannot hold up **Stop**. When a share stops, its loopback server still writes
 the queued `end` message and close before it goes away, for at most 2 seconds.
 
-Cloudflare terminates the tunnel and can read
-session traffic in this version. If the tunnel exits after reporting its URL,
+If the tunnel exits after reporting its URL,
 the share fails and that phone's panel offers Retry. Remote Control exports
 visible screens of shared panes, the selected pane’s last 200 lines of recent text,
 shared pane titles and flags, and typed or pasted input: clipboard, older

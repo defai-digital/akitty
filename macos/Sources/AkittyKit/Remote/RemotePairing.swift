@@ -13,7 +13,8 @@ final class RemotePairing {
     static let maxRedeemAttempts = 10
     static let ticketTTL: TimeInterval = 60
     static let sessionLifetime: TimeInterval = 3600
-    static let sessionIdleLimit: TimeInterval = 300
+    /// Total limit once the user keeps a share connected.
+    static let extendedLifetime: TimeInterval = 8 * 3600
     static let cookieName = "__Host-akitty-remote"
 
     enum Redeem: Equatable {
@@ -26,6 +27,7 @@ final class RemotePairing {
 
     private let now: () -> Date
     private let random: (Int) -> Data
+    private var secret: RemoteSecret?
     private var tokenDigest: Data
     private var tokenExpiresAt: Date
     private var tokenRedeemed = false
@@ -37,10 +39,11 @@ final class RemotePairing {
     private var ticketConsumed = true
     private var codeValue: String?
     private var redeemDate: Date?
-    private var lastActivity: Date?
+    /// Replaces the total limit with `extendedLifetime`, also measured from pairing.
+    var extended = false
 
     /// The QR token until the owner takes it once. The owner must not log it or hold it
-    /// after building the QR: only its digest is needed afterwards.
+    /// after building the QR: it is the secret every key of this share comes from.
     private(set) var qrToken: String?
 
     /// Exposes the QR token exactly once; later calls return nil.
@@ -53,13 +56,15 @@ final class RemotePairing {
     var code: String? { codeValue }
 
     init(now: @escaping () -> Date = { Date() }, random: @escaping (Int) -> Data = RemotePairing.secureRandom) throws {
-        guard let tokenBytes = Self.generate(32, using: random) else { throw RemotePairingError.randomUnavailable }
-        let token = Self.base64url(tokenBytes)
+        guard let bytes = Self.generate(RemoteSecret.byteCount, using: random), let secret = RemoteSecret(bytes) else {
+            throw RemotePairingError.randomUnavailable
+        }
+        self.secret = secret
         self.now = now
         self.random = random
-        tokenDigest = Self.digest(token)
+        tokenDigest = Self.digest(secret.pairingToken)
         tokenExpiresAt = now().addingTimeInterval(Self.tokenTTL)
-        qrToken = token
+        qrToken = Self.base64url(bytes)
     }
 
     func redeem(_ token: String) -> Redeem {
@@ -85,7 +90,6 @@ final class RemotePairing {
         ticketConsumed = false
         codeValue = verification
         redeemDate = current
-        lastActivity = current
         return .paired(cookie: cookie, ticket: ticket, code: verification)
     }
 
@@ -99,25 +103,26 @@ final class RemotePairing {
     }
 
     func authenticate(cookie: String) -> Bool {
-        guard !revoked, let digest = cookieDigest, let redeemedAt = redeemDate, let lastActivity else { return false }
+        guard !revoked, let digest = cookieDigest, let endsAt else { return false }
         guard cookie.utf8.count == Self.secretLength else { return false }
         guard Self.constantTimeEqual(Self.digest(cookie), digest) else { return false }
-        let current = now()
-        return current < redeemedAt.addingTimeInterval(Self.sessionLifetime)
-            && current < lastActivity.addingTimeInterval(Self.sessionIdleLimit)
+        return now() < endsAt
     }
 
-    /// Extend the idle deadline. An already expired session stays expired.
-    func touch() {
-        guard !revoked, let redeemedAt = redeemDate, let lastActivity else { return }
-        let current = now()
-        guard current < redeemedAt.addingTimeInterval(Self.sessionLifetime),
-              current < lastActivity.addingTimeInterval(Self.sessionIdleLimit) else { return }
-        self.lastActivity = current
+    /// A phone asleep in a pocket is not a reason to end a share, so only this total limit applies.
+    /// Nil before pairing.
+    var endsAt: Date? { redeemDate?.addingTimeInterval(extended ? Self.extendedLifetime : Self.sessionLifetime) }
+
+    /// Answers a phone's key message: the Mac's own nonce and the channel both sides now share.
+    func openChannel(phoneNonce: String) -> (nonce: String, channel: RemoteSecureChannel)? {
+        guard !revoked, let secret, let phone = Self.decodeSecret(phoneNonce),
+              let mac = Self.generate(RemoteSecret.byteCount, using: random) else { return nil }
+        return (Self.base64url(mac), secret.channel(phoneNonce: phone, macNonce: mac))
     }
 
     func revoke() {
         revoked = true
+        secret = nil
         qrToken = nil
         cookieDigest = nil
         ticketDigest = nil
@@ -125,7 +130,6 @@ final class RemotePairing {
         ticketConsumed = true
         codeValue = nil
         redeemDate = nil
-        lastActivity = nil
     }
 
     /// First occurrence only; a repeated cookie name makes the header ambiguous and is rejected.
@@ -148,8 +152,9 @@ final class RemotePairing {
         return matches == 1 ? found : nil
     }
 
+    /// The browser keeps the cookie for the longest share; the Mac enforces the real limits.
     static func setCookieHeader(value: String) -> String {
-        "\(cookieName)=\(value); HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600"
+        "\(cookieName)=\(value); HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=\(Int(extendedLifetime))"
     }
 
     /// Host and Origin checks for requests arriving through the tunnel. The Host must be the
@@ -195,7 +200,17 @@ final class RemotePairing {
         return difference == 0
     }
 
-    private static func base64url(_ data: Data) -> String {
+    /// Exactly 32 bytes in unpadded base64url, or nil.
+    static func decodeSecret(_ text: String) -> Data? {
+        guard text.utf8.count == secretLength else { return nil }
+        let base64 = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "="
+        guard let data = Data(base64Encoded: base64), data.count == RemoteSecret.byteCount, base64url(data) == text else {
+            return nil
+        }
+        return data
+    }
+
+    static func base64url(_ data: Data) -> String {
         data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")

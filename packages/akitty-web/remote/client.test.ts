@@ -1,6 +1,8 @@
+import { createCipheriv, createDecipheriv, hkdfSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import type { ChannelFactory } from './secure-channel';
 import { startRemoteClient } from './client';
 import type { RemoteClientHandle, RemoteStorage } from './client';
 
@@ -12,6 +14,7 @@ const remoteHtml = readFileSync(
 class FakeSocket {
   static instances: FakeSocket[] = [];
   url: string;
+  binaryType: BinaryType = 'blob';
   sent: string[] = [];
   readyState = 0;
   closed = false;
@@ -25,8 +28,8 @@ class FakeSocket {
     FakeSocket.instances.push(this);
   }
 
-  send(data: string): void {
-    this.sent.push(data);
+  send(data: string | ArrayBuffer): void {
+    this.sent.push(data as string);
   }
 
   close(): void {
@@ -72,7 +75,25 @@ const throwingStorage = (): FakeStorage => ({
   removeItem: () => { throw new Error('storage blocked'); },
 });
 
+const SECRET = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
+const PAIR_TOKEN = 'Q0NQ_LZ_-j6VaZDI0JTzko5hNv258apEYJ_pDYIPnV0';
+const plaintext: ChannelFactory = {
+  pairToken: async () => PAIR_TOKEN,
+  connect: (_, events) => ({
+    open: events.ready,
+    send: events.write,
+    receive(frame) {
+      if (typeof frame !== 'string') return;
+      let message: unknown;
+      try { message = JSON.parse(frame); } catch { return; }
+      events.message(message, Date.now());
+    },
+    finish(callback) { callback(); },
+  }),
+};
+
 interface SetupOptions {
+  encrypted?: boolean;
   token?: string;
   noHash?: boolean;
   resumeToken?: string;
@@ -123,9 +144,9 @@ const setup = (options: SetupOptions = {}) => {
   const storage: FakeStorage = options.storage
     ?? (options.storageThrows
       ? throwingStorage()
-      : memoryStorage(options.resumeToken ? { 'akitty-remote-resume': options.resumeToken } : {}));
+      : memoryStorage(options.resumeToken ? { 'akitty-remote-resume': options.resumeToken, 'akitty-remote-secret': SECRET } : {}));
   const location = {
-    hash: options.noHash ? '' : `#${options.token ?? 'a'.repeat(43)}`,
+    hash: options.noHash ? '' : `#${options.token ?? SECRET}`,
     pathname: '/',
     host: 'phone.trycloudflare.com',
   };
@@ -146,7 +167,10 @@ const setup = (options: SetupOptions = {}) => {
       json: async () => options.body ?? { ticket: 't'.repeat(43), code: '123456' },
     };
   };
-  const handle = startRemoteClient(root, { location, history, fetch, WebSocket: FakeSocket as never, storage });
+  const handle = startRemoteClient(root, {
+    location, history, fetch, WebSocket: FakeSocket as never, storage,
+    channel: options.encrypted ? undefined : plaintext,
+  });
   handles.push(handle);
   return { root, calls, historyCalls, fetchCalls, handle, location, storage };
 };
@@ -246,6 +270,28 @@ const goLive = async (options: SetupOptions = {}) => {
   return { ...instance, socket };
 };
 
+const installScreenLock = () => {
+  vi.useFakeTimers();
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const sentinel = () => Object.assign(new EventTarget(), {
+    released: false,
+    release: vi.fn(async () => {}),
+  });
+  const request = vi.fn(async (_type: string) => sentinel());
+  Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+  return { request, visibility, sentinel };
+};
+const originalWakeLock = Object.getOwnPropertyDescriptor(navigator, 'wakeLock');
+
+/** Past the known end the page asks the Mac for 15 more seconds, then gives up. */
+const expectLastTryThenEnd = async (root: HTMLElement): Promise<void> => {
+  expect(root.dataset.state).toBe('reconnecting');
+  await vi.advanceTimersByTimeAsync(14999);
+  expect(root.dataset.state).toBe('reconnecting');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(root.dataset.state).toBe('ended');
+};
+
 const wakeVisible = async (): Promise<void> => {
   document.dispatchEvent(new Event('visibilitychange'));
   await flush();
@@ -261,15 +307,56 @@ afterEach(() => {
   else delete (window as unknown as Record<string, unknown>).visualViewport;
   if (originalInnerHeight) Object.defineProperty(window, 'innerHeight', originalInnerHeight);
   else delete (window as unknown as Record<string, unknown>).innerHeight;
+  if (originalWakeLock) Object.defineProperty(navigator, 'wakeLock', originalWakeLock);
+  else delete (navigator as unknown as Record<string, unknown>).wakeLock;
   window.confirm = originalConfirm;
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
+function mac(socket: FakeSocket) {
+  socket.open();
+  expect(socket.sent).toHaveLength(1);
+  expect(socket.binaryType).toBe('arraybuffer');
+  expect(socket.url).not.toContain(SECRET);
+  expect(socket.sent[0]).not.toContain(SECRET);
+  const key = JSON.parse(socket.sent[0]);
+  expect(key).toEqual({ t: 'key', v: 1, nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+  const nonce = Buffer.alloc(32, 0x22);
+  const salt = Buffer.concat([Buffer.from(key.nonce, 'base64url'), nonce]);
+  const derive = (info: string) => Buffer.from(hkdfSync('sha256', Buffer.from(SECRET, 'base64url'), salt, 'akitty-remote v1 ' + info, 32));
+  const phoneKey = derive('phone-to-mac');
+  const macKey = derive('mac-to-phone');
+  let sequence = 0;
+  socket.message({ t: 'key', v: 1, nonce: nonce.toString('base64url') });
+  return {
+    nonce: key.nonce,
+    send(payload: unknown) {
+      const iv = Buffer.alloc(12);
+      iv.writeBigUInt64BE(BigInt(sequence++), 4);
+      const cipher = createCipheriv('aes-256-gcm', macKey, iv);
+      const frame = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final(), cipher.getAuthTag()]);
+      socket.onmessage?.({ data: Uint8Array.from(frame).buffer });
+    },
+    read(index: number) {
+      const data = socket.sent[index + 1] as unknown as ArrayBuffer;
+      expect(data).toBeInstanceOf(ArrayBuffer);
+      const frame = Buffer.from(data);
+      expect(frame.includes(SECRET)).toBe(false);
+      const iv = Buffer.alloc(12);
+      iv.writeBigUInt64BE(BigInt(index), 4);
+      const cipher = createDecipheriv('aes-256-gcm', phoneKey, iv);
+      cipher.setAuthTag(frame.subarray(-16));
+      return JSON.parse(Buffer.concat([cipher.update(frame.subarray(0, -16)), cipher.final()]).toString());
+    },
+  };
+}
+
 describe('startRemoteClient', () => {
-  test('removes the hash before any network request', () => {
-    const token = 'Q'.repeat(43);
-    const { root, calls, historyCalls, fetchCalls } = setup({ token });
+  test('removes the hash before any network request', async () => {
+    const { root, calls, historyCalls, fetchCalls } = setup({ encrypted: true });
+    expect(root.textContent).toContain('Pairing');
+    await vi.waitFor(() => expect(fetchCalls).toHaveLength(1));
     expect(calls.slice(0, 2)).toEqual(['replaceState', 'fetch']);
     expect(historyCalls[0]).toEqual([null, '', '/']);
     expect(fetchCalls).toHaveLength(1);
@@ -277,8 +364,105 @@ describe('startRemoteClient', () => {
     expect(fetchCalls[0].init?.method).toBe('POST');
     expect(fetchCalls[0].init?.credentials).toBe('same-origin');
     expect((fetchCalls[0].init?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
-    expect(JSON.parse(fetchCalls[0].init?.body as string)).toEqual({ token });
-    expect(root.textContent).toContain('Pairing');
+    expect(JSON.parse(fetchCalls[0].init?.body as string)).toEqual({ token: PAIR_TOKEN });
+    expect(JSON.stringify(fetchCalls)).not.toContain(SECRET);
+  });
+
+  test.each(['x', 'A'.repeat(42), 'A'.repeat(44), 'a'.repeat(43), '/'.repeat(43), SECRET + '='])(
+    'rejects a malformed fragment %s before fetching', (token) => {
+      const { calls, root, storage } = setup({ token, resumeToken: RESUME_TOKEN });
+      expect(calls).toEqual(['replaceState']);
+      expect(root.textContent).toContain('missing pairing token');
+      expect(storage.data.size).toBe(0);
+    }
+  );
+
+  test('fails clearly when Web Crypto is unavailable', () => {
+    vi.stubGlobal('crypto', {});
+    try {
+      const { root, fetchCalls } = setup({ encrypted: true });
+      expect(root.textContent).toContain('Web Crypto');
+      expect(fetchCalls).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test('encrypts hello, ack and wake ping, rekeys on reload and drains end before close', async () => {
+    const { handle, storage, fetchCalls } = setup({ encrypted: true });
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    expect(JSON.stringify(fetchCalls)).not.toContain(SECRET);
+    const socket = FakeSocket.instances[0];
+    const first = mac(socket);
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(2));
+    expect(first.read(0)).toEqual({ t: 'hello', ticket: 't'.repeat(43), v: 2 });
+    first.send(panesMessage());
+    first.send(screenMessage());
+    first.send({ t: 'resume', token: RESUME_TOKEN, grace: 28800 });
+    await vi.waitFor(() => expect(storage.data.get('akitty-remote-secret')).toBe(SECRET));
+    expect(Number(storage.data.get('akitty-remote-ends-at'))).toBeGreaterThanOrEqual(Date.now() + 28799000);
+    expect(storage.data.has('akitty-remote-grace')).toBe(false);
+    await wakeVisible();
+    await vi.waitFor(() => expect(socket.sent).toHaveLength(4));
+    expect(first.read(1)).toEqual({ t: 'ack', seq: 7 });
+    expect(first.read(2)).toEqual({ t: 'ping' });
+    handle.dispose();
+
+    const reload = setup({ noHash: true, storage, encrypted: true });
+    expect(reload.fetchCalls).toHaveLength(0);
+    const next = FakeSocket.instances[1];
+    const second = mac(next);
+    expect(second.nonce).not.toBe(first.nonce);
+    await vi.waitFor(() => expect(next.sent).toHaveLength(2));
+    expect(second.read(0)).toEqual({ t: 'hello', resume: RESUME_TOKEN, v: 2 });
+    second.send({ t: 'resumed' });
+    second.send({ t: 'end', reason: 'stopped' });
+    next.closeFromServer();
+    await vi.waitFor(() => expect(reload.root.dataset.state).toBe('ended'));
+    expect(reload.root.textContent).toContain('stopped');
+    expect(storage.data.size).toBe(0);
+  });
+
+  test('a bad live tag reconnects and discards the rest of that socket', async () => {
+    const { root, storage } = setup({ encrypted: true });
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    const socket = FakeSocket.instances[0];
+    const peer = mac(socket);
+    peer.send(panesMessage());
+    peer.send(screenMessage());
+    peer.send({ t: 'resume', token: RESUME_TOKEN });
+    socket.onmessage?.({ data: new ArrayBuffer(16) });
+    peer.send({ t: 'end', reason: 'stopped' });
+    await vi.waitFor(() => expect(root.dataset.state).toBe('reconnecting'));
+    expect(socket.closed).toBe(true);
+    expect(storage.data.get('akitty-remote-resume')).toBe(RESUME_TOKEN);
+  });
+
+  test('a decryption completing after a socket is replaced cannot end its successor', async () => {
+    const { root } = setup({ encrypted: true, noHash: true, resumeToken: RESUME_TOKEN });
+    const old = FakeSocket.instances[0];
+    const peer = mac(old);
+    await vi.waitFor(() => expect(old.sent).toHaveLength(2));
+    peer.send({ t: 'end', reason: 'stopped' });
+    old.readyState = 2;
+    await wakeVisible();
+    const next = FakeSocket.instances[1];
+    const current = mac(next);
+    current.send({ t: 'resumed' });
+    await vi.waitFor(() => expect(root.dataset.state).toBe('live'));
+    expect(next.closed).toBe(false);
+  });
+
+  test('a plaintext frame after the key fails pairing and closes the socket', async () => {
+    const { root } = setup({ encrypted: true });
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    const socket = FakeSocket.instances[0];
+    mac(socket);
+    socket.message({ t: 'pending', code: '654321' });
+    await vi.waitFor(() => expect(socket.closed).toBe(true));
+    expect(root.dataset.state).toBe('error');
+    expect(root.textContent).toContain('connection failed');
+    expect(root.textContent).not.toContain('654321');
   });
 
   test('sends hello with the ticket once the socket opens', async () => {
@@ -2263,6 +2447,95 @@ describe('startRemoteClient', () => {
     ]);
   });
 
+  test('access overrides the agent banner and blocks typing, repeats and paste while navigation works', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    const banner = root.querySelector<HTMLElement>('.remote-agent')!;
+    const input = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    const up = keyButton(root, 'up');
+    const ctrl = keyButton(root, 'ctrl');
+    const alt = keyButton(root, 'alt');
+    socket.message(panesMessage({ items: [
+      { id: '1', title: 'shell', agent: true, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ] }));
+    const agent = banner.textContent;
+    expect(banner.hidden).toBe(false);
+    ctrl.click();
+    alt.click();
+    input.dispatchEvent(new Event('compositionstart'));
+    up.dispatchEvent(pointerEvent('pointerdown', 0, 0));
+    const before = socket.sent.length;
+    socket.message({ t: 'access', input: false });
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toBe('Your Mac is locked. You can watch but not type.');
+    expect(ctrl.getAttribute('aria-pressed')).toBe('false');
+    expect(alt.getAttribute('aria-pressed')).toBe('false');
+    fireBeforeInput(input, 'insertText', 'x');
+    fireBeforeInput(input, 'insertFromPaste', 'paste');
+    keyButton(root, 'esc').click();
+    ctrl.click();
+    actionButton(root, 'paste').click();
+    expect(root.querySelector<HTMLElement>('.remote-paste')!.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(600);
+    expect(socket.sent).toHaveLength(before);
+    const view = actionButton(root, 'view');
+    const original = view.textContent;
+    view.click();
+    expect(view.textContent).not.toBe(original);
+    view.click();
+    expect(view.textContent).toBe(original);
+    actionButton(root, 'history').click();
+    actionButton(root, 'next-pane').click();
+    expect(parsedMessages(socket).slice(before).map(m => m.t)).toEqual(['history', 'select']);
+    expect(banner.textContent).toContain('locked');
+    socket.message({ t: 'access', input: true });
+    expect(banner.hidden).toBe(true);
+    fireCompositionEnd(input, 'old');
+    vi.advanceTimersByTime(500);
+    expect(socket.sent).toHaveLength(before + 2);
+    fireBeforeInput(input, 'insertText', 'x');
+    expect(parsedMessages(socket).at(-1)).toEqual({ t: 'input', pane: '2', data: 'x' });
+    socket.message(panesMessage({ items: [{ id: '1', title: 'shell', agent: true, exited: false }] }));
+    expect(banner.textContent).toBe(agent);
+    expect(banner.hidden).toBe(false);
+  });
+
+  test('unlock restores the current agent banner and discards a pending clipboard read', async () => {
+    const { root, socket } = await goLive();
+    let resolve!: (value: string) => void;
+    setClipboard({ readText: () => new Promise<string>(done => { resolve = done; }) });
+    const banner = root.querySelector<HTMLElement>('.remote-agent')!;
+    socket.message(panesMessage({ items: [{ id: '1', title: 'shell', agent: true, exited: false }] }));
+    const agent = banner.textContent;
+    const before = socket.sent.length;
+    actionButton(root, 'paste').click();
+    socket.message({ t: 'access', input: false });
+    expect(banner.textContent).not.toBe(agent);
+    socket.message({ t: 'access', input: true });
+    expect(banner.textContent).toBe(agent);
+    expect(banner.hidden).toBe(false);
+    resolve('late');
+    await flush();
+    expect(socket.sent).toHaveLength(before);
+  });
+
+  test('resumed defaults to typing enabled until the Mac sends access again', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.message({ t: 'access', input: false });
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(1000);
+    const next = FakeSocket.instances[1];
+    next.open();
+    next.message({ t: 'resumed' });
+    keyButton(root, 'esc').click();
+    expect(parsedMessages(next).at(-1)).toEqual({ t: 'input', pane: '1', data: '\x1b' });
+    next.message({ t: 'access', input: false });
+    expect(root.querySelector<HTMLElement>('.remote-agent')!.hidden).toBe(false);
+    expect(keyButton(root, 'esc').disabled).toBe(true);
+  });
+
   test('the agent banner follows the active pane and live state', async () => {
     const { root } = setup();
     await flush();
@@ -2692,23 +2965,154 @@ describe('startRemoteClient', () => {
   test('stores the resume token on resume and clears it on end', async () => {
     const { root, socket, storage } = await goLive();
     expect(storage.data.get('akitty-remote-resume')).toBe(RESUME_TOKEN);
+    expect(storage.data.get('akitty-remote-secret')).toBe(SECRET);
+    expect(Number(storage.data.get('akitty-remote-ends-at'))).toBeGreaterThanOrEqual(Date.now() + 119000);
+    expect(storage.data.has('akitty-remote-grace')).toBe(false);
     expect(root.dataset.state).toBe('live');
     socket.message({ t: 'end', reason: 'stopped' });
     expect(root.dataset.state).toBe('ended');
     expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    expect(storage.data.size).toBe(0);
   });
 
   test('a URL pairing token clears any stored resume token and still pairs normally', async () => {
     const { root, calls, fetchCalls, storage } = setup({
-      token: 'p'.repeat(43),
+      token: 'p'.repeat(42) + 'A',
       resumeToken: 'o'.repeat(43),
     });
     await flush();
     expect(storage.data.has('akitty-remote-resume')).toBe(false);
+    expect(storage.data.size).toBe(0);
     expect(calls).toContain('fetch');
     expect(fetchCalls).toHaveLength(1);
     expect(fetchCalls[0].url).toBe('/pair');
     expect(root.textContent).toContain('Confirm on your Mac: 123456');
+  });
+
+  test.each(['', 'invalid'])('reload with a missing or invalid secret (%s) ends locally', (secret) => {
+    const storage = memoryStorage({ 'akitty-remote-resume': RESUME_TOKEN, 'akitty-remote-secret': secret });
+    const { root, fetchCalls } = setup({ noHash: true, storage });
+    expect(root.dataset.state).toBe('ended');
+    expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
+    expect(fetchCalls).toHaveLength(0);
+    expect(FakeSocket.instances).toHaveLength(0);
+    expect(storage.data.size).toBe(0);
+  });
+
+  test('the share end is measured from each resume, including when the limit is shortened', async () => {
+    vi.useFakeTimers();
+    const { root, socket, storage } = await goLive();
+    const key = 'akitty-remote-ends-at';
+    const now = Date.now();
+    expect(storage.data.get(key)).toBe(String(now + 120000));
+    vi.setSystemTime(now + 30000);
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    expect(storage.data.get(key)).toBe(String(now + 3630000));
+    vi.setSystemTime(now + 1800000);
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 120 });
+    expect(storage.data.get(key)).toBe(String(now + 1920000));
+    vi.setSystemTime(now + 1919000);
+    socket.closeFromServer();
+    expect(storage.data.get(key)).toBe(String(now + 1920000));
+    expect(storage.data.has('akitty-remote-reconnect-deadline')).toBe(false);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(root.dataset.state).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(1);
+    await expectLastTryThenEnd(root);
+  });
+
+  test.each(['garbage', '-1', 'Infinity', 'too far', ''])('reload bounds a bad saved end (%s) across reloads', async (bad) => {
+    vi.useFakeTimers();
+    const now = Date.now();
+    const storage = memoryStorage({
+      'akitty-remote-resume': RESUME_TOKEN,
+      'akitty-remote-secret': SECRET,
+      'akitty-remote-ends-at': bad === 'too far' ? String(now + 28800001) : bad,
+      'akitty-remote-grace': '28800',
+      'akitty-remote-reconnect-deadline': String(now + 99999999),
+    });
+    const first = setup({ noHash: true, storage });
+    expect(storage.data.get('akitty-remote-ends-at')).toBe(String(now + 120000));
+    expect(storage.data.size).toBe(3);
+    first.handle.dispose();
+    vi.setSystemTime(now + 119999);
+    const { root } = setup({ noHash: true, storage });
+    expect(root.dataset.state).toBe('reconnecting');
+    await vi.advanceTimersByTimeAsync(1);
+    await expectLastTryThenEnd(root);
+  });
+
+  test('a missing grace resets the limit and a wake past it tries once more', async () => {
+    vi.useFakeTimers();
+    const { root, socket, storage } = await goLive();
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    vi.setSystemTime(Date.now() + 5000);
+    socket.message({ t: 'resume', token: RESUME_TOKEN });
+    expect(storage.data.get('akitty-remote-ends-at')).toBe(String(Date.now() + 120000));
+    vi.setSystemTime(Date.now() + 120000);
+    window.dispatchEvent(new Event('pageshow'));
+    expect(FakeSocket.instances).toHaveLength(2);
+    await expectLastTryThenEnd(root);
+    expect(storage.data.size).toBe(0);
+  });
+
+  test('the long wait hint appears even with an open attempt and clears on resume', async () => {
+    vi.useFakeTimers();
+    const { root, socket } = await goLive();
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    vi.setSystemTime(Date.now() + 600000);
+    socket.closeFromServer();
+    const detail = root.querySelector<HTMLElement>('.remote-detail')!;
+    await vi.advanceTimersByTimeAsync(1000);
+    const next = FakeSocket.instances[1];
+    next.open();
+    await vi.advanceTimersByTimeAsync(118999);
+    expect(detail.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(detail.hidden).toBe(false);
+    expect(detail.textContent).toBe('Still trying. Check that your Mac is awake, online and still sharing.');
+    next.message({ t: 'resumed' });
+    expect(detail.hidden).toBe(true);
+    expect(detail.textContent).toBe('');
+    next.closeFromServer();
+    expect(detail.hidden).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeSocket.instances).toHaveLength(3);
+  });
+
+  test('updated grace survives reload, slows retries after two minutes and expires across sleep', async () => {
+    vi.useFakeTimers();
+    const { handle, socket, storage } = await goLive();
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 600 });
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 28800 });
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 28801 });
+    const drop = Date.now();
+    socket.closeFromServer();
+    handle.dispose();
+    vi.setSystemTime(drop + 120000);
+    const { root } = setup({ noHash: true, storage });
+    expect(root.dataset.state).toBe('reconnecting');
+    const detail = root.querySelector<HTMLElement>('.remote-detail')!;
+    expect(detail.hidden).toBe(true);
+    FakeSocket.instances[1].closeFromServer();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(FakeSocket.instances).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeSocket.instances).toHaveLength(3);
+    vi.setSystemTime(drop + 240000);
+    FakeSocket.instances[2].closeFromServer();
+    expect(detail.hidden).toBe(false);
+    await vi.advanceTimersByTimeAsync(29999);
+    expect(FakeSocket.instances).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(FakeSocket.instances).toHaveLength(4);
+    FakeSocket.instances[3].closeFromServer();
+    window.dispatchEvent(new Event('online'));
+    expect(FakeSocket.instances).toHaveLength(5);
+    vi.setSystemTime(drop + 28800000);
+    window.dispatchEvent(new Event('pageshow'));
+    await expectLastTryThenEnd(root);
+    expect(storage.data.size).toBe(0);
   });
 
   test('reload without a hash resumes from the stored token without pairing', async () => {
@@ -2882,6 +3286,186 @@ describe('startRemoteClient', () => {
     expect(resumedSocket.sent.slice(before).map((data) => JSON.parse(data))).toEqual([{ t: 'ack', seq: 8 }]);
   });
 
+  test('a live screen lock follows interaction without resetting the idle timer on each event', async () => {
+    const { request } = installScreenLock();
+    const { socket, root } = await goLive();
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    await flush();
+    expect(request).toHaveBeenCalledWith('screen');
+    const lock = await request.mock.results[0].value;
+    await vi.advanceTimersByTimeAsync(300000);
+    const element = root.querySelector('.remote-input')!;
+    element.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    const timers = vi.spyOn(globalThis, 'setTimeout');
+    for (let i = 0; i < 100; i++) document.dispatchEvent(new Event('pointermove'));
+    expect(timers).not.toHaveBeenCalled();
+    timers.mockRestore();
+    expect(request).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(599999);
+    expect(lock.release).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lock.release).toHaveBeenCalledOnce();
+    document.dispatchEvent(new Event('keydown'));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(2);
+    const next = await request.mock.results[1].value;
+    socket.closeFromServer();
+    expect(next.release).toHaveBeenCalledOnce();
+    document.dispatchEvent(new Event('pointerdown'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(request).toHaveBeenCalledTimes(2);
+    const resume = FakeSocket.instances[1];
+    resume.open();
+    resume.message({ t: 'resumed' });
+    await flush();
+    expect(request).toHaveBeenCalledTimes(3);
+    const resumed = await request.mock.results[2].value;
+    resume.message({ t: 'end', reason: 'stopped' });
+    expect(resumed.release).toHaveBeenCalledOnce();
+    document.dispatchEvent(new Event('keydown'));
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  test('returning to the page after a long sleep holds the screen on again', async () => {
+    const { request, visibility } = installScreenLock();
+    const { socket } = await goLive();
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    document.dispatchEvent(new Event('pointerdown'));
+    await flush();
+    visibility.mockReturnValue('hidden');
+    await wakeVisible();
+    vi.setSystemTime(Date.now() + 600000);
+    visibility.mockReturnValue('visible');
+    await wakeVisible();
+    const next = FakeSocket.instances[1];
+    next.open();
+    next.message({ t: 'resumed' });
+    await flush();
+    const held = await request.mock.results.at(-1)!.value;
+    expect(held.release).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(600000);
+    expect(held.release).toHaveBeenCalledOnce();
+  });
+
+  test('a visible active page reacquires once after hiding and releases on dispose', async () => {
+    const { request, visibility } = installScreenLock();
+    const { handle } = await goLive();
+    document.dispatchEvent(new Event('keydown'));
+    await flush();
+    const first = await request.mock.results[0].value;
+    visibility.mockReturnValue('hidden');
+    await wakeVisible();
+    expect(first.release).toHaveBeenCalledOnce();
+    visibility.mockReturnValue('visible');
+    await wakeVisible();
+    window.dispatchEvent(new Event('pageshow'));
+    expect(request).toHaveBeenCalledTimes(2);
+    const second = await request.mock.results[1].value;
+    handle.dispose();
+    expect(second.release).toHaveBeenCalledOnce();
+    document.dispatchEvent(new Event('pointerdown'));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(['dispose', 'hidden', 'idle', 'reconnect', 'end', 'hide and return'])(
+    'releases a late screen lock after %s without overlapping requests', async (action) => {
+      const { request, visibility, sentinel } = installScreenLock();
+      const pending = Promise.withResolvers<ReturnType<typeof sentinel>>();
+      const release = Promise.withResolvers<void>();
+      request.mockReturnValueOnce(pending.promise);
+      const { handle, socket } = await goLive();
+      document.dispatchEvent(new Event('pointerdown'));
+      document.dispatchEvent(new Event('keydown'));
+      expect(request).toHaveBeenCalledOnce();
+      if (action === 'dispose') handle.dispose();
+      if (action === 'reconnect') socket.closeFromServer();
+      if (action === 'end') socket.message({ t: 'end', reason: 'stopped' });
+      if (action === 'idle') await vi.advanceTimersByTimeAsync(600000);
+      if (action.startsWith('hid')) {
+        visibility.mockReturnValue('hidden');
+        await wakeVisible();
+        if (action === 'hide and return') {
+          visibility.mockReturnValue('visible');
+          await wakeVisible();
+        }
+      }
+      const lock = sentinel();
+      lock.release.mockReturnValueOnce(release.promise);
+      pending.resolve(lock);
+      await flush();
+      expect(lock.release).toHaveBeenCalledOnce();
+      expect(request).toHaveBeenCalledOnce();
+      release.resolve();
+      await flush();
+      expect(request).toHaveBeenCalledTimes(action === 'hide and return' ? 2 : 1);
+    }
+  );
+
+  test.each(['missing', 'refused'])('typing stays available with a %s screen lock API', async kind => {
+    const { request } = installScreenLock();
+    if (kind === 'missing') Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: undefined });
+    else request.mockRejectedValue(new Error('permission denied'));
+    const { root, socket } = await goLive();
+    document.dispatchEvent(new Event('keydown'));
+    await flush();
+    expect(request).toHaveBeenCalledTimes(kind === 'missing' ? 0 : 1);
+    keyButton(root, 'esc').click();
+    expect(parsedMessages(socket).at(-1)).toEqual({ t: 'input', pane: '1', data: '\x1b' });
+    expect(root.dataset.state).toBe('live');
+  });
+
+  test('thirty minutes asleep resumes immediately with fresh keys and the selected pane', async () => {
+    vi.useFakeTimers();
+    const { root, storage } = setup({ encrypted: true });
+    await vi.waitFor(() => expect(FakeSocket.instances).toHaveLength(1));
+    const socket = FakeSocket.instances[0];
+    const first = mac(socket);
+    first.send(panesMessage({ active: '2', items: [
+      { id: '1', title: 'shell', agent: false, exited: false },
+      { id: '2', title: 'build', agent: false, exited: false },
+    ] }));
+    first.send(screenMessage({ pane: '2', title: 'build' }));
+    first.send({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    await vi.waitFor(() => expect(storage.data.has('akitty-remote-ends-at')).toBe(true));
+    const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    const sent = socket.sent.length;
+    vi.setSystemTime(Date.now() + 1800000);
+    visible.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(socket.closed).toBe(true);
+    expect(socket.sent).toHaveLength(sent);
+    expect(FakeSocket.instances).toHaveLength(2);
+    const next = FakeSocket.instances[1];
+    const second = mac(next);
+    expect(second.nonce).not.toBe(first.nonce);
+    await vi.waitFor(() => expect(next.sent).toHaveLength(2));
+    expect(second.read(0)).toEqual({ t: 'hello', resume: RESUME_TOKEN, v: 2 });
+    second.send({ t: 'resumed' });
+    await vi.waitFor(() => expect(root.dataset.state).toBe('live'));
+    expect(root.querySelector('.remote-title')!.textContent).toContain('build');
+    keyButton(root, 'esc').click();
+    await vi.waitFor(() => expect(next.sent).toHaveLength(3));
+    expect(second.read(1)).toEqual({ t: 'input', pane: '2', data: '\x1b' });
+  });
+
+  test.each(['online', 'pageshow'])('%s uses the most recent frame and skips the ping at 45 seconds', async event => {
+    vi.useFakeTimers();
+    const { socket } = await goLive();
+    vi.setSystemTime(Date.now() + 30000);
+    socket.message({ t: 'notice', text: 'connected' });
+    vi.setSystemTime(Date.now() + 44999);
+    window.dispatchEvent(new Event(event));
+    expect(parsedMessages(socket).at(-1)).toEqual({ t: 'ping' });
+    const sent = socket.sent.length;
+    vi.setSystemTime(Date.now() + 1);
+    window.dispatchEvent(new Event(event));
+    expect(socket.sent).toHaveLength(sent);
+    expect(FakeSocket.instances).toHaveLength(2);
+    window.dispatchEvent(new Event(event));
+    expect(FakeSocket.instances).toHaveLength(2);
+  });
+
   test('wake pings an open live socket and reconnects when no pong arrives within 3 s', async () => {
     vi.useFakeTimers();
     const { root, socket } = await goLive();
@@ -2903,28 +3487,48 @@ describe('startRemoteClient', () => {
     expect(FakeSocket.instances).toHaveLength(2);
   });
 
-  for (const event of ['wake connecting', 'wake open', 'open', 'resumed', 'heartbeat']) {
-    test(`expires an overdue reconnect when ${event} runs before the deadline timer`, async () => {
+  for (const event of ['wake connecting', 'wake open', 'open']) {
+    test(`an overdue reconnect ends after one last try when ${event} runs before the deadline timer`, async () => {
       vi.useFakeTimers();
       const { root, socket, storage } = await goLive();
       socket.closeFromServer();
       await vi.advanceTimersByTimeAsync(1000);
       const resume = FakeSocket.instances[1];
-      if (event !== 'wake connecting' && event !== 'open') resume.open();
-      const sent = resume.sent.slice();
+      if (event === 'wake open') resume.open();
       vi.setSystemTime(Date.now() + 120000);
       if (event.startsWith('wake')) await wakeVisible();
       if (event === 'open') resume.open();
-      if (event === 'resumed') resume.message({ t: 'resumed' });
-      if (event === 'heartbeat') await vi.advanceTimersByTimeAsync(20000);
-      expect(root.dataset.state).toBe('ended');
+      await expectLastTryThenEnd(root);
       expect(storage.data.has('akitty-remote-resume')).toBe(false);
-      expect(resume.closed).toBe(true);
-      expect(resume.sent).toEqual(sent);
+      const count = FakeSocket.instances.length;
+      expect(FakeSocket.instances.slice(1).every((s) => s.closed)).toBe(true);
       await vi.advanceTimersByTimeAsync(120000);
-      expect(FakeSocket.instances).toHaveLength(2);
+      expect(FakeSocket.instances).toHaveLength(count);
     });
   }
+
+  test('a phone asleep past its known end returns to a share the Mac extended meanwhile', async () => {
+    const { visibility } = installScreenLock();
+    const { root, socket, storage } = await goLive();
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 3600 });
+    visibility.mockReturnValue('hidden');
+    await wakeVisible();
+    socket.closeFromServer();
+    await vi.advanceTimersByTimeAsync(2 * 3600000);
+    expect(root.dataset.state).toBe('reconnecting');
+    const before = FakeSocket.instances.length;
+    visibility.mockReturnValue('visible');
+    await wakeVisible();
+    expect(FakeSocket.instances).toHaveLength(before + 1);
+    const back = FakeSocket.instances[before];
+    back.open();
+    back.message({ t: 'resumed' });
+    back.message({ t: 'resume', token: RESUME_TOKEN, grace: 6 * 3600 });
+    expect(root.dataset.state).toBe('live');
+    expect(storage.data.get('akitty-remote-ends-at')).toBe(String(Date.now() + 6 * 3600000));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(root.dataset.state).toBe('live');
+  });
 
   test('gives up at the 120 s reconnect deadline, ends the session and clears the token', async () => {
     vi.useFakeTimers();
@@ -2932,18 +3536,16 @@ describe('startRemoteClient', () => {
     const socket = FakeSocket.instances[0];
     socket.closeFromServer();
     await vi.advanceTimersByTimeAsync(120000);
-    expect(root.dataset.state).toBe('ended');
+    await expectLastTryThenEnd(root);
     expect(root.textContent).toContain('Session ended');
     expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
     expect(storage.data.has('akitty-remote-resume')).toBe(false);
-    // The first socket was live. Subsequent opens time out after 10 s with
-    // waits of 1, 2, 4 and then 8 s, all inside the original 120 s window.
-    expect(FakeSocket.instances).toHaveLength(9);
+    const attempts = FakeSocket.instances.length;
     expect(FakeSocket.instances.slice(1).every((s) => s.closed && s.sent.length === 0)).toBe(true);
 
     document.dispatchEvent(new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(60000);
-    expect(FakeSocket.instances).toHaveLength(9);
+    expect(FakeSocket.instances).toHaveLength(attempts);
   });
 
   for (const elapsed of [90000, 121000]) {
@@ -2959,27 +3561,26 @@ describe('startRemoteClient', () => {
         await vi.advanceTimersByTimeAsync(120000 - elapsed - 1);
         expect(root.dataset.state).toBe('reconnecting');
         await vi.advanceTimersByTimeAsync(1);
-      } else {
-        expect(FakeSocket.instances).toHaveLength(1);
       }
-      expect(root.dataset.state).toBe('ended');
+      await expectLastTryThenEnd(root);
       expect(storage.data.size).toBe(0);
     });
   }
 
-  test('a successful resume clears the previous reconnect deadline', async () => {
+  test('a successful resume preserves the share end until the Mac updates it', async () => {
     vi.useFakeTimers();
     const { socket, handle, storage } = await goLive();
+    const expires = Date.now() + 120000;
     socket.closeFromServer();
     await vi.advanceTimersByTimeAsync(1000);
     const resume = FakeSocket.instances[1];
     resume.open();
     resume.message({ t: 'resumed' });
+    expect(Number(storage.data.get('akitty-remote-ends-at'))).toBe(expires);
     handle.dispose();
     vi.setSystemTime(Date.now() + 125000);
     const { root } = setup({ noHash: true, storage });
-    expect(root.dataset.state).toBe('reconnecting');
-    expect(FakeSocket.instances).toHaveLength(3);
+    await expectLastTryThenEnd(root);
   });
 
   test('reload resume gives up at the deadline measured from page load', async () => {
@@ -2989,7 +3590,7 @@ describe('startRemoteClient', () => {
     const socket = FakeSocket.instances[0];
     socket.closeFromServer();
     await vi.advanceTimersByTimeAsync(120000);
-    expect(root.dataset.state).toBe('ended');
+    await expectLastTryThenEnd(root);
     expect(root.textContent).toContain('Scan a new QR code on the Mac to reconnect.');
     expect(storage.data.has('akitty-remote-resume')).toBe(false);
   });

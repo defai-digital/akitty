@@ -19,6 +19,7 @@ private final class ReproSocket: @unchecked Sendable {
     private var fd: Int32
     private let queue = DispatchQueue(label: "akitty.qa.repro.socket")
     private var inbox: [UInt8] = []
+    private var channel: RemoteSecureChannel?
 
     init(port: UInt16) throws {
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
@@ -72,7 +73,25 @@ private final class ReproSocket: @unchecked Sendable {
     }
 
     func sendText(_ text: String) async throws {
-        let frame = Self.clientFrame(opcode: 1, payload: Data(text.utf8))
+        let frame: Data
+        if let channel {
+            frame = Self.clientFrame(opcode: 2, payload: try XCTUnwrap(channel.seal(Data(text.utf8))))
+        } else {
+            frame = Self.clientFrame(opcode: 1, payload: Data(text.utf8))
+        }
+        try await sendFrame(frame)
+    }
+
+    /// Swap nonces so that `sendText` and `readFrame` carry the encrypted protocol from here on.
+    func secure(fragment: String) throws {
+        let nonce = RemoteTestPhone.makeNonce()
+        try writeSync(Self.clientFrame(opcode: 1, payload: RemoteTestPhone.keyMessage(nonce: nonce)))
+        let reply = try readFrameSync()
+        XCTAssertEqual(reply.0, 1)
+        channel = try RemoteTestPhone.channel(fragment: fragment, phoneNonce: nonce, reply: reply.1)
+    }
+
+    func sendFrame(_ frame: Data) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 do {
@@ -129,10 +148,12 @@ private final class ReproSocket: @unchecked Sendable {
             for index in payload.indices { payload[index] ^= mask[index & 3] }
         }
         inbox.removeFirst(offset + length)
+        // Callers see the message as the text it was before sealing.
+        if opcode == 2, let channel { return (1, try XCTUnwrap(channel.open(Data(payload)))) }
         return (opcode, Data(payload))
     }
 
-    private static func clientFrame(opcode: UInt8, payload: Data, mask: [UInt8] = [0x12, 0x34, 0x56, 0x78]) -> Data {
+    static func clientFrame(opcode: UInt8, payload: Data, mask: [UInt8] = [0x12, 0x34, 0x56, 0x78]) -> Data {
         var frame = Data([0x80 | opcode])
         let count = payload.count
         if count <= 125 {
@@ -289,7 +310,11 @@ final class RemoteResyncLifetimeReproTests: XCTestCase {
                     while header.range(of: separator) == nil {
                         header.append(try socket.readChunkSync())
                     }
-                    continuation.resume(returning: (socket, try ReproHTTPResponse(header)))
+                    let response = try ReproHTTPResponse(header)
+                    if response.status == 101, let fragment = RemoteTestPhone.fragment(forUpgrade: raw) {
+                        try socket.secure(fragment: fragment)
+                    }
+                    continuation.resume(returning: (socket, response))
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -361,10 +386,11 @@ final class RemoteResyncLifetimeReproTests: XCTestCase {
         let token = try XCTUnwrap(qrURL.fragment)
         let pairHeaders = [("Content-Type", "application/json"), ("Origin", tunnelOrigin)]
         let paired = try await sendRawHTTP(port: port, raw: httpRequest("POST", "/pair", host: tunnelHost,
-            headers: pairHeaders, body: "{\"token\":\"\(token)\"}"))
+            headers: pairHeaders, body: "{\"token\":\"\(try RemoteTestPhone.pairingToken(token))\"}"))
         XCTAssertEqual(paired.status, 200)
         let cookie = try XCTUnwrap(paired.headers["set-cookie"]?.components(separatedBy: ";").first?
             .split(separator: "=", maxSplits: 1).last.map(String.init))
+        RemoteTestPhone.remember(cookie: cookie, fragment: token)
         let pairBody = try XCTUnwrap(JSONSerialization.jsonObject(with: paired.body) as? [String: Any])
         let ticket = try XCTUnwrap(pairBody["ticket"] as? String)
 

@@ -11,6 +11,7 @@ protocol RemoteLoopbackServerDelegate: AnyObject {
     func shouldUpgrade(request: RemoteHTTPRequest) -> Bool
     func didOpenWebSocket(id: ConnectionID)
     func didReceiveText(id: ConnectionID, _ text: String)
+    func didReceiveBinary(id: ConnectionID, _ data: Data)
     func didCloseWebSocket(id: ConnectionID)
 }
 
@@ -116,11 +117,11 @@ final class RemoteLoopbackServer: @unchecked Sendable {
         }
     }
 
-    /// Send one WebSocket text frame. Ignored after close or shutdown was requested.
-    func send(_ data: Data, on id: ConnectionID) {
+    /// Send one WebSocket frame. Ignored after close or shutdown was requested.
+    func send(_ data: Data, as opcode: RemoteWebSocket.Opcode, on id: ConnectionID) {
         queue.async { [weak self] in
             guard let self, let connection = self.connections[id], connection.isWebSocket, !connection.finished else { return }
-            self.enqueue(RemoteWebSocket.encode(.text, data), on: connection)
+            self.enqueue(RemoteWebSocket.encode(opcode, data), on: connection)
         }
     }
 
@@ -321,6 +322,8 @@ final class RemoteLoopbackServer: @unchecked Sendable {
                 switch opcode {
                 case .text:
                     delegate?.didReceiveText(id: connection.id, String(decoding: payload, as: UTF8.self))
+                case .binary:
+                    delegate?.didReceiveBinary(id: connection.id, payload)
                 case .ping:
                     enqueue(RemoteWebSocket.encode(.pong, payload), on: connection)
                 case .pong:

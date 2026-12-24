@@ -70,6 +70,8 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.waitingForScan(qrURL: qr), now: now), "Waiting for scan")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.awaitingApproval(code: "123456"), now: now), "Awaiting approval")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.live, now: now), "Connected")
+        XCTAssertEqual(RemoteControlStatusItem.phaseText(.reconnecting(deadline: now.addingTimeInterval(27_900)), now: now),
+                       "Reconnecting, up to 7 hr 45 min left")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.reconnecting(deadline: now.addingTimeInterval(92)), now: now),
                        "Reconnecting, up to 1:32 left")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.reconnecting(deadline: now.addingTimeInterval(0.2)), now: now),

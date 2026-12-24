@@ -210,7 +210,8 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 1, payload: Data("hi".utf8), masked: false)), .failure(1002))
         XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 1, payload: Data("hi".utf8), fin: false)), .failure(1002))
         XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 1, payload: Data("hi".utf8), rsv: 1)), .failure(1002))
-        XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 2, payload: Data([1, 2]))), .failure(1003))
+        let binary = clientFrame(opcode: 2, payload: Data([1, 2]))
+        XCTAssertEqual(RemoteWebSocket.decode(binary), .frame(.binary, Data([1, 2]), consumed: binary.count))
         XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 0, payload: Data("hi".utf8))), .failure(1003))
         XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 3, payload: Data())), .failure(1002))
         XCTAssertEqual(RemoteWebSocket.decode(clientFrame(opcode: 11, payload: Data())), .failure(1002))
@@ -299,7 +300,7 @@ final class RemoteControlTests: XCTestCase {
     }
 
     private func paired(_ pairing: RemotePairing, _ token: String) -> (cookie: String, ticket: String, code: String)? {
-        guard case let .paired(cookie, ticket, code) = pairing.redeem(token) else { return nil }
+        guard case let .paired(cookie, ticket, code) = pairing.redeem((try? RemoteTestPhone.pairingToken(token)) ?? "") else { return nil }
         return (cookie, ticket, code)
     }
 
@@ -325,7 +326,7 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(result.code.count, 6)
         XCTAssertTrue(result.code.unicodeScalars.allSatisfy { (0x30...0x39).contains($0.value) })
         XCTAssertEqual(pairing.code, result.code)
-        XCTAssertEqual(pairing.redeem(token), .invalid, "the QR token is single use")
+        XCTAssertEqual(pairing.redeem(try RemoteTestPhone.pairingToken(token)), .invalid, "the QR token is single use")
         XCTAssertNil(pairing.qrToken)
     }
 
@@ -333,7 +334,7 @@ final class RemoteControlTests: XCTestCase {
         let pairing = try RemotePairing()
         let token = try XCTUnwrap(pairing.takeQRToken())
         XCTAssertTrue(isBase64url43(token))
-        guard case .paired = pairing.redeem(token) else {
+        guard case .paired = pairing.redeem(try RemoteTestPhone.pairingToken(token)) else {
             XCTFail("secure random pairing must redeem")
             return
         }
@@ -360,7 +361,7 @@ final class RemoteControlTests: XCTestCase {
         let expiring = try makePairing(clock)
         let expiringToken = try XCTUnwrap(expiring.takeQRToken())
         clock.advance(301)
-        XCTAssertEqual(expiring.redeem(expiringToken), .invalid)
+        XCTAssertEqual(expiring.redeem(try RemoteTestPhone.pairingToken(expiringToken)), .invalid)
 
         let freshClock = TestClock()
         let fresh = try makePairing(freshClock)
@@ -373,11 +374,13 @@ final class RemoteControlTests: XCTestCase {
         let clock = TestClock()
         let pairing = try makePairing(clock)
         let token = try XCTUnwrap(pairing.takeQRToken())
-        var wrongCharacters = Array(token)
+        XCTAssertEqual(pairing.redeem(token), .invalid, "the secret itself is not accepted")
+        let derived = try RemoteTestPhone.pairingToken(token)
+        var wrongCharacters = Array(derived)
         wrongCharacters[0] = wrongCharacters[0] == "A" ? "B" : "A"
         XCTAssertEqual(pairing.redeem(String(wrongCharacters)), .invalid)
-        XCTAssertEqual(pairing.redeem(String(token.dropLast())), .invalid)
-        XCTAssertEqual(pairing.redeem(token + "A"), .invalid)
+        XCTAssertEqual(pairing.redeem(String(derived.dropLast())), .invalid)
+        XCTAssertEqual(pairing.redeem(derived + "A"), .invalid)
         XCTAssertNotNil(paired(pairing, token), "invalid attempts do not burn the token")
     }
 
@@ -420,42 +423,59 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertFalse(unredeemed.consumeTicket(String(repeating: "A", count: 43)))
     }
 
-    func testPairingCookieAbsoluteAndIdleExpiry() throws {
+    func testPairingCookieEndsAtTheTotalLimitOnly() throws {
         let clock = TestClock()
         let pairing = try makePairing(clock)
+        XCTAssertNil(pairing.endsAt)
         let result = try XCTUnwrap(paired(pairing, try XCTUnwrap(pairing.takeQRToken())))
         XCTAssertTrue(pairing.authenticate(cookie: result.cookie))
         XCTAssertFalse(pairing.authenticate(cookie: result.ticket))
         XCTAssertFalse(pairing.authenticate(cookie: result.cookie + "x"))
         XCTAssertFalse(pairing.authenticate(cookie: ""))
 
-        clock.advance(299)
+        clock.advance(3599)
+        XCTAssertTrue(pairing.authenticate(cookie: result.cookie), "a sleeping phone may return until the limit")
+        clock.advance(1)
+        XCTAssertFalse(pairing.authenticate(cookie: result.cookie))
+        pairing.extended = true
+        clock.advance(7 * 3600 - 1)
         XCTAssertTrue(pairing.authenticate(cookie: result.cookie))
-        pairing.touch()
-        clock.advance(299)
-        XCTAssertTrue(pairing.authenticate(cookie: result.cookie))
-        clock.advance(2)
-        XCTAssertFalse(pairing.authenticate(cookie: result.cookie), "idle limit is 300 seconds")
+        clock.advance(1)
+        XCTAssertFalse(pairing.authenticate(cookie: result.cookie), "eight hours counts from pairing")
+    }
 
-        let absoluteClock = TestClock()
-        let absolute = try makePairing(absoluteClock)
-        let absoluteResult = try XCTUnwrap(paired(absolute, try XCTUnwrap(absolute.takeQRToken())))
-        for _ in 0..<17 {
-            absoluteClock.advance(200)
-            absolute.touch()
-            XCTAssertTrue(absolute.authenticate(cookie: absoluteResult.cookie))
+    func testSecureChannelMatchesTheSharedVectors() throws {
+        let secret = try XCTUnwrap(RemoteSecret(Data(0..<32)))
+        XCTAssertEqual(secret.pairingToken, "Q0NQ_LZ_-j6VaZDI0JTzko5hNv258apEYJ_pDYIPnV0")
+        let nonces = (Data(repeating: 0x11, count: 32), Data(repeating: 0x22, count: 32))
+        func hex(_ text: String) -> Data {
+            Data(stride(from: 0, to: text.count, by: 2).map {
+                UInt8(text.dropFirst($0).prefix(2), radix: 16)!
+            })
         }
-        absoluteClock.advance(200)
-        XCTAssertFalse(absolute.authenticate(cookie: absoluteResult.cookie), "absolute lifetime is 3600 seconds")
-        absolute.touch()
-        XCTAssertFalse(absolute.authenticate(cookie: absoluteResult.cookie), "touch cannot revive an expired session")
+        let ping = Data("{\"t\":\"ping\"}".utf8), pong = Data("{\"t\":\"pong\"}".utf8)
+        let first = hex("3e87e40d25019ec4237a001cfa5c66629f6d71dde6c6ae2d5d7fc89a")
+        let second = hex("5ce8e31e6e434bcd8d3fc5f7fa5d1c9cfc0ebee93b221429aed03013")
+        let mac = secret.channel(phoneNonce: nonces.0, macNonce: nonces.1)
+        XCTAssertEqual(mac.seal(pong), hex("e8eb7892f269415f5e489b58bc9296ca214a8dbdbc652b515a7587a2"))
+        XCTAssertEqual(mac.open(first), ping)
+        XCTAssertNil(mac.open(first), "a repeated frame")
+        var tampered = second
+        tampered[0] ^= 1
+        XCTAssertNil(mac.open(tampered))
+        XCTAssertNil(mac.open(Data(second.prefix(15))))
+        XCTAssertEqual(mac.open(second), ping)
+        let other = secret.channel(phoneNonce: nonces.0, macNonce: nonces.1)
+        XCTAssertNil(other.open(second), "a frame that arrives early")
+        XCTAssertNil(other.open(try XCTUnwrap(other.seal(ping))), "the Mac's own frame sent back")
+    }
 
-        let staleClock = TestClock()
-        let stale = try makePairing(staleClock)
-        let staleResult = try XCTUnwrap(paired(stale, try XCTUnwrap(stale.takeQRToken())))
-        staleClock.advance(301)
-        stale.touch()
-        XCTAssertFalse(stale.authenticate(cookie: staleResult.cookie))
+    func testSecretDecodingIsStrict() {
+        let valid = RemotePairing.base64url(Data(0..<32))
+        XCTAssertEqual(RemotePairing.decodeSecret(valid), Data(0..<32))
+        for bad in ["", String(valid.dropLast()), valid + "A", "=" + valid.dropFirst(), String(valid.dropLast()) + "9"] {
+            XCTAssertNil(RemotePairing.decodeSecret(bad), bad)
+        }
     }
 
     func testPairingRevokeMakesEverythingInvalid() throws {
@@ -467,14 +487,14 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertNil(pairing.code)
         XCTAssertFalse(pairing.authenticate(cookie: result.cookie))
         XCTAssertFalse(pairing.consumeTicket(result.ticket))
-        XCTAssertEqual(pairing.redeem(token), .invalid)
+        XCTAssertEqual(pairing.redeem(try RemoteTestPhone.pairingToken(token)), .invalid)
         XCTAssertNil(pairing.takeQRToken())
 
         let unpaired = try makePairing(TestClock())
         let unpairedToken = try XCTUnwrap(unpaired.takeQRToken())
         unpaired.revoke()
         XCTAssertNil(unpaired.takeQRToken())
-        XCTAssertEqual(unpaired.redeem(unpairedToken), .invalid)
+        XCTAssertEqual(unpaired.redeem(try RemoteTestPhone.pairingToken(unpairedToken)), .invalid)
     }
 
     func testPairingCodeIsZeroPaddedAndRejectsBiasedDraws() throws {
@@ -495,7 +515,7 @@ final class RemoteControlTests: XCTestCase {
         let stuck = try RemotePairing(now: { clock.now }, random: { count in
             count == 4 ? Data([0xff, 0xff, 0xff, 0xff]) : Data(repeating: 0x11, count: count)
         })
-        XCTAssertEqual(stuck.redeem(try XCTUnwrap(stuck.takeQRToken())), .invalid)
+        XCTAssertEqual(stuck.redeem(try RemoteTestPhone.pairingToken(try XCTUnwrap(stuck.takeQRToken()))), .invalid)
     }
 
     func testPairingCookieParsingAndHeader() {
@@ -512,7 +532,7 @@ final class RemoteControlTests: XCTestCase {
 
         XCTAssertEqual(RemotePairing.cookieName, "__Host-akitty-remote")
         XCTAssertEqual(RemotePairing.setCookieHeader(value: "abc"),
-                       "__Host-akitty-remote=abc; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=3600")
+                       "__Host-akitty-remote=abc; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800")
         XCTAssertEqual(RemotePairing.cookieValue(named: RemotePairing.cookieName, in: RemotePairing.setCookieHeader(value: "abc")), "abc")
     }
 

@@ -33,6 +33,18 @@ const panes = (overrides: Record<string, unknown> = {}): Record<string, unknown>
 const parse = (value: unknown) => parseServerMessage(JSON.stringify(value));
 
 describe('parseServerMessage', () => {
+  test('checks reconnect grace and input access', () => {
+    for (const grace of [120, 300, 28800]) {
+      const message = { t: 'resume', token: 'abc', grace };
+      expect(parse(message)).toEqual(message);
+    }
+    for (const grace of [null, '120', 119, 120.5, 28801, true]) {
+      expect(parse({ t: 'resume', token: 'abc', grace })).toBeNull();
+    }
+    for (const input of [true, false]) expect(parse({ t: 'access', input })).toEqual({ t: 'access', input });
+    for (const input of [undefined, null, 0, 'false']) expect(parse({ t: 'access', input })).toBeNull();
+  });
+
   test('accepts each valid server message shape', () => {
     expect(parse(screen())).toMatchObject({ t: 'screen', seq: 1, cols: 4, rows: 2 });
     expect(parse({ t: 'pending', code: '123456' })).toEqual({ t: 'pending', code: '123456' });

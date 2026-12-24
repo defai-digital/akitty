@@ -1,35 +1,83 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test"
+import type { ClientMessage } from "../remote/protocol"
+import { expect, test, type Page } from "@playwright/test"
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto"
 import { readFileSync } from "node:fs"
+
+const secret = Buffer.from(Array.from({ length: 32 }, (_, i) => i))
+const fragment = secret.toString("base64url")
+const derive = (salt: Buffer, purpose: string) =>
+  Buffer.from(hkdfSync("sha256", secret, salt, "akitty-remote v1 " + purpose, 32))
+
+function iv(counter: bigint) {
+  const bytes = Buffer.alloc(12)
+  bytes.writeBigUInt64BE(counter, 4)
+  return bytes
+}
+
+async function phone(page: Page, receive: (message: ClientMessage, send: (text: string) => void) => void) {
+  const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
+  const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
+  await page.route("**/phone", route => route.fulfill({ contentType: "text/html", body }))
+  await page.route("**/pair", route => {
+    expect(route.request().postDataJSON()).toEqual({ token: derive(Buffer.alloc(0), "pair").toString("base64url") })
+    return route.fulfill({ json: { ticket: "t".repeat(43), code: "123456" } })
+  })
+  await page.routeWebSocket("**/ws", ws => {
+    let phoneKey: Buffer | undefined
+    let macKey: Buffer
+    let incoming = 0n
+    let outgoing = 0n
+    const send = (text: string) => {
+      const cipher = createCipheriv("aes-256-gcm", macKey, iv(outgoing++))
+      ws.send(Buffer.concat([cipher.update(text), cipher.final(), cipher.getAuthTag()]))
+    }
+    ws.onMessage(raw => {
+      if (typeof raw === "string") {
+        expect(phoneKey).toBeUndefined()
+        const key = JSON.parse(raw)
+        expect(key).toEqual({ t: "key", v: 1, nonce: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) })
+        expect(raw).not.toContain(fragment)
+        const nonce = randomBytes(32)
+        const salt = Buffer.concat([Buffer.from(key.nonce, "base64url"), nonce])
+        phoneKey = derive(salt, "phone-to-mac")
+        macKey = derive(salt, "mac-to-phone")
+        ws.send(JSON.stringify({ t: "key", v: 1, nonce: nonce.toString("base64url") }))
+        return
+      }
+      if (!phoneKey) throw new Error("ciphertext before key")
+      const decipher = createDecipheriv("aes-256-gcm", phoneKey, iv(incoming++))
+      decipher.setAuthTag(raw.subarray(-16))
+      const text = Buffer.concat([decipher.update(raw.subarray(0, -16)), decipher.final()]).toString()
+      const message = JSON.parse(text)
+      if (incoming === 1n) expect(message).toEqual({ t: "hello", ticket: "t".repeat(43), v: 2 })
+      receive(message, send)
+    })
+  })
+  await page.goto("/phone#" + fragment)
+  await expect(page).toHaveURL(/\/phone$/)
+}
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
 test("a shared pane cancels unfinished input on switch and repeats a held arrow until release", async ({ page, browserName }) => {
   // Keep the native page layout and browser click sequence. Only the Mac is simulated.
-  const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
-  const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
-  await page.route("**/phone", route => route.fulfill({ contentType: "text/html", body }))
-  await page.route("**/pair", route => route.fulfill({ json: { ticket: "t".repeat(43), code: "123456" } }))
   const items = ["1", "2"].map(id => ({ id, title: "shell " + id, agent: false, exited: false }))
   const inputs: unknown[] = []
-  let socket: WebSocketRoute
+  let send: (text: string) => void
   let seq = 0
   const show = (pane: string) => {
-    socket.send(JSON.stringify({ t: "panes", active: pane, items }))
-    socket.send(JSON.stringify({
+    send(JSON.stringify({ t: "panes", active: pane, items }))
+    send(JSON.stringify({
       t: "screen", pane, seq: ++seq, base: 0, cols: 24, rows: 48, title: "shell " + pane,
       cursor: { row: 1, col: 2, visible: true }, fg: 0xcccccc, bg: 0x101010, cursorColor: 0xffffff,
       agent: false, exited: false, lines: [], cells: [[0, 0, pane, 0xffffff, 0, 0]],
     }))
   }
-  await page.routeWebSocket("**/ws", ws => {
-    socket = ws
-    ws.onMessage(raw => {
-      const message = JSON.parse(String(raw))
-      if (message.t === "hello") show("1")
-      if (message.t === "input") inputs.push(message)
-    })
+  await phone(page, (message, write) => {
+    send = write
+    if (message.t === "hello") show("1")
+    if (message.t === "input") inputs.push(message)
   })
-  await page.goto("/phone#" + "a".repeat(43))
   const title = page.locator(".remote-title")
   await expect(title).toContainText("shell 1")
 
@@ -98,10 +146,6 @@ test("a shared pane cancels unfinished input on switch and repeats a held arrow 
 })
 
 test("Split and Grid show independent screens and only the focused pane accepts input", async ({ page }) => {
-  const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
-  const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
-  await page.route("**/phone", route => route.fulfill({ contentType: "text/html", body }))
-  await page.route("**/pair", route => route.fulfill({ json: { ticket: "t".repeat(43), code: "123456" } }))
   const items = ["1", "2", "3", "4", "5"].map(id => ({ id, title: "shell " + id, agent: false, exited: false }))
   const inputs: unknown[] = []
   let seq = 0
@@ -111,21 +155,17 @@ test("Split and Grid show independent screens and only the focused pane accepts 
     agent: false, exited: false, lines: [],
     cells: Array.from("$ job " + pane + " · " + seq, (ch, i) => [0, i, ch, 0x99eebb, 0x101010, 0]),
   })
-  await page.routeWebSocket("**/ws", ws => {
-    ws.onMessage(raw => {
-      const message = JSON.parse(String(raw))
-      if (message.t === "hello" || message.t === "select") {
-        const active = message.pane || "1"
-        ws.send(JSON.stringify({ t: "panes", active, items, previews: true }))
-        ws.send(JSON.stringify(screen(active)))
-      }
-      if (message.t === "preview") {
-        ws.send(JSON.stringify({ ...message, status: "ready", screen: screen(message.pane) }))
-      }
-      if (message.t === "input") inputs.push(message)
-    })
+  await phone(page, (message, send) => {
+    if (message.t === "hello" || message.t === "select") {
+      const active = message.t === "select" ? message.pane : "1"
+      send(JSON.stringify({ t: "panes", active, items, previews: true }))
+      send(JSON.stringify(screen(active)))
+    }
+    if (message.t === "preview") {
+      send(JSON.stringify({ ...message, status: "ready", screen: screen(message.pane) }))
+    }
+    if (message.t === "input") inputs.push(message)
   })
-  await page.goto("/phone#" + "a".repeat(43))
   const title = page.locator(".remote-title")
   const focus = page.locator(".remote-focused")
   const preview = page.locator(".remote-preview")
@@ -173,10 +213,6 @@ test("Split and Grid show independent screens and only the focused pane accepts 
 })
 
 test("a 390x844 phone reflows a 160-column screen as 14 px text and scrolls a wide table in its block", async ({ page }) => {
-  const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
-  const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
-  await page.route("**/phone", route => route.fulfill({ contentType: "text/html", body }))
-  await page.route("**/pair", route => route.fulfill({ json: { ticket: "t".repeat(43), code: "123456" } }))
   const plain = "$ " + "abcdefghij".repeat(15) + " end"
   const tableRow = "│" + "x".repeat(158) + "│"
   const cells = [
@@ -185,19 +221,15 @@ test("a 390x844 phone reflows a 160-column screen as 14 px text and scrolls a wi
     ...Array.from(tableRow, (ch, col) => [3, col, ch, 0xcccccc, 0x101010, 0]),
     ...Array.from("└" + "─".repeat(158) + "┘", (ch, col) => [4, col, ch, 0xcccccc, 0x101010, 0]),
   ]
-  await page.routeWebSocket("**/ws", ws => {
-    ws.onMessage(raw => {
-      const message = JSON.parse(String(raw))
-      if (message.t !== "hello") return
-      ws.send(JSON.stringify({ t: "panes", active: "1", items: [{ id: "1", title: "shell", agent: false, exited: false }] }))
-      ws.send(JSON.stringify({
-        t: "screen", pane: "1", seq: 1, base: 0, cols: 160, rows: 24, title: "shell",
-        cursor: { row: 5, col: 0, visible: true }, fg: 0xcccccc, bg: 0x101010, cursorColor: 0xffffff,
-        agent: false, exited: false, lines: [], cells,
-      }))
-    })
+  await phone(page, (message, send) => {
+    if (message.t !== "hello") return
+    send(JSON.stringify({ t: "panes", active: "1", items: [{ id: "1", title: "shell", agent: false, exited: false }] }))
+    send(JSON.stringify({
+      t: "screen", pane: "1", seq: 1, base: 0, cols: 160, rows: 24, title: "shell",
+      cursor: { row: 5, col: 0, visible: true }, fg: 0xcccccc, bg: 0x101010, cursorColor: 0xffffff,
+      agent: false, exited: false, lines: [], cells,
+    }))
   })
-  await page.goto("/phone#" + "a".repeat(43))
   const stage = page.locator(".remote-stage")
   const reader = page.locator(".remote-reader")
   await expect(stage).toHaveAttribute("data-view", "Text")
