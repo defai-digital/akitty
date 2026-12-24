@@ -751,7 +751,7 @@ describe('startRemoteClient', () => {
     const { root, socket } = await goLive();
     openPaneSheet(root, socket);
     const next = actionButton(root, 'next-pane');
-    const selects = () => parsedMessages(socket).filter((m) => m.t === 'select');
+    const selects = () => parsedMessages(socket).filter((m) => m.t === 'select').map(({ t, pane }) => ({ t, pane }));
     const click = () => next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     next.dispatchEvent(pointerEvent('pointerdown', 220, 20));
     next.dispatchEvent(pointerEvent('pointerup', 150, 20));
@@ -792,7 +792,7 @@ describe('startRemoteClient', () => {
       ],
     }));
     const next = actionButton(root, 'next-pane');
-    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select').map(({ t, pane }) => ({ t, pane }));
     const click = () => next.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     next.dispatchEvent(touchSwipeEvent('touchstart', [[220, 20]]));
     next.dispatchEvent(touchSwipeEvent('touchend', [[150, 20]]));
@@ -992,6 +992,23 @@ describe('startRemoteClient', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + 4000);
     socket.message(screenMessage({ seq: 9, cols: 40, lines: [], cursor: { row: 0, col: 0, visible: true } }));
     expect(stage.scrollLeft).toBe(0);
+  });
+
+  test('scaled pinch compensation uses the rendered canvas height ratio', async () => {
+    const { root, socket } = await goLive();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
+    setStageSize(stage, 300);
+    vi.spyOn(stage, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, 300, 300));
+    let canvasHeight = 100;
+    vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, -stage.scrollTop, 300, canvasHeight));
+    socket.message(screenMessage({ cols: 300, rows: 100, lines: [] }));
+    expect(stage.dataset.scaled).toBe('true');
+    stage.dispatchEvent(touchEvent('touchstart', [[50, 25], [150, 75]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[0, 25], [125, 75]]));
+    canvasHeight = 150;
+    await nextFrame();
+    expect(stage.scrollTop).toBe(25);
   });
 
   test('Fit resets horizontal scroll and keeps the cursor row visible programmatically', async () => {
@@ -1828,7 +1845,7 @@ describe('startRemoteClient', () => {
     expect(sheet.hidden).toBe(false);
     sheet.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
     expect(sheet.hidden).toBe(true);
-    expect(parsedMessages(socket)).toContainEqual({ t: 'select', pane: '2' });
+    expect(parsedMessages(socket)).toContainEqual({ t: 'select', pane: '2', request: 1 });
     expect(root.querySelector('.remote-title')!.textContent).toBe('build ▾ 2/2');
 
     const textarea = root.querySelector('textarea')!;
@@ -1899,6 +1916,61 @@ describe('startRemoteClient', () => {
     expect(root.dataset.state).toBe('live');
     socket.message(screenMessage({ pane: '2', seq: 9, base: 0 }));
     expect(parsedMessages(socket)).toContainEqual({ t: 'ack', seq: 9 });
+  });
+
+  test('a stale selection reply cannot move input back to an older pane', async () => {
+    const { root, socket } = await goLive();
+    const items = ['1', '2', '3'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items }));
+    for (const id of ['2', '3']) {
+      root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+      root.querySelector<HTMLButtonElement>(`button[data-pane="${id}"]`)!.click();
+    }
+    expect(parsedMessages(socket).filter(message => message.t === 'select')).toEqual([
+      { t: 'select', pane: '2', request: 1 },
+      { t: 'select', pane: '3', request: 2 },
+    ]);
+    socket.message(panesMessage({ active: '2', items, request: 1 }));
+    fireBeforeInput(root.querySelector<HTMLTextAreaElement>('.remote-input')!, 'insertText', 'x');
+    expect(parsedMessages(socket).filter(message => message.t === 'input')).toEqual([{ t: 'input', data: 'x', pane: '3' }]);
+    socket.message(panesMessage({ active: '3', items, request: 2 }));
+    expect(root.querySelector('.remote-title')!.textContent).toBe('3 ▾ 3/3');
+  });
+
+  test('unnumbered metadata cannot overtake a selection on an ack-capable connection', async () => {
+    const { root, socket } = await goLive();
+    const items = ['1', '2'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items, requests: true }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    socket.message(panesMessage({ active: '1', items, requests: true }));
+    fireBeforeInput(root.querySelector<HTMLTextAreaElement>('.remote-input')!, 'insertText', 'x');
+    expect(parsedMessages(socket).filter(message => message.t === 'input')).toEqual([{ t: 'input', data: 'x', pane: '2' }]);
+  });
+
+  test('resume clears the old selection ordering before accepting server state', async () => {
+    const { root, socket } = await goLive();
+    const items = ['1', '2', '3'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items, requests: true }));
+    for (const id of ['2', '3']) {
+      root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+      root.querySelector<HTMLButtonElement>(`button[data-pane="${id}"]`)!.click();
+    }
+    socket.message({ t: 'resumed' });
+    socket.message(panesMessage({ active: '2', items, request: 1, requests: true }));
+    fireBeforeInput(root.querySelector<HTMLTextAreaElement>('.remote-input')!, 'insertText', 'x');
+    expect(parsedMessages(socket).filter(message => message.t === 'input')).toEqual([{ t: 'input', data: 'x', pane: '2' }]);
+  });
+
+  test('a rejected latest selection restores the server pane', async () => {
+    const { root, socket } = await goLive();
+    const items = ['1', '2'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    socket.message(panesMessage({ active: '1', items, request: 1 }));
+    fireBeforeInput(root.querySelector<HTMLTextAreaElement>('.remote-input')!, 'insertText', 'x');
+    expect(parsedMessages(socket).filter(message => message.t === 'input')).toEqual([{ t: 'input', data: 'x', pane: '1' }]);
   });
 
   test('a panes active change resets the buffer and renders the next full frame', async () => {
@@ -1984,6 +2056,30 @@ describe('startRemoteClient', () => {
     expect(document.activeElement === input).toBe(true);
   });
 
+  test('a pinch immediately after switching does not use the previous pane zoom cap', async () => {
+    const { root, socket } = await goLive();
+    const stage = root.querySelector<HTMLElement>('.remote-stage')!;
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas')!;
+    setStageSize(stage, 1000);
+    const items = ['1', '2'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items }));
+    socket.message(screenMessage({ cols: 30, lines: ['ab', 'cd'] }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    stage.dispatchEvent(touchEvent('touchstart', [[50, 100], [150, 100]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[0, 100], [400, 100]]));
+    stage.dispatchEvent(touchEvent('touchend', []));
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0, cols: 300, lines: ['ab', 'cd'] }));
+    await nextFrame();
+    const immediateHeight = canvas.style.height;
+    actionButton(root, 'fit').click();
+    stage.dispatchEvent(touchEvent('touchstart', [[50, 100], [150, 100]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[0, 100], [400, 100]]));
+    stage.dispatchEvent(touchEvent('touchend', []));
+    await nextFrame();
+    expect(canvas.style.height).toBe(immediateHeight);
+  });
+
   test('remembers each pane zoom and restores it when switching back', async () => {
     const instance = setup();
     await flush();
@@ -2043,7 +2139,7 @@ describe('startRemoteClient', () => {
     socket.message(panesMessage({ active: '1', items }));
     expect(prev.hidden).toBe(false);
     expect(next.hidden).toBe(false);
-    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select').map(({ t, pane }) => ({ t, pane }));
 
     next.click();
     expect(selects()).toEqual([{ t: 'select', pane: '2' }]);
@@ -2075,7 +2171,7 @@ describe('startRemoteClient', () => {
     ];
     socket.message(panesMessage({ active: '1', items }));
     const topbar = root.querySelector<HTMLElement>('.remote-topbar')!;
-    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select').map(({ t, pane }) => ({ t, pane }));
     const swipe = (target: EventTarget, x1: number, y1: number, x2: number, y2: number): void => {
       target.dispatchEvent(pointerEvent('pointerdown', x1, y1));
       target.dispatchEvent(pointerEvent('pointerup', x2, y2));
@@ -2119,7 +2215,7 @@ describe('startRemoteClient', () => {
     const title = root.querySelector<HTMLButtonElement>('.remote-title')!;
     const next = actionButton(root, 'next-pane');
     const sheet = root.querySelector<HTMLElement>('.remote-panes')!;
-    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select').map(({ t, pane }) => ({ t, pane }));
 
     title.dispatchEvent(pointerEvent('pointerdown', 220, 20));
     topbar.dispatchEvent(pointerEvent('pointerup', 160, 20));
@@ -2147,7 +2243,7 @@ describe('startRemoteClient', () => {
     socket.message(panesMessage({ active: '1', items }));
     const topbar = root.querySelector<HTMLElement>('.remote-topbar')!;
     const stage = root.querySelector<HTMLElement>('.remote-stage')!;
-    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select');
+    const selects = () => parsedMessages(socket).filter((message) => message.t === 'select').map(({ t, pane }) => ({ t, pane }));
 
     topbar.dispatchEvent(pointerEvent('pointerdown', 220, 20));
     stage.dispatchEvent(pointerEvent('pointerup', 220, 20));

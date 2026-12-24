@@ -578,6 +578,7 @@ struct RenderReuse: Equatable {
         }) { [weak self] result in
             guard let self else { return }
             self.workspaceResizePending = false
+            guard !self.stopped else { return }
             switch result {
             case .success:
                 self.lastCellPixels = pixels
@@ -1247,15 +1248,19 @@ struct RenderReuse: Equatable {
         workspaceRequests += 1
         let borrow = phoneBorrow
         inputQueue.async { [weak self] in
-            guard borrow?.active != false else { return }
-            let result = Result(catching: action)
+            let result = Result {
+                guard borrow?.active != false else {
+                    throw AkittyError.core("Workspace disconnected. Choose Shell → Attach Workspace… to reconnect.")
+                }
+                return try action()
+            }
             DispatchQueue.main.async {
-                guard let self else { return }
-                self.workspaceRequests -= 1
-                guard !self.stopped else { return }
-                if self.workspaceResizeDeferred {
-                    self.workspaceResizeDeferred = false
-                    self.resizeTerminal()
+                if let self {
+                    self.workspaceRequests -= 1
+                    if !self.stopped, self.workspaceResizeDeferred {
+                        self.workspaceResizeDeferred = false
+                        self.resizeTerminal()
+                    }
                 }
                 completion(result)
             }

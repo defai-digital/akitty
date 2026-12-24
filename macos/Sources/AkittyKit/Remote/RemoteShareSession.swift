@@ -116,6 +116,7 @@ struct RemoteRoute: Equatable {
         }
         let active: String
         let items: [Item]
+        let request: Int?
     }
 
     /// State the server queue needs synchronously. Every mutation and read is locked because the
@@ -315,12 +316,13 @@ struct RemoteRoute: Equatable {
     private var historyRateNoticeSent = false
     private var waitingHistoryNotice: (number: Int, task: Task<Void, Never>)?
     private var selectionGeneration = 0
+    private var selectionRequest: Int?
     private var lastPreviewAt: Date?
     private var encodingPreview = false
     private var selectTimes: [Date] = []
     private var selectNoticeSent = false
     private var malformedCount = 0
-    private var resyncCount = 0
+    private var resyncTimes: [Date] = []
 
     var paneIDs: [String] { paneOrder }
     private(set) var selectedPaneID: String?
@@ -868,7 +870,8 @@ struct RemoteRoute: Equatable {
         pairedAt = nil
         lastReceivedAt = now()
         malformedCount = 0
-        resyncCount = 0
+        resyncTimes.removeAll()
+        selectionRequest = nil
         acked = nil
         inFlight = nil
         unackedSince = nil
@@ -1101,6 +1104,13 @@ struct RemoteRoute: Equatable {
             malformed(id)
             return
         }
+        if let rawRequest = object["request"] {
+            guard let request = Self.jsonInt(rawRequest), request > 0 else {
+                malformed(id)
+                return
+            }
+            selectionRequest = request
+        }
         guard paneStates[paneID] != nil else {
             malformed(id)
             sendPanesIfNeeded(id: id, force: true)
@@ -1120,6 +1130,7 @@ struct RemoteRoute: Equatable {
         selectTimes.append(current)
         selectNoticeSent = false
         if paneID == selectedPaneID {
+            sendPanesIfNeeded(id: id)
             handleResync(id)
         } else {
             switchSelectedPane(to: paneID)
@@ -1210,11 +1221,17 @@ struct RemoteRoute: Equatable {
     }
 
     private func handleResync(_ id: ConnectionID) {
-        resyncCount += 1
-        if resyncCount > 10 {
+        let current = now(), cutoff = current.addingTimeInterval(-1)
+        if let keep = resyncTimes.firstIndex(where: { cutoff < $0 }) {
+            if keep > 0 { resyncTimes.removeFirst(keep) }
+        } else {
+            resyncTimes.removeAll()
+        }
+        guard resyncTimes.count < 10 else {
             closeWithPolicyViolation(id, reason: "resync")
             return
         }
+        resyncTimes.append(current)
         acked = nil
         inFlight = nil
         sendScreenIfPossible()
@@ -1320,7 +1337,7 @@ struct RemoteRoute: Equatable {
             items.append(PanesMessage.Item(id: id, title: title, agent: meta.agent, exited: meta.exited))
         }
         guard !items.isEmpty else { return nil }
-        return PanesMessage(active: active, items: items)
+        return PanesMessage(active: active, items: items, request: selectionRequest)
     }
 
     private func sendPanesIfNeeded(id: ConnectionID, force: Bool = false) {
@@ -1338,7 +1355,9 @@ struct RemoteRoute: Equatable {
         let items: [[String: Any]] = message.items.map {
             ["id": $0.id, "title": $0.title, "agent": $0.agent, "exited": $0.exited]
         }
-        send(RemoteScreen.message("panes", ["active": message.active, "items": items, "previews": true]), on: id)
+        var fields: [String: Any] = ["active": message.active, "items": items, "previews": true, "requests": true]
+        if let request = message.request { fields["request"] = request }
+        send(RemoteScreen.message("panes", fields), on: id)
     }
 
     private func malformed(_ id: ConnectionID) {
@@ -1364,7 +1383,8 @@ struct RemoteRoute: Equatable {
             helloReceived = false
             lastReceivedAt = now()
             malformedCount = 0
-            resyncCount = 0
+            resyncTimes.removeAll()
+            selectionRequest = nil
             pasteTimes.removeAll()
             pasteNoticeSent = false
             lastHistoryAt = nil

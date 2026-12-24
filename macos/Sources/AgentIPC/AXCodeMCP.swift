@@ -59,34 +59,109 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
           } catch { resolve(null); }
         });
         let sequence = 0, current = null, currentOwner = null, started = null, registration = null, generation = 0, shown = null;
+        let shownGeneration = null, startSequence = null, startPending = false, startConfirmed = false, startAttempts = 0;
+        let activitySequence = null, activityPending = false;
+        const retriedActivities = new Set();
+        let events = Promise.resolve();
         const ready = () => {
           if (started) return Promise.resolve(true);
           if (!registration) registration = register().then((epoch) => {
             started = epoch; registration = null;
-            if (epoch !== null) generation += 1;
+            if (epoch !== null && generation === 0) generation = 1;
             return epoch !== null;
           });
           return registration;
         };
-        const report = (event, id) => {
-          const sent = ++sequence, version = generation;
-          const invalidate = () => {
-            if (generation !== version || sequence !== sent) return;
-            started = null; current = null; currentOwner = null;
+        const renew = (id) => {
+          if (current !== id || startAttempts >= 2) { startPending = false; return; }
+          const lifecycle = startSequence;
+          started = null; generation += 1; shownGeneration = null;
+          activitySequence = null; activityPending = false;
+          startPending = true; startConfirmed = false;
+          const version = generation;
+          ready().then((registered) => {
+            if (current !== id || startSequence !== lifecycle || generation !== version) return;
+            startPending = false;
+            if (registered) {
+              startSequence = null;
+              report("start", id);
+            }
+          });
+        };
+        const report = (event, id, retry = null) => {
+          const sent = retry === null ? ++sequence : retry, version = generation;
+          if (event === "start") startAttempts += 1;
+          if (event === "start" && retry === null) {
+            startSequence = sent; startPending = true; startConfirmed = false;
+          }
+          if (event !== "start" && event !== "end") {
+            activitySequence = sent; activityPending = true;
+          }
+          let completed = false;
+          const complete = (ok, epochRejected = false) => {
+            if (completed) return;
+            completed = true;
+            if (generation !== version) return;
+            if (event === "start" && current === id && startSequence === sent) {
+              startPending = false; startConfirmed = ok;
+              if (!ok && epochRejected) {
+                if (startAttempts < 2) renew(id);
+                return;
+              }
+              if (ok && shown !== null && shownGeneration !== generation && !activityPending) {
+                shownGeneration = generation;
+                report(shown, id);
+              } else if (!ok) {
+                retryStart(id);
+              }
+              return;
+            }
+            if (current !== id || event === "end" || activitySequence !== sent) return;
+            activityPending = false;
+            if (ok) {
+              if (shown === event) shownGeneration = generation;
+              return;
+            }
+            // A delayed failure must not erase a recovered conversation or its next lifecycle report.
+            if (shown !== event) return;
+            shownGeneration = null;
+            if (epochRejected) { renew(id); return; }
+            if (!retriedActivities.has(sent)) {
+              retriedActivities.add(sent);
+              report(event, id, sent);
+            }
           };
           // Companions may finish in any order. AkiTTY orders each reporter's events and rejects older epochs.
           try {
-            const child = spawn(companion, ["ax-code-report", event, id, reporter, String(sent), started], { stdio: ["ignore", "pipe", "ignore"] });
+            const child = spawn(companion, ["ax-code-report", event, id, reporter, String(sent), started], { stdio: ["ignore", "pipe", "ignore"], timeout: 2000 });
             let output = "";
             child.stdout.on("data", (chunk) => { if (output.length < 4096) output += chunk; });
-            child.on("error", invalidate);
-            child.on("close", () => { try { if (JSON.parse(output)?.ok !== true) invalidate(); } catch { invalidate(); } });
+            child.on("error", () => complete(false));
+            child.on("close", () => {
+              try {
+                const response = JSON.parse(output);
+                complete(response?.ok === true, response?.error === "Agent report epoch was not issued to this reporter.");
+              } catch { complete(false); }
+            });
             child.unref(); child.stdout.unref();
-          } catch { invalidate(); }
+          } catch { complete(false); }
+        };
+        const retryStart = (id) => {
+          if (id !== current || started === null || startConfirmed || startPending || startAttempts >= 2 || startSequence === null) return;
+          startPending = true;
+          report("start", id, startSequence);
         };
         const finish = (synchronous = false) => {
           if (!current) return;
           const id = current; current = null; currentOwner = null;
+          startSequence = null; startPending = false; startConfirmed = false;
+          if (started === null) {
+            if (!synchronous) {
+              const endSequence = ++sequence;
+              ready().then((registered) => { if (registered) report("end", id, endSequence); });
+            }
+            return;
+          }
           if (!synchronous) { report("end", id); return; }
           try { spawnSync(companion, ["ax-code-report", "end", id, reporter, String(++sequence), started], { stdio: "ignore", timeout: 2000 }); } catch {}
         };
@@ -105,28 +180,42 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
           const busy = new Set();
           const start = (id) => {
             if (!valid(id)) return;
-            if (id === current) { currentOwner = owner; return; }
-            current = id; currentOwner = owner; shown = null; report("start", id);
+            if (id === current) { currentOwner = owner; retryStart(id); return; }
+            current = id; currentOwner = owner; shown = null; shownGeneration = null;
+            activitySequence = null; activityPending = false;
+            startSequence = null; startPending = false; startConfirmed = false; startAttempts = 0;
+            report("start", id);
           };
-          // The conversation a session belongs to: itself, or the reported conversation a sub-agent works for.
-          const root = (id) => {
-            for (let depth = 0; depth < 16 && parents.has(id); depth += 1) id = parents.get(id);
+          // The reported conversation itself, or its nearest reported ancestor.
+          const activityID = (id) => {
+            for (let depth = 0; depth < 16; depth += 1) {
+              if (id === current) return id;
+              if (!parents.has(id)) return id;
+              id = parents.get(id);
+            }
             return id;
           };
           // Activity of the reported conversation only, and only when it changes.
           const activity = (state, id) => {
-            if (!valid(id) || id !== current || state === shown) return;
-            shown = state; report(state, id);
+            if (!valid(id) || id !== current) return;
+            if (started === null) {
+              shown = state; shownGeneration = null;
+              if (!startPending) renew(id);
+              return;
+            }
+            retryStart(id);
+            if (state === shown && (shownGeneration === generation || activityPending)) return;
+            shown = state; shownGeneration = generation;
+            report(state, id);
           };
-          return {
-            event: async ({ event }) => {
+          const handle = async ({ event }) => {
               if (disposed) return;
               const properties = event?.properties ?? {};
               const info = properties.info ?? {};
               if (valid(info.id) && info.parentID && parents.size < 1000) parents.set(info.id, info.parentID);
-              if (event.type === "permission.asked" || event.type === "question.asked") { activity("waiting", root(properties.sessionID)); return; }
+              if (event.type === "permission.asked" || event.type === "question.asked") { activity("waiting", activityID(properties.sessionID)); return; }
               if (event.type === "permission.replied" || event.type === "question.replied" || event.type === "question.rejected") {
-                if (shown === "waiting") activity("working", root(properties.sessionID));
+                if (shown === "waiting") activity("working", activityID(properties.sessionID));
                 return;
               }
               if (event.type === "session.error") { activity("error", properties.sessionID); return; }
@@ -140,10 +229,20 @@ public struct AXCodeMCPSettings: AgentMCPSettings {
                 if (shown === "working" || shown === "waiting") activity("done", properties.sessionID);
                 return;
               }
+              if (!["session.created", "session.status", "session.deleted"].includes(event.type)) return;
               if (!await ready() || disposed) return;
               if (event.type === "session.created" && !info.parentID) start(info.id);
               else if (event.type === "session.status") { start(properties.sessionID); activity("working", properties.sessionID); }
-              else if (event.type === "session.deleted" && info.id === current) { report("end", current); current = null; currentOwner = null; }
+              else if (event.type === "session.deleted" && info.id === current) {
+                report("end", current); current = null; currentOwner = null;
+                startSequence = null; startPending = false; startConfirmed = false;
+              }
+          };
+          return {
+            event: ({ event }) => {
+              const next = events.then(() => handle({ event }));
+              events = next.catch(() => {});
+              return next;
             },
           };
         };

@@ -120,6 +120,9 @@ pub struct ApcFilter {
     state: ApcState,
     buffer: Vec<u8>,
     overflow: bool,
+    string_utf8_remaining: usize,
+    string_utf8_expected: usize,
+    string_utf8_lead: u8,
 }
 
 impl ApcFilter {
@@ -156,6 +159,33 @@ impl ApcFilter {
         }
         true
     }
+    fn utf8_data(&mut self, byte: u8) -> bool {
+        if self.string_utf8_remaining != 0 && byte & 0xc0 == 0x80 {
+            let second = self.string_utf8_remaining + 1 == self.string_utf8_expected;
+            let valid = !second || match self.string_utf8_lead {
+                0xe0 => (0xa0..=0xbf).contains(&byte),
+                0xed => (0x80..=0x9f).contains(&byte),
+                0xf0 => (0x90..=0xbf).contains(&byte),
+                0xf4 => (0x80..=0x8f).contains(&byte),
+                _ => true,
+            };
+            if valid {
+                self.string_utf8_remaining -= 1;
+                return true;
+            }
+        }
+        let expected = match byte {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 0,
+        };
+        self.string_utf8_expected = expected;
+        self.string_utf8_remaining = expected.saturating_sub(1);
+        self.string_utf8_lead = if expected == 0 { 0 } else { byte };
+        expected != 0
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Segment> {
         let mut out = Vec::new();
         let mut pass = Vec::new();
@@ -190,6 +220,9 @@ impl ApcFilter {
                             self.state = ApcState::Apc;
                             self.buffer.clear();
                             self.overflow = false;
+                            self.string_utf8_remaining = 0;
+                            self.string_utf8_expected = 0;
+                            self.string_utf8_lead = 0;
                         } else if byte == b'[' {
                             // CSI strings may be the cell size request; watch for it.
                             self.state = ApcState::Csi16(2);
@@ -221,8 +254,17 @@ impl ApcFilter {
                             continue;
                         }
                     }
-                    ApcState::Apc => match byte {
+                    ApcState::Apc => {
+                        let utf8_data = self.utf8_data(byte);
+                        match byte {
                         0x1b => self.state = ApcState::ApcEsc,
+                        0x9c if !utf8_data => {
+                            let payload = std::mem::take(&mut self.buffer);
+                            if !self.overflow && payload.first() == Some(&b'G') {
+                                out.push(Segment::Apc(payload[1..].to_vec()));
+                            }
+                            self.state = ApcState::Ground;
+                        }
                         // CAN and SUB cancel a string, so binary noise cannot swallow output forever.
                         0x18 | 0x1a => {
                             self.buffer.clear();
@@ -230,9 +272,10 @@ impl ApcFilter {
                         }
                         _ if self.buffer.len() < MAX_APC => self.buffer.push(byte),
                         _ => self.overflow = true,
+                        }
                     },
                     ApcState::ApcEsc => {
-                        if byte == b'\\' {
+                        if byte == b'\\' || byte == 0x9c {
                             let payload = std::mem::take(&mut self.buffer);
                             if !self.overflow && payload.first() == Some(&b'G') {
                                 out.push(Segment::Apc(payload[1..].to_vec()));
@@ -3048,5 +3091,39 @@ mod tests {
         // A failed read reports one fixed message, never the path.
         let reply = graphics.handle(format!("a=T,t=t,f=24,s=2,v=1,i=7;{missing}").as_bytes(), &context()).reply;
         assert_eq!(reply, b"\x1b_Gi=7;EBADF:failed to read image data\x1b\\");
+    }
+
+    #[test]
+    fn c1_st_ends_an_apc_and_releases_the_following_text() {
+        let collect = |parts: &[&[u8]]| {
+            let mut filter = ApcFilter::default();
+            let (mut pass, mut apc) = (Vec::new(), Vec::new());
+            for part in parts {
+                for segment in filter.feed(part) {
+                    match segment {
+                        Segment::Pass(bytes) => pass.extend(bytes),
+                        Segment::Apc(bytes) => apc.push(bytes),
+                        Segment::CellSizeQuery => {}
+                    }
+                }
+            }
+            (pass, apc, filter.is_ground())
+        };
+        assert_eq!(
+            collect(&[b"a\x1b_Gjunk\x9cb"]),
+            (b"ab".to_vec(), vec![b"junk".to_vec()], true)
+        );
+        assert_eq!(
+            collect(&[b"a\x1b_Gjunk\x9c", b"b"]),
+            (b"ab".to_vec(), vec![b"junk".to_vec()], true)
+        );
+        assert_eq!(
+            collect(&[b"a\x1b_Gjunk\x1b\\b"]),
+            (b"ab".to_vec(), vec![b"junk".to_vec()], true)
+        );
+        assert_eq!(
+            collect(&[b"a\x1b_Gjunk\xe2\x98\x9c\x9cb"]),
+            (b"ab".to_vec(), vec!["junk☜".as_bytes().to_vec()], true)
+        );
     }
 }

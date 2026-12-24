@@ -54,6 +54,11 @@ assert.ok(id);
 const length = 4096;
 const pointer = api.akitty_vt_alloc(length);
 assert.ok(pointer);
+const malformedCsi = [0xe0, 0x9b, 0x36, 0x6e];
+new Uint8Array(api.memory.buffer, pointer, malformedCsi.length).set(malformedCsi);
+assert.equal(api.akitty_vt_write(id, pointer, malformedCsi.length, 0), 1);
+let c1ReplySize = api.akitty_vt_replies(id, pointer, length);
+assert.equal(new TextDecoder().decode(new Uint8Array(api.memory.buffer, pointer, c1ReplySize)), '\x1b[1;2R');
 const write = (text: string, now = 0): void => {
   const bytes = new TextEncoder().encode(text);
   new Uint8Array(api.memory.buffer, pointer, bytes.length).set(bytes);
@@ -64,6 +69,7 @@ const line = (row: number): string => {
   const data = new DataView(api.memory.buffer, pointer, size);
   return Array.from({ length: size / 32 }, (_, col) => data.getUint32(col * 32 + 20, true) === 0 ? '' : String.fromCodePoint(data.getUint32(col * 32, true) || 32)).join('');
 };
+write('\x1bc');
 write('ab中e\u0301\x1b[2;3H\x1b[38;2;1;2;3mZ\x1b[6n');
 assert.equal(line(0), 'ab中e       ');
 assert.equal(line(1), '  Z         ');

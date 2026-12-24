@@ -271,10 +271,33 @@ final class AgentIntegrationsTests: XCTestCase {
         let plugin = root.appendingPathComponent("akitty.js")
         let driver = root.appendingPathComponent("drive.mjs")
         try Data("""
+        let mockChildren, mockReports;
+        if (process.argv[3] === "spawn-error") {
+          const { EventEmitter } = await import("node:events");
+          mockChildren = []; mockReports = [];
+          globalThis.randomUUID = () => "05e61328-e676-459f-8fb5-e236d320552f";
+          globalThis.spawnSync = () => ({});
+          globalThis.spawn = (_, args) => {
+            const child = new EventEmitter();
+            child.stdout = new EventEmitter();
+            child.unref = child.stdout.unref = () => {};
+            child.succeed = () => {
+              child.stdout.emit("data", JSON.stringify({ ok: true }));
+              child.emit("close");
+            };
+            mockChildren.push(child);
+            if (args[0] === "ax-code-report") mockReports.push(args.slice(1).join(" "));
+            if (args[0] === "ax-code-reporter") queueMicrotask(() => {
+              child.stdout.emit("data", JSON.stringify({ ok: true, data: { epoch: "1" } }));
+              child.emit("close");
+            });
+            return child;
+          };
+        }
         const { AkittyConversationReport } = await import(process.argv[2]);
         let dispose;
         const lifecycle = { onDispose(callback) { dispose = callback; return () => {}; } };
-        const hooks = await AkittyConversationReport(["dispose", "owner"].includes(process.argv[3]) ? { lifecycle } : undefined);
+        const hooks = await AkittyConversationReport(["dispose", "owner", "dispose-epoch-rejection", "dispose-reregister"].includes(process.argv[3]) ? { lifecycle } : undefined);
         let send = (type, properties) => hooks.event({ event: { type, properties } });
         if (process.argv[3] === "blocked-child") {
           await send("session.created", { info: { id: "ses_parent" } });
@@ -286,12 +309,88 @@ final class AgentIntegrationsTests: XCTestCase {
           await send("session.created", { info: { id: "ses_root" } });
           await send("session.deleted", { info: { id: "ses_root" } });
         } else {
+        if (process.argv[3] === "unknown-events") {
+          await send("message.updated", {});
+          await send("message.part.updated", {});
+        }
         if (process.argv[3] === "fork") {
           await send("session.created", { info: { id: "ses_old", parentID: "ses_parent" } });
           await send("session.status", { sessionID: "ses_old", status: { type: "busy" } });
           await send("session.status", { sessionID: "ses_old", status: { type: "idle" } });
+          await send("session.created", { info: { id: "ses_fork_child", parentID: "ses_old" } });
+          await send("permission.asked", { sessionID: "ses_fork_child" });
+          await send("permission.replied", { sessionID: "ses_fork_child" });
         } else await send("session.created", { info: { id: "ses_old" } });
+        if (process.argv[3] === "spawn-error") {
+          await send("session.status", { sessionID: "ses_old", status: { type: "busy" } });
+          mockChildren[2].emit("error", new Error("spawn failed"));
+          mockChildren[2].emit("close");
+          mockChildren[1].succeed();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          mockChildren[3].succeed();
+          await send("session.deleted", { info: { id: "ses_old" } });
+          const { writeFileSync } = await import("node:fs");
+          writeFileSync(process.argv[4], mockReports.join("\\n") + "\\n");
+          process.exit(0);
+        }
+        if (process.argv[3] === "dispose-epoch-rejection") {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          dispose();
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          process.exit(0);
+        }
+        if (process.argv[3] === "hung-start") {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          process.exit(0);
+        }
+        if (process.argv[3] === "stale-activity") {
+          await send("session.status", { sessionID: "ses_old", status: { type: "busy" } });
+          await send("permission.asked", { sessionID: "ses_old" });
+          await send("permission.replied", { sessionID: "ses_old" });
+          await send("permission.asked", { sessionID: "ses_old" });
+          await new Promise((resolve) => setTimeout(resolve, 1600));
+          await send("permission.asked", { sessionID: "ses_old" });
+          await send("session.idle", { sessionID: "ses_old" });
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          process.exit(0);
+        }
+        if (["start-failure", "epoch-rejection", "activity-epoch-rejection", "shared-epoch-rejection", "activity-retry-race", "epoch-loop", "registration-recovery"].includes(process.argv[3])) {
+          await send("session.status", { sessionID: "ses_old", status: { type: "busy" } });
+          if (process.argv[3] === "activity-retry-race") {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            await send("session.status", { sessionID: "ses_old", status: { type: "busy" } });
+          }
+          if (process.argv[3] === "start-failure") await send("permission.asked", { sessionID: "ses_old" });
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          if (process.argv[3] === "shared-epoch-rejection") {
+            const replacement = await AkittyConversationReport();
+            send = (type, properties) => replacement.event({ event: { type, properties } });
+          }
+          if (["activity-epoch-rejection", "shared-epoch-rejection"].includes(process.argv[3])) {
+            const raced = send("session.status", { sessionID: "ses_old", status: { type: "busy" } });
+            await send("permission.asked", { sessionID: "ses_old" });
+            await raced;
+          } else {
+            await send("permission.asked", { sessionID: "ses_old" });
+          }
+          if (process.argv[3] === "start-failure") {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            await send("permission.asked", { sessionID: "ses_old" });
+          } else {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+          }
+          await send("session.idle", { sessionID: "ses_old" });
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          process.exit(0);
+        }
         if (process.argv[3] === "restart") await new Promise((resolve) => setTimeout(resolve, 500));
+        if (process.argv[3] === "dispose-reregister") {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          const replacementPromise = AkittyConversationReport();
+          dispose();
+          const replacement = await replacementPromise;
+          send = (type, properties) => replacement.event({ event: { type, properties } });
+        }
         if (process.argv[3] === "reload" || process.argv[3] === "owner") {
           const replacement = await AkittyConversationReport();
           send = (type, properties) => replacement.event({ event: { type, properties } });
@@ -309,6 +408,7 @@ final class AgentIntegrationsTests: XCTestCase {
           await send("session.status", { sessionID: "ses_new", status: { type: "busy" } });
           await send("session.created", { info: { id: "ses_child", parentID: "ses_new" } });
           await send("session.status", { sessionID: "ses_child", status: { type: "busy" } });
+          await send("permission.asked", { sessionID: "ses_child" });
         }
         if (process.argv[3] === "exit") process.exit(0);
         if (process.argv[3] === "dispose") {
@@ -321,7 +421,7 @@ final class AgentIntegrationsTests: XCTestCase {
         await new Promise((resolve) => setTimeout(resolve, 1000));
 
         """.utf8).write(to: driver)
-        for mode in ["delete", "exit", "reload", "fork", "dispose", "owner", "retry", "blocked-child", "restart", "late-failure"] {
+        for mode in ["delete", "exit", "reload", "fork", "dispose", "owner", "retry", "blocked-child", "restart", "late-failure", "start-failure", "epoch-rejection", "activity-epoch-rejection", "shared-epoch-rejection", "dispose-epoch-rejection", "hung-start", "unknown-events", "activity-retry-race", "stale-activity", "epoch-loop", "registration-recovery", "spawn-error", "dispose-reregister"] {
             let log = root.appendingPathComponent("reports-\(mode)")
             let companion = try script("akitty-agent-\(mode)", in: root, body: """
             if [ "$1" = "ax-code-reporter" ]; then
@@ -329,31 +429,60 @@ final class AgentIntegrationsTests: XCTestCase {
               if [ -f '\(root.appendingPathComponent("registration-count-\(mode)").path)' ]; then IFS= read -r attempts < '\(root.appendingPathComponent("registration-count-\(mode)").path)'; fi
               attempts=$((attempts + 1))
               printf '%s' "$attempts" > '\(root.appendingPathComponent("registration-count-\(mode)").path)'
-              if { [ "\(mode)" = "retry" ] && [ "$attempts" -eq 1 ]; } || { [ "\(mode)" = "blocked-child" ] && [ "$attempts" -le 4 ]; }; then
+              if { [ "\(mode)" = "retry" ] && [ "$attempts" -eq 1 ]; } || { [ "\(mode)" = "blocked-child" ] && [ "$attempts" -le 4 ]; } || { [ "\(mode)" = "unknown-events" ] && [ "$attempts" -eq 1 ]; } || { [ "\(mode)" = "registration-recovery" ] && [ "$attempts" -eq 2 ]; }; then
                 printf '{"version":1,"ok":false}\\n'; exit 0
               fi
-              printf '{"version":1,"ok":true,"data":{"epoch":"1"}}\\n'; exit 0
+              if { [ "\(mode)" = "epoch-rejection" ] || [ "\(mode)" = "activity-epoch-rejection" ] || [ "\(mode)" = "shared-epoch-rejection" ] || [ "\(mode)" = "dispose-epoch-rejection" ]; } && [ "$attempts" -eq 2 ]; then sleep 0.4; fi
+              if [ "\(mode)" = "dispose-reregister" ] && [ "$attempts" -eq 2 ]; then sleep 1; fi
+              if { [ "\(mode)" = "epoch-rejection" ] || [ "\(mode)" = "activity-epoch-rejection" ] || [ "\(mode)" = "shared-epoch-rejection" ] || [ "\(mode)" = "dispose-epoch-rejection" ] || [ "\(mode)" = "dispose-reregister" ] || [ "\(mode)" = "epoch-loop" ] || [ "\(mode)" = "registration-recovery" ]; }; then printf '{"version":1,"ok":true,"data":{"epoch":"%s"}}\\n' "$attempts"; else printf '{"version":1,"ok":true,"data":{"epoch":"1"}}\\n'; fi; exit 0
             fi
             printf '%s %s %s %s %s\\n' "$2" "$3" "$4" "$5" "$6" >> '\(log.path)'
+            if [ "\(mode)" = "hung-start" ] && [ "$2" = "start" ] && [ ! -f '\(root.appendingPathComponent("hung-once").path)' ]; then
+              : > '\(root.appendingPathComponent("hung-once").path)'; exec sleep 5
+            fi
             if [ "$3" = "ses_old" ]; then sleep 0.3; fi
-            if { [ "\(mode)" = "restart" ] || [ "\(mode)" = "late-failure" ]; } && [ "$3" = "ses_old" ]; then printf '{"version":1,"ok":false}\\n'; else printf '{"version":1,"ok":true}\\n'; fi
+            if [ "\(mode)" = "activity-retry-race" ] && [ "$2" = "start" ]; then sleep 0.4; fi
+            if [ "\(mode)" = "activity-retry-race" ] && [ "$2" = "working" ] && [ -f '\(root.appendingPathComponent("working-failed-race").path)' ]; then sleep 0.8; fi
+            if [ "\(mode)" = "stale-activity" ] && [ "$2" = "waiting" ] && [ "$5" = "3" ]; then sleep 1; fi
+            if [ "\(mode)" = "start-failure" ] && [ "$2" = "waiting" ]; then sleep 0.5; fi
+            if { [ "\(mode)" = "start-failure" ] || [ "\(mode)" = "epoch-rejection" ] || [ "\(mode)" = "activity-epoch-rejection" ] || [ "\(mode)" = "shared-epoch-rejection" ] || [ "\(mode)" = "dispose-epoch-rejection" ] || [ "\(mode)" = "dispose-reregister" ] || [ "\(mode)" = "epoch-loop" ] || [ "\(mode)" = "registration-recovery" ]; } && [ "$2" = "start" ] && { [ "\(mode)" = "epoch-loop" ] || [ ! -f '\(root.appendingPathComponent("start-failed-\(mode)").path)' ]; }; then
+              : > '\(root.appendingPathComponent("start-failed-\(mode)").path)'
+              if [ "\(mode)" = "start-failure" ]; then printf '{"version":1,"ok":false}\\n'; else printf '{"version":1,"ok":false,"error":"Agent report epoch was not issued to this reporter."}\\n'; fi
+            elif [ "\(mode)" = "activity-epoch-rejection" ] && [ "$2" = "working" ] && [ ! -f '\(root.appendingPathComponent("working-failed").path)' ]; then
+              : > '\(root.appendingPathComponent("working-failed").path)'; printf '{"version":1,"ok":false,"error":"Agent report epoch was not issued to this reporter."}\\n'
+            elif [ "\(mode)" = "activity-retry-race" ] && [ "$2" = "working" ] && [ ! -f '\(root.appendingPathComponent("working-failed-race").path)' ]; then
+              : > '\(root.appendingPathComponent("working-failed-race").path)'; printf '{"version":1,"ok":false}\\n'
+            elif [ "\(mode)" = "stale-activity" ] && [ "$2" = "waiting" ] && [ "$5" = "5" ]; then printf '{"version":1,"ok":false}\\n'
+            elif [ "\(mode)" = "start-failure" ] && [ "$2" = "waiting" ] && [ ! -f '\(root.appendingPathComponent("waiting-failed").path)' ]; then
+              : > '\(root.appendingPathComponent("waiting-failed").path)'; printf '{"version":1,"ok":false}\\n'
+            elif { [ "\(mode)" = "restart" ] || [ "\(mode)" = "late-failure" ]; } && [ "$3" = "ses_old" ]; then printf '{"version":1,"ok":false}\\n'; else printf '{"version":1,"ok":true}\\n'; fi
             """)
             let settings = AXCodeMCPSettings(path: settings.path, executable: companion)
-            try Data(settings.pluginSource.utf8).write(to: plugin)
+            var source = settings.pluginSource
+            if mode == "spawn-error" {
+                source = source.replacingOccurrences(of: #"import { spawn, spawnSync } from "node:child_process";"#, with: "const { spawn, spawnSync } = globalThis;")
+                source = source.replacingOccurrences(of: #"import { randomUUID } from "node:crypto";"#, with: "const { randomUUID } = globalThis;")
+            }
+            try Data(source.utf8).write(to: plugin)
             let process = Process()
             process.executableURL = URL(fileURLWithPath: node)
-            process.arguments = [driver.path, plugin.absoluteString, mode]
+            process.arguments = [driver.path, plugin.absoluteString, mode, log.path]
             try process.run()
-            let exitDeadline = Date().addingTimeInterval(5)
+            let exitDeadline = Date().addingTimeInterval(10)
             while process.isRunning, Date() < exitDeadline { Thread.sleep(forTimeInterval: 0.01) }
             if process.isRunning { process.terminate(); XCTFail("AX Code plugin did not exit in mode \(mode)") }
             process.waitUntilExit()
             XCTAssertEqual(process.terminationStatus, 0, mode)
             // Conversation reports in the order the plugin sent them. Activity reports (`working` while a session
-            // is busy) share the same sequence, so every report's number is unique and none is skipped.
+            // is busy) share the same sequence. Recovery retries may repeat a report's sequence; none is skipped.
             let expected: [String]
             if mode == "reload" { expected = ["start ses_old", "end ses_old", "start ses_new", "end ses_new"] }
             else if mode == "blocked-child" { expected = ["start ses_root", "end ses_root"] }
+            else if ["start-failure", "epoch-rejection", "activity-epoch-rejection", "shared-epoch-rejection", "hung-start", "epoch-loop", "registration-recovery"].contains(mode) { expected = ["start ses_old", "start ses_old", "end ses_old"] }
+            else if ["activity-retry-race", "stale-activity", "spawn-error"].contains(mode) { expected = ["start ses_old", "end ses_old"] }
+            else if mode == "dispose-reregister" { expected = ["start ses_old", "end ses_old", "start ses_new", "end ses_new"] }
+            else if mode == "dispose-epoch-rejection" { expected = ["start ses_old", "end ses_old"] }
+            else if mode == "restart" { expected = ["start ses_old", "start ses_old", "start ses_new", "end ses_new"] }
             else { expected = ["start ses_old", "start ses_new", "end ses_new"] }
             func read() -> [[String]] {
                 ((try? String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)) ?? []).map { $0.split(separator: " ").map(String.init) }
@@ -368,15 +497,48 @@ final class AgentIntegrationsTests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.2); fields = read()
             guard fields.allSatisfy({ $0.count == 5 }) else { XCTFail("Malformed reports in mode \(mode): \(fields)"); return }
             let sessions = fields.filter { ["start", "end"].contains($0[0]) }.sorted { (UInt64($0[3]) ?? 0) < (UInt64($1[3]) ?? 0) }
-            XCTAssertEqual(sessions.map { "\($0[0]) \($0[1])" }, expected, mode)
-            XCTAssertEqual(fields.compactMap { Int($0[3]) }.sorted(), Array(1...fields.count), mode)
+            XCTAssertEqual(sessions.map { "\($0[0]) \($0[1])" }, expected, "\(mode): \(fields)")
+            if mode == "start-failure" {
+                let sequences = fields.compactMap { Int($0[3]) }
+                XCTAssertEqual(sequences.filter { $0 == 1 }.count, 2, "a failed start retries with its original sequence")
+                XCTAssertEqual(Set(sequences).sorted(), Array(1...(sequences.max() ?? 1)), "only recovery retries may repeat a sequence")
+            } else if mode == "restart" {
+                XCTAssertEqual(fields.compactMap { Int($0[3]) }.sorted(), [1, 1, 2, 3], mode)
+            } else if mode == "hung-start" {
+                XCTAssertEqual(fields.compactMap { Int($0[3]) }.sorted(), [1, 1, 2], mode)
+            } else if mode == "spawn-error" {
+                XCTAssertEqual(fields.compactMap { Int($0[3]) }.sorted(), [1, 2, 2, 3], mode)
+            } else if mode == "activity-retry-race" {
+                XCTAssertEqual(fields.sorted { $0[3] < $1[3] }.map { "\($0[0]):\($0[3])" }, ["start:1", "working:2", "working:2", "waiting:3", "done:4", "end:5"], mode)
+            } else if mode == "stale-activity" {
+                XCTAssertEqual(fields.sorted { $0[3] < $1[3] }.map { "\($0[0]):\($0[3])" }, ["start:1", "working:2", "waiting:3", "working:4", "waiting:5", "waiting:5", "waiting:6", "done:7", "end:8"], mode)
+            } else {
+                XCTAssertEqual(fields.compactMap { Int($0[3]) }.sorted(), Array(1...max(fields.count, 1)), mode)
+            }
             XCTAssertTrue(fields.allSatisfy { ["start", "end", "working", "waiting", "done", "error"].contains($0[0]) }, mode)
+            if ["start-failure", "epoch-rejection", "activity-epoch-rejection", "shared-epoch-rejection", "fork"].contains(mode) {
+                XCTAssertTrue(fields.contains { $0[0] == "waiting" }, "the latest permission survives recovery in \(mode): \(fields)")
+            }
+            if mode == "fork" {
+                XCTAssertTrue(fields.contains { $0[0] == "waiting" && $0[1] == "ses_old" }, "a fork child's permission belongs to the fork: \(fields)")
+            }
             let reporters = Set(fields.map { $0[2] })
             XCTAssertTrue(reporters.count == 1 && reporters.first.flatMap({ UUID(uuidString: $0) }) != nil, mode)
             let epochs = Set(fields.map { $0[4] })
-            XCTAssertTrue(epochs.count == 1 && (epochs.first.flatMap { UInt64($0) } ?? 0) > 0, mode)
+            if ["epoch-rejection", "activity-epoch-rejection", "shared-epoch-rejection", "dispose-epoch-rejection", "dispose-reregister", "epoch-loop"].contains(mode) {
+                XCTAssertEqual(epochs, ["1", "2"])
+                XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("registration-count-\(mode)"), encoding: .utf8), "2")
+            } else if mode == "registration-recovery" {
+                XCTAssertEqual(epochs, ["1", "3"])
+                XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("registration-count-\(mode)"), encoding: .utf8), "3")
+            } else {
+                XCTAssertTrue(epochs.count == 1 && (epochs.first.flatMap { UInt64($0) } ?? 0) > 0, mode)
+            }
+            if mode == "unknown-events" {
+                XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("registration-count-unknown-events"), encoding: .utf8), "2")
+            }
             if mode == "restart" {
-                XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("registration-count-restart"), encoding: .utf8), "2")
+                XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("registration-count-restart"), encoding: .utf8), "1")
             }
         }
     }

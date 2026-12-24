@@ -1891,10 +1891,11 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(noScreenPong["t"] as? String, "pong", "an unselected pane sends no screen")
 
         // Select pane 2: panes(active "2") then a full frame of pane 2.
-        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\"}")
+        try await connected.socket.sendText("{\"t\":\"select\",\"pane\":\"2\",\"request\":7}")
         let selectedPanes = try await readJSON(connected.socket)
         XCTAssertEqual(selectedPanes["t"] as? String, "panes")
         XCTAssertEqual(selectedPanes["active"] as? String, "2")
+        XCTAssertEqual(selectedPanes["request"] as? Int, 7)
         let pane2Frame = try await readJSON(connected.socket)
         XCTAssertEqual(pane2Frame["t"] as? String, "screen")
         XCTAssertEqual(pane2Frame["pane"] as? String, "2")

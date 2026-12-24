@@ -477,6 +477,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   // a rotation and a text size change all move the bottom edge without any intent to leave it.
   let followText = true;
   let activePane: string | null = null;
+  let selectionRequest = 0;
+  let pendingSelection: number | null = null;
+  let selectionAcks = false;
   let paneItems: RemotePaneItem[] = [];
   let topbarSwipe: { pointerId?: number; x: number; y: number; ignore: boolean } | null = null;
   let suppressTopbarClick = false;
@@ -551,6 +554,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let pinchStartDistance = 0;
   let pinchPadLeft = 0;
   let pinchPadTop = 0;
+  let pinchVertical: { clientY: number; fraction: number } | undefined;
 
   const clearHistoryPending = (): void => {
     historyPending = undefined;
@@ -1215,6 +1219,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     zoomFrame = requestAnimationFrame(() => {
       zoomFrame = undefined;
       applyLayout();
+      if (pinchVertical) {
+        const after = canvas.getBoundingClientRect();
+        if (after.height > 0) {
+          pendingScrollTop = Math.max(0, stage.scrollTop + after.top + pinchVertical.fraction * after.height - pinchVertical.clientY);
+        }
+        pinchVertical = undefined;
+      }
       if (pendingScrollLeft !== null || pendingScrollTop !== null) {
         const left = pendingScrollLeft ?? stage.scrollLeft;
         const top = pendingScrollTop ?? stage.scrollTop;
@@ -1238,6 +1249,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (event.touches.length < 2) return;
     if (event.touches.length === 2) event.preventDefault();
     pinchActive = true;
+    pinchVertical = undefined;
     pinchStartZoom = zoom;
     pinchStartFontSize = readerFontSize;
     pinchStartDistance = touchDistance(event.touches);
@@ -1269,9 +1281,16 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const ratio = beforeSize > 0 && afterSize > 0 ? afterSize / beforeSize : nextZoom / zoom;
     const first = touches[0];
     const second = touches[1];
+    const clientY = (first.clientY + second.clientY) / 2;
+    if (stage.dataset.scaled === 'true') {
+      const before = canvas.getBoundingClientRect();
+      pinchVertical = before.height > 0 ? { clientY, fraction: (clientY - before.top) / before.height } : undefined;
+    } else {
+      pinchVertical = undefined;
+    }
     const rect = stage.getBoundingClientRect();
     const midX = (first.clientX + second.clientX) / 2 - rect.left - pinchPadLeft;
-    const midY = (first.clientY + second.clientY) / 2 - rect.top - pinchPadTop;
+    const midY = clientY - rect.top - pinchPadTop;
     const baseLeft = pendingScrollLeft ?? stage.scrollLeft;
     const baseTop = pendingScrollTop ?? stage.scrollTop;
     pendingScrollLeft = (baseLeft + midX) * ratio - midX;
@@ -1302,6 +1321,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
     if (zoom === 1) return;
     zoom = 1;
+    pinchVertical = undefined;
     pendingScrollLeft = null;
     pendingScrollTop = null;
     applyLayout();
@@ -1397,6 +1417,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     composing = false;
     input.value = '';
     pinchActive = false;
+    pinchVertical = undefined;
     lastPinchAt = 0;
     lastInteractionAt = 0;
     stage.scrollLeft = ignoreScrollLeft = 0;
@@ -1419,6 +1440,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     zoom = zoomByPane.get(paneId) ?? 1;
     pendingScrollLeft = null;
     pendingScrollTop = null;
+    fitSize = 0;
     lastCols = 0;
     updateFitButton();
     updateTitle();
@@ -1426,8 +1448,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     layout.sync(paneItems, paneId, previews);
     syncView();
     if (userInitiated) {
-      const encoded = encodeSelect(paneId);
-      if (encoded !== null) sendMessage(encoded);
+      const request = ++selectionRequest;
+      const encoded = encodeSelect(paneId, request);
+      if (encoded !== null) {
+        pendingSelection = request;
+        sendMessage(encoded);
+      }
     }
   };
   let previews = false;
@@ -1547,17 +1573,24 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const handlePanes = (message: PanesMessage): void => {
     paneItems = message.items;
     previews = message.previews === true;
+    selectionAcks ||= message.requests === true;
     for (const id of zoomByPane.keys()) {
       if (!paneItems.some((item) => item.id === id)) zoomByPane.delete(id);
     }
     for (const id of viewByPane.keys()) {
       if (!paneItems.some((item) => item.id === id)) viewByPane.delete(id);
     }
-    if (message.active !== activePane) {
-      switchPane(message.active, false);
-      return;
+    const staleSelection = pendingSelection !== null
+      && (message.request === undefined ? selectionAcks : message.request < pendingSelection)
+      && activePane !== null && paneItems.some((item) => item.id === activePane);
+    if (!staleSelection) {
+      pendingSelection = null;
+      if (message.active !== activePane) {
+        switchPane(message.active, false);
+        return;
+      }
     }
-    layout.sync(paneItems, message.active, previews);
+    layout.sync(paneItems, activePane ?? message.active, previews);
     updateTitle();
     renderPaneSheet();
     refreshAgent();
@@ -1717,6 +1750,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const handleResumed = (): void => {
     if (ended || disposed) return;
+    selectionRequest = 0;
+    pendingSelection = null;
     reconnecting = false;
     reconnectFailures = 0;
     reconnectDeadline = 0;

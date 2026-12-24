@@ -305,6 +305,9 @@ pub struct Filter {
     overflow: bool,
     /// Body bytes of the current forwarded OSC handed to the parser so far.
     forwarded: usize,
+    string_utf8_remaining: usize,
+    string_utf8_expected: usize,
+    string_utf8_lead: u8,
 }
 
 /// True for an intercepted OSC body or a still-ambiguous prefix.
@@ -354,6 +357,33 @@ impl Filter {
         }
         true
     }
+    fn utf8_data(&mut self, byte: u8) -> bool {
+        if self.string_utf8_remaining != 0 && byte & 0xc0 == 0x80 {
+            let second = self.string_utf8_remaining + 1 == self.string_utf8_expected;
+            let valid = !second || match self.string_utf8_lead {
+                0xe0 => (0xa0..=0xbf).contains(&byte),
+                0xed => (0x80..=0x9f).contains(&byte),
+                0xf0 => (0x90..=0xbf).contains(&byte),
+                0xf4 => (0x80..=0x8f).contains(&byte),
+                _ => true,
+            };
+            if valid {
+                self.string_utf8_remaining -= 1;
+                return true;
+            }
+        }
+        let expected = match byte {
+            0xc2..=0xdf => 2,
+            0xe0..=0xef => 3,
+            0xf0..=0xf4 => 4,
+            _ => 0,
+        };
+        self.string_utf8_expected = expected;
+        self.string_utf8_remaining = expected.saturating_sub(1);
+        self.string_utf8_lead = if expected == 0 { 0 } else { byte };
+        expected != 0
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Segment> {
         let mut out = Vec::new();
         let mut pass = Vec::new();
@@ -387,6 +417,9 @@ impl Filter {
                             self.state = State::Osc;
                             self.buffer.clear();
                             self.overflow = false;
+                            self.string_utf8_remaining = 0;
+                            self.string_utf8_expected = 0;
+                            self.string_utf8_lead = 0;
                         } else if byte != 0x1b {
                             pass.push(0x1b);
                             pass.push(byte);
@@ -396,8 +429,11 @@ impl Filter {
                         // the first would leak a lone ESC into the pass stream
                         // whenever the following OSC is intercepted here.
                     }
-                    State::Osc => match byte {
+                    State::Osc => {
+                        let utf8_data = self.utf8_data(byte);
+                        match byte {
                         0x07 => self.finish(&mut out, b"\x07"),
+                        0x9c if !utf8_data => self.finish(&mut out, b"\x9c"),
                         0x1b => self.state = State::OscEsc,
                         // CAN and SUB cancel the string, so it cannot swallow later output.
                         0x18 | 0x1a => {
@@ -421,19 +457,26 @@ impl Filter {
                                 self.overflow = true;
                             }
                         }
+                        }
                     },
                     State::OscEsc => {
-                        if byte == b'\\' {
-                            self.finish(&mut out, b"\x1b\\");
+                        if byte == b'\\' || byte == 0x9c {
+                            self.finish(&mut out, if byte == b'\\' { b"\x1b\\" } else { b"\x1b\x9c" });
                         } else {
                             self.abort(&mut out);
                             self.state = State::Esc;
                             continue;
                         }
                     }
-                    State::Forward => match byte {
+                    State::Forward => {
+                        let utf8_data = self.utf8_data(byte);
+                        match byte {
                         0x07 => {
-                            pass.push(0x07);
+                            pass.push(byte);
+                            self.state = State::Ground;
+                        }
+                        0x9c if !utf8_data => {
+                            pass.push(byte);
                             self.state = State::Ground;
                         }
                         0x1b => self.state = State::ForwardEsc,
@@ -451,11 +494,12 @@ impl Filter {
                             self.forwarded += 1;
                             pass.push(byte);
                         }
+                        }
                     },
                     State::ForwardEsc => {
-                        if byte == b'\\' {
+                        if byte == b'\\' || byte == 0x9c {
                             pass.push(0x1b);
-                            pass.push(b'\\');
+                            pass.push(byte);
                             self.state = State::Ground;
                         } else {
                             // The parser holds this OSC open. An intercepted OSC that
@@ -466,13 +510,17 @@ impl Filter {
                             continue;
                         }
                     }
-                    State::Discard => match byte {
+                    State::Discard => {
+                        let utf8_data = self.utf8_data(byte);
+                        match byte {
                         0x07 | 0x18 | 0x1a => self.state = State::Ground,
+                        0x9c if !utf8_data => self.state = State::Ground,
                         0x1b => self.state = State::DiscardEsc,
                         _ => {}
+                        }
                     },
                     State::DiscardEsc => {
-                        if byte == b'\\' {
+                        if byte == b'\\' || byte == 0x9c {
                             self.state = State::Ground;
                         } else {
                             self.state = State::Esc;

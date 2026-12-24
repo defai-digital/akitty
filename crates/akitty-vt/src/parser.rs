@@ -139,6 +139,8 @@ pub struct Parser {
     utf8_len: usize,
     utf8_expected: usize,
     string_utf8_remaining: usize,
+    string_utf8_expected: usize,
+    string_utf8_lead: u8,
 }
 
 // Retained scratch capacity is not parser state. Keep debug/state comparisons
@@ -151,7 +153,9 @@ impl std::fmt::Debug for Parser {
             .field("payload", &self.payload).field("discard", &self.discard)
             .field("utf8", &self.utf8).field("utf8_len", &self.utf8_len)
             .field("utf8_expected", &self.utf8_expected)
-            .field("string_utf8_remaining", &self.string_utf8_remaining).finish()
+            .field("string_utf8_remaining", &self.string_utf8_remaining)
+            .field("string_utf8_expected", &self.string_utf8_expected)
+            .field("string_utf8_lead", &self.string_utf8_lead).finish()
     }
 }
 
@@ -617,22 +621,33 @@ impl Parser {
         self.payload.clear();
         self.discard = false;
         self.string_utf8_remaining = 0;
+        self.string_utf8_expected = 0;
+        self.string_utf8_lead = 0;
     }
 
     fn byte(&mut self, byte: u8, emit: &mut impl FnMut(Input<'_>)) {
         if matches!(self.state, State::Text) && self.utf8_len != 0 {
             if byte & 0xc0 == 0x80 {
-                self.utf8[self.utf8_len] = byte;
-                self.utf8_len += 1;
-                if self.utf8_len == self.utf8_expected {
-                    let ch = std::str::from_utf8(&self.utf8[..self.utf8_len])
-                        .ok()
-                        .and_then(|s| s.chars().next())
-                        .unwrap_or('\u{fffd}');
-                    self.utf8_len = 0;
-                    emit(Input::Action(Action::Print(ch)));
+                let valid = self.utf8_len != 1 || match self.utf8[0] {
+                    0xe0 => (0xa0..=0xbf).contains(&byte),
+                    0xed => (0x80..=0x9f).contains(&byte),
+                    0xf0 => (0x90..=0xbf).contains(&byte),
+                    0xf4 => (0x80..=0x8f).contains(&byte),
+                    _ => true,
+                };
+                if valid {
+                    self.utf8[self.utf8_len] = byte;
+                    self.utf8_len += 1;
+                    if self.utf8_len == self.utf8_expected {
+                        let ch = std::str::from_utf8(&self.utf8[..self.utf8_len])
+                            .ok()
+                            .and_then(|s| s.chars().next())
+                            .unwrap_or('\u{fffd}');
+                        self.utf8_len = 0;
+                        emit(Input::Action(Action::Print(ch)));
+                    }
+                    return;
                 }
-                return;
             }
             self.utf8_len = 0;
             emit(Input::Action(Action::Print('\u{fffd}')));
@@ -645,16 +660,29 @@ impl Parser {
         // value equals an eight-bit control (for example U+261C ends in 0x9c).
         if matches!(self.state, State::String(_)) {
             if self.string_utf8_remaining != 0 && byte & 0xc0 == 0x80 {
-                self.string_utf8_remaining -= 1;
-                self.append(byte);
-                return;
+                let second = self.string_utf8_remaining + 1 == self.string_utf8_expected;
+                let valid = !second || match self.string_utf8_lead {
+                    0xe0 => (0xa0..=0xbf).contains(&byte),
+                    0xed => (0x80..=0x9f).contains(&byte),
+                    0xf0 => (0x90..=0xbf).contains(&byte),
+                    0xf4 => (0x80..=0x8f).contains(&byte),
+                    _ => true,
+                };
+                if valid {
+                    self.string_utf8_remaining -= 1;
+                    self.append(byte);
+                    return;
+                }
             }
-            self.string_utf8_remaining = match byte {
-                0xc2..=0xdf => 1,
-                0xe0..=0xef => 2,
-                0xf0..=0xf4 => 3,
+            let expected = match byte {
+                0xc2..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf4 => 4,
                 _ => 0,
             };
+            self.string_utf8_expected = expected;
+            self.string_utf8_remaining = expected.saturating_sub(1);
+            self.string_utf8_lead = if expected == 0 { 0 } else { byte };
         }
         match self.state {
             State::Text => match byte {

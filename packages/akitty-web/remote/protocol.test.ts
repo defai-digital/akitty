@@ -60,6 +60,8 @@ describe('parseServerMessage', () => {
       exited: false,
     }));
     expect(parse(panes({ active: '16', items }))).toEqual({ t: 'panes', active: '16', items });
+    expect(parse(panes({ request: 7 }))).toEqual(panes({ request: 7 }));
+    expect(parse(panes({ requests: true }))).toEqual(panes({ requests: true }));
   });
 
   test('rejects invalid panes messages', () => {
@@ -90,6 +92,7 @@ describe('parseServerMessage', () => {
     expect(parse(panes({ items: [{ id: '1', title: 'x'.repeat(1025), agent: false, exited: false }] }))).toBeNull();
     expect(parse(panes({ items: [{ id: '1', title: '', agent: 'no', exited: false }] }))).toBeNull();
     expect(parse(panes({ items: [{ id: '1', title: '', agent: false, exited: 0 }] }))).toBeNull();
+    for (const request of [0, -1, 1.5, '1', null]) expect(parse(panes({ request }))).toBeNull();
   });
 
   test('requires a valid pane id on screen messages', () => {
@@ -425,6 +428,8 @@ describe('encodeSelect', () => {
   test('encodes pane selection messages', () => {
     expect(encodeSelect('2')).toBe('{"t":"select","pane":"2"}');
     expect(JSON.parse(encodeSelect('16')!)).toEqual({ t: 'select', pane: '16' });
+    expect(JSON.parse(encodeSelect('2', 3)!)).toEqual({ t: 'select', pane: '2', request: 3 });
+    expect(encodeSelect('2', 0)).toBeNull();
     expect(encodeSelect('')).toBeNull();
     expect(encodeSelect('x'.repeat(65))).toBeNull();
   });

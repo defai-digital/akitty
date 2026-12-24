@@ -1179,6 +1179,20 @@ import AgentIPC
             if let floor = agentReportEpochs[pane] { agentReportEpochs[pane] = candidate < floor ? floor : candidate }
             else { agentReportEpochs[pane] = candidate }
         }
+        let previousSession = agentSessions[pane]
+        if let reporterKey, terminal.agentInputHint != nil, deferredActivity[pane]?.key == reporterKey {
+            deferredActivity.removeValue(forKey: pane)
+        }
+        if let reporter, let reporterKey, let sequence = activitySequences[pane]?[reporterKey], sequence > reporter.sequence,
+           terminal.agentInputHint == nil,
+           let receipt = terminal.lastAgentReport, receipt.agent == previousSession?.agent, receipt.sessionID == previousSession?.sessionID {
+            let candidate = (reporter.started, reporterKey, sequence)
+            if deferredActivity[pane].map({ candidate > ($0.epoch, $0.key, $0.sequence) }) ?? true {
+                // An older lifecycle report can end or switch conversations after a newer activity
+                // already arrived. Keep that receipt so a later matching start can restore it.
+                deferredActivity[pane] = DeferredActivity(key: reporterKey, epoch: reporter.started, sequence: sequence, receipt: receipt)
+            }
+        }
         if event == "session_end" {
             if reporter == nil {
                 guard let current = agentSessions[pane], current.sessionID == sessionID, current.agent == agent,
@@ -1236,7 +1250,7 @@ import AgentIPC
                 deferredActivity.removeValue(forKey: pane)
             } else if event == "session_start", deferredEpoch == epoch, deferred.receipt.sessionID == sessionID {
                 deferredActivity.removeValue(forKey: pane)
-                if activitySequences[pane]?[reporterKey] == deferred.sequence {
+                if activitySequences[pane]?[reporterKey] == deferred.sequence, terminal.agentInputHint == nil {
                     applyActivity(deferred.receipt, in: terminal)
                 }
             }

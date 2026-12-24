@@ -94,6 +94,8 @@ export interface PanesMessage {
   active: string;
   items: RemotePaneItem[];
   previews?: boolean;
+  request?: number;
+  requests?: boolean;
 }
 
 export type PreviewMessage = { t: 'preview'; pane: string; request: number } & (
@@ -260,7 +262,9 @@ function parsePanes(raw: Record<string, unknown>): PanesMessage | null {
     items.push({ id, title, agent, exited });
   }
   if (!seen.has(active)) return null;
-  return { t: 'panes', active, items, ...(raw.previews === true ? { previews: true } : {}) };
+  const request = raw.request;
+  if (request !== undefined && !isInteger(request, 1, Number.MAX_SAFE_INTEGER)) return null;
+  return { t: 'panes', active, items, ...(raw.previews === true ? { previews: true } : {}), ...(request === undefined ? {} : { request }), ...(raw.requests === true ? { requests: true } : {}) };
 }
 
 function parsePreview(raw: Record<string, unknown>): PreviewMessage | null {
@@ -339,9 +343,9 @@ export function encodePaste(data: string, pane?: string): string | null {
 }
 
 /** Encode a pane selection message, or null when the pane id is invalid. */
-export function encodeSelect(pane: string): string | null {
-  if (!isPaneID(pane)) return null;
-  return JSON.stringify({ t: 'select', pane });
+export function encodeSelect(pane: string, request?: number): string | null {
+  if (!isPaneID(pane) || (request !== undefined && !isInteger(request, 1, Number.MAX_SAFE_INTEGER))) return null;
+  return JSON.stringify(request === undefined ? { t: 'select', pane } : { t: 'select', pane, request });
 }
 
 export type HelloCredential = { ticket: string } | { resume: string };
