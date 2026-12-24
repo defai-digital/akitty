@@ -166,3 +166,43 @@ test("Split and Grid show independent screens and only the focused pane accepts 
   const stage = page.locator(".remote-stage")
   await expect.poll(() => stage.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 })
+
+test("a 390x844 phone reflows a 160-column screen as 14 px text and scrolls a wide table in its block", async ({ page }) => {
+  const template = new URL("../../../macos/Sources/AkittyKit/Resources/remote/index.html", import.meta.url)
+  const body = readFileSync(template, "utf8").replace('src="/remote.js" defer', 'type="module" src="/remote/main.ts"')
+  await page.route("**/phone", route => route.fulfill({ contentType: "text/html", body }))
+  await page.route("**/pair", route => route.fulfill({ json: { ticket: "t".repeat(43), code: "123456" } }))
+  const plain = "$ " + "abcdefghij".repeat(15) + " end"
+  const tableRow = "│" + "x".repeat(158) + "│"
+  const cells = [
+    ...Array.from(plain, (ch, col) => [0, col, ch, 0xcccccc, 0x101010, 0]),
+    ...Array.from("├" + "─".repeat(158) + "┤", (ch, col) => [2, col, ch, 0xcccccc, 0x101010, 0]),
+    ...Array.from(tableRow, (ch, col) => [3, col, ch, 0xcccccc, 0x101010, 0]),
+    ...Array.from("└" + "─".repeat(158) + "┘", (ch, col) => [4, col, ch, 0xcccccc, 0x101010, 0]),
+  ]
+  await page.routeWebSocket("**/ws", ws => {
+    ws.onMessage(raw => {
+      const message = JSON.parse(String(raw))
+      if (message.t !== "hello") return
+      ws.send(JSON.stringify({ t: "panes", active: "1", items: [{ id: "1", title: "shell", agent: false, exited: false }] }))
+      ws.send(JSON.stringify({
+        t: "screen", pane: "1", seq: 1, base: 0, cols: 160, rows: 24, title: "shell",
+        cursor: { row: 5, col: 0, visible: true }, fg: 0xcccccc, bg: 0x101010, cursorColor: 0xffffff,
+        agent: false, exited: false, lines: [], cells,
+      }))
+    })
+  })
+  await page.goto("/phone#" + "a".repeat(43))
+  const stage = page.locator(".remote-stage")
+  const reader = page.locator(".remote-reader")
+  await expect(stage).toHaveAttribute("data-view", "Text")
+  await expect(reader).toBeVisible()
+  await expect(page.locator(".remote-canvas")).toBeHidden()
+  await expect(reader).toContainText("abcdefghij")
+  await expect.poll(() => reader.evaluate(el => getComputedStyle(el).fontSize)).toBe("14px")
+  await expect.poll(() => page.locator(".remote-reader-line").first().evaluate(el => getComputedStyle(el).fontSize)).toBe("14px")
+  await expect.poll(() => stage.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  const block = page.locator(".remote-reader-block")
+  await expect(block).toHaveCount(1)
+  await expect.poll(() => block.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+})

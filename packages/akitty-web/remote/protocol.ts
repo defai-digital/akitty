@@ -43,6 +43,10 @@ export interface ScreenMessage {
   cursorColor: number;
   agent: boolean;
   exited: boolean;
+  /** Visible row indices that continue on the next row; always the whole screen. */
+  wrapped?: number[];
+  /** True while the alternate screen is shown; missing means false. */
+  alternate?: boolean;
   lines: string[];
   cells: RemoteCell[];
 }
@@ -200,6 +204,19 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
     if (allowedRows && !allowedRows.has(cell[0])) return null;
     cells.push(cell);
   }
+  let wrapped: number[] | undefined;
+  if (raw.wrapped !== undefined) {
+    if (!Array.isArray(raw.wrapped) || raw.wrapped.length > rows) return null;
+    wrapped = [];
+    let previous = -1;
+    for (const value of raw.wrapped) {
+      if (!isInteger(value, 0, rows - 1) || value <= previous) return null;
+      previous = value;
+      wrapped.push(value);
+    }
+  }
+  const alternate = raw.alternate;
+  if (alternate !== undefined && !isBoolean(alternate)) return null;
   const message: ScreenMessage = {
     t: 'screen',
     pane,
@@ -218,6 +235,8 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
     cells,
   };
   if (changed !== undefined) message.changed = changed;
+  if (wrapped !== undefined) message.wrapped = wrapped;
+  if (alternate !== undefined) message.alternate = alternate;
   return message;
 }
 

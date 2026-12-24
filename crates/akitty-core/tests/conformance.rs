@@ -410,6 +410,36 @@ fn recent_text_is_bounded_and_does_not_consume_snapshot_events() {
     assert_eq!(next["clipboard"], json!(["hello"]));
 }
 #[test]
+fn soft_wrapped_rows_are_reported_by_full_and_partial_snapshots() {
+    let t = Terminal::new(10, 4);
+    let text = "abcdefghijklmnopqrstuvwxy";
+    assert_eq!(text.len(), 25);
+    t.feed(text);
+    let full = t.snapshot();
+    assert_eq!(full["wrapped"], json!([0, 1]));
+    t.feed("\x1b[4;1HZ");
+    let partial = call(json!({"op":"snapshot","id":t.0,"since":full["revision"],"compact":true}));
+    assert_eq!(partial["partial"], true);
+    assert_eq!(partial["dirty"], json!([3]));
+    assert_eq!(partial["wrapped"], json!([0, 1]));
+    let hard = Terminal::new(10, 4);
+    hard.feed("abc\r\ndef");
+    assert!(hard.snapshot().get("wrapped").is_none());
+}
+#[test]
+fn recent_text_joins_soft_wrapped_rows() {
+    let t = Terminal::new(10, 4);
+    let text = "abcdefghijklmnopqrstuvwxy";
+    t.feed(text);
+    let recent = call(json!({"op":"recent_text","id":t.0}));
+    assert_eq!(recent["text"], json!(text));
+    let wide = Terminal::new(10, 4);
+    wide.feed("a中中中中中");
+    assert_eq!(wide.snapshot()["wrapped"], json!([0]));
+    let recent = call(json!({"op":"recent_text","id":wide.0}));
+    assert_eq!(recent["text"], json!("a中中中中中"));
+}
+#[test]
 fn restored_text_is_inert_searchable_and_precedes_fresh_output() {
     let text = "saved failure\n\x1b[?1000h\x1b]52;c;aGVsbG8=\x07\x1b]133;A\x07";
     let id = call(json!({"op":"create","cols":80,"rows":12,"headless":true,"restored_text":text}))["id"].as_u64().unwrap();

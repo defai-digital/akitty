@@ -122,6 +122,9 @@ pub(crate) struct SnapshotOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     cells_binary: Option<CellsBinaryOut>,
     lines: Vec<String>,
+    /// Visible row positions whose content continues on the next row; omitted when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    wrapped: Vec<usize>,
     links: Vec<String>,
     /// Set when `links` holds only the targets after this many the client already has.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -470,21 +473,54 @@ impl Model {
     /// Move to a literal hit and remember it for the next snapshot. `text` is 1..=256 bytes.
     /// A bounded plain-text tail, without consuming snapshot events or changing the viewport.
     pub fn recent_text(&self) -> String {
-        let screen = self.term.screen();
-        let mut lines = Vec::new();
-        let mut bytes = 0;
-        for row in screen.history.iter().chain(screen.rows.iter()).rev() {
-            let text = row.text().trim_end_matches(' ').to_owned();
-            if lines.is_empty() && text.is_empty() { continue; }
-            let available = 16384usize.saturating_sub(bytes + usize::from(!lines.is_empty()));
-            if available == 0 || lines.len() == 200 { break; }
+        fn flush(pieces: &mut Vec<String>, lines: &mut Vec<String>, bytes: &mut usize) -> bool {
+            if pieces.is_empty() { return false; }
+            let mut text = String::new();
+            for piece in pieces.iter().rev() { text.push_str(piece); }
+            pieces.clear();
+            if lines.len() == 200 { return true; }
+            let separator = usize::from(!lines.is_empty());
+            let available = 16384usize.saturating_sub(*bytes + separator);
+            if available == 0 { return true; }
             let mut start = text.len().saturating_sub(available);
             while !text.is_char_boundary(start) { start += 1; }
             let tail = text[start..].to_owned();
-            bytes += tail.len() + usize::from(!lines.is_empty());
+            *bytes += tail.len() + separator;
             lines.push(tail);
-            if start != 0 { break; }
+            start != 0
         }
+        let screen = self.term.screen();
+        let mut lines: Vec<String> = Vec::new();
+        let mut bytes = 0;
+        // Pieces of the logical line being read, bottom row first. Only its newest
+        // `line_limit` bytes can survive, so older rows are not read once those are full.
+        let mut pieces: Vec<String> = Vec::new();
+        let mut pieces_bytes = 0usize;
+        let mut line_limit = 16384usize;
+        for row in screen.history.iter().chain(screen.rows.iter()).rev() {
+            let mut text = row.text();
+            if row.wrapped {
+                if row.trailing_padding() { let _ = text.pop(); }
+            } else {
+                let end = text.trim_end_matches(' ').len();
+                text.truncate(end);
+            }
+            if lines.is_empty() && pieces.is_empty() && text.is_empty() { continue; }
+            if !pieces.is_empty() && !row.wrapped {
+                if flush(&mut pieces, &mut lines, &mut bytes) { break; }
+                line_limit = 16384usize.saturating_sub(bytes + usize::from(!lines.is_empty()));
+                if lines.len() == 200 || line_limit == 0 { break; }
+                pieces_bytes = 0;
+            } else if pieces.is_empty() {
+                line_limit = 16384usize.saturating_sub(bytes + usize::from(!lines.is_empty()));
+                if lines.len() == 200 || line_limit == 0 { break; }
+                pieces_bytes = 0;
+            }
+            pieces_bytes += text.len();
+            pieces.push(text);
+            if pieces_bytes >= line_limit { break; }
+        }
+        flush(&mut pieces, &mut lines, &mut bytes);
         lines.reverse();
         lines.join("\n")
     }
@@ -1208,6 +1244,10 @@ impl Model {
         let links_base = if links_delta && partial { self.sent.as_ref().map(|sent| sent.links.min(links.len())) } else { None };
         let mut link_memo = LinkMemo::default();
         let dirty_rows: Vec<usize> = (0..rows).filter(|r| dirty[*r]).collect();
+        // Every partial snapshot describes the whole visible screen, independent of dirty rows or shift.
+        let wrapped: Vec<usize> = (0..rows)
+            .filter(|&position| screen.viewport_line(position).is_some_and(|row| row.wrapped))
+            .collect();
         let mut lines = Vec::with_capacity(dirty_rows.len());
         // Only dirty rows reach the emitter: a partial snapshot with one changed row reads one row,
         // not the whole grid. A reused row keeps its glyphs, hyperlinks and line on the client.
@@ -1372,6 +1412,7 @@ impl Model {
             cells,
             cells_binary: None,
             lines,
+            wrapped,
             links: links[links_base.unwrap_or(0)..].to_vec(),
             links_base,
             images,
@@ -3799,6 +3840,17 @@ mod tests {
         assert_eq!(moved["images"].as_array().unwrap().len(), images);
         assert_eq!(moved["images"][0]["row"], 1);
         assert_eq!(moved["images"], model.snapshot(None)["images"]);
+    }
+
+    #[test]
+    fn recent_text_keeps_text_when_the_last_row_is_wrapped() {
+        let mut model = Model::new(Size::validate(10, 2).unwrap(), 10);
+        model.feed(b"abcdefghij\x1b[2;1Hklmno");
+        model.term.screen_mut().rows[0].wrapped = true;
+        model.term.screen_mut().rows[1].wrapped = true;
+        let text = model.recent_text();
+        assert_eq!(text.trim_end(), "abcdefghijklmno");
+        assert!(!text.contains('\n'));
     }
 
     /// Model overhead over the bare engine for the PTY benchmark's payloads, in the worker's 8 KiB

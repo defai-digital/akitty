@@ -5,8 +5,12 @@ import { applyCtrl, keyBarBytes, softKeyboardBytes } from './key-bar';
 import type { KeyBarKey } from './key-bar';
 import { MAX_PASTE_BYTES, MAX_RESUME_TOKEN, encodeHello, encodeInput, encodePaste, encodeSelect, parseServerMessage } from './protocol';
 import type { ClientMessage, PanesMessage, RemotePaneItem, ScreenMessage, ServerMessage } from './protocol';
+import { hasSelectionInside, ReaderView } from './reader';
 import { RemoteScreenBuffer } from './screen-buffer';
 import { effectiveFontSize, fitFontSize, keyboardInset, maxZoomForFit, pinchZoom } from './viewport';
+
+type ViewChoice = 'auto' | 'text' | 'screen';
+type ActiveView = 'text' | 'screen';
 
 export interface RemoteLocation {
   hash: string;
@@ -80,6 +84,11 @@ const AGENT_BANNER = 'An agent controls this pane. Typing is paused; approve on 
 const TOPBAR_SWIPE_MIN = 40;
 const REPEAT_DELAY = 400;
 const REPEAT_INTERVAL = 80;
+const TEXT_FONT_SIZE = 14;
+const TEXT_FONT_MIN = 10;
+const TEXT_FONT_MAX = 24;
+const TEXT_FOLLOW_SLOP = 24;
+const PHONE_MAX_SIDE = 600;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -201,7 +210,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   stage.className = 'remote-stage';
   const canvas = document.createElement('canvas');
   canvas.className = 'remote-canvas';
-  stage.appendChild(canvas);
+  const reader = new ReaderView();
+  reader.element.hidden = true;
+  stage.append(canvas, reader.element);
 
   const status = document.createElement('div');
   status.className = 'remote-status';
@@ -282,9 +293,14 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   nextPaneButton.hidden = true;
   const fitButton = makeActionButton('Fit', 'fit');
   fitButton.disabled = true;
+  fitButton.hidden = true;
+  const viewButton = makeActionButton('Text', 'view');
   const pasteButton = makeActionButton('Paste', 'paste');
   const historyButton = makeActionButton('History', 'history');
-  topbar.append(prevPaneButton, title, nextPaneButton, fitButton, pasteButton, historyButton);
+  topbar.append(prevPaneButton, title, nextPaneButton, fitButton, viewButton, pasteButton, historyButton);
+  const latestButton = makeActionButton('Latest', 'latest');
+  latestButton.classList.add('remote-latest');
+  latestButton.hidden = true;
 
   const historyOverlay = document.createElement('div');
   historyOverlay.className = 'remote-history';
@@ -340,7 +356,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   // The hidden terminal input comes before the paste sheet so `querySelector('textarea')`
   // still finds the terminal input.
-  root.append(stage, topbar, historyOverlay, status, agentBar, notice, keybar, input, pasteSheet, paneSheet);
+  root.append(stage, latestButton, topbar, historyOverlay, status, agentBar, notice, keybar, input, pasteSheet, paneSheet);
 
   // The renderer sizes rows from the height of "M". The generic `monospace` face on Apple
   // platforms draws `|`, `{` and capitals taller than its "M", which clipped the top row, so name
@@ -454,6 +470,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let keyboardInsetPx = 0;
   let themeKey = '';
   let zoom = 1;
+  let readerFontSize = TEXT_FONT_SIZE;
+  let currentView: ActiveView | null = null;
+  let canvasNeedsFullRedraw = true;
+  // Whether Text follows new output. Only the reader's own scrolling turns it off: the keyboard,
+  // a rotation and a text size change all move the bottom edge without any intent to leave it.
+  let followText = true;
   let activePane: string | null = null;
   let paneItems: RemotePaneItem[] = [];
   let topbarSwipe: { pointerId?: number; x: number; y: number; ignore: boolean } | null = null;
@@ -502,6 +524,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }, 0);
   };
   const zoomByPane = new Map<string, number>();
+  const viewByPane = new Map<string, ViewChoice>();
   let fitSize = 0;
   let lastCols = 0;
   let historySequence = 0;
@@ -524,6 +547,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   let lastPinchAt = 0;
   let pinchActive = false;
   let pinchStartZoom = 1;
+  let pinchStartFontSize = TEXT_FONT_SIZE;
   let pinchStartDistance = 0;
   let pinchPadLeft = 0;
   let pinchPadTop = 0;
@@ -617,6 +641,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return;
     }
     sendMessage(encoded);
+    resumeFollowing();
   };
 
   const pasteText = (text: string): boolean => {
@@ -634,6 +659,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return false;
     }
     sendMessage(encoded);
+    resumeFollowing();
     return true;
   };
   const clipboardApi = (): Partial<Clipboard> | undefined => {
@@ -926,6 +952,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
 
   const focusInput = (): void => {
     if (Date.now() - lastPinchAt < PINCH_TAP_GUARD) return;
+    if (currentView === 'text' && hasSelectionInside(reader.element)) return;
     input.focus();
   };
   canvas.addEventListener('click', focusInput);
@@ -1002,15 +1029,82 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     input.value = '';
   });
 
+  const effectiveView = (): ActiveView => {
+    if (layout.multiple) return 'screen';
+    const choice = activePane === null ? 'auto' : viewByPane.get(activePane) ?? 'auto';
+    if (choice === 'text') return 'text';
+    if (choice === 'screen') return 'screen';
+    const narrow = Math.min(window.innerWidth, window.innerHeight) < PHONE_MAX_SIDE;
+    return narrow && !buffer.isAlternate() ? 'text' : 'screen';
+  };
+  const isAtBottom = (): boolean => stage.scrollHeight - stage.scrollTop - stage.clientHeight <= TEXT_FOLLOW_SLOP;
+  const updateLatestButton = (): void => {
+    latestButton.hidden = currentView !== 'text' || followText;
+  };
+  const scrollStageToBottom = (): void => {
+    stage.scrollTop = Math.max(0, stage.scrollHeight - stage.clientHeight);
+    ignoreScrollLeft = stage.scrollLeft;
+    ignoreScrollTop = stage.scrollTop;
+    updateLatestButton();
+  };
+  const updateFitButton = (view: ActiveView = effectiveView()): void => {
+    fitButton.disabled = view === 'text' ? readerFontSize === TEXT_FONT_SIZE : zoom === 1;
+    fitButton.hidden = fitButton.disabled;
+  };
+  const syncView = (): { view: ActiveView; changed: boolean } => {
+    const view = effectiveView();
+    const changed = currentView !== view;
+    currentView = view;
+    const text = view === 'text';
+    stage.dataset.view = text ? 'Text' : 'Screen';
+    canvas.hidden = text;
+    reader.element.hidden = !text;
+    reader.element.style.fontSize = `${readerFontSize}px`;
+    viewButton.textContent = text ? 'Screen' : 'Text';
+    if (text) {
+      stage.dataset.scaled = 'false';
+      if (changed) {
+        stage.scrollLeft = 0;
+        ignoreScrollLeft = 0;
+      }
+    }
+    updateFitButton(view);
+    updateLatestButton();
+    return { view, changed };
+  };
+  /** Return to the bottom after a change in content or geometry, unless the user scrolled away. */
+  const settleText = (): void => {
+    if (followText) {
+      scrollStageToBottom();
+      // Following a long screen can leave the prompt above the fold while the keyboard is open.
+      if (keyboardInsetPx > 0 && document.activeElement === input) scrollReaderCursorIntoView();
+    }
+    updateLatestButton();
+  };
+  /** Typing goes to the live prompt, so it returns there like any terminal. */
+  const resumeFollowing = (): void => {
+    if (currentView !== 'text' || followText) return;
+    followText = true;
+    settleText();
+  };
+  const renderReader = (): void => {
+    reader.render(buffer);
+    settleText();
+  };
+  const setReaderFontSize = (size: number): void => {
+    const next = Math.min(TEXT_FONT_MAX, Math.max(TEXT_FONT_MIN, size));
+    if (next === readerFontSize) return;
+    readerFontSize = next;
+    reader.element.style.fontSize = `${next}px`;
+    updateFitButton();
+    settleText();
+  };
   const measureCharWidth = (size: number): number => {
     renderer.setFontSize(size);
     return renderer.getMetrics().width;
   };
   let leftInset = 0;
   let rightInset = 0;
-  const updateFitButton = (): void => {
-    fitButton.disabled = zoom === 1;
-  };
   const applyLayout = (): void => {
     const dims = buffer.getDimensions();
     if (dims.cols <= 0 || dims.rows <= 0) {
@@ -1018,6 +1112,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       return;
     }
     lastCols = dims.cols;
+    if (effectiveView() === 'text') {
+      stage.dataset.scaled = 'false';
+      canvasNeedsFullRedraw = true;
+      updateFitButton();
+      return;
+    }
     const style = window.getComputedStyle(stage);
     leftInset = Number.parseFloat(style.paddingLeft) || 0;
     rightInset = Number.parseFloat(style.paddingRight) || 0;
@@ -1035,6 +1135,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     stage.dataset.scaled = String(scaleCanvas);
     renderer.setFontSize(size);
     renderer.render(buffer, true);
+    canvasNeedsFullRedraw = false;
   };
   const followCursor = (allowAtZoomOne = false, skipFollowPause = false): void => {
     const typingWithKeyboard = keyboardInsetPx > 0 && document.activeElement === input;
@@ -1067,6 +1168,48 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ignoreScrollLeft = stage.scrollLeft;
     ignoreScrollTop = stage.scrollTop;
   };
+  const scrollReaderCursorIntoView = (): void => {
+    if (currentView !== 'text') return;
+    let target = reader.element.querySelector<HTMLElement>('.remote-reader-cursor');
+    if (!target) {
+      const cursor = buffer.getCursor();
+      for (const line of reader.element.querySelectorAll<HTMLElement>('.remote-reader-line')) {
+        const first = Number(line.dataset.firstRow);
+        const last = Number(line.dataset.lastRow);
+        if (Number.isFinite(first) && Number.isFinite(last) && cursor.y >= first && cursor.y <= last) {
+          target = line;
+          break;
+        }
+      }
+    }
+    if (!target) return;
+    // A prompt drawn inside a wide box scrolls sideways with its block.
+    const block = target.closest<HTMLElement>('.remote-reader-block');
+    if (block && target.classList.contains('remote-reader-cursor')) {
+      const cell = target.getBoundingClientRect();
+      const frame = block.getBoundingClientRect();
+      if (cell.right > frame.right) block.scrollLeft += cell.right - frame.right;
+      else if (cell.left < frame.left) block.scrollLeft += cell.left - frame.left;
+    }
+    const rect = target.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    const topInset = topbar.hidden ? 0 : Math.max(0, topbar.getBoundingClientRect().bottom - stageRect.top);
+    const bottomLimit = Math.max(0, stage.clientHeight - agentInsetPx);
+    const cellTop = rect.top - stageRect.top;
+    const cellBottom = rect.bottom - stageRect.top;
+    let top = stage.scrollTop;
+    if (cellTop < topInset) top += cellTop - topInset;
+    else if (cellBottom > bottomLimit) top += cellBottom - bottomLimit;
+    const next = Math.max(0, top);
+    if (next === stage.scrollTop) return;
+    stage.scrollTop = next;
+    ignoreScrollTop = stage.scrollTop;
+    updateLatestButton();
+  };
+  const revealCursor = (): void => {
+    if (currentView === 'text') scrollReaderCursorIntoView();
+    else followCursor(true, true);
+  };
   const scheduleZoomLayout = (): void => {
     if (disposed || zoomFrame !== undefined) return;
     zoomFrame = requestAnimationFrame(() => {
@@ -1096,6 +1239,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (event.touches.length === 2) event.preventDefault();
     pinchActive = true;
     pinchStartZoom = zoom;
+    pinchStartFontSize = readerFontSize;
     pinchStartDistance = touchDistance(event.touches);
     const style = window.getComputedStyle(stage);
     pinchPadLeft = Number.parseFloat(style.paddingLeft) || 0;
@@ -1107,9 +1251,16 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (!pinchActive || event.touches.length < 2) return;
     event.preventDefault();
     const touches = event.touches;
+    const now = Date.now();
+    if (effectiveView() === 'text') {
+      lastPinchAt = now;
+      lastInteractionAt = now;
+      if (!(pinchStartDistance > 0)) return;
+      setReaderFontSize(pinchStartFontSize * touchDistance(touches) / pinchStartDistance);
+      return;
+    }
     const rawZoom = pinchZoom(pinchStartZoom, pinchStartDistance, touchDistance(touches));
     const nextZoom = fitSize > 0 ? Math.min(rawZoom, maxZoomForFit(fitSize, MAX_FONT_SIZE)) : rawZoom;
-    const now = Date.now();
     lastPinchAt = now;
     lastInteractionAt = now;
     if (nextZoom === zoom) return;
@@ -1140,8 +1291,15 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     ignoreScrollLeft = stage.scrollLeft;
     ignoreScrollTop = stage.scrollTop;
     lastInteractionAt = Date.now();
+    if (currentView === 'text') followText = isAtBottom();
+    updateLatestButton();
   };
   fitButton.addEventListener('click', () => {
+    if (effectiveView() === 'text') {
+      if (readerFontSize === TEXT_FONT_SIZE) return;
+      setReaderFontSize(TEXT_FONT_SIZE);
+      return;
+    }
     if (zoom === 1) return;
     zoom = 1;
     pendingScrollLeft = null;
@@ -1156,6 +1314,24 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       ignoreScrollLeft = stage.scrollLeft;
     }
   });
+  viewButton.addEventListener('click', () => {
+    if (ended || disposed || reconnecting || activePane === null) return;
+    viewByPane.set(activePane, effectiveView() === 'text' ? 'screen' : 'text');
+    followText = true;
+    const { view } = syncView();
+    if (view === 'text') {
+      renderReader();
+    } else {
+      canvasNeedsFullRedraw = true;
+      applyLayout();
+      followCursor(true, true);
+    }
+  });
+  latestButton.addEventListener('click', () => {
+    if (ended || disposed || reconnecting || currentView !== 'text') return;
+    followText = true;
+    scrollStageToBottom();
+  });
 
   stage.addEventListener('scroll', onStageScroll);
   stage.addEventListener('touchstart', onTouchStart, { passive: false });
@@ -1164,6 +1340,13 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   stage.addEventListener('touchcancel', onTouchEnd);
 
   const handleResize = (): void => {
+    const { view, changed } = syncView();
+    if (view === 'text') {
+      if (changed) renderReader();
+      else settleText();
+      return;
+    }
+    if (changed) canvasNeedsFullRedraw = true;
     applyLayout();
     // A rotation can clamp scrollTop and emit a scroll event before this resize.
     followCursor(false, layout.multiple && zoom === 1);
@@ -1177,10 +1360,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const value = `${inset}px`;
     root.style.setProperty('--keyboard-inset', value);
     document.documentElement.style.setProperty('--keyboard-inset', value);
-    if (keyboardGrowing && document.activeElement === input) followCursor(true, true);
+    if (currentView === 'text') settleText();
+    if (keyboardGrowing && document.activeElement === input) revealCursor();
   };
   input.addEventListener('focus', () => {
-    if (!ended && !disposed && keyboardInsetPx > 0) followCursor(true, true);
+    if (!ended && !disposed && keyboardInsetPx > 0) revealCursor();
   });
 
   const updateTitle = (): void => {
@@ -1220,6 +1404,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     activePane = paneId;
     buffer = new RemoteScreenBuffer();
     renderer.clear();
+    reader.clear();
+    followText = true;
+    canvasNeedsFullRedraw = true;
     clearHistory();
     clearHistoryPending();
     if (historyNotice) hideNotice();
@@ -1237,6 +1424,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     updateTitle();
     refreshAgent();
     layout.sync(paneItems, paneId, previews);
+    syncView();
     if (userInitiated) {
       const encoded = encodeSelect(paneId);
       if (encoded !== null) sendMessage(encoded);
@@ -1250,6 +1438,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     resize: handleResize,
     closePicker: closePaneSheet,
   });
+  syncView();
   const stepPane = (direction: number): boolean => {
     if (ended || disposed || reconnecting || activePane === null || paneItems.length <= 1) return false;
     const index = paneItems.findIndex((item) => item.id === activePane);
@@ -1262,7 +1451,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   const startsOnTopbarAction = (target: EventTarget | null): boolean => {
     const element = target as Element | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return element.closest('[data-action="fit"], [data-action="paste"], [data-action="history"]') !== null;
+    return element.closest('[data-action="fit"], [data-action="view"], [data-action="paste"], [data-action="history"]') !== null;
   };
   const startTopbarSwipe = (target: EventTarget | null, x: number, y: number, pointerId?: number): void => {
     topbarSwipe = { pointerId, x, y, ignore: startsOnTopbarAction(target) };
@@ -1361,6 +1550,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     for (const id of zoomByPane.keys()) {
       if (!paneItems.some((item) => item.id === id)) zoomByPane.delete(id);
     }
+    for (const id of viewByPane.keys()) {
+      if (!paneItems.some((item) => item.id === id)) viewByPane.delete(id);
+    }
     if (message.active !== activePane) {
       switchPane(message.active, false);
       return;
@@ -1392,14 +1584,23 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       root.style.backgroundColor = background;
       stage.style.backgroundColor = background;
     }
-    if (buffer.getDimensions().cols !== lastCols) applyLayout();
-    else renderer.render(buffer);
+    const { view, changed } = syncView();
+    const dims = buffer.getDimensions();
+    if (view === 'text') {
+      lastCols = dims.cols;
+      canvasNeedsFullRedraw = true;
+      renderReader();
+    } else if (dims.cols !== lastCols || changed || canvasNeedsFullRedraw) {
+      applyLayout();
+    } else {
+      renderer.render(buffer);
+    }
     const item = paneItems.find((entry) => entry.id === activePane);
     if (item && item.agent !== screen.agent) item.agent = screen.agent;
     agentControlsActive = screen.agent;
     showLive();
     sendMessage({ t: 'ack', seq: screen.seq });
-    followCursor();
+    if (view === 'screen') followCursor();
   };
 
   const cancelOpeningTimer = (): void => {
@@ -1455,6 +1656,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     clearReconnectTimers();
     clearResumeToken();
     cleanupSessionUi();
+    reader.clear();
+    latestButton.hidden = true;
     showEnded(detail);
     detachSocket();
   };
@@ -1466,6 +1669,8 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     clearReconnectTimers();
     clearResumeToken();
     cleanupSessionUi();
+    reader.clear();
+    latestButton.hidden = true;
     showError(message);
     detachSocket();
   };
@@ -1803,6 +2008,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
     detachSocket();
     layout.pause();
+    reader.dispose();
     renderer.dispose();
   };
 

@@ -1,7 +1,8 @@
 // Plays the phone for RemoteLiveTunnelTests: opens the QR URL in mobile WebKit, checks the
-// pairing code against the Mac's, waits for the live screen, opens History, pastes through the
+// pairing code against the Mac's, checks Text and Screen, opens History, pastes through the
 // paste sheet, types a command and waits for the end.
 // Usage: node scripts/remote-live-browser.mjs <dir shared with AKITTY_REMOTE_LIVE_DIR> [screenshot dir]
+import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -46,9 +47,25 @@ try {
   await page.screenshot({ path: join(shots, 'phone-pending.png') });
 
   await page.waitForSelector('#app[data-state="live"]', { timeout: 30_000 });
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: join(shots, 'phone-live.png') });
-  console.log('live screen rendered');
+  const textStage = page.locator('.remote-stage[data-view="text" i]');
+  const reader = textStage.locator('.remote-reader');
+  const view = page.locator('[data-action="view"]');
+  await reader.waitFor({ state: 'visible' });
+  assert.match(await reader.innerText(), /LIVE-OK from the Mac/);
+  const { scrollWidth, clientWidth } = await textStage.evaluate((stage) => ({
+    scrollWidth: stage.scrollWidth, clientWidth: stage.clientWidth,
+  }));
+  assert.ok(scrollWidth <= clientWidth, `Text scrolls sideways: ${scrollWidth}px in ${clientWidth}px`);
+  assert.equal(await view.innerText(), 'Screen');
+  await page.screenshot({ path: join(shots, 'phone-text.png') });
+
+  await view.tap();
+  await page.waitForSelector('.remote-stage[data-view="screen" i] .remote-canvas', { state: 'visible' });
+  assert.equal(await view.innerText(), 'Text');
+  await page.screenshot({ path: join(shots, 'phone-screen.png') });
+  await view.tap();
+  await reader.waitFor({ state: 'visible' });
+  console.log('Text shown by default, switched to Screen and back');
 
   await page.click('[data-action="history"]');
   await page.waitForSelector('.remote-history:not([hidden])', { timeout: 15_000 });
@@ -64,7 +81,7 @@ try {
   await page.click('[data-action="send-paste"]');
   console.log('pasted');
 
-  await page.click('canvas');
+  await textStage.tap();
   await page.keyboard.type('echo phone');
   await page.keyboard.press('Enter');
   console.log('typed input');

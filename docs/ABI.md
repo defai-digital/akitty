@@ -220,6 +220,11 @@ order; the client replaces those rows in the snapshot it holds and keeps the res
 Rows are compared by a 64-bit content hash (characters, colours, attributes,
 selection, links), so a hash collision at worst delays one row's repaint.
 
+Full and partial snapshots include `wrapped` when non-empty: the strictly increasing
+visible row positions (0 through `rows - 1`) whose row soft-wraps into the row after
+it. In a partial snapshot it still describes the whole visible screen, not only the
+dirty rows, and is unaffected by `shift`. Older cores omit the field.
+
 Streaming output scrolls the screen, and that changes every row's hash. A client
 may request `"allow_shift": true` on each snapshot call to opt into shifted row updates.
 Omitting it or setting it to false preserves schema-1 row replacement semantics,
@@ -311,8 +316,12 @@ It also accepts optional `restored_text` (at most 200 lines and 16 KiB UTF-8).
 The core removes control characters except newlines and inserts this plain text,
 with previous-session and fresh-session markers, before starting the new PTY.
 It never writes saved text to the shell. `recent_text` takes only `id` and returns
-`{text, untrusted:true}`: the latest 200 screen/history rows, at most 16 KiB, without
-scrolling the viewport or consuming snapshot events.
+`{text, untrusted:true}`: the latest 200 logical screen/history lines, at most 16 KiB,
+without scrolling the viewport or consuming snapshot events. A row whose `wrapped`
+flag is true joins the next row with no newline between them; such a row keeps its
+trailing spaces except a single blank padding column left by a wide glyph. Other rows
+trim trailing spaces, blank rows at the bottom are skipped, and the newest text is kept
+without splitting a UTF-8 character.
 Snapshots add `alternate_scroll`, the current DEC mode 1007 flag. Native scrolling
 in the alternate screen emits cursor keys only while this flag is enabled; mouse
 reporting retains priority and Option bypasses program input.

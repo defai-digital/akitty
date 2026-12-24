@@ -840,6 +840,22 @@ acknowledgement, and a phone that cannot apply a delta sends `resync` and
 receives a fresh full frame. Unselected panes store their latest snapshot
 and appearance. A title, agent or exited change sends an updated `panes` message.
 
+Full frames, deltas and preview `screen` frames carry two optional fields.
+`wrapped` lists the zero-based visible rows that continue on the next row,
+in strictly increasing order. `alternate: true` marks the alternate screen.
+Both describe the whole screen even in a delta. The Mac omits `wrapped`
+when empty and `alternate` when false. The client resets missing fields
+to those defaults. A change to either field sends a frame even if no row
+changed.
+
+In `packages/akitty-web/remote/client.ts`, `effectiveView` always uses
+Screen for Split and Grid. In Single it uses the per-pane choice until the
+pane is removed or the page reloads. Without a choice it uses Text when
+the shorter window side is under 600 CSS pixels and the alternate screen
+is inactive. Otherwise it uses Screen. In Text, `buildReaderLines` in
+`reader.ts` joins soft-wrapped rows from the live screen buffer before
+the browser wraps the text to fit. Screen draws the Mac grid on the canvas.
+
 The optional `previews` capability enables Split and Grid in the v2 client.
 The phone polls visible background tiles in turn at 400 ms intervals, with
 one request outstanding and a three-second timeout. It sends
@@ -864,11 +880,11 @@ phone always sends it. `ack`, `resync` and
 `ping` are unchanged. Session authentication expires after 5 minutes idle or
 60 minutes absolute. The phone can request the selected pane's recent text
 with `history` and receives a `history` reply (with its required `pane` id)
-at most once every 2 seconds across all panes of that share: the last 200 lines
-and 16 KiB of the core's recent text, trimmed from the start at a character
-boundary so
-the newest text survives. The bundled page sends a positive safe integer
-`historyId`, which the Mac echoes on the reply or notice. Only the current
+at most once every 2 seconds across all panes of that share. In `akitty-core`,
+`recent_text` joins soft-wrapped rows across scrollback and the live screen
+before applying the 200-line and 16 KiB limits. It trims from the start at a
+character boundary so the newest text survives. The bundled page sends a
+positive safe integer `historyId`, which the Mac echoes on the reply or notice. Only the current
 number can complete a request. Timeout, dismissal, pane switching and
 disconnect clear it. If a stalled link delivers several retries together,
 the Mac sends the first rate notice immediately and keeps at most one delayed
@@ -880,9 +896,9 @@ rate limit, is further limited to 2 pastes per second and is refused while an
 agent controls the pane. The phone checks that an encoded paste stays under
 the 64 KiB WebSocket frame limit. The phone client keeps `activePane`, ignores
 `screen` and `history` messages for another pane, and on a selection change
-resets its screen buffer, canvas and pan position. It closes History and the
+resets its screen buffer, reader, canvas and pan position. It closes History and the
 paste sheet, cancels clipboard reads, pinches and unfinished text composition,
-clears both modifier latches and restores the selected pane's zoom. It drops
+clears both modifier latches and restores the selected pane's Screen zoom. It drops
 zoom settings when panes leave the share. A key press that began before a
 pane switch or disconnect cannot finish on the new target. The phone sends
 `select` only for a user-initiated switch to

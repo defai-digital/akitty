@@ -61,6 +61,8 @@ export class RemoteScreenBuffer implements IRenderable {
   private cursor = { row: 0, col: 0, visible: false };
   private agent = false;
   private exited = false;
+  private wrapped = new Set<number>();
+  private alternate = false;
   private seq = 0;
 
   apply(screen: ScreenMessage): boolean {
@@ -114,6 +116,8 @@ export class RemoteScreenBuffer implements IRenderable {
     this.cursor = { ...screen.cursor };
     this.agent = screen.agent;
     this.exited = screen.exited;
+    this.wrapped = new Set(screen.wrapped ?? []);
+    this.alternate = screen.alternate === true;
     this.seq = screen.seq;
     return true;
   }
@@ -163,6 +167,8 @@ export class RemoteScreenBuffer implements IRenderable {
     this.cursor = { ...screen.cursor };
     this.agent = screen.agent;
     this.exited = screen.exited;
+    this.wrapped = new Set(screen.wrapped ?? []);
+    this.alternate = screen.alternate === true;
     this.seq = screen.seq;
     return true;
   }
@@ -275,6 +281,14 @@ export class RemoteScreenBuffer implements IRenderable {
 
   isAgent(): boolean {
     return this.agent;
+  }
+
+  isWrapped(row: number): boolean {
+    return this.wrapped.has(row);
+  }
+
+  isAlternate(): boolean {
+    return this.alternate;
   }
 
   getSeq(): number {

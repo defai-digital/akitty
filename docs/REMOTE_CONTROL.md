@@ -164,12 +164,25 @@ Closing the panel hides it; **sharing continues**. While a share is active:
 
 ## Use the pane on your phone
 
+On a phone, the selected pane opens in **Text**. You can select the text,
+and lines wrap to fit the phone. Tap **Screen** in the top bar to see the
+exact layout on the Mac. Tap **Text** to switch back. The page remembers
+your choice for each pane until you remove the pane or reload the page.
+
+Tablets and computers open in **Screen**. AkiTTY treats any browser window
+whose shorter side is under 600 CSS pixels as a phone. **Split** and **Grid**
+always use **Screen**.
+
+Until you choose a view on your phone, AkiTTY switches to **Screen** when
+Vim, htop or a full-screen agent uses the alternate screen. It returns to
+**Text** when the program leaves the alternate screen.
+
 | To do this | On the phone |
 | --- | --- |
 | Follow two jobs | Tap the title, choose **Split**, and rotate to landscape for side-by-side views. |
 | Check several jobs | Choose **Grid** with three or more panes shared. Tap the tile you want to control. |
-| Read a wide line | Double-tap a tile to expand it. Pinch to zoom and tap **Fit** to restore the full width. |
-| Copy a result | Tap **History**, long-press the text, then tap **Done** to return. |
+| Read a wide line | Double-tap a tile to expand it. Use **Text** to wrap the line. Swipe sideways inside a wide table or box. |
+| Copy a result | In **Text**, long-press a word to start selecting. For earlier output, tap **History**. |
 | Send a command | Check the focused pane’s title, then tap the terminal to type or choose **Paste**. |
 
 [Keyboard](#type) · [Zoom](#zoom-and-move-around) ·
@@ -203,10 +216,9 @@ When more than one pane is shared, narrow **‹** and **›** buttons appear on
 either side of the title. They switch to the previous or next pane in list
 order, wrapping around. A horizontal swipe across the top bar also switches:
 swipe left for the next pane, right for the previous one. Swipes that start on
-**Fit**, **Paste**, or **History** are ignored, and the terminal screen keeps
-its own pan and zoom gestures.
+**Fit**, the **Screen** or **Text** button, **Paste**, or **History** are ignored.
 
-Switching panes restores that pane's zoom and resets the pan position.
+Switching panes restores that pane's **Screen** zoom and resets the pan position.
 It closes History and the paste sheet, cancels pending clipboard reads
 and clears **Ctrl** and **Alt**. Finish composing text before switching.
 The phone discards unfinished text and stops held keys when the pane
@@ -244,21 +256,35 @@ key or switching panes stops the repeat.
 
 ### Zoom and move around
 
-- **Pinch** with two fingers to zoom up to 4×. The point between your fingers
-  stays in place.
-- **Drag** to pan while zoomed in.
-- The view follows the cursor while zoomed in or typing with the on-screen
-  keyboard, unless you panned within the last 3 seconds.
-- **Fit** returns to the full-width view.
-- Switching panes restores the zoom you last used on that pane.
+In **Text**, pinch to change the text size from 10 to 24 px. The text wraps
+again as you pinch. **Fit** restores the starting size of 14 px.
+
+**Text** joins lines that the terminal wrapped at the edge of the Mac pane.
+It keeps line breaks the program printed. If an agent added its own line
+breaks, paragraphs can look uneven. Tables and boxes keep their layout
+and scroll sideways as a block.
+
+**Text** shows only the live screen. At the bottom, it follows new output.
+Scroll up to stop following. A **Latest** button appears. Tap it, or type,
+to follow new output again. Lines that leave the live screen move to History.
+
+In **Screen**, pinch to zoom up to 4× around the point between your fingers.
+Drag to pan. The view follows the cursor while zoomed in or typing with the
+on-screen keyboard, unless you panned within the last 3 seconds. **Fit**
+restores the full width.
+
+In either view, **Fit** appears only when there is something to reset.
 
 ### Read and copy earlier output
 
-Tap **History** to see up to the last 200 lines of the selected pane, as plain
-text without colours (at most 16 KB). Long-press to select and copy part of
-it, or tap **Copy All**. Tap **History** again to refresh the text, at most
-once every 2 seconds across all shared panes. **Done** returns to the live screen and stops waiting for
-any refresh in progress.
+Tap **History** in either view to see recent output as plain text without
+colours. History joins lines the terminal wrapped and keeps line breaks the
+program printed. It shows up to the last 200 lines of the selected pane
+(at most 16 KB).
+
+Long-press to select and copy part of the text, or tap **Copy All**. Tap
+**History** again to refresh, at most once every 2 seconds across all shared
+panes. **Done** returns to the live screen and stops waiting for any refresh.
 
 If nothing arrives within 5 seconds, tap **History** again to retry.
 The phone ignores replies and errors from earlier requests, including
@@ -451,16 +477,17 @@ it can read the session. End-to-end encryption is planned but not available.
 | Pane on more than one phone | Not allowed. A pane is on one phone at a time |
 | Session | Ends after 5 minutes idle or 60 minutes total |
 | QR code | One use, valid for 5 minutes, per phone share |
-| History | Last 200 lines of the selected pane, at most 16 KB, once every 2 seconds across that phone's panes |
+| Text | Live screen only, 10–24 px (14 px by default) |
+| Screen | Up to 4× zoom |
+| History | Up to 200 lines after joining wrapped rows, at most 16 KB, once every 2 seconds across that phone's panes |
 | Paste | 16 KB, 2 per second |
 | Typing | 64 inputs per second |
 | Pane switches | At most 4 per second |
 | Reconnect | Up to 2 minutes after an approved share drops; nothing typed while disconnected is sent later |
-| Not available from the phone | Approvals, resizing the pane, live scrollback beyond History, attaching a workspace |
+| Not available from the phone | Approvals, resizing the pane, scrolling back beyond History, attaching a workspace |
 
-Each shared pane keeps its size on the Mac, so a wide pane appears small on
-the phone until you zoom. Making the pane narrower on the Mac makes the text
-larger on the phone.
+Switching views does not resize the pane on the Mac or change what you share.
+In **Screen**, a wide pane can make the text small on the phone.
 
 ## Troubleshooting
 
@@ -486,7 +513,7 @@ larger on the phone.
 | **The Mac is showing scrollback. The phone view is paused.** | Someone scrolled the pane back on the Mac. Scroll to the bottom on the Mac to resume. |
 | **Input is arriving too fast; some input was dropped.** | Typing or pasting exceeded the limits above. Send it again more slowly. |
 | **Switching panes too fast.** | Wait a moment, then pick the pane again. The phone stays on the current pane. |
-| Text is too small on the phone | Pinch to zoom, or make the pane narrower on the Mac. |
+| Text is too small on the phone | Spread two fingers to enlarge the text. In **Screen**, tap **Text** to wrap lines to the phone’s width. |
 | Paste does nothing | Allow clipboard access when the browser asks, or use the paste sheet. |
 
 For how Remote Control is built and tested, see

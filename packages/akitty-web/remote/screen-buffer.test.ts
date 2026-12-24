@@ -230,6 +230,43 @@ describe('RemoteScreenBuffer', () => {
     expect(buffer.currentSeq).toBe(2);
   });
 
+  test('stores wrapped rows and the alternate screen from full frames and deltas', () => {
+    const buffer = new RemoteScreenBuffer();
+    expect(buffer.isWrapped(0)).toBe(false);
+    expect(buffer.isAlternate()).toBe(false);
+    buffer.apply(screen({ cols: 2, rows: 2, wrapped: [0], alternate: true }));
+    expect(buffer.isWrapped(0)).toBe(true);
+    expect(buffer.isWrapped(1)).toBe(false);
+    expect(buffer.isAlternate()).toBe(true);
+
+    buffer.apply(screen({
+      seq: 2,
+      base: 1,
+      cols: 2,
+      rows: 2,
+      changed: [],
+      lines: [],
+      cells: [],
+      wrapped: [1],
+      alternate: true,
+    }));
+    expect(buffer.isWrapped(0)).toBe(false);
+    expect(buffer.isWrapped(1)).toBe(true);
+    expect(buffer.isAlternate()).toBe(true);
+
+    buffer.apply(screen({
+      seq: 3,
+      base: 2,
+      cols: 2,
+      rows: 2,
+      changed: [0],
+      lines: [],
+      cells: [[0, 0, 'A', 0xffffff, 0x000000, 0]],
+    }));
+    expect(buffer.isWrapped(1)).toBe(false);
+    expect(buffer.isAlternate()).toBe(false);
+  });
+
   test('refuses a delta whose base is not the current sequence', () => {
     const buffer = new RemoteScreenBuffer();
     const delta = screen({

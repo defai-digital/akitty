@@ -32,6 +32,8 @@ struct RemoteScreenRows: Equatable, Sendable {
     let exited: Bool
     let cells: [[RemoteScreenCell]]
     let lines: [String]
+    let wrapped: [Int]
+    let alternate: Bool
 }
 
 /// Projects a terminal snapshot into the phone protocol's screen frame. Only the visual
@@ -94,6 +96,16 @@ enum RemoteScreen {
             let shifted = Array(snapshot.lines.dropFirst(rowOffset))
             if shifted.count == rows { lines = shifted }
         }
+        // Cropped columns make row positions meaningless for the phone's reflow.
+        let wrapped: [Int]
+        if originalCols > maxCols {
+            wrapped = []
+        } else {
+            wrapped = Set((snapshot.wrapped ?? []).compactMap { position -> Int? in
+                let shifted = position - rowOffset
+                return (0..<rows).contains(shifted) ? shifted : nil
+            }).sorted()
+        }
         return RemoteScreenRows(
             cols: cols,
             rows: rows,
@@ -107,7 +119,9 @@ enum RemoteScreen {
             agent: snapshot.control?.agent == true,
             exited: snapshot.exited,
             cells: perRow,
-            lines: lines
+            lines: lines,
+            wrapped: wrapped,
+            alternate: snapshot.alternate
         )
     }
 
@@ -131,6 +145,7 @@ enum RemoteScreen {
               rows.cursorRow == base.cursorRow, rows.cursorCol == base.cursorCol,
               rows.cursorVisible == base.cursorVisible,
               rows.agent == base.agent, rows.exited == base.exited,
+              rows.wrapped == base.wrapped, rows.alternate == base.alternate,
               changedRows(rows, base: base).isEmpty else {
             return false
         }
@@ -184,6 +199,8 @@ enum RemoteScreen {
             "exited": rows.exited
         ]
         if let pane { object["pane"] = pane }
+        if !rows.wrapped.isEmpty { object["wrapped"] = rows.wrapped }
+        if rows.alternate { object["alternate"] = true }
         return object
     }
 

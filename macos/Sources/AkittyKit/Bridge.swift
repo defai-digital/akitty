@@ -435,6 +435,9 @@ public struct Snapshot: Codable, Sendable {
     public internal(set) var cells_binary: CellsBinary?
     /// For a partial snapshot, the text of the `dirty` rows in order.
     public internal(set) var lines: [String]
+    /// Visible rows that continue on the next row; describes the whole screen even in a partial snapshot.
+    /// Missing on older cores.
+    public let wrapped: [Int]?
     public let partial: Bool?
     public let dirty: [Int]?
     /// For a scrolled partial, the rows the client moves up before replacing `dirty`; absent otherwise.
@@ -486,6 +489,7 @@ public struct Snapshot: Codable, Sendable {
         guard valid, (0...20000).contains(history), (0...history).contains(offset),
               (-256...20256).contains(cursor.row), (0..<cols).contains(cursor.col),
               cells.count <= cols * rows, lines.count <= rows,
+              (wrapped ?? []).allSatisfy({ (0..<rows).contains($0) }),
               (dirty ?? []).count <= rows, (dirty ?? []).allSatisfy({ (0..<rows).contains($0) }),
               lines.count == (partial == true ? (dirty?.count ?? -1) : rows) else {
             throw AkittyError.core("Invalid workspace screen snapshot.")

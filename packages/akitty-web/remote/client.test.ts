@@ -3071,3 +3071,327 @@ describe('phone layouts', () => {
     expect(root.querySelector('.remote-preview')).toBeNull();
   });
 });
+
+describe('text view', () => {
+  const setViewport = (width: number, height: number): void => {
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
+    vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(height);
+  };
+  const phone = async () => {
+    setViewport(390, 844);
+    return goLive();
+  };
+  const stageOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.remote-stage')!;
+  const readerOf = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.remote-reader')!;
+  const canvasOf = (root: HTMLElement): HTMLCanvasElement => root.querySelector<HTMLCanvasElement>('.remote-canvas')!;
+
+  test('defaults to Text on a 390x844 phone and offers a view toggle', async () => {
+    const { root } = await phone();
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    const canvas = canvasOf(root);
+    const view = actionButton(root, 'view');
+    expect(stage.dataset.view).toBe('Text');
+    expect(canvas.hidden).toBe(true);
+    expect(reader.hidden).toBe(false);
+    expect(reader.style.fontSize).toBe('14px');
+    expect(view.textContent).toBe('Screen');
+    expect(reader.textContent).toContain('A');
+    expect(actionButton(root, 'fit').disabled).toBe(true);
+    expect(actionButton(root, 'fit').hidden).toBe(true);
+
+    view.click();
+    expect(stage.dataset.view).toBe('Screen');
+    expect(canvas.hidden).toBe(false);
+    expect(reader.hidden).toBe(true);
+    expect(view.textContent).toBe('Text');
+    expect(actionButton(root, 'fit').disabled).toBe(true);
+
+    view.click();
+    expect(stage.dataset.view).toBe('Text');
+    expect(canvas.hidden).toBe(true);
+    expect(reader.hidden).toBe(false);
+    expect(view.textContent).toBe('Screen');
+  });
+
+  test('auto view follows the alternate screen and returns to Text', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    const canvas = canvasOf(root);
+    const view = actionButton(root, 'view');
+    expect(stage.dataset.view).toBe('Text');
+
+    socket.message(screenMessage({ seq: 8, alternate: true }));
+    expect(stage.dataset.view).toBe('Screen');
+    expect(canvas.hidden).toBe(false);
+    expect(reader.hidden).toBe(true);
+    expect(view.textContent).toBe('Text');
+
+    socket.message(screenMessage({ seq: 9, alternate: false }));
+    expect(stage.dataset.view).toBe('Text');
+    expect(canvas.hidden).toBe(true);
+    expect(reader.hidden).toBe(false);
+    expect(view.textContent).toBe('Screen');
+  });
+
+  test('an explicit view choice survives alternate screen changes', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const view = actionButton(root, 'view');
+
+    view.click();
+    expect(stage.dataset.view).toBe('Screen');
+    socket.message(screenMessage({ seq: 8, alternate: true }));
+    expect(stage.dataset.view).toBe('Screen');
+    socket.message(screenMessage({ seq: 9, alternate: false }));
+    expect(stage.dataset.view).toBe('Screen');
+
+    view.click();
+    expect(stage.dataset.view).toBe('Text');
+    socket.message(screenMessage({ seq: 10, alternate: true }));
+    expect(stage.dataset.view).toBe('Text');
+    socket.message(screenMessage({ seq: 11, alternate: false }));
+    expect(stage.dataset.view).toBe('Text');
+  });
+
+  test('per-pane view choices are remembered until the pane goes away', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const items = ['1', '2'].map(id => ({ id, title: 'pane ' + id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items }));
+    actionButton(root, 'view').click();
+    expect(stage.dataset.view).toBe('Screen');
+
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0 }));
+    expect(stage.dataset.view).toBe('Text');
+
+    socket.message(panesMessage({ active: '2', items: [items[1]] }));
+    socket.message(panesMessage({ active: '2', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="1"]')!.click();
+    socket.message(screenMessage({ pane: '1', seq: 9, base: 0 }));
+    expect(stage.dataset.view).toBe('Text');
+  });
+
+  test('Split and Grid layouts always use Screen', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    const canvas = canvasOf(root);
+    const items = ['1', '2', '3'].map(id => ({ id, title: 'pane ' + id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items, previews: true }));
+
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-layout="Split"]')!.click();
+    expect(stage.dataset.view).toBe('Screen');
+    expect(canvas.hidden).toBe(false);
+    expect(reader.hidden).toBe(true);
+
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-layout="Grid"]')!.click();
+    expect(stage.dataset.view).toBe('Screen');
+    expect(reader.hidden).toBe(true);
+
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-layout="Single"]')!.click();
+    expect(stage.dataset.view).toBe('Text');
+    expect(reader.hidden).toBe(false);
+  });
+
+  test('follows the bottom, keeps reading position, and offers Latest', async () => {
+    setViewport(390, 844);
+    const { root } = setup();
+    await flush();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    socket.message(panesMessage());
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    let scrollHeight = 1000;
+    const clientHeight = 300;
+    let scrollTop = 0;
+    Object.defineProperty(stage, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(stage, 'clientHeight', { configurable: true, get: () => clientHeight });
+    Object.defineProperty(stage, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(Math.max(0, stage.scrollHeight - clientHeight), value));
+      },
+    });
+    socket.message(screenMessage());
+    expect(stage.scrollTop).toBe(700);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+
+    scrollTop = 100;
+    stage.dispatchEvent(new Event('scroll'));
+    expect(actionButton(root, 'latest').hidden).toBe(false);
+    expect(actionButton(root, 'latest').textContent).toBe('Latest');
+
+    scrollHeight = 1400;
+    socket.message(screenMessage({ seq: 8, cells: [[0, 0, 'B', 0xffffff, 0x000000, 0]] }));
+    expect(stage.scrollTop).toBe(100);
+    expect(actionButton(root, 'latest').hidden).toBe(false);
+
+    actionButton(root, 'latest').click();
+    expect(stage.scrollTop).toBe(1100);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+
+    scrollHeight = 1400;
+    Object.defineProperty(stage, 'scrollHeight', {
+      configurable: true,
+      get: () => (reader.textContent?.includes('GROWN') ? 1600 : 1400),
+    });
+    socket.message(screenMessage({ seq: 9, cells: [[0, 0, 'GROWN', 0xffffff, 0x000000, 0]] }));
+    expect(stage.scrollTop).toBe(1300);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+  });
+
+  test('keeps following when the keyboard opens or the phone rotates, but not after scrolling up', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 844, offsetTop: 0 });
+    Object.defineProperty(window, 'visualViewport', { configurable: true, value: viewport });
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    let scrollHeight = 1000;
+    let clientHeight = 700;
+    let scrollTop = 0;
+    Object.defineProperty(stage, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+    Object.defineProperty(stage, 'clientHeight', { configurable: true, get: () => clientHeight });
+    Object.defineProperty(stage, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => { scrollTop = Math.max(0, Math.min(scrollHeight - clientHeight, value)); },
+    });
+    socket.message(screenMessage({ seq: 8 }));
+    expect(stage.scrollTop).toBe(300);
+
+    // The keyboard takes 344 px from the stage. That is not the user leaving the bottom.
+    clientHeight = 356;
+    viewport.height = 500;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(stage.scrollTop).toBe(644);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+    scrollHeight = 1200;
+    socket.message(screenMessage({ seq: 9, cells: [[0, 0, 'B', 0xffffff, 0x000000, 0]] }));
+    expect(stage.scrollTop).toBe(844);
+
+    // Rotation changes how the text wraps.
+    scrollHeight = 700;
+    clientHeight = 250;
+    window.dispatchEvent(new Event('resize'));
+    expect(stage.scrollTop).toBe(450);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+
+    stage.scrollTop = 40;
+    stage.dispatchEvent(new Event('scroll'));
+    clientHeight = 600;
+    scrollHeight = 1000;
+    viewport.height = 844;
+    viewport.dispatchEvent(new Event('resize'));
+    window.dispatchEvent(new Event('resize'));
+    expect(stage.scrollTop).toBe(40);
+    expect(actionButton(root, 'latest').hidden).toBe(false);
+
+    // With the keyboard open, new output leaves the reading position alone until the user types.
+    root.querySelector('textarea')!.focus();
+    viewport.height = 500;
+    viewport.dispatchEvent(new Event('resize'));
+    stage.scrollTop = 40;
+    stage.dispatchEvent(new Event('scroll'));
+    const later = Date.now() + 10_000;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    socket.message(screenMessage({ seq: 10 }));
+    expect(stage.scrollTop).toBe(40);
+    root.querySelector<HTMLButtonElement>('[data-key="up"]')!.click();
+    expect(stage.scrollTop).toBe(400);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+    stage.scrollTop = 40;
+    stage.dispatchEvent(new Event('scroll'));
+
+    // Coming back from Screen shows the newest output again.
+    actionButton(root, 'view').click();
+    actionButton(root, 'view').click();
+    expect(stage.scrollTop).toBe(400);
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+  });
+
+  test('pinches text size between 10 and 24 px and Fit resets it', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    const fit = actionButton(root, 'fit');
+    expect(reader.style.fontSize).toBe('14px');
+    expect(fit.disabled).toBe(true);
+
+    stage.dispatchEvent(touchEvent('touchstart', [[50, 100], [150, 100]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[-50, 100], [250, 100]]));
+    stage.dispatchEvent(touchEvent('touchend', []));
+    expect(reader.style.fontSize).toBe('24px');
+    expect(fit.disabled).toBe(false);
+    expect(fit.hidden).toBe(false);
+    expect(stage.dataset.scaled).toBe('false');
+    expect(stage.scrollLeft).toBe(0);
+
+    const items = ['1', '2'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '2', items }));
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0 }));
+    expect(reader.style.fontSize).toBe('24px');
+
+    stage.dispatchEvent(touchEvent('touchstart', [[0, 100], [400, 100]]));
+    stage.dispatchEvent(touchEvent('touchmove', [[150, 100], [250, 100]]));
+    stage.dispatchEvent(touchEvent('touchend', []));
+    expect(reader.style.fontSize).toBe('10px');
+
+    fit.click();
+    expect(reader.style.fontSize).toBe('14px');
+    expect(fit.disabled).toBe(true);
+    expect(fit.hidden).toBe(true);
+  });
+
+  test('clears reader text on pane switch and session end', async () => {
+    const { root, socket } = await phone();
+    const reader = readerOf(root);
+    expect(reader.textContent).toContain('A');
+    const items = ['1', '2'].map(id => ({ id, title: 'pane ' + id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items }));
+    root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+    root.querySelector<HTMLButtonElement>('button[data-pane="2"]')!.click();
+    expect(reader.textContent).toBe('');
+
+    socket.message(screenMessage({ pane: '2', seq: 8, base: 0, cells: [[0, 0, 'B', 0xffffff, 0x000000, 0]] }));
+    expect(reader.textContent).toContain('B');
+    socket.message({ t: 'end', reason: 'stopped' });
+    expect(reader.textContent).toBe('');
+    expect(actionButton(root, 'latest').hidden).toBe(true);
+  });
+
+  test('a tap in the text focuses input unless a selection is held', async () => {
+    const { root } = await phone();
+    const reader = readerOf(root);
+    const input = root.querySelector<HTMLTextAreaElement>('.remote-input')!;
+    input.blur();
+    reader.click();
+    expect(document.activeElement).toBe(input);
+
+    input.blur();
+    const span = reader.querySelector('span')!;
+    vi.spyOn(document, 'getSelection').mockReturnValue({
+      isCollapsed: false,
+      anchorNode: span,
+    } as unknown as Selection);
+    reader.click();
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  test('defines reader styles in the remote page', () => {
+    expect(remoteHtml).toMatch(/\.remote-reader \{[^}]*user-select: text/);
+    expect(remoteHtml).toMatch(/\.remote-reader \{[^}]*font-size: 14px/);
+    expect(remoteHtml).toMatch(/\.remote-reader-line \{[^}]*white-space: pre-wrap/);
+    expect(remoteHtml).toMatch(/\.remote-reader-line \{[^}]*min-height:/);
+    expect(remoteHtml).toMatch(/\.remote-reader-block \{[^}]*overflow-x: auto/);
+    expect(remoteHtml).toMatch(/\.remote-latest \{[^}]*position: fixed/);
+  });
+});

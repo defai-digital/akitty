@@ -321,6 +321,44 @@ describe('parseServerMessage', () => {
     expect(parse({ t: 'history', pane: '', text: 'ok' })).toBeNull();
     expect(parse({ t: 'history', pane: 'x'.repeat(65), text: 'ok' })).toBeNull();
   });
+
+  test('accepts wrapped and alternate screen fields on full, delta and preview frames', () => {
+    expect(parse(screen({ wrapped: [0, 1], alternate: true }))).toMatchObject({ wrapped: [0, 1], alternate: true });
+    expect(parse(screen({ wrapped: [] }))).toMatchObject({ wrapped: [] });
+    expect(parse(screen({ alternate: false }))).toMatchObject({ alternate: false });
+    expect(parse(screen({ base: 1, changed: [0], lines: ['row0'], cells: [], wrapped: [1], alternate: true })))
+      .toMatchObject({ wrapped: [1], alternate: true });
+    const preview = {
+      t: 'preview',
+      pane: '1',
+      request: 1,
+      status: 'ready',
+      screen: screen({ lines: [], cells: [], wrapped: [1], alternate: true }),
+    };
+    expect(parse(preview)).toMatchObject({ t: 'preview', screen: { wrapped: [1], alternate: true } });
+  });
+
+  test('rejects invalid wrapped and alternate fields', () => {
+    expect(parse(screen({ wrapped: '0' }))).toBeNull();
+    expect(parse(screen({ wrapped: null }))).toBeNull();
+    expect(parse(screen({ wrapped: [2] }))).toBeNull();
+    expect(parse(screen({ wrapped: [-1] }))).toBeNull();
+    expect(parse(screen({ wrapped: [1, 0] }))).toBeNull();
+    expect(parse(screen({ wrapped: [0, 0] }))).toBeNull();
+    expect(parse(screen({ wrapped: [0.5] }))).toBeNull();
+    expect(parse(screen({ wrapped: [0, 1, 2] }))).toBeNull();
+    for (const alternate of [0, 1, 'true', null, []]) {
+      expect(parse(screen({ alternate }))).toBeNull();
+    }
+    const preview = {
+      t: 'preview',
+      pane: '1',
+      request: 1,
+      status: 'ready',
+      screen: screen({ lines: [], cells: [], wrapped: [1, 0] }),
+    };
+    expect(parse(preview)).toBeNull();
+  });
 });
 
 describe('encodeInput', () => {

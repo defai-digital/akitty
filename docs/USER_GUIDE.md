@@ -543,6 +543,8 @@ a server log. Leave the Mac awake and unlocked with AkiTTY running. Your
 phone can use a different network. Cloudflare handles the connection and can
 read the screen, History, and anything you type or paste.
 
+On a phone, **Text** wraps output to fit by default, and **Screen** shows the Mac layout.
+
 ### Follow two running shells
 
 1. Focus the tests on the Mac. Choose **Shell → Share Pane to Phone…**.
