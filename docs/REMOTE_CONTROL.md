@@ -164,19 +164,20 @@ Closing the panel hides it; **sharing continues**. While a share is active:
 
 ## Use the pane on your phone
 
-On a phone, the selected pane opens in **Text**. You can select the text,
-and lines wrap to fit the phone. Tap **Screen** in the top bar to see the
-exact layout on the Mac. Tap **Text** to switch back. The page remembers
-your choice for each pane until you remove the pane or reload the page.
+On a phone or tablet, the selected pane opens in **Text**. You can select
+the text, and lines wrap to fit the screen. Tap **Screen** in the top bar to
+see the exact layout on the Mac. Tap **Text** to switch back. The page
+remembers your choice for each pane until you remove the pane or reload the
+page.
 
-Tablets and computers open in **Screen**. AkiTTY treats any browser window
-whose shorter side is under 600 CSS pixels as a phone. **Split** and **Grid**
+A computer opens in **Screen**, even if it has a touch screen, unless the
+shorter side of its browser window is under 600 CSS pixels. **Split** and **Grid**
 always use **Screen**. Double-tap a tile to return to **Single** and use
 the view button again.
 
-Until you choose a view on your phone, AkiTTY switches to **Screen** when
-Vim, htop or a full-screen agent uses the alternate screen. It returns to
-**Text** when the program leaves the alternate screen.
+**Text** stays selected when Vim, htop or a full-screen agent starts. These
+programs draw a fixed layout that wrapping can break, so tap **Screen** when
+the layout matters.
 
 | To do this | On the phone |
 | --- | --- |
@@ -266,6 +267,7 @@ breaks, paragraphs can look uneven. Tables and boxes keep their layout
 and scroll sideways as a block.
 
 **Text** shows only the live screen. At the bottom, it follows new output.
+In a full-screen program, it follows the cursor when the program shows one.
 Scroll up to stop following. A **Latest** button appears. Tap it, or type,
 to follow new output again. While you select text, the phone holds updates.
 Clear the selection to see the latest output. If you scrolled up, tap

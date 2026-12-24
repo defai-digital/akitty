@@ -90,6 +90,12 @@ const TEXT_FONT_MAX = 24;
 const TEXT_FOLLOW_SLOP = 24;
 const PHONE_MAX_SIDE = 600;
 
+/** A phone or tablet, not a laptop that also has a touch screen. */
+const isTouchFirst = (): boolean =>
+  window.matchMedia?.('(pointer: coarse)').matches === true
+  // An iPad reports itself as a Mac and may have a trackpad attached. No Mac has a touch screen.
+  || (navigator.maxTouchPoints > 1 && /^(Mac|iPad)/.test(navigator.platform));
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -1040,8 +1046,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     const choice = activePane === null ? 'auto' : viewByPane.get(activePane) ?? 'auto';
     if (choice === 'text') return 'text';
     if (choice === 'screen') return 'screen';
+    // Phones and tablets read wrapped text; a full-screen program does not change that.
     const narrow = Math.min(window.innerWidth, window.innerHeight) < PHONE_MAX_SIDE;
-    return narrow && !buffer.isAlternate() ? 'text' : 'screen';
+    return narrow || isTouchFirst() ? 'text' : 'screen';
   };
   const isAtBottom = (): boolean => stage.scrollHeight - stage.scrollTop - stage.clientHeight <= TEXT_FOLLOW_SLOP;
   const updateLatestButton = (): void => {
@@ -1084,7 +1091,10 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     if (followText) {
       scrollStageToBottom();
       // Following a long screen can leave the prompt above the fold while the keyboard is open.
-      if (keyboardInsetPx > 0 && document.activeElement === input) scrollReaderCursorIntoView();
+      // A full-screen program can put its cursor on any row, so follow that instead of the bottom.
+      const typingWithKeyboard = keyboardInsetPx > 0 && document.activeElement === input;
+      const programCursor = buffer.isAlternate() && buffer.getCursor().visible;
+      if (typingWithKeyboard || programCursor) scrollReaderCursorIntoView();
     }
     updateLatestButton();
   };
@@ -1353,7 +1363,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   latestButton.addEventListener('click', () => {
     if (ended || disposed || reconnecting || currentView !== 'text') return;
     followText = true;
-    scrollStageToBottom();
+    settleText();
   });
 
   stage.addEventListener('scroll', onStageScroll);

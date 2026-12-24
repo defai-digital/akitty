@@ -3210,25 +3210,88 @@ describe('text view', () => {
     expect(view.textContent).toBe('Screen');
   });
 
-  test('auto view follows the alternate screen and returns to Text', async () => {
+  test('auto view stays in Text when the alternate screen opens', async () => {
     const { root, socket } = await phone();
     const stage = stageOf(root);
-    const reader = readerOf(root);
-    const canvas = canvasOf(root);
-    const view = actionButton(root, 'view');
     expect(stage.dataset.view).toBe('Text');
 
     socket.message(screenMessage({ seq: 8, alternate: true }));
-    expect(stage.dataset.view).toBe('Screen');
-    expect(canvas.hidden).toBe(false);
-    expect(reader.hidden).toBe(true);
-    expect(view.textContent).toBe('Text');
+    expect(stage.dataset.view).toBe('Text');
+    expect(canvasOf(root).hidden).toBe(true);
+    expect(readerOf(root).hidden).toBe(false);
+    expect(actionButton(root, 'view').textContent).toBe('Screen');
 
     socket.message(screenMessage({ seq: 9, alternate: false }));
     expect(stage.dataset.view).toBe('Text');
-    expect(canvas.hidden).toBe(true);
-    expect(reader.hidden).toBe(false);
-    expect(view.textContent).toBe('Screen');
+  });
+
+  const setDevice = (platform: string, maxTouchPoints: number, coarse: boolean): void => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+    vi.spyOn(navigator, 'maxTouchPoints', 'get').mockReturnValue(maxTouchPoints);
+    vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+      ({ matches: coarse && query === '(pointer: coarse)' }) as MediaQueryList);
+  };
+
+  test.each([
+    ['an Android tablet', 'Linux armv8l', 5, true, 'Text'],
+    ['an iPad with a trackpad', 'MacIntel', 5, false, 'Text'],
+    ['a Mac', 'MacIntel', 0, false, 'Screen'],
+    ['a touch-screen laptop', 'Win32', 10, false, 'Screen'],
+  ])('%s at 1024x768 picks its default view', async (_name, platform, points, coarse, expected) => {
+    setViewport(1024, 768);
+    setDevice(platform, points, coarse);
+    const { root, socket } = await goLive();
+    expect(stageOf(root).dataset.view).toBe(expected);
+    socket.message(screenMessage({ seq: 8, alternate: true }));
+    expect(stageOf(root).dataset.view).toBe(expected);
+  });
+
+  test('a computer window follows the 600 px limit as it is resized', async () => {
+    setDevice('MacIntel', 0, false);
+    setViewport(1024, 768);
+    const { root } = await goLive();
+    expect(stageOf(root).dataset.view).toBe('Screen');
+    setViewport(599, 768);
+    window.dispatchEvent(new Event('resize'));
+    expect(stageOf(root).dataset.view).toBe('Text');
+    expect(readerOf(root).textContent).toContain('A');
+    setViewport(600, 768);
+    window.dispatchEvent(new Event('resize'));
+    expect(stageOf(root).dataset.view).toBe('Screen');
+  });
+
+  test('Text follows the cursor of a full-screen program without a soft keyboard', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    Object.defineProperty(stage, 'clientHeight', { configurable: true, value: 300 });
+    Object.defineProperty(stage, 'scrollHeight', { configurable: true, value: 1000 });
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 300));
+    // The cursor row sits 100 px below the top of the reader.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('remote-reader-cursor') ? new DOMRect(0, 100 - stage.scrollTop, 8, 20) : new DOMRect();
+    });
+
+    const cursor = { row: 0, col: 0, visible: true };
+    socket.message(screenMessage({ seq: 8, alternate: true, cursor }));
+    expect(reader.querySelector('.remote-reader-cursor')).not.toBeNull();
+    expect(stage.scrollTop).toBe(100);
+    stage.dispatchEvent(new Event('scroll'));
+    expect(root.querySelector<HTMLElement>('.remote-latest')!.hidden).toBe(true);
+
+    // A hidden cursor and the main screen both follow the bottom.
+    socket.message(screenMessage({ seq: 9, alternate: true, cursor: { ...cursor, visible: false } }));
+    expect(stage.scrollTop).toBe(700);
+    socket.message(screenMessage({ seq: 10, alternate: false, cursor }));
+    expect(stage.scrollTop).toBe(700);
+
+    // Scrolling away holds the position until Latest is tapped.
+    stage.scrollTop = 300;
+    stage.dispatchEvent(new Event('scroll'));
+    socket.message(screenMessage({ seq: 11, alternate: true, cursor }));
+    expect(stage.scrollTop).toBe(300);
+    root.querySelector<HTMLButtonElement>('.remote-latest')!.click();
+    expect(stage.scrollTop).toBe(100);
   });
 
   test('an explicit view choice survives alternate screen changes', async () => {

@@ -852,8 +852,10 @@ A metadata change alone triggers a frame, even when all cells look identical.
 In `packages/akitty-web/remote/client.ts`, `effectiveView` always uses
 Screen for Split and Grid. In Single it uses the per-pane choice until the
 pane is removed or the page reloads. Without a choice it uses Text when
-the shorter window side is under 600 CSS pixels and the alternate screen
-is inactive. Otherwise it uses Screen. In Text, `buildReaderLines` in
+the primary pointer is coarse, the device is an iPad or the shorter window
+side is under 600 CSS pixels. Otherwise it uses Screen. The alternate screen
+does not change the view, but Text then follows a visible cursor instead of
+the bottom line. In Text, `buildReaderLines` in
 `reader.ts` joins soft-wrapped rows from the live screen buffer before
 the browser wraps the text to fit. Screen draws the Mac grid on the canvas.
 
