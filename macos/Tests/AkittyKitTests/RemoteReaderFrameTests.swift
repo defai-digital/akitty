@@ -2,7 +2,7 @@ import XCTest
 @testable import AkittyKit
 
 final class RemoteReaderFrameTests: XCTestCase {
-    private func snapshot(wrapped: [Int]? = nil, alternate: Bool = false, cols: Int = 4, rows: Int = 2,
+    private func snapshot(wrapped: [Int]? = nil, padding: [Int] = [], alternate: Bool = false, cols: Int = 4, rows: Int = 2,
                           title: String = "title", lines: [String]? = nil,
                           partial: Bool = false, dirty: [Int]? = nil) throws -> Snapshot {
         let lineTexts = lines ?? Array(repeating: String(repeating: " ", count: cols), count: rows)
@@ -19,6 +19,7 @@ final class RemoteReaderFrameTests: XCTestCase {
           "cols": \(cols),
           "rows": \(rows),
           "title": "\(title)"\(wrappedField)\(partialField),
+          "wrap_padding": [\(padding.map(String.init).joined(separator: ","))],
           "cells": [],
           "lines": [\(lineTexts.map { "\"\($0)\"" }.joined(separator: ", "))],
           "cursor": {"row": 0, "col": 0, "visible": true},
@@ -60,6 +61,16 @@ final class RemoteReaderFrameTests: XCTestCase {
         let flagged = try frameObject(try snapshot(wrapped: [0], alternate: true))
         XCTAssertEqual(intArray(flagged["wrapped"]), [0])
         XCTAssertEqual(flagged["alternate"] as? Bool, true)
+    }
+
+    func testPaddingOnlyChangeReachesPhoneAndTracksVisibleWrappedRows() throws {
+        let before = RemoteScreen.encodedRows(try snapshot(wrapped: [0]), appearance: .standard)
+        let padded = try snapshot(wrapped: [0], padding: [0, 1])
+        let after = RemoteScreen.encodedRows(padded, appearance: .standard)
+        XCTAssertFalse(RemoteScreen.isUnchanged(after, from: before))
+        XCTAssertEqual(intArray(try frameObject(padded)["wrapPadding"]), [0])
+        let cropped = try snapshot(wrapped: [9], padding: [9], rows: 520)
+        XCTAssertEqual(RemoteScreen.encodedRows(cropped, appearance: .standard).wrapPadding, [1])
     }
 
     func testOlderSnapshotWithoutWrappedDecodesAndEncodesEmpty() throws {

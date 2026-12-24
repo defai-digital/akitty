@@ -223,7 +223,10 @@ selection, links), so a hash collision at worst delays one row's repaint.
 Full and partial snapshots include `wrapped` when non-empty: the strictly increasing
 visible row positions (0 through `rows - 1`) whose row soft-wraps into the row after
 it. In a partial snapshot it still describes the whole visible screen, not only the
-dirty rows, and is unaffected by `shift`. Older cores omit the field.
+dirty rows, and is unaffected by `shift`. The optional `wrap_padding` array lists
+the subset of those rows whose final column holds padding left by a wide glyph
+wrapping to the next row. An empty or missing array means no known padding.
+Readers preserve all other spaces when joining rows. Older cores omit both fields.
 
 Streaming output scrolls the screen, and that changes every row's hash. A client
 may request `"allow_shift": true` on each snapshot call to opt into shifted row updates.

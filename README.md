@@ -66,7 +66,7 @@ Cloudflare terminates HTTPS and can read this traffic.
 
 | What you want to do | Where to start |
 | --- | --- |
-| Read a wide log | Double-tap the tile, pinch to zoom, then tap **Fit** to see the full width. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
+| Read a wide log | Double-tap the tile to expand it. **Text** wraps long lines to fit your phone. Tap **Screen** for the Mac layout and pinch to zoom. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
 | Keep a workspace window closed | Choose **Shell → Share Detached Workspace…** on the Mac. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |
 | Connect another phone | Focus an unshared pane and choose **Shell → Share Pane to Another Phone…**. Each of up to four phones gets its own approval and up to 16 panes. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
 | Reconnect after a network change | Keep the page open. An approved phone retries for up to two minutes. [Connection help](docs/REMOTE_CONTROL.md#troubleshooting) |

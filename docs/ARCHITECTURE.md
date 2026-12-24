@@ -840,13 +840,14 @@ acknowledgement, and a phone that cannot apply a delta sends `resync` and
 receives a fresh full frame. Unselected panes store their latest snapshot
 and appearance. A title, agent or exited change sends an updated `panes` message.
 
-Full frames, deltas and preview `screen` frames carry two optional fields.
+Full frames, deltas and previews carry the current screen’s line metadata.
 `wrapped` lists the zero-based visible rows that continue on the next row,
-in strictly increasing order. `alternate: true` marks the alternate screen.
-Both describe the whole screen even in a delta. The Mac omits `wrapped`
-when empty and `alternate` when false. The client resets missing fields
-to those defaults. A change to either field sends a frame even if no row
-changed.
+in strictly increasing order. Its subset `wrapPadding` marks rows whose last
+cell is padding before a wide character. This lets the reader keep a space
+typed at the right margin. The Mac shifts both lists when cropping rows
+and drops both when cropping columns. Each list defaults to empty.
+`alternate` defaults to false and marks the alternate screen when true.
+A metadata change alone triggers a frame, even when all cells look identical.
 
 In `packages/akitty-web/remote/client.ts`, `effectiveView` always uses
 Screen for Split and Grid. In Single it uses the per-pane choice until the

@@ -3297,6 +3297,55 @@ describe('text view', () => {
     expect(reader.hidden).toBe(false);
   });
 
+  test('multiple panes hide the view toggle and preserve the single pane preference', async () => {
+    const { root, socket } = await phone();
+    const view = actionButton(root, 'view');
+    view.click();
+    const items = ['1', '2', '3'].map(id => ({ id, title: id, agent: false, exited: false }));
+    socket.message(panesMessage({ active: '1', items, previews: true }));
+    for (const mode of ['Split', 'Grid', 'Single']) {
+      root.querySelector<HTMLButtonElement>('.remote-title')!.click();
+      root.querySelector<HTMLButtonElement>(`button[data-layout="${mode}"]`)!.click();
+      if (mode !== 'Single') {
+        expect(view.hidden).toBe(true);
+        view.click();
+      }
+    }
+    expect(view.hidden).toBe(false);
+    expect(stageOf(root).dataset.view).toBe('Screen');
+  });
+
+  test('measures the new agent banner before following text on the same frame', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const banner = root.querySelector<HTMLElement>('.remote-agent')!;
+    Object.defineProperty(stage, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(stage, 'clientHeight', { configurable: true, get: () => banner.hidden ? 300 : 260 });
+    vi.spyOn(banner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 390, 40));
+    socket.message(screenMessage({ seq: 8, agent: true }));
+    expect(stage.scrollTop).toBe(740);
+    socket.message(screenMessage({ seq: 9, agent: false }));
+    expect(stage.scrollTop).toBe(700);
+  });
+
+  test('resumes following deferred output when a text selection is released', async () => {
+    const { root, socket } = await phone();
+    const stage = stageOf(root);
+    const reader = readerOf(root);
+    Object.defineProperty(stage, 'clientHeight', { configurable: true, value: 300 });
+    Object.defineProperty(stage, 'scrollHeight', {
+      configurable: true, get: () => reader.textContent?.includes('GROWN') ? 1400 : 1000,
+    });
+    const selection = { isCollapsed: false, anchorNode: reader.querySelector('span')! };
+    vi.spyOn(document, 'getSelection').mockReturnValue(selection as unknown as Selection);
+    socket.message(screenMessage({ seq: 8, cells: [[0, 0, 'GROWN', 0xffffff, 0, 0]] }));
+    expect(reader.textContent).toContain('A');
+    selection.isCollapsed = true;
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(reader.textContent).toContain('GROWN');
+    expect(stage.scrollTop).toBe(1100);
+  });
+
   test('follows the bottom, keeps reading position, and offers Latest', async () => {
     setViewport(390, 844);
     const { root } = setup();

@@ -33,6 +33,7 @@ struct RemoteScreenRows: Equatable, Sendable {
     let cells: [[RemoteScreenCell]]
     let lines: [String]
     let wrapped: [Int]
+    let wrapPadding: [Int]
     let alternate: Bool
 }
 
@@ -106,6 +107,7 @@ enum RemoteScreen {
                 return (0..<rows).contains(shifted) ? shifted : nil
             }).sorted()
         }
+        let padded = Set(snapshot.wrap_padding ?? [])
         return RemoteScreenRows(
             cols: cols,
             rows: rows,
@@ -121,6 +123,7 @@ enum RemoteScreen {
             cells: perRow,
             lines: lines,
             wrapped: wrapped,
+            wrapPadding: wrapped.filter { padded.contains($0 + rowOffset) },
             alternate: snapshot.alternate
         )
     }
@@ -145,7 +148,8 @@ enum RemoteScreen {
               rows.cursorRow == base.cursorRow, rows.cursorCol == base.cursorCol,
               rows.cursorVisible == base.cursorVisible,
               rows.agent == base.agent, rows.exited == base.exited,
-              rows.wrapped == base.wrapped, rows.alternate == base.alternate,
+              rows.wrapped == base.wrapped, rows.wrapPadding == base.wrapPadding,
+              rows.alternate == base.alternate,
               changedRows(rows, base: base).isEmpty else {
             return false
         }
@@ -200,6 +204,7 @@ enum RemoteScreen {
         ]
         if let pane { object["pane"] = pane }
         if !rows.wrapped.isEmpty { object["wrapped"] = rows.wrapped }
+        if !rows.wrapPadding.isEmpty { object["wrapPadding"] = rows.wrapPadding }
         if rows.alternate { object["alternate"] = true }
         return object
     }

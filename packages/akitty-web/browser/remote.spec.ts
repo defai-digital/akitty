@@ -134,7 +134,10 @@ test("Split and Grid show independent screens and only the focused pane accepts 
     await page.locator(`.remote-layout-picker [data-layout="${mode}"]`).tap()
   }
   await expect(title).toContainText("shell 1")
+  const view = page.locator('[data-action="view"]')
+  await expect(view).toBeVisible()
   await choose("Split")
+  await expect(view).toBeHidden()
   await expect(preview.locator("canvas")).toBeVisible()
   expect((await preview.boundingBox())!.y).toBeGreaterThan((await focus.boundingBox())!.y)
   const pixels = () => preview.locator("canvas").evaluate((el: HTMLCanvasElement) => el.toDataURL())
@@ -143,6 +146,7 @@ test("Split and Grid show independent screens and only the focused pane accepts 
   await page.setViewportSize({ width: 844, height: 390 })
   await expect.poll(async () => (await preview.boundingBox())!.x).toBeGreaterThan(390)
   await choose("Grid")
+  await expect(view).toBeHidden()
   await expect(preview.locator("canvas:visible")).toHaveCount(3)
   await expect.poll(() => page.locator(".remote-stage").evaluate(el => el.scrollTop)).toBeGreaterThan(0)
   await page.setViewportSize({ width: 390, height: 844 })
@@ -162,6 +166,7 @@ test("Split and Grid show independent screens and only the focused pane accepts 
   for (let i = 0; i < 2; i++) await page.touchscreen.tap(box.x + 50, box.y + 60)
   await expect(title).toContainText("shell 2")
   await expect(preview).toHaveCount(0)
+  await expect(view).toBeVisible()
   // Even the smallest font is wider than the phone for this pane.
   const stage = page.locator(".remote-stage")
   await expect.poll(() => stage.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)

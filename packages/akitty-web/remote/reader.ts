@@ -217,17 +217,9 @@ export function buildReaderLines(buffer: RemoteScreenBuffer, cache?: ReaderLineC
     for (let index = 0; index < group.length; index++) {
       const row = group[index];
       if (index < group.length - 1) {
-        const rowTokensList = rowsTokens[index];
-        // Do not trim inside a wrapped row; only drop the padding cell before a width-2 start.
-        if (rowTokensList.length > 0) {
-          const last = rowTokensList[rowTokensList.length - 1];
-          const nextFirst = rowsTokens[index + 1][0];
-          if (last.text === ' ' && last.width > 0 && nextFirst && nextFirst.width === 2) {
-            tokens.push(...rowTokensList.slice(0, -1));
-          } else {
-            tokens.push(...rowTokensList);
-          }
-        }
+        const cells = rowsTokens[index];
+        if (buffer.hasWrapPadding(row) && cells[cells.length - 1]?.text === ' ') cells.pop();
+        tokens.push(...cells);
       } else {
         const trimmed = trimTail(rowsTokens[index], defaultBg);
         tokens.push(...trimmed.tokens);
@@ -313,13 +305,13 @@ export function groupReaderLines(lines: ReaderLine[]): ReaderGroup[] {
   return groups;
 }
 
-/** True when the document selection is non-collapsed and anchored inside the element. */
+/** True when the document selection is non-collapsed and has an endpoint inside the element. */
 export function hasSelectionInside(element: HTMLElement): boolean {
   const fallback = typeof window !== 'undefined' && typeof window.getSelection === 'function' ? window.getSelection() : null;
   const selection = element.ownerDocument?.getSelection?.() ?? fallback;
   if (!selection || selection.isCollapsed) return false;
-  const anchor = selection.anchorNode;
-  return anchor !== null && anchor !== undefined && element.contains(anchor);
+  return (selection.anchorNode != null && element.contains(selection.anchorNode))
+    || (selection.focusNode != null && element.contains(selection.focusNode));
 }
 
 const lineSignature = (line: ReaderLine, inBlock: boolean): string =>
@@ -357,7 +349,7 @@ export class ReaderView {
   private readonly cache: ReaderLineCache = new WeakMap();
   private pending: { lines: ReaderLine[]; groups: ReaderGroup[] } | null = null;
 
-  constructor() {
+  constructor(private readonly onDeferredRender?: () => void) {
     this.element = document.createElement('div');
     this.element.className = 'remote-reader';
     this.document = this.element.ownerDocument ?? document;
@@ -393,6 +385,7 @@ export class ReaderView {
     const pending = this.pending;
     this.pending = null;
     this.apply(pending);
+    this.onDeferredRender?.();
   };
 
   private apply(snapshot: { lines: ReaderLine[]; groups: ReaderGroup[] }): void {

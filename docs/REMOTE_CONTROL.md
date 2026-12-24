@@ -171,7 +171,8 @@ your choice for each pane until you remove the pane or reload the page.
 
 Tablets and computers open in **Screen**. AkiTTY treats any browser window
 whose shorter side is under 600 CSS pixels as a phone. **Split** and **Grid**
-always use **Screen**.
+always use **Screen**. Double-tap a tile to return to **Single** and use
+the view button again.
 
 Until you choose a view on your phone, AkiTTY switches to **Screen** when
 Vim, htop or a full-screen agent uses the alternate screen. It returns to
@@ -266,7 +267,9 @@ and scroll sideways as a block.
 
 **Text** shows only the live screen. At the bottom, it follows new output.
 Scroll up to stop following. A **Latest** button appears. Tap it, or type,
-to follow new output again. Lines that leave the live screen move to History.
+to follow new output again. While you select text, the phone holds updates.
+Clear the selection to see the latest output. If you scrolled up, tap
+**Latest** to resume following. Lines that leave the live screen move to History.
 
 In **Screen**, pinch to zoom up to 4× around the point between your fingers.
 Drag to pan. The view follows the cursor while zoomed in or typing with the

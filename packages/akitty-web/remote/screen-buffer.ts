@@ -62,6 +62,7 @@ export class RemoteScreenBuffer implements IRenderable {
   private agent = false;
   private exited = false;
   private wrapped = new Set<number>();
+  private wrapPadding = new Set<number>();
   private alternate = false;
   private seq = 0;
 
@@ -116,8 +117,7 @@ export class RemoteScreenBuffer implements IRenderable {
     this.cursor = { ...screen.cursor };
     this.agent = screen.agent;
     this.exited = screen.exited;
-    this.wrapped = new Set(screen.wrapped ?? []);
-    this.alternate = screen.alternate === true;
+    this.applyLineMetadata(screen);
     this.seq = screen.seq;
     return true;
   }
@@ -167,8 +167,7 @@ export class RemoteScreenBuffer implements IRenderable {
     this.cursor = { ...screen.cursor };
     this.agent = screen.agent;
     this.exited = screen.exited;
-    this.wrapped = new Set(screen.wrapped ?? []);
-    this.alternate = screen.alternate === true;
+    this.applyLineMetadata(screen);
     this.seq = screen.seq;
     return true;
   }
@@ -281,6 +280,24 @@ export class RemoteScreenBuffer implements IRenderable {
 
   isAgent(): boolean {
     return this.agent;
+  }
+
+  private applyLineMetadata(screen: ScreenMessage): void {
+    this.wrapped = new Set(screen.wrapped ?? []);
+    this.alternate = screen.alternate === true;
+    const padding = new Set(screen.wrapPadding ?? []);
+    // A written space can replace padding without changing the pixels in a delta.
+    // Replace that row's identity so the reader rebuilds its cached logical line.
+    if (screen.base) {
+      for (const row of this.wrapped) {
+        if (padding.has(row) !== this.wrapPadding.has(row)) this.lines[row] = this.lines[row].slice();
+      }
+    }
+    this.wrapPadding = padding;
+  }
+
+  hasWrapPadding(row: number): boolean {
+    return this.wrapPadding.has(row);
   }
 
   isWrapped(row: number): boolean {

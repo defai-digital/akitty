@@ -210,7 +210,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
   stage.className = 'remote-stage';
   const canvas = document.createElement('canvas');
   canvas.className = 'remote-canvas';
-  const reader = new ReaderView();
+  const reader = new ReaderView(() => {
+    if (currentView === 'text') settleText();
+  });
   reader.element.hidden = true;
   stage.append(canvas, reader.element);
 
@@ -1064,6 +1066,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     canvas.hidden = text;
     reader.element.hidden = !text;
     reader.element.style.fontSize = `${readerFontSize}px`;
+    viewButton.hidden = layout.multiple;
     viewButton.textContent = text ? 'Screen' : 'Text';
     if (text) {
       stage.dataset.scaled = 'false';
@@ -1335,7 +1338,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
   });
   viewButton.addEventListener('click', () => {
-    if (ended || disposed || reconnecting || activePane === null) return;
+    if (ended || disposed || reconnecting || activePane === null || layout.multiple) return;
     viewByPane.set(activePane, effectiveView() === 'text' ? 'screen' : 'text');
     followText = true;
     const { view } = syncView();
@@ -1617,6 +1620,11 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
       root.style.backgroundColor = background;
       stage.style.backgroundColor = background;
     }
+    // Measure the terminal after the agent banner has changed the available height.
+    const item = paneItems.find((entry) => entry.id === activePane);
+    if (item && item.agent !== screen.agent) item.agent = screen.agent;
+    agentControlsActive = screen.agent;
+    showLive();
     const { view, changed } = syncView();
     const dims = buffer.getDimensions();
     if (view === 'text') {
@@ -1628,10 +1636,6 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     } else {
       renderer.render(buffer);
     }
-    const item = paneItems.find((entry) => entry.id === activePane);
-    if (item && item.agent !== screen.agent) item.agent = screen.agent;
-    agentControlsActive = screen.agent;
-    showLive();
     sendMessage({ t: 'ack', seq: screen.seq });
     if (view === 'screen') followCursor();
   };

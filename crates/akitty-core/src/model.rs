@@ -125,6 +125,8 @@ pub(crate) struct SnapshotOut {
     /// Visible row positions whose content continues on the next row; omitted when empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     wrapped: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    wrap_padding: Vec<usize>,
     links: Vec<String>,
     /// Set when `links` holds only the targets after this many the client already has.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1248,6 +1250,9 @@ impl Model {
         let wrapped: Vec<usize> = (0..rows)
             .filter(|&position| screen.viewport_line(position).is_some_and(|row| row.wrapped))
             .collect();
+        let wrap_padding = wrapped.iter().copied()
+            .filter(|&position| screen.viewport_line(position).is_some_and(|row| row.trailing_padding()))
+            .collect();
         let mut lines = Vec::with_capacity(dirty_rows.len());
         // Only dirty rows reach the emitter: a partial snapshot with one changed row reads one row,
         // not the whole grid. A reused row keeps its glyphs, hyperlinks and line on the client.
@@ -1413,6 +1418,7 @@ impl Model {
             cells_binary: None,
             lines,
             wrapped,
+            wrap_padding,
             links: links[links_base.unwrap_or(0)..].to_vec(),
             links_base,
             images,
@@ -3840,6 +3846,17 @@ mod tests {
         assert_eq!(moved["images"].as_array().unwrap().len(), images);
         assert_eq!(moved["images"][0]["row"], 1);
         assert_eq!(moved["images"], model.snapshot(None)["images"]);
+    }
+
+    #[test]
+    fn snapshot_distinguishes_a_written_space_from_wide_wrap_padding() {
+        for (input, padded) in [("abc界", true), ("abc 界", false)] {
+            let mut model = Model::new(Size::validate(4, 2).unwrap(), 10);
+            model.feed(input.as_bytes());
+            let screen = model.snapshot(None);
+            assert_eq!(screen["wrapped"], json!([0]));
+            assert_eq!(screen.get("wrap_padding").is_some(), padded);
+        }
     }
 
     #[test]

@@ -68,12 +68,24 @@ describe('buildReaderLines', () => {
   test('drops the single padding cell before a width-2 cell on the next wrapped row', () => {
     const buffer = new RemoteScreenBuffer();
     buffer.apply(screen({
-      cols: 5,
+      cols: 4,
       rows: 2,
       wrapped: [0],
+      wrapPadding: [0],
       cells: [...rowCells(0, 'abc'), cell(1, 0, '界', 0xcccccc, 0x111111, 16)],
     }));
-    expect(textOf(buffer)).toEqual(['abc 界']);
+    expect(textOf(buffer)).toEqual(['abc界']);
+    const view = new ReaderView();
+    try {
+      view.render(buffer);
+      expect(view.element.textContent).toBe('abc界');
+      // A space typed in the last column has the same pixels as padding.
+      buffer.apply(screen({ cols: 4, rows: 2, base: 1, seq: 2, changed: [], wrapped: [0] }));
+      view.render(buffer);
+      expect(view.element.textContent).toBe('abc 界');
+    } finally {
+      view.dispose();
+    }
   });
 
   test('trims the last row and keeps a non-default tail background', () => {
@@ -333,7 +345,7 @@ describe('ReaderView', () => {
     try {
       view.render(buffer);
       const span = view.element.querySelector('span')!;
-      const selection = { isCollapsed: false, anchorNode: span };
+      const selection = { isCollapsed: false, anchorNode: document.body, focusNode: span };
       vi.spyOn(document, 'getSelection').mockReturnValue(selection as unknown as Selection);
 
       buffer.apply(screen({ cols: 6, rows: 1, cells: rowCells(0, 'second') }));
@@ -349,6 +361,7 @@ describe('ReaderView', () => {
       expect(view.element.textContent).toBe('newest');
 
       selection.isCollapsed = false;
+      selection.anchorNode = view.element;
       buffer.apply(screen({ cols: 6, rows: 1, cells: rowCells(0, 'held!!') }));
       view.render(buffer);
       view.clear();

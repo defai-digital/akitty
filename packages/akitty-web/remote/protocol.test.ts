@@ -342,6 +342,10 @@ describe('parseServerMessage', () => {
   });
 
   test('rejects invalid wrapped and alternate fields', () => {
+    expect(parse(screen({ wrapPadding: [0], wrapped: [0] }))).toMatchObject({ wrapPadding: [0] });
+    expect(parse(screen({ wrapPadding: [1], wrapped: [0] }))).toBeNull();
+    expect(parse(screen({ wrapPadding: [0, 0], wrapped: [0, 1] }))).toBeNull();
+    expect(parse(screen({ wrapPadding: '0' }))).toBeNull();
     expect(parse(screen({ wrapped: '0' }))).toBeNull();
     expect(parse(screen({ wrapped: null }))).toBeNull();
     expect(parse(screen({ wrapped: [2] }))).toBeNull();

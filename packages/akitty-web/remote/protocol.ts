@@ -45,6 +45,7 @@ export interface ScreenMessage {
   exited: boolean;
   /** Visible row indices that continue on the next row; always the whole screen. */
   wrapped?: number[];
+  wrapPadding?: number[];
   /** True while the alternate screen is shown; missing means false. */
   alternate?: boolean;
   lines: string[];
@@ -217,6 +218,16 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
       wrapped.push(value);
     }
   }
+  const wrapPadding = raw.wrapPadding;
+  if (wrapPadding !== undefined) {
+    if (!Array.isArray(wrapPadding) || !wrapped || wrapPadding.length > wrapped.length) return null;
+    const continued = new Set(wrapped);
+    let previous = -1;
+    for (const row of wrapPadding) {
+      if (!isInteger(row, 0, rows - 1) || row <= previous || !continued.has(row)) return null;
+      previous = row;
+    }
+  }
   const alternate = raw.alternate;
   if (alternate !== undefined && !isBoolean(alternate)) return null;
   const message: ScreenMessage = {
@@ -238,6 +249,7 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
   };
   if (changed !== undefined) message.changed = changed;
   if (wrapped !== undefined) message.wrapped = wrapped;
+  if (wrapPadding !== undefined) message.wrapPadding = wrapPadding;
   if (alternate !== undefined) message.alternate = alternate;
   return message;
 }

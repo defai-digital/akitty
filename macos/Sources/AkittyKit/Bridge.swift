@@ -438,6 +438,8 @@ public struct Snapshot: Codable, Sendable {
     /// Visible rows that continue on the next row; describes the whole screen even in a partial snapshot.
     /// Missing on older cores.
     public let wrapped: [Int]?
+    /// Wrapped rows whose final column is unused padding before a wide glyph.
+    public let wrap_padding: [Int]?
     public let partial: Bool?
     public let dirty: [Int]?
     /// For a scrolled partial, the rows the client moves up before replacing `dirty`; absent otherwise.
@@ -489,6 +491,7 @@ public struct Snapshot: Codable, Sendable {
         guard valid, (0...20000).contains(history), (0...history).contains(offset),
               (-256...20256).contains(cursor.row), (0..<cols).contains(cursor.col),
               cells.count <= cols * rows, lines.count <= rows,
+              (wrap_padding ?? []).count <= rows, (wrap_padding ?? []).allSatisfy({ (0..<rows).contains($0) }),
               (wrapped ?? []).allSatisfy({ (0..<rows).contains($0) }),
               (dirty ?? []).count <= rows, (dirty ?? []).allSatisfy({ (0..<rows).contains($0) }),
               lines.count == (partial == true ? (dirty?.count ?? -1) : rows) else {
