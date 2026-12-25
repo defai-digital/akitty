@@ -140,6 +140,13 @@ final class MetalTextRenderingTests: XCTestCase {
         }
     }
 
+    @MainActor func testPanesShareOneCommandQueue() throws {
+        let first: MetalPresenter, second: MetalPresenter
+        do { first = try MetalPresenter(); second = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        let frames = try [first.holdFrameInFlight(), second.holdFrameInFlight()]
+        for frame in frames { frame.release(); frame.command.waitUntilCompleted() }
+        XCTAssertTrue(frames[0].command.commandQueue === frames[1].command.commandQueue)
+    }
     func testDecomposedAccentKeysPreserveScalarSequences() throws {
         let composer = TextComposer()
         let cells = line(0, "é") + [wire(0, 2, text: "e\u{301}"), wire(0, 4, text: "e\u{300}")]

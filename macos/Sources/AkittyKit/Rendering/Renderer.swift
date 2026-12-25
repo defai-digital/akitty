@@ -51,7 +51,18 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
 @MainActor final class MetalPresenter: NSObject, MTKViewDelegate {
     let view: MTKView
     private let device: MTLDevice
+    /// Shared by every pane: a queue holds several MiB of its own, and Metal can submit the frames of panes that
+    /// redraw together in one call.
     private let queue: MTLCommandQueue
+    private static var sharedQueue: MTLCommandQueue?
+    /// Metal's default of 64 unfinished frames was enough for one pane. A pane has at most three drawables, so this
+    /// covers more than 80 busy panes before one has to wait for another's frame.
+    private static let maxUnfinishedFrames = 256
+    private static func commandQueue(for device: MTLDevice) -> MTLCommandQueue? {
+        if let sharedQueue, sharedQueue.device === device { return sharedQueue }
+        sharedQueue = device.makeCommandQueue(maxCommandBufferCount: maxUnfinishedFrames)
+        return sharedQueue
+    }
     private let pipeline: MTLRenderPipelineState
     private let imagePipeline: MTLRenderPipelineState
     /// Instanced fill/glyph/cursor pipeline for frames the glyph atlas covers.
@@ -124,7 +135,7 @@ enum CursorStyle: String, Codable, CaseIterable, Sendable {
     var onPresented: (@MainActor @Sendable (UInt64, UInt64, Double) -> Void)?
     var onUpload: ((Int, Bool, NativeUploadResource) -> Void)?
     init(forceFailure: Bool = false, forceShaderFailure: Bool = false) throws {
-        guard !forceFailure, let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw AkittyError.core("Metal device unavailable") }
+        guard !forceFailure, let device = MTLCreateSystemDefaultDevice(), let queue = Self.commandQueue(for: device) else { throw AkittyError.core("Metal device unavailable") }
         self.device = device
         self.queue = queue
         view = MTKView(frame: .zero, device: device)

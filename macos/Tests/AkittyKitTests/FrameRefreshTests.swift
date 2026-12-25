@@ -73,6 +73,42 @@ import XCTest
         clock.advance(to: 0.04); XCTAssertEqual(calls, 1)
         clock.advance(to: 0.26); XCTAssertEqual(calls, 2)
     }
+    func testPanesAtTheSharedCadenceRefreshTogetherWithoutLosingTheirRate() {
+        let clock = Clock(), interval = clock.interval
+        clock.time = 1000.004
+        var refreshed: [[Double]] = [[], []]
+        let panes = (0..<2).map { pane in
+            FrameRefresh(now: { clock.time }, interval: { clock.interval }, sharedInterval: interval, schedule: clock.schedule,
+                         perform: { refreshed[pane].append(clock.time) })
+        }
+        panes[0].request(); clock.time += 0.011; panes[1].request()
+        XCTAssertEqual(refreshed.map(\.count), [1, 1], "the first change after a pause is never held back")
+        // Both panes keep changing for a second, and every callback runs up to 3 ms late.
+        let start = clock.time
+        for step in 1...1000 {
+            clock.time = start + Double(step) / 1000
+            for pane in panes { pane.request() }
+            if step % 4 == 0 { clock.advance(to: clock.time) }
+        }
+        XCTAssertEqual(Array(refreshed[0].dropFirst()), Array(refreshed[1].dropFirst()), "the panes did not settle on the same moments")
+        for times in refreshed {
+            XCTAssertTrue((29...32).contains(times.count), "\(times.count) refreshes in a second")
+            for (earlier, later) in zip(times, times.dropFirst()) {
+                XCTAssertGreaterThan(later - earlier, interval * 0.5 - 0.001)
+                XCTAssertLessThan(later - earlier, interval * 1.5 + 0.005)
+            }
+        }
+    }
+    func testOnlyTheSharedCadenceIsAligned() {
+        let clock = Clock(); clock.time = 1000.01; clock.interval = 0.25
+        var calls = 0
+        let refresh = FrameRefresh(now: { clock.time }, interval: { clock.interval }, sharedInterval: 1.0 / 30, schedule: clock.schedule, perform: { calls += 1 })
+        refresh.request(); refresh.request()
+        XCTAssertEqual(clock.jobs.last?.deadline ?? 0, 1000.26, accuracy: 0.0001, "a hidden pane keeps its own deadline")
+        clock.interval = 0; refresh.request()
+        XCTAssertEqual(calls, 2, "a focused pane never waits for the others")
+        XCTAssertFalse(refresh.hasPendingRefresh)
+    }
     func testShutdownRejectsScheduledAndFutureRequests() {
         let clock = Clock()
         var calls = 0

@@ -159,7 +159,7 @@ struct RenderReuse: Equatable {
             focused: self.window?.isKeyWindow == true && self.window?.firstResponder === self,
             recentInput: ProcessInfo.processInfo.systemUptime - self.lastLocalInteraction < 0.1,
             directTerminalUpdates: !visible && self.hasDirectWorkspaceUpdates)
-    }, perform: { [weak self] in self?.poll() })
+    }, sharedInterval: TerminalView.unfocusedInterval, perform: { [weak self] in self?.poll() })
     /// Trackpad points accumulated towards the next scroll line.
     private var scrollRemainder: CGFloat = 0
     /// Last string published through `onStatus`, so repeated frames do not rewrite the status line.
@@ -630,12 +630,14 @@ struct RenderReuse: Equatable {
         if window.isVisible { shownWindow = window; return window.occlusionState.contains(.visible) }
         return shownWindow !== window
     }
+    /// Cadence of a visible pane the user is not typing in.
+    nonisolated static let unfocusedInterval: TimeInterval = 1.0 / 30
     /// Hidden terminal-only local watchers can leave bursts coalesced in the
     /// daemon. Revealing a pane polls immediately, bypassing this interval.
     nonisolated static func refreshInterval(visible: Bool, focused: Bool, recentInput: Bool,
                                             directTerminalUpdates: Bool = false) -> TimeInterval {
         if !visible { return directTerminalUpdates && !recentInput ? 0.5 : hiddenPollInterval }
-        return focused || recentInput ? 0 : 1.0 / 30
+        return focused || recentInput ? 0 : unfocusedInterval
     }
     func requestAutomaticRefresh() {
         guard !stopped, !workspaceDisconnectReported else { return }

@@ -1660,7 +1660,8 @@ separate work; this pass changes neither the Rust engine nor the browser artifac
 
 `FrameRefresh` retains one automatic refresh deadline and re-evaluates the current
 interval when it fires. Earlier deadlines replace later ones; generations reject
-stale cancelled callbacks. A visible unfocused pane uses 1/30 second, a hidden
+stale cancelled callbacks. A visible unfocused pane uses 1/30 second, on ticks
+[shared with other such panes](#panes-that-redraw-together), a hidden
 pane 1/4 second, and focused or recently interacted-with panes bypass pacing.
 Local input and grid resizing keep the bypass for 100 ms. Explicit polls for
 scrolling, selection and visibility continue immediately. Shutdown invalidates
@@ -2368,6 +2369,40 @@ launches each, with 16 visible agents. The "before" version already shares glyph
 
 The ranges overlap slightly in both rows, so treat the medians as approximate. As
 above, these runs compare AkiTTY only with itself.
+
+## Panes that redraw together
+
+Visible panes without focus refresh at most 30 times a second. Each used to count that
+time from its own last refresh, so 16 windows woke the app at 16 different moments.
+Each pane also had its own Metal command queue, and submitted its frames separately.
+
+These panes now refresh on shared ticks, 1/30 second apart, and all panes use one
+command queue. The first change after a pause is still drawn at once, and the focused
+pane never waits for a tick. A later change in an unfocused pane can appear up to
+17 ms later than before, or up to 17 ms sooner.
+
+CPU time was too noisy to judge this: the same build ranged from 52% to 70% while other
+apps ran. We counted CPU cycles, instructions and wakeups of the app process instead.
+One binary with switches ran as three versions, in rotating order, for six launches each.
+Values are medians, with the range in brackets.
+
+| 16 visible agents, 5 seconds | Before | Shared queue | Shared queue and ticks |
+| --- | ---: | ---: | ---: |
+| CPU cycles, billions | 5.94 (5.73 to 6.15) | 5.71 (5.50 to 6.68) | 5.13 (5.06 to 5.32) |
+| Instructions, billions | 5.31 (5.27 to 5.37) | 5.17 (5.09 to 5.28) | 5.01 (4.95 to 5.03) |
+| Wakeups per second | 286 (239 to 302) | 257 (237 to 307) | 137 (127 to 143) |
+| Memory footprint, MiB | 604 (592 to 613) | 509 (505 to 514) | 512 (509 to 519) |
+| Slowest 5% of redraws, focused pane, from | 1.33 ms | 1.31 ms | 1.23 ms |
+
+| 16 windows printing 16 MiB each | Before | Shared queue | Shared queue and ticks |
+| --- | ---: | ---: | ---: |
+| Total output, MiB/s | 90.4 (88.5 to 105.2) | 91.0 (87.2 to 95.1) | 90.1 (87.5 to 91.0) |
+| CPU cycles, billions | 66.3 (55.6 to 67.7) | 64.7 (62.7 to 70.9) | 66.6 (64.1 to 68.5) |
+| Slowest 5% of redraws, focused pane, from | 1.25 ms | 1.34 ms | 1.49 ms |
+
+The shared queue saves memory, about 6 MiB per window. The shared ticks save most of the
+CPU cycles and wakeups. Heavy output gains nothing, and the focused pane's slowest
+redraws take about 0.2 ms longer there. These tests used the fixed-colour agents.
 
 ## PTY refill bridging and filter pass-through
 
