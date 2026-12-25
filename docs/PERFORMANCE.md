@@ -2345,6 +2345,30 @@ another day, so do not set them against the table above.
 
 Text with fixed colours gains nothing.
 
+## Reading screen updates without a general JSON decoder
+
+With masks shared, a profile of the same 16 agents with fixed colours found 18% of the
+background-queue samples in `JSONDecoder`. It was reading the part of each screen
+update that is not cells: about 1 KB of fields that are the same every time.
+
+`SnapshotHead.swift` now reads those fields directly. If a reply holds anything it does
+not expect, including a field it does not know, `JSONDecoder` reads that reply
+as before. Tests compare the two on real replies that cover links, images, clipboard
+requests, scrolling and program status, and on about 3,600 randomly damaged replies
+per run. They also fail if the core starts sending a field the new reader does not know.
+
+On an Apple M3 Max, reading one 954-byte update fell from 16.7 µs to 3.1 µs (best of 20
+passes of 1,000 reads). For the whole app we alternated the two versions over four
+launches each, with 16 visible agents. The "before" version already shares glyph masks.
+
+| Status line colour | App CPU before | App CPU after |
+| --- | ---: | ---: |
+| Changes on every update | 55.6% (53.7 to 56.6) | 47.9% (47.1 to 54.7) |
+| Fixed | 49.2% (46.3 to 53.5) | 46.2% (45.1 to 47.2) |
+
+The ranges overlap slightly in both rows, so treat the medians as approximate. As
+above, these runs compare AkiTTY only with itself.
+
 ## PTY refill bridging and filter pass-through
 
 Attribution came before any change. On Apple M3 Max, a single-thread C reader with

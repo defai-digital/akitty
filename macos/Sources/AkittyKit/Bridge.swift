@@ -198,12 +198,17 @@ public struct ImagePlacement: Codable, Sendable, Equatable {
         return CGRect(x: x, y: y, width: requestedW <= 0 ? maxW : min(requestedW, maxW), height: requestedH <= 0 ? maxH : min(requestedH, maxH))
     }
 }
-private struct SnapshotReply: Decodable {
+struct SnapshotReply: Decodable {
     let version: Int
     let ok: Bool
     let error: String?
     let data: Payload?
     static func snapshot(from bytes: Data) throws -> Snapshot? {
+        if let snapshot = SnapshotHead.decode(bytes) { return snapshot }
+        return try decoded(from: bytes)
+    }
+    /// The general decoder, and the reference `SnapshotHead` must agree with.
+    static func decoded(from bytes: Data) throws -> Snapshot? {
         let reply = try JSONDecoder().decode(Self.self, from: bytes)
         guard reply.version == 1 else { throw AkittyError.core("Invalid core response schema") }
         guard reply.ok else { throw AkittyError.core(reply.error ?? "Unknown core failure") }

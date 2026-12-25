@@ -19,7 +19,8 @@ enum CellScanner {
         }
     }
 
-    private struct Reader {
+    /// `SnapshotHead` reads the rest of the reply with the same primitives.
+    struct Reader {
         let p: UnsafePointer<UInt8>
         let end: Int
         var i = 0
