@@ -218,6 +218,8 @@ revision of the last snapshot the core sent for that session and the grid size i
 unchanged, the core may reply with `"partial": true` and `"dirty": [rows]`. Then
 `cells` holds only the dirty rows' cells and `lines` only their text, in `dirty`
 order; the client replaces those rows in the snapshot it holds and keeps the rest.
+Each dirty row appears once. The native client requests a full snapshot if a row
+repeats or a cell belongs to a row outside the update.
 Rows are compared by a 64-bit content hash (characters, colours, attributes,
 selection, links), so a hash collision at worst delays one row's repaint.
 

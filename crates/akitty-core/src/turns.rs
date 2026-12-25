@@ -117,7 +117,15 @@ impl Turns {
         state.waiting.push_back(waiter.clone());
         state.hand_over();
         let granted = loop {
-            if let Some(granted) = waiter.granted.get() { break granted; }
+            if let Some(granted) = waiter.granted.get() {
+                // A handoff can win the race with cancellation while the reader is asleep.
+                if !self.ultra() || stopping() {
+                    state.active -= 1;
+                    state.hand_over();
+                    return Turn(None);
+                }
+                break granted;
+            }
             let now = Instant::now();
             if now >= deadline || !self.ultra() || stopping() {
                 // Leaving under the lock means a turn can never be granted to an absent reader.
@@ -231,6 +239,15 @@ mod tests {
         }));
         assert!(failed.is_err());
         assert!(turns.try_take().is_some());
+    }
+
+    #[test]
+    fn a_free_turn_is_declined_after_stop_or_switch_to_standard() {
+        let turns = ultra(1);
+        assert!(turns.wait(|| true).0.is_none());
+        turns.set_ultra(false);
+        assert!(turns.wait(|| false).0.is_none());
+        assert_eq!(turns.counts(), (1, 0));
     }
 
     #[test]

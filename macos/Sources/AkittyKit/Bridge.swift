@@ -583,6 +583,7 @@ public struct Snapshot: Codable, Sendable {
         }
         var newLines = lines
         let held = cells, changed = Set(dirty)
+        guard changed.count == dirty.count else { return nil }
         if shift > 0 {
             // A scrolled partial moved the held screen up, so its bottom `shift` rows have no source and
             // must be replaced: anything less would paint the update onto the wrong rows.
@@ -606,16 +607,20 @@ public struct Snapshot: Codable, Sendable {
                 if shift > 0 { for index in start..<merged.count { merged[index].row -= shift } }
                 kept = end
             }
+            var consumed = 0
             for row in changed.sorted() {
                 let sourceRow = row + shift
                 appendHeld(until: Self.cellIndex(held, row: sourceRow))
-                let incomingStart = Self.cellIndex(partial.cells, row: row)
+                // Every incoming cell must belong to a replacement row, including after a scroll.
+                guard consumed == Self.cellIndex(partial.cells, row: row) else { return nil }
                 let incomingEnd = Self.cellIndex(partial.cells, row: row + 1)
-                merged.append(contentsOf: partial.cells[incomingStart..<incomingEnd])
+                merged.append(contentsOf: partial.cells[consumed..<incomingEnd])
+                consumed = incomingEnd
                 kept = Self.cellIndex(held, row: sourceRow + 1)
             }
+            guard consumed == partial.cells.count else { return nil }
             appendHeld(until: held.count)
-        }
+        } else if !partial.cells.isEmpty { return nil }
         result.cells = merged
         result.lines = newLines
         // The merged cells no longer correspond to any one wire block.

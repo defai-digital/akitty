@@ -775,6 +775,10 @@ final class AkittyTests: XCTestCase {
         XCTAssertNil(held.applying(try altered { $0["shift"] = 0 }), "a zero shift is not a shift")
         XCTAssertNil(held.applying(try altered { $0["shift"] = -1 }), "a negative shift is not a shift")
         XCTAssertNil(held.applying(try altered { $0["shift"] = held.rows }), "shifting the whole screen drops every held row")
+        XCTAssertNil(held.applying(try altered { $0["dirty"] = [5, 5]; $0["lines"] = ["seven", "eight"] }),
+                     "two lines cannot replace the same row")
+        XCTAssertNil(held.applying(try altered { $0["shift"] = nil; $0["dirty"] = [4] }),
+                     "cells outside the dirty rows would be silently discarded")
         XCTAssertNil(held.applying(try altered { $0["dirty"] = [4]; $0["lines"] = ["x"] }),
                      "rows with no source row must be replaced, or the update lands on the wrong rows")
     }
