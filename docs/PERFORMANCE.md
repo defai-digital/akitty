@@ -20,6 +20,8 @@ Native Mac app and browser rendering need separate measurements.
   measure the effect of upgrading with and without scrollback.
 - [Ultra throughput](#ultra-throughput-with-several-busy-sessions) compares the
   Standard and Ultra settings with 1 to 32 sessions printing at once.
+- [Several busy windows](#several-busy-windows-in-five-terminals) compares both
+  settings with four other terminals, including simulated agents.
 - [Reference engine throughput](#reference-engine-throughput) compares headless
   parsing and grid updates with libghostty-vt, Alacritty and Kitty.
 - [Earlier foreground checks](#akitty-271-foreground-checks) measure
@@ -2262,6 +2264,51 @@ Workspace daemons and other apps are separate processes and do not share turns.
 instead of 16 times gave no repeatable gain for one session (ASCII medians of
 264 to 267 MiB/s in every variant). With four sessions, a discarding reader that
 spun was slower than one that slept, about 157 against 240 MiB/s.
+
+## Several busy windows in five terminals
+
+On 25 December 2026 (UTC) we compared a release build of commit `d286e8a`, which is
+newer than 3.0.3, with Ghostty 1.4.0, cmux 0.65.2.2, Alacritty 0.17.0 and Kitty
+0.51.0 on an Apple M3 Max with macOS 27.2.1. Each app opened 17 windows of 100×24
+cells across three 1x displays, and no window covered another. The table shows
+medians of three app launches.
+
+| | AkiTTY Standard | AkiTTY Ultra | Ghostty | cmux | Alacritty | Kitty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 busy window, MiB/s | 283.6 | 296.1 | 264.6 | 253.7 | 127.2 | 88.9 |
+| 4 busy windows, MiB/s | 157.5 | 308.9 | 138.9 | 136.4 | 233.7 | 145.4 |
+| 16 busy windows, MiB/s | 84.6 | 293.3 | 12.2 | 12.7 | 104.5 | 134.7 |
+| 16 busy windows, app CPU ms/MiB | 81.7 | 12.2 | 1,144.1 | 1,133.0 | 46.0 | 13.2 |
+| 4 busy windows, 3 KiB redraw p50 | 0.25 ms | 0.51 ms | 0.27 ms | 0.30 ms | 4.17 ms | 23.13 ms |
+| 16 busy windows, 3 KiB redraw p50 | 0.84 ms | 2.08 ms | 7.72 ms | 3.30 ms | 19.40 ms | 75.54 ms |
+| 16 busy windows, 3 KiB redraw p95 | 1.63 ms | 2.62 ms | 49.37 ms | 48.87 ms | 36.86 ms | 111.27 ms |
+| 16 visible agents, app CPU | 80.1% | 80.2% | 88.3% | 82.5% | 50.3% | 37.9% |
+| 16 agents, app hidden, app CPU | 13.9% | 13.2% | 14.1% | 22.2% | 11.5% | 11.4% |
+
+**What this shows.** Ultra keeps its total with 16 busy windows, at 2.2 times
+Kitty, the next highest. Standard does not: Alacritty is ahead of it with 4
+windows, and Kitty and Alacritty with 16. AkiTTY used about as much CPU as Ghostty
+and cmux to show 16 simulated agents, 1.6 times Alacritty and 2.1 times Kitty.
+Hiding the app cut that from 80% to 14%, so most of it is the cost of showing
+updates.
+
+**Method.** Busy windows each write 32, 16 or 4 MiB of ASCII, ANSI colour or CJK
+lines, starting together. The rate is all bytes divided by the time until the last
+window answers a cursor position query. One more window alternates a cursor query
+with an 18-row coloured redraw, and that redraw is timed to its cursor reply, not
+to the display. Each simulated agent writes a two-row status update and two log
+lines 30 times a second for 5 seconds. CPU is the main app process only, without
+the writing programs, helper processes, WindowServer or GPU.
+
+**Limits.** This is one Mac and three launches per app. The agents are simulated,
+and separate windows were used because Alacritty has no split panes. Scrollback
+was 5,000 lines, but this cmux release has no line limit, so it had a 5,000,000 byte
+limit. One Alacritty launch failed to open all its windows and was repeated at the end.
+An earlier run launched Ghostty in the background, and its windows were never
+shown. It then used 131% CPU for the hidden agents, which did not recur once the
+app was shown before it was hidden, so that run is not used here.
+[Raw results](../benchmarks/results/macos-multi-window-2026-12-25.json) ·
+[Rebuild the chart](../benchmarks/README.md#several-busy-windows)
 
 ## PTY refill bridging and filter pass-through
 

@@ -260,13 +260,35 @@ the same ceiling, so the chart above is unchanged. Later workspace
 presentation measurements are in
 [Performance](docs/PERFORMANCE.md#persistent-workspace-presentation).
 
-**Several busy panes.** Choose **Ultra** under **Settings → Sessions →
-Performance** if you often run parallel builds or agents. In a core test with
-16 sessions printing at once, the total rose from 80 to 283 MiB/s and CPU per
-MiB fell by 89%. The median 3 KiB redraw in another session took 2.2 ms instead
-of 0.7 ms. The gain shrinks when other work already fills the CPU, and four busy
-panes can then run slower than in Standard. One or two busy panes run at the same speed in both modes, so
-**Standard** stays the default. Persistent workspaces always use Standard.
+### Several busy windows
+
+With 4 or 16 windows printing at once, **Ultra** had the highest total output
+of the five terminals. AkiTTY's default, **Standard**, was behind Alacritty with
+4 windows, and behind Kitty and Alacritty with 16.
+
+[![Total output with 1, 4 and 16 busy windows for AkiTTY Standard, AkiTTY Ultra, Ghostty, cmux, Alacritty and Kitty. The table below lists the same medians.](docs/images/macos-multi-window.svg)](docs/images/macos-multi-window.svg)
+
+| | AkiTTY Standard | AkiTTY Ultra | Ghostty | cmux | Alacritty | Kitty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 busy window, MiB/s | 283.6 | **296.1** | 264.6 | 253.7 | 127.2 | 88.9 |
+| 4 busy windows, MiB/s | 157.5 | **308.9** | 138.9 | 136.4 | 233.7 | 145.4 |
+| 16 busy windows, MiB/s | 84.6 | **293.3** | 12.2 | 12.7 | 104.5 | 134.7 |
+| Redraw in another window during the 16-window test | **0.8 ms** | 2.1 ms | 7.7 ms | 3.3 ms | 19.4 ms | 75.5 ms |
+| App CPU, 16 simulated agents, all visible | 80% | 80% | 88% | 82% | 50% | **38%** |
+| App CPU, same agents, app hidden | 14% | 13% | 14% | 22% | 11% | 11% |
+
+100% CPU is one core. The simulated agents each update their window 30 times a
+second. For that lighter load Ultra makes no difference, and Kitty and Alacritty
+use less CPU than AkiTTY while the windows are visible. We tested an unreleased
+AkiTTY build after 3.0.3 on December 25, 2026 (UTC) with 5,000 lines of
+scrollback, and the same releases of the other apps as above.
+[Method and limits](docs/PERFORMANCE.md#several-busy-windows-in-five-terminals)
+
+Choose **Ultra** under **Settings → Sessions → Performance** if you often have
+four or more panes printing heavily, such as parallel builds. If other work already
+fills the CPU, four busy panes can run slower than in Standard. One or two busy
+panes gain nothing, so **Standard** stays the default. Persistent workspaces
+always use Standard.
 [Ultra measurements](docs/PERFORMANCE.md#ultra-throughput-with-several-busy-sessions)
 
 In a [separate comparison with the previous release](docs/PERFORMANCE.md#paired-release-checks),

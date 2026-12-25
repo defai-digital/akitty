@@ -150,6 +150,18 @@ cargo test --release --locked -p akitty-core --test pty_throughput pty_many_sess
 The two settings alternate which goes first. Every session must finish with its
 own last line on screen. See the [measurements](../docs/PERFORMANCE.md#ultra-throughput-with-several-busy-sessions).
 
+## Several busy windows
+
+The [multi-window chart](../docs/images/macos-multi-window.svg) uses three launches
+per app, recorded with app versions, hashes and settings in
+[one file](results/macos-multi-window-2026-12-25.json). See the
+[method and limits](../docs/PERFORMANCE.md#several-busy-windows-in-five-terminals).
+Rebuild the chart without running a new benchmark:
+
+```sh
+python3 benchmarks/plot-windows.py | cmp - docs/images/macos-multi-window.svg
+```
+
 ## macOS PTY apps and settings
 
 The [README chart](../docs/images/macos-pty-throughput.svg) uses macOS
