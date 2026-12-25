@@ -541,3 +541,67 @@ test('host shortcuts and custom key handlers keep their releases out of enhanced
   await page.keyboard.press('Control+Alt+v')
   expect(await page.evaluate(() => (window as any).fixture.input)).toEqual(['\x1b[118;7u'])
 })
+
+
+test('selection click keeps textarea focus and emits only focus-in', async ({ page }) => {
+  await page.evaluate(async () => {
+    const f = (window as any).fixture
+    await f.write('\x1b[?1004h')
+    f.terminal.blur()
+    f.input.length = 0
+  })
+  const canvas = await page.locator('canvas').boundingBox()
+  if (!canvas) throw new Error('missing canvas')
+  await page.mouse.click(canvas.x + 2, canvas.y + 2)
+  expect(await page.evaluate(() => {
+    const f = (window as any).fixture
+    return { input: f.input, textarea: document.activeElement === f.terminal.textarea }
+  })).toEqual({ input: ['\x1b[I'], textarea: true })
+})
+
+test('canvas clear covers every pixel below device pixel ratio one', async ({ page }) => {
+  const opaque = await page.evaluate(async () => {
+    const { CanvasRenderer } = await import('/lib/renderer.ts')
+    const canvas = document.createElement('canvas')
+    const renderer = new CanvasRenderer(canvas, { devicePixelRatio: 0.5 })
+    renderer.resize(7, 3)
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#ff0000'
+    context.fillRect(0, 0, canvas.width * 2, canvas.height * 2)
+    renderer.clear()
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+    let remaining = 0
+    for (let index = 3; index < pixels.length; index += 4) if (pixels[index] !== 0) remaining++
+    renderer.dispose()
+    return remaining
+  })
+  expect(opaque).toBe(0)
+})
+
+test('scroll reuse matches a full repaint with an unhashable fixed row', async ({ page }) => {
+  const different = await page.evaluate(async () => {
+    const { AkittyEngine } = await import('/lib/engine.ts')
+    const { CanvasRenderer } = await import('/lib/renderer.ts')
+    const terminal = (await AkittyEngine.load('/akitty-vt.wasm')).createTerminal(20, 24)
+    const canvas = document.createElement('canvas')
+    const renderer = new CanvasRenderer(canvas, { devicePixelRatio: 1 })
+    renderer.resize(20, 24)
+    try {
+      terminal.write('\x1b[3;1H✓ Status\x1b[4;1HRow 3 ASCII')
+      for (let row = 4; row < 24; row++) terminal.write(`\x1b[${row + 1};1HLine ${row}`)
+      renderer.render(terminal, true)
+      terminal.write('\x1b[5;24r\x1b[24;1H\r\nLine 24')
+      renderer.render(terminal, false)
+      const context = canvas.getContext('2d')!
+      const reused = context.getImageData(0, 0, canvas.width, canvas.height).data
+      renderer.render(terminal, true)
+      const full = context.getImageData(0, 0, canvas.width, canvas.height).data
+      for (let index = 0; index < full.length; index++) if (full[index] !== reused[index]) return true
+      return false
+    } finally {
+      renderer.dispose()
+      terminal.free()
+    }
+  })
+  expect(different).toBe(false)
+})

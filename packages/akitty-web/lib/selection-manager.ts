@@ -176,7 +176,7 @@ export class SelectionManager {
     this.selectRange({ col: 0, absoluteRow: this.absolute(start) }, { col: cols - 1, absoluteRow: this.absolute(end) });
   }
   setTerminal(engine: AkittyTerminal): void { this.wasmTerm = engine; this.mouseDownTarget = null; this.clearSelection(); }
-  focus(): void { this.renderer.getCanvas().parentElement?.focus(); }
+  focus(): void { this.textarea.focus(); }
   getDirtySelectionRows(): Set<number> { return this.dirtySelectionRows; }
   clearDirtySelectionRows(): void { this.dirtySelectionRows.clear(); }
   private autoScroll(direction: number): void {

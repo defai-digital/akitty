@@ -115,6 +115,27 @@ describe('RemoteScreenBuffer', () => {
     expect(buffer.getGraphemeString(0, 1)).toBe('');
   });
 
+  test('clears stored graphemes when cells are overwritten', () => {
+    const buffer = new RemoteScreenBuffer();
+    buffer.apply(screen({
+      cols: 4,
+      rows: 1,
+      cells: [cell(0, 0, 'e\u0301'), cell(0, 0, 'a'), cell(0, 1, 'e\u0302'), cell(0, 0, '界', 0xffffff, 0x000000, 16)],
+    }));
+    expect(buffer.getLine(0)![0].codepoint).toBe(0x754c);
+    expect(buffer.getLine(0)![1].width).toBe(0);
+    expect(buffer.getGraphemeString(0, 0)).toBe('');
+    expect(buffer.getGraphemeString(0, 1)).toBe('');
+
+    const edge = new RemoteScreenBuffer();
+    edge.apply(screen({
+      cols: 2,
+      rows: 2,
+      cells: [cell(1, 0, 'e\u0301'), cell(0, 1, '界', 0xffffff, 0x000000, 16)],
+    }));
+    expect(edge.getGraphemeString(1, 0)).toBe('e\u0301');
+  });
+
   test('tracks dirty rows between frames and clears them', () => {
     const buffer = new RemoteScreenBuffer();
     buffer.apply(screen({ cols: 2, rows: 2, cells: [cell(0, 0, 'A')] }));

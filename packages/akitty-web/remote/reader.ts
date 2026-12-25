@@ -130,9 +130,9 @@ const classifyText = (text: string): ReaderLineKind => {
   let onlyRule = true;
   let box = false;
   for (const character of text) {
-    length++;
     const cp = character.codePointAt(0) ?? 0;
     if (character === ' ') continue;
+    length++;
     if (isBoxCharacter(cp)) {
       box = true;
       onlyRule = false;

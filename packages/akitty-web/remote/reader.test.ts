@@ -88,6 +88,17 @@ describe('buildReaderLines', () => {
     }
   });
 
+  test('classifies blank and space-padded short lines as text instead of rules', () => {
+    const blank = new RemoteScreenBuffer();
+    blank.apply(screen({ cols: 20, rows: 2, cursor: { row: 0, col: 7, visible: true } }));
+    expect(buildReaderLines(blank)).toHaveLength(1);
+    expect(buildReaderLines(blank)[0].kind).toBe('text');
+
+    const dash = new RemoteScreenBuffer();
+    dash.apply(screen({ cols: 20, rows: 1, cells: rowCells(0, '   -    ') }));
+    expect(buildReaderLines(dash)[0].kind).toBe('text');
+  });
+
   test('trims the last row and keeps a non-default tail background', () => {
     const buffer = new RemoteScreenBuffer();
     const tail = [2, 3, 4, 5].map((col) => cell(0, col, ' ', 0xcccccc, 0x335577));

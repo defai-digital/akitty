@@ -6,7 +6,8 @@
  * Full visual tests are in examples/renderer-demo.html
  */
 
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { AkittyEngine } from './engine';
 import { CanvasRenderer, DEFAULT_THEME } from './renderer';
 import type { IRenderable, IScrollbackProvider } from './renderer';
 import { CellFlags, type TerminalCell } from './types';
@@ -174,5 +175,47 @@ describe('CanvasRenderer background runs', () => {
       [0, 8, 'rgb(10,20,30)'], [8, 8, 'rgb(10,20,31)'],
       [16, 8, 'rgb(40,50,60)'], [24, 8, 'rgb(40,50,61)'],
     ]);
+  });
+});
+
+
+describe('CanvasRenderer canvas lifecycle', () => {
+  test('clear resets the transform and covers the backing store below device pixel ratio one', () => {
+    const renderer = new CanvasRenderer(document.createElement('canvas'), { devicePixelRatio: 0.5 });
+    renderer.resize(80, 24);
+    const context = (renderer as any).ctx as CanvasRenderingContext2D;
+    const transform = spyOn(context, 'setTransform');
+    const clear = spyOn(context, 'clearRect');
+
+    renderer.clear();
+
+    expect(transform).toHaveBeenLastCalledWith(1, 0, 0, 1, 0, 0);
+    expect(clear).toHaveBeenLastCalledWith(0, 0, context.canvas.width, context.canvas.height);
+    renderer.dispose();
+  });
+
+  test('scroll reuse repaints unhashable rows overwritten by the bitmap shift', async () => {
+    const terminal = (await AkittyEngine.load()).createTerminal(20, 24);
+    const renderer = new CanvasRenderer(document.createElement('canvas'), { devicePixelRatio: 1 });
+    renderer.resize(20, 24);
+    const context = (renderer as any).ctx as CanvasRenderingContext2D;
+    const height = renderer.getMetrics().height;
+    try {
+      terminal.write('\x1b[3;1H✓ Status\x1b[4;1HRow 3 ASCII');
+      for (let row = 4; row < 24; row++) terminal.write(`\x1b[${row + 1};1HLine ${row}`);
+      renderer.render(terminal, true);
+      const drawImage = spyOn(context, 'drawImage');
+      const fillText = spyOn(context, 'fillText');
+      fillText.mockClear();
+
+      terminal.write('\x1b[5;24r\x1b[24;1H\r\nLine 24');
+      renderer.render(terminal, false);
+
+      expect(drawImage).toHaveBeenCalledTimes(1);
+      expect(fillText.mock.calls.some(([text, , y]) => text === '✓' && Math.floor(y / height) === 2)).toBe(true);
+    } finally {
+      renderer.dispose();
+      terminal.free();
+    }
   });
 });

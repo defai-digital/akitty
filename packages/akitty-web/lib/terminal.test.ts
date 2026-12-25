@@ -2733,6 +2733,25 @@ describe('Terminal Modes', () => {
     term.dispose();
   });
 
+  test('left-clicking the canvas keeps focus on the textarea and emits only focus-in', async () => {
+    const parent = document.createElement('div');
+    document.body.appendChild(parent);
+    const term = await createIsolatedTerminal({ cols: 20, rows: 5 });
+    term.open(parent);
+    const reports: string[] = [];
+    try {
+      term.write('\x1b[?1004h');
+      term.blur();
+      term.onData(data => reports.push(data));
+      term.renderer!.getCanvas().dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+      expect(document.activeElement).toBe(term.textarea);
+      expect(reports).toEqual(['\x1b[I']);
+    } finally {
+      term.dispose();
+      parent.remove();
+    }
+  });
+
   test('should detect mouse tracking modes', async () => {
     if (typeof document === 'undefined') return;
     const term = await createIsolatedTerminal({ cols: 80, rows: 24 });

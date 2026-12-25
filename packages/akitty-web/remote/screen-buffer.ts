@@ -203,11 +203,13 @@ export class RemoteScreenBuffer implements IRenderable {
     }
     if (ucolor !== undefined) cell.underline_color = ucolor;
     else delete cell.underline_color;
+    graphemes.delete(row * cols + col);
     if (graphemeLen > 0) graphemes.set(row * cols + col, text);
     if (attrs & ATTR_WIDE) {
       cell.width = 2;
       const next = col + 1 < cols ? line[col + 1] : undefined;
       if (next) {
+        graphemes.delete(row * cols + col + 1);
         next.codepoint = 0;
         next.width = 0;
         next.grapheme_len = 0;

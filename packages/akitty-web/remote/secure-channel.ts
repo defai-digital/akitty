@@ -100,6 +100,7 @@ function connect(secret: string, events: ChannelEvents): Channel {
         direction(source, salt, 'phone-to-mac', 'encrypt'),
         direction(source, salt, 'mac-to-phone', 'decrypt'),
       ]);
+      if (stopped || draining) return;
       events.ready();
       return;
     }

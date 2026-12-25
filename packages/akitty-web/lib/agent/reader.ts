@@ -150,6 +150,7 @@ export class TerminalReader {
       chars += text.length;
       collected.push(text);
       index--;
+      if (truncated) break;
     }
     collected.reverse();
 

@@ -88,6 +88,17 @@ test.each([
   expect(events.write).toHaveBeenCalledOnce();
 });
 
+test('finish during asynchronous key derivation suppresses ready', async () => {
+  const events = { write: vi.fn(), ready: vi.fn(), message: vi.fn(), error: vi.fn() };
+  const channel = secureChannel.connect(secret, events);
+  channel.receive(key);
+  const finished = vi.fn();
+  channel.finish(finished);
+  await vi.waitFor(() => expect(finished).toHaveBeenCalledOnce());
+  expect(events.ready).not.toHaveBeenCalled();
+  expect(events.error).not.toHaveBeenCalled();
+});
+
 test('rejects a replay after a valid frame', async () => {
   const { channel, events } = handshake();
   channel.receive(frame(mac0));

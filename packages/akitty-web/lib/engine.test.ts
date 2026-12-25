@@ -37,6 +37,20 @@ test('a constructor throw after create frees the core handle instead of leaking 
   try { expect(terminal.cols).toBe(2); } finally { terminal.free(); }
 });
 
+test('readResponse does not drain queued replies for empty limits', async () => {
+  const engine = await AkittyEngine.load();
+  for (const limit of [0, -1, Number.NaN]) {
+    const terminal = engine.createTerminal(20, 4);
+    try {
+      terminal.write('\x1b[c');
+      expect(terminal.hasResponse()).toBe(true);
+      expect(terminal.readResponse(limit)).toBeNull();
+      expect(terminal.hasResponse()).toBe(true);
+      expect(terminal.readResponse()).toMatch(/^\x1b\[\?/);
+    } finally { terminal.free(); }
+  }
+});
+
 test('the ABI guard rejects any missing binding export or a different version', async () => {
   const bytes = await readFile(new URL('../akitty-vt.wasm', new URL(import.meta.url)));
   const { instance } = await WebAssembly.instantiate(bytes);

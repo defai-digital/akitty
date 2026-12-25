@@ -197,7 +197,7 @@ export class CanvasRenderer {
       const movedCursorRow = cursorChanged && (row === this.lastCursor.y || row === shownCursor.y);
       const cursorRepair = shift > 0 && (row === this.lastCursor.y - shift || row === shownCursor.y || row === 0);
       const reported = dirtyRows.has(row);
-      const changed = hashes ? hashes[row] === undefined ? reported : hashes[row] !== this.drawnRows[row + shift] : reported;
+      const changed = hashes ? hashes[row] === undefined ? reported || shift > 0 : hashes[row] !== this.drawnRows[row + shift] : reported;
       // Restore the pixels under the translucent thumb before compositing it again.
       const underThumb = row >= firstThumbRow && row < endThumbRow;
       if (!forceAll && !changed && !movedCursorRow && !cursorRepair && !underThumb && !selectionRows?.has(row)) continue;
@@ -297,6 +297,10 @@ export class CanvasRenderer {
   setHoveredLinkRange(range: Hover | null): void {
     if (JSON.stringify(range) !== JSON.stringify(this.hoveredRange)) { this.hoveredRange = range; this.invalid = true; }
   }
-  clear(): void { this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); this.invalid = true; this.drawnRows = []; }
+  clear(): void {
+    this.ctx.save(); this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); this.ctx.restore();
+    this.invalid = true; this.drawnRows = [];
+  }
   dispose(): void { if (!this.closed) { this.closed = true; clearInterval(this.blinkTimer); this.blinkTimer = undefined; this.drawnRows = []; this.frameLines = []; } }
 }

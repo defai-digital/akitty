@@ -385,6 +385,7 @@ export class AkittyTerminal {
   readResponse(maxBytes = AkittyTerminal.RESPONSE_READ_MAX): string | null {
     if (!this.handle || !this.hasResponse()) return null;
     const limit = Math.max(0, Math.min(AkittyTerminal.RESPONSE_READ_MAX, Math.floor(maxBytes)));
+    if (!(limit > 0)) return null;
     const pointer = this.replyBytes.reserve(AkittyTerminal.RESPONSE_READ_MAX);
     const count = this.exports.akitty_vt_replies(this.handle, pointer, AkittyTerminal.RESPONSE_READ_MAX);
     const bytes = new Uint8Array(this.exports.memory.buffer, pointer, Math.min(limit, count));

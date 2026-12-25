@@ -173,6 +173,22 @@ describe('OSC8LinkProvider', () => {
     expect(links![1]!.range).toEqual({ start: { x: 1, y: 0 }, end: { x: 1, y: 0 } });
   });
 
+  test('keeps distinct same-URI sequences separate across a soft wrap', async () => {
+    const wasm = await makeWasm(4, 4);
+    const uri = 'https://same.example/';
+    wasm.write(link(uri, 'AAAA') + link(uri, 'B'));
+
+    const { provider, buffer } = makeProvider(wasm);
+    expect(buffer.getLine(1)!.isWrapped).toBe(true);
+    const first = await provide(provider, 0);
+    const second = await provide(provider, 1);
+
+    expect(first).toHaveLength(1);
+    expect(first![0]!.range).toEqual({ start: { x: 0, y: 0 }, end: { x: 3, y: 0 } });
+    expect(second).toHaveLength(1);
+    expect(second![0]!.range).toEqual({ start: { x: 0, y: 1 }, end: { x: 0, y: 1 } });
+  });
+
   test('does not merge same-URI links across a hard newline at the right edge', async () => {
     const wasm = await makeWasm(20, 5);
     const uri = 'https://hard.example/';

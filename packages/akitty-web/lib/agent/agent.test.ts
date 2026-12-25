@@ -149,6 +149,18 @@ describe('TerminalReader.readOutput', () => {
     expect(page.lines).toEqual(['😀😀']);
   });
 
+  test('stops after truncating an oversized newest line instead of prepending older lines', async () => {
+    const first = await makeTerminal(40, 4);
+    first.write('X\r\n😀abcd');
+    const surrogate = new TerminalReader(first).readOutput({ maxChars: 5 });
+    expect(surrogate).toMatchObject({ lines: ['abcd'], firstLine: 1, truncated: true, nextOffset: 1 });
+
+    const second = await makeTerminal(40, 4);
+    second.write('\r\n\r\nabcdefghij');
+    const blank = new TerminalReader(second).readOutput({ maxChars: 5 });
+    expect(blank).toMatchObject({ lines: ['fghij'], firstLine: 2, truncated: true, nextOffset: 1 });
+  });
+
   test('rejects out-of-range and non-integer options', async () => {
     const reader = await filled(1);
     expect(() => reader.readOutput({ lines: 0 })).toThrow(RangeError);

@@ -1,4 +1,4 @@
-/** Resolve explicit hyperlinks by sequence identity within a row and URI across soft wraps. */
+/** Resolve explicit hyperlinks by sequence identity and URI, including across soft wraps. */
 import type { ILink, ILinkProvider } from '../types';
 interface LinkCell { getHyperlinkId(): number }
 interface Line { readonly length: number; readonly isWrapped: boolean; getCell(column: number): LinkCell | undefined }
@@ -25,9 +25,9 @@ export class OSC8LinkProvider implements ILinkProvider {
       const id = line.getCell(column)?.getHyperlinkId();
       const uri = id ? this.uri(row, column) : null;
       if (!id || !uri) { column++; continue; }
-      const matches = (y: number, x: number, identity?: number): boolean => {
+      const matches = (y: number, x: number, identity: number): boolean => {
         const cell = buffer.getLine(y)?.getCell(x), value = cell?.getHyperlinkId();
-        return !!value && (identity === undefined || identity === value) && this.uri(y, x) === uri;
+        return !!value && identity === value && this.uri(y, x) === uri;
       };
       let first = column, last = column;
       while (first > 0 && matches(row, first - 1, id)) first--;
@@ -35,16 +35,16 @@ export class OSC8LinkProvider implements ILinkProvider {
       const start = { x: first, y: row }, end = { x: last, y: row };
       while (start.x === 0 && start.y > 0 && buffer.getLine(start.y)?.isWrapped) {
         const previous = buffer.getLine(start.y - 1);
-        if (!previous?.length || !matches(start.y - 1, previous.length - 1)) break;
+        if (!previous?.length || !matches(start.y - 1, previous.length - 1, id)) break;
         start.y--; start.x = previous.length - 1;
-        while (start.x > 0 && matches(start.y, start.x - 1)) start.x--;
+        while (start.x > 0 && matches(start.y, start.x - 1, id)) start.x--;
       }
       let current = line;
       while (end.x === current.length - 1 && end.y + 1 < buffer.length) {
         const next = buffer.getLine(end.y + 1);
-        if (!next?.isWrapped || !next.length || !matches(end.y + 1, 0)) break;
+        if (!next?.isWrapped || !next.length || !matches(end.y + 1, 0, id)) break;
         end.y++; end.x = 0; current = next;
-        while (end.x + 1 < current.length && matches(end.y, end.x + 1)) end.x++;
+        while (end.x + 1 < current.length && matches(end.y, end.x + 1, id)) end.x++;
       }
       links.push({ text: uri, range: { start, end }, activate: event => {
         if ((event.ctrlKey || event.metaKey) && !/^(?:javascript|vbscript|data):/i.test(uri.trim())) {
