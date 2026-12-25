@@ -256,12 +256,73 @@ struct TextFrame {
     let resetAtlas: Bool
 }
 
+/// Groups text colours that macOS smooths alike.
+///
+/// The rule from colour to strength is private to the system, so nothing here assumes one: each new colour draws one
+/// small probe, and colours whose probes match share a key. The probe is drawn at 1x and 2x because 1x text uses a
+/// strength that 2x text does not. Used only by the raster queue that owns the atlas.
+final class SmoothingStrengths {
+    private static let width = 28, height = 22
+    /// Truecolor output can name any number of colours; a dropped one is only probed again.
+    static let maxColors = 4096
+    /// Far above the five strengths seen so far. Past it, a colour keeps its own key as if none were shared.
+    static let maxStrengths = 32
+    private let font = CTFontCreateWithName("Menlo" as CFString, 12, nil)
+    private let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(),
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    private lazy var glyph: CGGlyph = {
+        var character: UniChar = 0x67, glyph: CGGlyph = 0 // g
+        return CTFontGetGlyphsForCharacters(font, &character, &glyph, 1) ? glyph : 0
+    }()
+    private var keys: [UInt32: UInt32] = [:]
+    private var probes: [[UInt8]] = []
+    private var last: (color: UInt32, key: UInt32)?
+
+    /// A key for a packed 0xRRGGBB colour. Two colours have equal keys only if their probes are identical.
+    func key(for color: UInt32) -> UInt32 {
+        if let last, last.color == color { return last.key }
+        let key: UInt32
+        if let known = keys[color] { key = known } else {
+            key = classify(color)
+            if keys.count >= Self.maxColors { keys.removeAll(keepingCapacity: true) }
+            keys[color] = key
+        }
+        last = (color, key)
+        return key
+    }
+    private func classify(_ color: UInt32) -> UInt32 {
+        let own = 1 << 24 | color
+        guard let probe = draw(color) else { return own }
+        if let index = probes.firstIndex(of: probe) { return UInt32(index) }
+        guard probes.count < Self.maxStrengths else { return own }
+        probes.append(probe)
+        return UInt32(probes.count - 1)
+    }
+    private func draw(_ color: UInt32) -> [UInt8]? {
+        guard glyph != 0, let context, let data = context.data else { return nil }
+        memset(data, 0, Self.width * 4 * Self.height)
+        context.setFillColor(CGColor(red: CGFloat(color >> 16 & 255) / 255, green: CGFloat(color >> 8 & 255) / 255,
+                                     blue: CGFloat(color & 255) / 255, alpha: 1))
+        var glyph = glyph, position = CGPoint(x: 1, y: 5)
+        context.saveGState()
+        CTFontDrawGlyphs(font, &glyph, &position, 1, context)
+        context.scaleBy(x: 2, y: 2)
+        position = CGPoint(x: 5.5, y: 3.5)
+        CTFontDrawGlyphs(font, &glyph, &position, 1, context)
+        context.restoreGState()
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        return (0..<Self.width * Self.height).map { bytes[$0 * 4 + 3] }
+    }
+}
+
 /// Bounded coverage atlas for glyph masks.
 ///
 /// macOS applies colour-dependent font smoothing, so one grey coverage mask cannot reproduce coloured text:
-/// measured error reaches ~50/255, while a mask rasterised in the text's own colour stays within 2/255. Font masks
-/// are therefore keyed by style, text and foreground colour. Geometric cell masks are colour-independent and keyed
-/// only by scalar and device geometry. The atlas is shelf-packed, capped in entry count and texture size, and
+/// measured error reaches ~50/255, while a mask rasterised in the text's own colour stays within 2/255. macOS picks
+/// one of a few smoothing strengths from the colour, though, and every colour with the same strength gives the same
+/// mask. Font masks are therefore keyed by style, text and `SmoothingStrengths`, so text that changes colour on every
+/// frame reuses its masks. Geometric cell masks are colour-independent and keyed only by scalar and device geometry. The atlas is shelf-packed, capped in entry count and texture size, and
 /// recovers by being recreated when it fills; callers then re-encode every row.
 final class GlyphAtlas: @unchecked Sendable {
     struct Upload { let x: Int, y: Int, width: Int, height: Int; let coverage: [UInt8] }
@@ -290,13 +351,13 @@ final class GlyphAtlas: @unchecked Sendable {
         /// Reached only by printable ASCII, which has no canonical-equivalence collisions. If eligibility
         /// is ever widened to multi-scalar or non-ASCII text, this must stop keying by `String`: Swift
         /// would then alias U+212A (Kelvin sign) with "K" and serve the wrong mask.
-        case text(style: UInt8, text: String, fg: UInt32)
+        case text(style: UInt8, text: String, smoothing: UInt32)
         /// Keyed by scalar rather than text for the same canonical-equivalence reason as `LineKey`. Columns
         /// are part of the key because one column left-aligns and may shrink the ink, while two columns centre
         /// it at full size. Only a single scalar reaches this path, so the key stays inline.
-        case fitted(style: UInt8, scalar: UInt32, columns: UInt8, fg: UInt32)
+        case fitted(style: UInt8, scalar: UInt32, columns: UInt8, smoothing: UInt32)
         /// Accented letters always occupy one column. Keep both scalars inline.
-        case accent(style: UInt8, base: UInt32, mark: UInt32, fg: UInt32)
+        case accent(style: UInt8, base: UInt32, mark: UInt32, smoothing: UInt32)
         /// Colour tiles carry their own pixels, but the key still includes the foreground: a COLR palette
         /// can reference the text colour, so the same cluster in two colours is two tiles.
         case colour(style: UInt8, scalars: [UInt32], columns: UInt8, fg: UInt32)
@@ -320,6 +381,7 @@ final class GlyphAtlas: @unchecked Sendable {
 
     private var entries: [Key: Entry] = [:]
     private var analyses: [LineKey: FittedAnalysis] = [:]
+    private let strengths = SmoothingStrengths()
     private var shelfTop = 0, shelfBottom = 0, cursorX = 0
     /// The colour page packs independently but shares the reset budget: resetting one page invalidates
     /// every row's UVs either way, so there is nothing to gain by tracking them separately.
@@ -346,10 +408,10 @@ final class GlyphAtlas: @unchecked Sendable {
     func resetAnalysis() { analyses.removeAll(keepingCapacity: true) }
     func clearExhausted() { exhausted = false }
 
-    /// Coverage for one glyph in one colour, rasterising it the first time it is seen.
+    /// Coverage for one glyph at one smoothing strength, rasterising it the first time it is seen.
     func entry(style: UInt8, text: String, fg: CellColor, face: CTFont, geometry: TextGeometry) -> Entry? {
         guard fg.count == 3 else { return nil }
-        let key = Key.text(style: style, text: text, fg: UInt32(fg[0]) << 16 | UInt32(fg[1]) << 8 | UInt32(fg[2]))
+        let key = Key.text(style: style, text: text, smoothing: strengths.key(for: Self.pack(fg)))
         if let cached = entries[key] { return cached }
         guard entries.count < Self.maxEntries else { exhausted = true; return nil }
         guard let mask = Self.rasterize(text: text, face: face, fg: fg, geometry: geometry) else { return nil }
@@ -375,10 +437,10 @@ final class GlyphAtlas: @unchecked Sendable {
         let key: Key
         var iterator = text.unicodeScalars.makeIterator()
         if let scalar = iterator.next(), iterator.next() == nil {
-            key = .fitted(style: style, scalar: scalar.value, columns: UInt8(columns), fg: Self.pack(fg))
+            key = .fitted(style: style, scalar: scalar.value, columns: UInt8(columns), smoothing: strengths.key(for: Self.pack(fg)))
         } else {
             guard columns == 1, let accent = TextEligibility.accent(text) else { return nil }
-            key = .accent(style: style, base: accent.base, mark: accent.mark, fg: Self.pack(fg))
+            key = .accent(style: style, base: accent.base, mark: accent.mark, smoothing: strengths.key(for: Self.pack(fg)))
         }
         // A cached entry was already proven monochrome under the current face, and the face only changes
         // with a layout change that resets the atlas. Answering from the cache must not pay for a CoreText

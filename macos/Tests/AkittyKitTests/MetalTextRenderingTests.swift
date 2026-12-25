@@ -1393,7 +1393,7 @@ final class MetalTextRenderingTests: XCTestCase {
         do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
         let composer = TextComposer()
         func stormCell(_ key: Int, row: Int, col: Int) -> [Any] {
-            wire(row, col, text: String(UnicodeScalar(UInt8(65 + key % 8))),
+            wire(row, col, text: ideograph(key),
                  Style(fg: [key % 251, (key / 251) % 251, (key / 63_001) % 251]))
         }
         for frame in 0..<8 {
@@ -1407,7 +1407,7 @@ final class MetalTextRenderingTests: XCTestCase {
         func coloured(_ row: Int) -> [[Any]] {
             (0..<cols).map { col in
                 let key = row * cols + col
-                return wire(row, col, text: String(UnicodeScalar(UInt8(65 + key % 8))),
+                return wire(row, col, text: ideograph(10_000 + key),
                             Style(fg: [key % 251, (key / 251) % 251, 255]))
             }
         }
@@ -1597,9 +1597,68 @@ final class MetalTextRenderingTests: XCTestCase {
         XCTAssertLessThanOrEqual(result.max, 2, "max channel difference \(result.max)")
     }
 
+    /// Colours that share a key must have exactly the mask their own colour would have drawn, at 1x and 2x, for text
+    /// drawn directly and text fitted into its cell.
+    func testColoursThatShareAMaskWouldHaveDrawnTheSameOne() throws {
+        var colours: [CellColor] = (0...255).map { [UInt8($0), UInt8($0), UInt8($0)] }
+        for red in stride(from: 0, through: 255, by: 51) {
+            for green in stride(from: 0, through: 255, by: 51) {
+                for blue in stride(from: 0, through: 255, by: 51) { colours.append([UInt8(red), UInt8(green), UInt8(blue)]) }
+            }
+        }
+        for (font, pointSize, scale) in [("Menlo", 12.0, 1.0), ("Menlo-Bold", 13, 2), ("Courier New", 16, 1), ("Menlo", 24, 2)] {
+            let geometry = try XCTUnwrap(TextEligibility.geometry(size: size, scale: scale, cell: cell, fontName: font,
+                                                                  fontSize: pointSize, cols: cols, rows: rows))
+            let face = CTFontCreateWithName(font as CFString, pointSize, nil)
+            let shared = GlyphAtlas()
+            func add(_ colour: CellColor, to atlas: GlyphAtlas) throws {
+                _ = try XCTUnwrap(atlas.entry(style: 0, text: "g", fg: colour, face: face, geometry: geometry))
+                _ = try XCTUnwrap(atlas.fittedEntry(style: 0, text: "漢", columns: 2, fg: colour, face: face, geometry: geometry))
+                _ = try XCTUnwrap(atlas.fittedEntry(style: 0, text: "é", columns: 1, fg: colour, face: face, geometry: geometry))
+            }
+            var masks: [UInt32: [[UInt8]]] = [:]
+            let strengths = SmoothingStrengths()
+            for colour in colours {
+                try add(colour, to: shared)
+                let own = GlyphAtlas()
+                try add(colour, to: own)
+                let coverage = own.pending.map(\.coverage)
+                XCTAssertEqual(coverage.count, 3)
+                let key = strengths.key(for: UInt32(colour[0]) << 16 | UInt32(colour[1]) << 8 | UInt32(colour[2]))
+                if let known = masks[key] { XCTAssertEqual(coverage, known, "\(font) \(pointSize) \(scale)x \(colour)") }
+                masks[key] = coverage
+            }
+            XCTAssertLessThanOrEqual(masks.count, 8, "macOS uses a few strengths, not one for each colour")
+            XCTAssertEqual(shared.count, masks.count * 3, "one mask per glyph and strength")
+        }
+    }
+
+    /// Text that changes colour on every frame, as agent status lines do, draws no new masks and still matches the
+    /// CPU rasterizer.
+    @MainActor func testTextThatKeepsChangingColourReusesItsMasks() throws {
+        let presenter: MetalPresenter
+        do { presenter = try MetalPresenter() } catch { throw XCTSkip("Metal unavailable: \(error)") }
+        for scale: CGFloat in [1, 2] {
+            let composer = TextComposer()
+            var uploads = 0
+            for step in 0..<64 {
+                let colour = [step * 4, 180, 240]
+                let snapshot = try snapshot(cells: line(0, "Agent working é", Style(fg: colour)) + wideCell(1, 0, text: "漢", Style(fg: colour)))
+                let (frame, gpu) = try render(snapshot, scale: scale, presenter: presenter, composer: composer,
+                                              damage: step == 0 ? nil : [0, 1])
+                if step > 0 { uploads += frame.uploads.count }
+                let cpu = try GridRasterizer.make(snapshot: snapshot, size: size, scale: scale, fontName: "Menlo", fontSize: 13,
+                                                  cellSize: cell, composition: "")
+                XCTAssertLessThanOrEqual(compare(cpu, gpu).max, 2, "\(scale)x \(colour)")
+            }
+            let glyphs = Set("Agentworkingé漢").count
+            XCTAssertLessThanOrEqual(uploads, glyphs * 4, "only a new smoothing strength draws masks")
+        }
+    }
+
     /// The atlas never grows past its entry cap. Reaching the cap recreates the atlas and re-encodes the current
     /// frame instead of repeatedly attempting a full encode against an atlas with no free entries.
-    @MainActor func testAtlasStaysBoundedUnderAColourStorm() throws {
+    @MainActor func testAtlasStaysBoundedUnderAGlyphStorm() throws {
         let composer = TextComposer()
         var completed = 0
         for frame in 0..<12 {
@@ -1608,7 +1667,7 @@ final class MetalTextRenderingTests: XCTestCase {
                 for col in 0..<cols {
                     let key = frame * rows * cols + row * cols + col
                     let fg = [key % 251, (key / 251) % 251, (key / 63_001) % 251]
-                    let glyph = String(UnicodeScalar(UInt8(65 + key % 8)))
+                    let glyph = ideograph(key)
                     cells.append(self.wire(row, col, text: glyph, Style(fg: fg)))
                 }
             }
@@ -1621,7 +1680,7 @@ final class MetalTextRenderingTests: XCTestCase {
             // atlas, where it would overwrite a live entry at the same coordinates.
             if let result, result.resetAtlas { assertDisjoint(result.uploads, entries: composer.atlasEntries) }
         }
-        XCTAssertEqual(completed, 12, "each current frame fits after old colours are discarded")
+        XCTAssertEqual(completed, 12, "each current frame fits after old glyphs are discarded")
         XCTAssertGreaterThan(composer.atlasResets, 1, "the entry cap engages the bounded rebuild path")
         XCTAssertLessThanOrEqual(GlyphAtlas.maxEntries, 4096, "the entry cap is bounded")
         XCTAssertLessThanOrEqual(GlyphAtlas.textureSize, 2048, "one bounded atlas texture, never one per glyph")
@@ -1634,7 +1693,7 @@ final class MetalTextRenderingTests: XCTestCase {
         let wideCols = 100, tallRows = 50
         let largeSize = CGSize(width: CGFloat(wideCols) * cell.width + 16, height: CGFloat(tallRows) * cell.height + 16)
         let cells = (0..<(wideCols * tallRows)).map { key in
-            wire(key / wideCols, key % wideCols, text: "A", Style(fg: [key % 251, key / 251, 100]))
+            wire(key / wideCols, key % wideCols, text: ideograph(key), Style(fg: [key % 251, key / 251, 100]))
         }
         func make(_ cells: [[Any]], damage: Set<Int>?) throws -> TextFrame? {
             composer.compose(snapshot: try snapshot(cells: cells, cols: wideCols, rows: tallRows), damage: damage,
@@ -1652,7 +1711,7 @@ final class MetalTextRenderingTests: XCTestCase {
         let wideCols = 100, tallRows = 50
         let largeSize = CGSize(width: CGFloat(wideCols) * cell.width + 16, height: CGFloat(tallRows) * cell.height + 16)
         let cells = (0..<(wideCols * tallRows)).map { key in
-            wire(key / wideCols, key % wideCols, text: "A", Style(fg: [key % 251, key / 251, 100]))
+            wire(key / wideCols, key % wideCols, text: ideograph(key), Style(fg: [key % 251, key / 251, 100]))
         }
         func make(_ cells: [[Any]], damage: Set<Int>?) throws -> TextFrame? {
             composer.compose(snapshot: try snapshot(cells: cells, cols: wideCols, rows: tallRows), damage: damage,
@@ -1672,13 +1731,13 @@ final class MetalTextRenderingTests: XCTestCase {
         let composer = TextComposer()
         var frames: [TextFrame?] = []
         // Large masks at 36 pt/3x repeatedly exhaust packing even though each current frame fits after a recreate.
-        for frame in 0..<14 {
+        for frame in 0..<24 {
             var cells: [[Any]] = []
             for row in 0..<rows {
                 for col in 0..<cols {
                     let key = frame * rows * cols + row * cols + col
                     let fg = [key % 251, (key / 251) % 251, (key / 63_001) % 251]
-                    let glyph = String(UnicodeScalar(UInt8(65 + key % 8)))
+                    let glyph = ideograph(key)
                     cells.append(self.wire(row, col, text: glyph, Style(fg: fg)))
                 }
             }
@@ -1717,13 +1776,13 @@ final class MetalTextRenderingTests: XCTestCase {
     func testSuspensionRecoversOnProbationAfterTheRetryInterval() throws {
         let composer = TextComposer()
         // Spend the rebuild budget the same way the exhaustion test does.
-        for frame in 0..<14 {
+        for frame in 0..<24 {
             var cells: [[Any]] = []
             for row in 0..<rows {
                 for col in 0..<cols {
                     let key = frame * rows * cols + row * cols + col
                     let fg = [key % 251, (key / 251) % 251, (key / 63_001) % 251]
-                    cells.append(wire(row, col, text: String(UnicodeScalar(UInt8(65 + key % 8))), Style(fg: fg)))
+                    cells.append(wire(row, col, text: ideograph(key), Style(fg: fg)))
                 }
             }
             _ = composer.compose(snapshot: try snapshot(cells: cells), damage: nil, size: size, scale: 3,
@@ -2167,6 +2226,8 @@ final class MetalTextRenderingTests: XCTestCase {
         return result
     }
     /// A string laid out one grapheme per column, as a real snapshot carries it.
+    /// A different glyph for each key. Colours alone share masks, so they no longer fill the atlas.
+    private func ideograph(_ key: Int) -> String { String(UnicodeScalar(UInt32(0x4E00 + key))!) }
     private func line(_ row: Int, _ text: String, col: Int = 0, _ style: Style = Style()) -> [[Any]] {
         text.enumerated().map { offset, character in wire(row, col + offset, text: String(character), style) }
     }

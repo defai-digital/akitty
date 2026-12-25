@@ -2310,6 +2310,41 @@ app was shown before it was hidden, so that run is not used here.
 [Raw results](../benchmarks/results/macos-multi-window-2026-12-25.json) ·
 [Rebuild the chart](../benchmarks/README.md#several-busy-windows)
 
+## Glyph masks shared between text colours
+
+A profile of the 16 visible agents above found about 30% of AkiTTY's background-queue
+samples in drawing glyph masks. The cache kept one mask for every glyph and text
+colour, because macOS smooths text differently by colour. A status line that
+changes colour on every update therefore drew all its letters again each time.
+
+macOS uses only a few smoothing strengths. In 4,292 colours we found four at 2x and
+five at 1x. The rule is private, so AkiTTY does not assume one: it draws a small
+probe for each new colour, in about 6 µs, and shares masks between colours whose
+probes match. Across 13 fonts, 15 sizes, four scales and six glyphs, 4,017,312
+comparisons between colours with matching probes found no different mask.
+
+This is the cost of composing a frame with four changed rows on an Apple M3 Max, without
+the GPU, window or snapshot work. Each value is the median of five 399-frame passes,
+from the first of two test runs.
+
+| Status line colour | Scale | Before | After |
+| --- | ---: | ---: | ---: |
+| Changes every frame | 1x | 195.8 µs | 23.6 µs |
+| Changes every frame | 2x | 198.0 µs | 23.8 µs |
+| Fixed | 1x | 18.1 µs | 17.7 µs |
+| Fixed | 2x | 18.1 µs | 18.3 µs |
+
+We also ran the 16 visible agents from the five-terminal test, alternating the two
+versions over four launches each. These runs compare only AkiTTY with itself on
+another day, so do not set them against the table above.
+
+| Status line colour | App CPU before | App CPU after |
+| --- | ---: | ---: |
+| Changes on every update | 71.0% (69.3 to 74.2) | 56.6% (53.5 to 63.2) |
+| Fixed | 52.5% (51.9 to 56.9) | 53.8% (53.0 to 55.7) |
+
+Text with fixed colours gains nothing.
+
 ## PTY refill bridging and filter pass-through
 
 Attribution came before any change. On Apple M3 Max, a single-thread C reader with
