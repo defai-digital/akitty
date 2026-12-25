@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 494" width="960" height="494" role="img" aria-labelledby="title desc">
+  <title id="title">Remote Control workflow</title>
+  <desc id="desc">You share a pane on the Mac, scan a one-use QR code with the phone, compare six digits and click Allow on the Mac, use the pane from the phone, and stop sharing. During the session, AkiTTY connects through cloudflared on the Mac and the Cloudflare edge to the phone browser. The session is encrypted between AkiTTY and the phone. Cloudflare carries it without the keys.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>
+    </marker>
+    <style>
+      text { font-family: Helvetica, Arial, sans-serif; }
+      .heading { fill: #142033; font-size: 28px; font-weight: 700; }
+      .subhead { fill: #142033; font-size: 16px; font-weight: 700; }
+      .body { fill: #3d4c5c; font-size: 14px; }
+      .section { fill: #1b3a4b; font-size: 14px; font-weight: 700; letter-spacing: 1.2px; }
+      .edge { fill: none; stroke: #70869c; stroke-width: 2; }
+      .secure { fill: none; stroke: #2f8f5b; stroke-width: 2; }
+      .securetext { fill: #1f6b42; font-size: 14px; font-weight: 700; }
+    </style>
+  </defs>
+  <rect width="960" height="494" rx="16" fill="#f5f8fc"/>
+  <text class="heading" x="40" y="46">Remote Control workflow</text>
+
+  <text class="section" x="40" y="84">SHARE A PANE</text>
+  <rect x="40" y="98" width="156" height="112" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="54" y="128">1  Share</text>
+  <text class="body" x="54" y="154">Mac: choose the</text>
+  <text class="body" x="54" y="174">pane. A tunnel</text>
+  <text class="body" x="54" y="194">starts.</text>
+  <rect x="221" y="98" width="156" height="112" rx="10" fill="#e8f1fb" stroke="#c5d4ea"/>
+  <text class="subhead" x="235" y="128">2  Scan</text>
+  <text class="body" x="235" y="154">Phone: scan the</text>
+  <text class="body" x="235" y="174">one-use QR code</text>
+  <text class="body" x="235" y="194">within 5 minutes.</text>
+  <rect x="402" y="98" width="156" height="112" rx="10" fill="#fbf4e8" stroke="#e2c89a"/>
+  <text class="subhead" x="416" y="128">3  Allow</text>
+  <text class="body" x="416" y="154">Mac: click Allow</text>
+  <text class="body" x="416" y="174">only if the six</text>
+  <text class="body" x="416" y="194">digits match.</text>
+  <rect x="583" y="98" width="156" height="112" rx="10" fill="#e8f1fb" stroke="#c5d4ea"/>
+  <text class="subhead" x="597" y="128">4  Use</text>
+  <text class="body" x="597" y="154">Phone: watch,</text>
+  <text class="body" x="597" y="174">type, paste, and</text>
+  <text class="body" x="597" y="194">read History.</text>
+  <rect x="764" y="98" width="156" height="112" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="778" y="128">5  Stop</text>
+  <text class="body" x="778" y="154">Mac: stop sharing.</text>
+  <text class="body" x="778" y="174">The shell keeps</text>
+  <text class="body" x="778" y="194">running.</text>
+  <path class="edge" d="M196 154 H215" marker-end="url(#arrow)"/>
+  <path class="edge" d="M377 154 H396" marker-end="url(#arrow)"/>
+  <path class="edge" d="M558 154 H577" marker-end="url(#arrow)"/>
+  <path class="edge" d="M739 154 H758" marker-end="url(#arrow)"/>
+
+  <text class="section" x="40" y="254">HOW THE SESSION TRAVELS</text>
+  <rect x="40" y="268" width="428" height="124" rx="12" fill="none" stroke="#c5d4e4" stroke-dasharray="5 5"/>
+  <text class="body" x="56" y="290">Your Mac</text>
+  <rect x="56" y="302" width="170" height="74" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="subhead" x="72" y="332">AkiTTY</text>
+  <text class="body" x="72" y="356">127.0.0.1 only</text>
+  <rect x="282" y="302" width="170" height="74" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="298" y="332">cloudflared</text>
+  <text class="body" x="298" y="356">Outbound tunnel</text>
+  <rect x="516" y="302" width="170" height="74" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="532" y="332">Cloudflare edge</text>
+  <text class="body" x="532" y="356">Does not hold keys</text>
+  <rect x="750" y="302" width="170" height="74" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="subhead" x="766" y="332">Phone browser</text>
+  <text class="body" x="766" y="356">Wi-Fi or cellular</text>
+  <path class="edge" d="M232 339 H276" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <path class="edge" d="M458 339 H510" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <path class="edge" d="M692 339 H744" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+  <path class="secure" d="M141 380 V418 H835 V380"/>
+  <rect x="316" y="406" width="344" height="24" fill="#f5f8fc"/>
+  <text class="securetext" x="488" y="423" text-anchor="middle">Session encrypted between Mac and phone</text>
+  <text class="body" x="40" y="464">The QR code carries the secret for the keys. Locking the Mac ends the share unless you extend it to 8 hours.</text>
+</svg>

@@ -52,6 +52,12 @@ read up to 200 lines of History and send keystrokes and pasted text.
 The session is encrypted between the Mac and the phone, and Cloudflare carries
 it without the keys. [What encryption covers](docs/REMOTE_CONTROL.md#how-the-connection-is-protected)
 
+[![Share a pane on the Mac, scan the QR code, click Allow if the six digits match, use the pane from the phone, then stop sharing. The encrypted session travels from AkiTTY through cloudflared and Cloudflare to the phone browser.](docs/images/akitty-remote-control.svg)](docs/images/akitty-remote-control.svg)
+
+The Mac starts and approves every share. `cloudflared` makes an outbound
+connection, so AkiTTY opens no port to your network. The phone sees nothing
+until you click **Allow**, and stopping the share leaves the shell running.
+
 1. Click the pane on your Mac and choose **Shell → Share Pane to Phone…**.
    If prompted, click **Download cloudflared**.
 2. Scan the QR code within five minutes. Compare the six digits on both

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 680" width="960" height="680" role="img" aria-labelledby="title desc">
   <title id="title">AkiTTY components</title>
-  <desc id="desc">The macOS app and AkiTTY Web both use the shared akitty-vt engine. The Mac app also uses akitty-core for PTY sessions, snapshots, graphics, and the C ABI, and akitty-agent-core for approvals and program reports. akitty-workspace serves up to eight panes in one named workspace from a local or SSH daemon. The Mac app can share one ordinary pane with a phone. Web leaves the shell to its embedding host. The program SDK and the agent bridge stop at the terminal pane or the approval sheet.</desc>
+  <desc id="desc">The macOS app and AkiTTY Web both use the shared akitty-vt engine. The Mac app also uses akitty-core for PTY sessions, snapshots, graphics, and the C ABI, and akitty-agent-core for approvals and program reports. akitty-workspace serves up to eight panes in one named workspace from a local or SSH daemon. The Mac app can share chosen panes with a phone. Web leaves the shell to its embedding host. The program SDK and the agent bridge stop at the terminal pane or the approval sheet.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>

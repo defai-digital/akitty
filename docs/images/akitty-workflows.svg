@@ -84,5 +84,5 @@
   <path class="edge" d="M468 496 H486" marker-end="url(#arrow)"/>
   <path class="edge" d="M694 496 H712" marker-end="url(#arrow)"/>
   <text class="note" x="40" y="574">Add tabs and side-by-side or stacked splits, up to eight panes. Local review stays off until you opt in.</text>
-  <text class="note" x="40" y="596">Phone sharing uses one ordinary pane. Saved window layouts do not include workspaces.</text>
+  <text class="note" x="40" y="596">You can share attached or detached workspace panes with a phone. Saved window layouts do not include workspaces.</text>
 </svg>
