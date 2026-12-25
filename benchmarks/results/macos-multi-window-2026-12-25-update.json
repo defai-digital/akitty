@@ -1,0 +1,4972 @@
+{
+ "schema": 1,
+ "measured_at": "2026-12-25T09:27:49.963524+00:00",
+ "host": {
+  "cpu": "Apple M3 Max",
+  "macos": "27.2.1",
+  "os_build": "26B131",
+  "architecture": "arm64"
+ },
+ "apps": {
+  "akitty": {
+   "version": "3.0.3",
+   "bundle_build": "30003",
+   "commit": "24616c206c4bf7574b45d55411f3d43db000a95c",
+   "released": false,
+   "build": "scripts/build-app.sh release, ad hoc signature",
+   "executable_sha256": "df6d2010967a30484bd07eff899f762c45f2add5b7d2bdc2bfc33911d13cbc67"
+  },
+  "ghostty": {
+   "version": "1.4.0",
+   "release_tag": "1.4.0",
+   "bundle_build": "18457",
+   "archive_url": "https://release.files.ghostty.org/1.4.0/Ghostty.dmg",
+   "archive_sha256": "3a02075dbd24318d778426af41dee5507d53ecc4578ede96912ec9ce6d18d3e8",
+   "executable_sha256": "4b30ac9b049cdf9eb75b6d8c7764856c2b882de97c688dce8a1b80916b55271b"
+  },
+  "cmux": {
+   "version": "0.65.2",
+   "release_tag": "v0.65.2.2",
+   "bundle_build": "113",
+   "archive_url": "https://github.com/manaflow-ai/cmux/releases/download/v0.65.2.2/cmux-macos-arm64.dmg",
+   "archive_sha256": "8773e44616fa4e2f0b22f3e6efb9a262817682027dc67b44dc61a3bb23107825",
+   "executable_sha256": "8bed5ca8db1decfd84bc5b6ba95fbc4625bd9344c9f60700c9c38c01f6a78afd"
+  },
+  "alacritty": {
+   "version": "0.17.0",
+   "release_tag": "v0.17.0",
+   "bundle_build": "1",
+   "archive_url": "https://github.com/alacritty/alacritty/releases/download/v0.17.0/Alacritty-v0.17.0.dmg",
+   "archive_sha256": "ad8d7de35fb38e43184776cac6dfee05ca325caa0b6639a06a55e54e4b026620",
+   "executable_sha256": "444055799f1211d6adbe9f18ab2660c57155de4f0e88d42458d6ae4fb539dcda"
+  },
+  "kitty": {
+   "version": "0.51.0",
+   "release_tag": "v0.51.0",
+   "bundle_build": "0.51.0",
+   "archive_url": "https://github.com/kovidgoyal/kitty/releases/download/v0.51.0/kitty-0.51.0.dmg",
+   "archive_sha256": "e7d51ec9f1978ff2fee61647b6f7eb59530e06d9bb1af876b00357ca7779638d",
+   "executable_sha256": "7c6d4e64aabec5ff85c4cdbcf9832bcc9af9664d443a083a5c9b937b909e91b4"
+  }
+ },
+ "configuration": {
+  "grid": {
+   "cols": 100,
+   "rows": 24
+  },
+  "windows": 17,
+  "font": "Menlo 12 pt",
+  "displays": "Three displays at 1x. No window covered another.",
+  "scrollback": "5,000 lines; cmux uses a 5,000,000 byte limit because this release has no line limit",
+  "payload_mib_per_busy_window": {
+   "1": 32,
+   "4": 16,
+   "16": 4
+  },
+  "order": "Each app launch runs agents-visible, output 1, 4 and 16, then agents-hidden. Launch order is rotated between rounds, and reversed in rounds 2 and 4.",
+  "agents": "16 windows each write a synchronized two-row status update and two log lines, 30 times a second for 5 seconds",
+  "quiet_window": "A cursor position query alternates with an 18-row coloured redraw of about 3 KiB, each timed until its cursor reply",
+  "cpu": "User and system time of the main app process. The writing programs, helper processes, WindowServer and GPU are excluded.",
+  "counters": "Cycles, instructions and wakeups of the main app process, from proc_pid_rusage.",
+  "background": "A virtual machine and a remote desktop app were running on the same Mac."
+ },
+ "harness_sha256": {
+  "five2.py": "030720fe232d14d4ba8d933f1114416b3315413f21d3b23b9786cb56d7602ae6",
+  "drive2.py": "6287f32d7cfb0b5c4fbab09a9b55379aa4ca665e1bb4ba489210ee1574db7dbb",
+  "child2.c": "374d3837c3706b675d1efa5686cf6deae711435a4cdc9cb20b3b50a4c8a23e5a",
+  "helper2.m": "f964bb1117c90f1c0cdbb9aac7a0d782faf4f07da0b8c67c7e22ee85a1471401"
+ },
+ "failed_launches": [],
+ "runs": [
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 1,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.1355,
+   "app_cpu_cycles": 5833468915,
+   "app_cpu_instructions": 5305400208,
+   "app_wakeups": 647,
+   "app_footprint_bytes": 536479040,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 62.67,
+   "worst_update_delay_ms": 7.97,
+   "echo_ms": {
+    "count": 620,
+    "p50": 0.133,
+    "p95": 0.646,
+    "max": 8.652
+   },
+   "redraw_ms": {
+    "count": 620,
+    "p50": 0.237,
+    "p95": 1.177,
+    "max": 2.843
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1663,
+   "app_cpu_cycles": 565859876,
+   "app_cpu_instructions": 1271287382,
+   "app_wakeups": 183,
+   "app_footprint_bytes": 512968000,
+   "mib": 32.0,
+   "seconds": 0.11393,
+   "mib_per_second": 280.87,
+   "cpu_ms_per_mib": 5.2,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.046,
+    "p95": 0.091,
+    "max": 0.091
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.08,
+    "p95": 0.134,
+    "max": 0.134
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.4366,
+   "app_cpu_cycles": 4642679962,
+   "app_cpu_instructions": 4174136204,
+   "app_wakeups": 226,
+   "app_footprint_bytes": 552125784,
+   "mib": 64.0,
+   "seconds": 0.39971,
+   "mib_per_second": 160.12,
+   "cpu_ms_per_mib": 22.45,
+   "first_over_last_finish": 0.997,
+   "echo_ms": {
+    "count": 54,
+    "p50": 0.095,
+    "p95": 0.14,
+    "max": 0.158
+   },
+   "redraw_ms": {
+    "count": 54,
+    "p50": 0.261,
+    "p95": 0.329,
+    "max": 0.345
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.9625,
+   "app_cpu_cycles": 16685238087,
+   "app_cpu_instructions": 6953686749,
+   "app_wakeups": 199,
+   "app_footprint_bytes": 702842296,
+   "mib": 64.0,
+   "seconds": 0.7417,
+   "mib_per_second": 86.29,
+   "cpu_ms_per_mib": 77.54,
+   "first_over_last_finish": 0.866,
+   "echo_ms": {
+    "count": 88,
+    "p50": 0.282,
+    "p95": 0.76,
+    "max": 0.971
+   },
+   "redraw_ms": {
+    "count": 88,
+    "p50": 0.74,
+    "p95": 1.528,
+    "max": 2.237
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 1,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6389,
+   "app_cpu_cycles": 882953505,
+   "app_cpu_instructions": 934882731,
+   "app_wakeups": 291,
+   "app_footprint_bytes": 345015736,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.77,
+   "worst_update_delay_ms": 25.41,
+   "echo_ms": {
+    "count": 634,
+    "p50": 0.161,
+    "p95": 0.319,
+    "max": 1.71
+   },
+   "redraw_ms": {
+    "count": 634,
+    "p50": 0.292,
+    "p95": 0.666,
+    "max": 25.763
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 1,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.0591,
+   "app_cpu_cycles": 5234865675,
+   "app_cpu_instructions": 5195892623,
+   "app_wakeups": 608,
+   "app_footprint_bytes": 535709016,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 61.17,
+   "worst_update_delay_ms": 14.01,
+   "echo_ms": {
+    "count": 614,
+    "p50": 0.139,
+    "p95": 0.822,
+    "max": 2.757
+   },
+   "redraw_ms": {
+    "count": 614,
+    "p50": 0.248,
+    "p95": 1.315,
+    "max": 5.335
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.163,
+   "app_cpu_cycles": 550303079,
+   "app_cpu_instructions": 1258817415,
+   "app_wakeups": 185,
+   "app_footprint_bytes": 508446040,
+   "mib": 32.0,
+   "seconds": 0.10925,
+   "mib_per_second": 292.9,
+   "cpu_ms_per_mib": 5.09,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 16,
+    "p50": 0.042,
+    "p95": 0.125,
+    "max": 0.125
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 0.088,
+    "p95": 0.166,
+    "max": 0.166
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6129,
+   "app_cpu_cycles": 2067646629,
+   "app_cpu_instructions": 4001481111,
+   "app_wakeups": 181,
+   "app_footprint_bytes": 549455216,
+   "mib": 64.0,
+   "seconds": 0.20111,
+   "mib_per_second": 318.24,
+   "cpu_ms_per_mib": 9.58,
+   "first_over_last_finish": 0.97,
+   "echo_ms": {
+    "count": 28,
+    "p50": 0.058,
+    "p95": 0.134,
+    "max": 0.168
+   },
+   "redraw_ms": {
+    "count": 28,
+    "p50": 0.504,
+    "p95": 0.649,
+    "max": 0.657
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.763,
+   "app_cpu_cycles": 2594424598,
+   "app_cpu_instructions": 4657324590,
+   "app_wakeups": 161,
+   "app_footprint_bytes": 705218000,
+   "mib": 64.0,
+   "seconds": 0.21591,
+   "mib_per_second": 296.41,
+   "cpu_ms_per_mib": 11.92,
+   "first_over_last_finish": 0.923,
+   "echo_ms": {
+    "count": 24,
+    "p50": 0.065,
+    "p95": 0.106,
+    "max": 0.168
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 2.047,
+    "p95": 2.588,
+    "max": 2.682
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 1,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6755,
+   "app_cpu_cycles": 865780093,
+   "app_cpu_instructions": 934378612,
+   "app_wakeups": 265,
+   "app_footprint_bytes": 343377360,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 13.5,
+   "worst_update_delay_ms": 8.46,
+   "echo_ms": {
+    "count": 632,
+    "p50": 0.187,
+    "p95": 0.325,
+    "max": 1.483
+   },
+   "redraw_ms": {
+    "count": 632,
+    "p50": 0.325,
+    "p95": 0.637,
+    "max": 10.54
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.3121,
+   "app_cpu_cycles": 10154252949,
+   "app_cpu_instructions": 11504764883,
+   "app_wakeups": 9690,
+   "app_footprint_bytes": 739461736,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 86.19,
+   "worst_update_delay_ms": 6.02,
+   "echo_ms": {
+    "count": 640,
+    "p50": 0.117,
+    "p95": 0.494,
+    "max": 1.587
+   },
+   "redraw_ms": {
+    "count": 640,
+    "p50": 0.204,
+    "p95": 1.055,
+    "max": 3.476
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.2551,
+   "app_cpu_cycles": 844082647,
+   "app_cpu_instructions": 2773753867,
+   "app_wakeups": 494,
+   "app_footprint_bytes": 674007656,
+   "mib": 32.0,
+   "seconds": 0.12146,
+   "mib_per_second": 263.46,
+   "cpu_ms_per_mib": 7.97,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.048,
+    "p95": 0.114,
+    "max": 0.114
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.086,
+    "p95": 0.142,
+    "max": 0.142
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.219,
+   "app_cpu_cycles": 7369872186,
+   "app_cpu_instructions": 7792748966,
+   "app_wakeups": 1680,
+   "app_footprint_bytes": 656788072,
+   "mib": 64.0,
+   "seconds": 0.46084,
+   "mib_per_second": 138.88,
+   "cpu_ms_per_mib": 34.67,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 62,
+    "p50": 0.128,
+    "p95": 0.187,
+    "max": 0.227
+   },
+   "redraw_ms": {
+    "count": 62,
+    "p50": 0.27,
+    "p95": 0.356,
+    "max": 0.376
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 68.8804,
+   "app_cpu_cycles": 228723078082,
+   "app_cpu_instructions": 26375197822,
+   "app_wakeups": 9306,
+   "app_footprint_bytes": 742263424,
+   "mib": 64.0,
+   "seconds": 4.87689,
+   "mib_per_second": 13.12,
+   "cpu_ms_per_mib": 1076.26,
+   "first_over_last_finish": 0.888,
+   "echo_ms": {
+    "count": 148,
+    "p50": 1.892,
+    "p95": 22.297,
+    "max": 41.178
+   },
+   "redraw_ms": {
+    "count": 148,
+    "p50": 6.312,
+    "p95": 51.548,
+    "max": 76.943
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6987,
+   "app_cpu_cycles": 912903355,
+   "app_cpu_instructions": 805906467,
+   "app_wakeups": 6176,
+   "app_footprint_bytes": 255445632,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 13.96,
+   "worst_update_delay_ms": 8.76,
+   "echo_ms": {
+    "count": 640,
+    "p50": 0.191,
+    "p95": 0.347,
+    "max": 4.076
+   },
+   "redraw_ms": {
+    "count": 640,
+    "p50": 0.308,
+    "p95": 0.576,
+    "max": 1.781
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.0107,
+   "app_cpu_cycles": 8605499495,
+   "app_cpu_instructions": 13389786329,
+   "app_wakeups": 17045,
+   "app_footprint_bytes": 964512432,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 80.17,
+   "worst_update_delay_ms": 39.67,
+   "echo_ms": {
+    "count": 628,
+    "p50": 0.119,
+    "p95": 0.564,
+    "max": 3.466
+   },
+   "redraw_ms": {
+    "count": 628,
+    "p50": 0.222,
+    "p95": 1.405,
+    "max": 5.81
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3575,
+   "app_cpu_cycles": 1180720554,
+   "app_cpu_instructions": 4273578661,
+   "app_wakeups": 3023,
+   "app_footprint_bytes": 965200560,
+   "mib": 32.0,
+   "seconds": 0.12435,
+   "mib_per_second": 257.34,
+   "cpu_ms_per_mib": 11.17,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.058,
+    "p95": 0.096,
+    "max": 0.096
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.092,
+    "p95": 0.122,
+    "max": 0.122
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.6866,
+   "app_cpu_cycles": 12700951508,
+   "app_cpu_instructions": 9582858754,
+   "app_wakeups": 3397,
+   "app_footprint_bytes": 977062600,
+   "mib": 64.0,
+   "seconds": 0.46983,
+   "mib_per_second": 136.22,
+   "cpu_ms_per_mib": 57.6,
+   "first_over_last_finish": 0.997,
+   "echo_ms": {
+    "count": 62,
+    "p50": 0.121,
+    "p95": 0.203,
+    "max": 0.225
+   },
+   "redraw_ms": {
+    "count": 62,
+    "p50": 0.323,
+    "p95": 0.406,
+    "max": 0.452
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 70.1595,
+   "app_cpu_cycles": 232738701169,
+   "app_cpu_instructions": 27659670301,
+   "app_wakeups": 11718,
+   "app_footprint_bytes": 1035832080,
+   "mib": 64.0,
+   "seconds": 4.89667,
+   "mib_per_second": 13.07,
+   "cpu_ms_per_mib": 1096.25,
+   "first_over_last_finish": 0.96,
+   "echo_ms": {
+    "count": 148,
+    "p50": 1.138,
+    "p95": 28.519,
+    "max": 74.32
+   },
+   "redraw_ms": {
+    "count": 148,
+    "p50": 3.907,
+    "p95": 57.015,
+    "max": 92.545
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.2125,
+   "app_cpu_cycles": 2518540110,
+   "app_cpu_instructions": 4487824525,
+   "app_wakeups": 7833,
+   "app_footprint_bytes": 537135888,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 24.24,
+   "worst_update_delay_ms": 17.69,
+   "echo_ms": {
+    "count": 640,
+    "p50": 0.185,
+    "p95": 0.356,
+    "max": 1.702
+   },
+   "redraw_ms": {
+    "count": 640,
+    "p50": 0.315,
+    "p95": 0.642,
+    "max": 2.428
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.4982,
+   "app_cpu_cycles": 7764774962,
+   "app_cpu_instructions": 15087690893,
+   "app_wakeups": 187,
+   "app_footprint_bytes": 871909128,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 49.92,
+   "worst_update_delay_ms": 5.07,
+   "echo_ms": {
+    "count": 476,
+    "p50": 0.829,
+    "p95": 5.38,
+    "max": 15.183
+   },
+   "redraw_ms": {
+    "count": 476,
+    "p50": 0.852,
+    "p95": 5.254,
+    "max": 11.186
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3358,
+   "app_cpu_cycles": 1045798615,
+   "app_cpu_instructions": 4375226674,
+   "app_wakeups": 10,
+   "app_footprint_bytes": 815154952,
+   "mib": 32.0,
+   "seconds": 0.25462,
+   "mib_per_second": 125.68,
+   "cpu_ms_per_mib": 10.49,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 34,
+    "p50": 0.132,
+    "p95": 1.782,
+    "max": 1.904
+   },
+   "redraw_ms": {
+    "count": 34,
+    "p50": 0.086,
+    "p95": 1.314,
+    "max": 1.578
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.1779,
+   "app_cpu_cycles": 3904864868,
+   "app_cpu_instructions": 9023693696,
+   "app_wakeups": 8,
+   "app_footprint_bytes": 872564512,
+   "mib": 64.0,
+   "seconds": 0.27206,
+   "mib_per_second": 235.24,
+   "cpu_ms_per_mib": 18.4,
+   "first_over_last_finish": 0.968,
+   "echo_ms": {
+    "count": 20,
+    "p50": 3.812,
+    "p95": 7.791,
+    "max": 7.791
+   },
+   "redraw_ms": {
+    "count": 20,
+    "p50": 4.115,
+    "p95": 7.209,
+    "max": 7.209
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.1076,
+   "app_cpu_cycles": 10427959809,
+   "app_cpu_instructions": 12137276513,
+   "app_wakeups": 5,
+   "app_footprint_bytes": 1050068864,
+   "mib": 64.0,
+   "seconds": 0.63106,
+   "mib_per_second": 101.42,
+   "cpu_ms_per_mib": 48.56,
+   "first_over_last_finish": 0.83,
+   "echo_ms": {
+    "count": 16,
+    "p50": 18.816,
+    "p95": 21.076,
+    "max": 21.076
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 17.694,
+    "p95": 28.278,
+    "max": 28.278
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5488,
+   "app_cpu_cycles": 709455943,
+   "app_cpu_instructions": 716544718,
+   "app_wakeups": 8,
+   "app_footprint_bytes": 568756096,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 10.97,
+   "worst_update_delay_ms": 7.0,
+   "echo_ms": {
+    "count": 630,
+    "p50": 0.223,
+    "p95": 0.427,
+    "max": 2.236
+   },
+   "redraw_ms": {
+    "count": 630,
+    "p50": 0.307,
+    "p95": 0.753,
+    "max": 10.486
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.9529,
+   "app_cpu_cycles": 6086168880,
+   "app_cpu_instructions": 10641391492,
+   "app_wakeups": 1709,
+   "app_footprint_bytes": 673613240,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 39.03,
+   "worst_update_delay_ms": 5.07,
+   "echo_ms": {
+    "count": 410,
+    "p50": 0.309,
+    "p95": 2.792,
+    "max": 13.447
+   },
+   "redraw_ms": {
+    "count": 410,
+    "p50": 3.58,
+    "p95": 5.574,
+    "max": 16.676
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5332,
+   "app_cpu_cycles": 1668052064,
+   "app_cpu_instructions": 4133366438,
+   "app_wakeups": 41,
+   "app_footprint_bytes": 640419256,
+   "mib": 32.0,
+   "seconds": 0.36743,
+   "mib_per_second": 87.09,
+   "cpu_ms_per_mib": 16.66,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 34,
+    "p50": 0.841,
+    "p95": 4.056,
+    "max": 5.414
+   },
+   "redraw_ms": {
+    "count": 34,
+    "p50": 3.091,
+    "p95": 4.171,
+    "max": 5.808
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8425,
+   "app_cpu_cycles": 2559077983,
+   "app_cpu_instructions": 7273469939,
+   "app_wakeups": 141,
+   "app_footprint_bytes": 701875688,
+   "mib": 64.0,
+   "seconds": 0.43855,
+   "mib_per_second": 145.93,
+   "cpu_ms_per_mib": 13.16,
+   "first_over_last_finish": 0.977,
+   "echo_ms": {
+    "count": 10,
+    "p50": 22.989,
+    "p95": 25.952,
+    "max": 25.952
+   },
+   "redraw_ms": {
+    "count": 10,
+    "p50": 23.228,
+    "p95": 32.045,
+    "max": 32.045
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 1,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8471,
+   "app_cpu_cycles": 2627984324,
+   "app_cpu_instructions": 7089018398,
+   "app_wakeups": 169,
+   "app_footprint_bytes": 962463400,
+   "mib": 64.0,
+   "seconds": 0.47321,
+   "mib_per_second": 135.24,
+   "cpu_ms_per_mib": 13.24,
+   "first_over_last_finish": 0.883,
+   "echo_ms": {
+    "count": 4,
+    "p50": 107.696,
+    "p95": 109.446,
+    "max": 109.446
+   },
+   "redraw_ms": {
+    "count": 4,
+    "p50": 73.672,
+    "p95": 111.923,
+    "max": 111.923
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 1,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6579,
+   "app_cpu_cycles": 944382041,
+   "app_cpu_instructions": 754295919,
+   "app_wakeups": 620,
+   "app_footprint_bytes": 634242728,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 13.15,
+   "worst_update_delay_ms": 26.58,
+   "echo_ms": {
+    "count": 408,
+    "p50": 0.323,
+    "p95": 3.081,
+    "max": 4.476
+   },
+   "redraw_ms": {
+    "count": 408,
+    "p50": 4.002,
+    "p95": 4.65,
+    "max": 6.551
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 2,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.1719,
+   "app_cpu_cycles": 5803683944,
+   "app_cpu_instructions": 5286866660,
+   "app_wakeups": 729,
+   "app_footprint_bytes": 544376152,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 63.4,
+   "worst_update_delay_ms": 7.57,
+   "echo_ms": {
+    "count": 622,
+    "p50": 0.136,
+    "p95": 0.51,
+    "max": 4.727
+   },
+   "redraw_ms": {
+    "count": 622,
+    "p50": 0.242,
+    "p95": 0.987,
+    "max": 4.825
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1599,
+   "app_cpu_cycles": 546241660,
+   "app_cpu_instructions": 1245022820,
+   "app_wakeups": 171,
+   "app_footprint_bytes": 517981528,
+   "mib": 32.0,
+   "seconds": 0.10765,
+   "mib_per_second": 297.25,
+   "cpu_ms_per_mib": 5.0,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 16,
+    "p50": 0.042,
+    "p95": 0.085,
+    "max": 0.085
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 0.083,
+    "p95": 0.144,
+    "max": 0.144
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6361,
+   "app_cpu_cycles": 2165505329,
+   "app_cpu_instructions": 3993358075,
+   "app_wakeups": 192,
+   "app_footprint_bytes": 556664176,
+   "mib": 64.0,
+   "seconds": 0.20688,
+   "mib_per_second": 309.35,
+   "cpu_ms_per_mib": 9.94,
+   "first_over_last_finish": 0.974,
+   "echo_ms": {
+    "count": 28,
+    "p50": 0.064,
+    "p95": 0.1,
+    "max": 0.141
+   },
+   "redraw_ms": {
+    "count": 28,
+    "p50": 0.484,
+    "p95": 0.863,
+    "max": 0.979
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.7666,
+   "app_cpu_cycles": 2617107041,
+   "app_cpu_instructions": 4647961226,
+   "app_wakeups": 156,
+   "app_footprint_bytes": 711493072,
+   "mib": 64.0,
+   "seconds": 0.21505,
+   "mib_per_second": 297.61,
+   "cpu_ms_per_mib": 11.98,
+   "first_over_last_finish": 0.907,
+   "echo_ms": {
+    "count": 24,
+    "p50": 0.056,
+    "p95": 0.092,
+    "max": 0.189
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 2.119,
+    "p95": 2.588,
+    "max": 2.646
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 2,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6282,
+   "app_cpu_cycles": 823710000,
+   "app_cpu_instructions": 931556005,
+   "app_wakeups": 267,
+   "app_footprint_bytes": 349193680,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.56,
+   "worst_update_delay_ms": 9.09,
+   "echo_ms": {
+    "count": 638,
+    "p50": 0.166,
+    "p95": 0.325,
+    "max": 1.354
+   },
+   "redraw_ms": {
+    "count": 638,
+    "p50": 0.301,
+    "p95": 0.552,
+    "max": 2.126
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 2,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.0881,
+   "app_cpu_cycles": 5422907049,
+   "app_cpu_instructions": 5239551329,
+   "app_wakeups": 724,
+   "app_footprint_bytes": 541082944,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 61.73,
+   "worst_update_delay_ms": 9.04,
+   "echo_ms": {
+    "count": 630,
+    "p50": 0.136,
+    "p95": 0.485,
+    "max": 2.293
+   },
+   "redraw_ms": {
+    "count": 630,
+    "p50": 0.234,
+    "p95": 0.841,
+    "max": 6.813
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1648,
+   "app_cpu_cycles": 559861266,
+   "app_cpu_instructions": 1273443051,
+   "app_wakeups": 165,
+   "app_footprint_bytes": 514639168,
+   "mib": 32.0,
+   "seconds": 0.11186,
+   "mib_per_second": 286.07,
+   "cpu_ms_per_mib": 5.15,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 16,
+    "p50": 0.04,
+    "p95": 0.107,
+    "max": 0.107
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 0.081,
+    "p95": 0.116,
+    "max": 0.116
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.4748,
+   "app_cpu_cycles": 4763657821,
+   "app_cpu_instructions": 4212124460,
+   "app_wakeups": 227,
+   "app_footprint_bytes": 555386200,
+   "mib": 64.0,
+   "seconds": 0.41454,
+   "mib_per_second": 154.39,
+   "cpu_ms_per_mib": 23.04,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 56,
+    "p50": 0.1,
+    "p95": 0.138,
+    "max": 0.187
+   },
+   "redraw_ms": {
+    "count": 56,
+    "p50": 0.256,
+    "p95": 0.321,
+    "max": 0.334
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.7301,
+   "app_cpu_cycles": 15908115927,
+   "app_cpu_instructions": 6665017978,
+   "app_wakeups": 195,
+   "app_footprint_bytes": 705660344,
+   "mib": 64.0,
+   "seconds": 0.71963,
+   "mib_per_second": 88.93,
+   "cpu_ms_per_mib": 73.91,
+   "first_over_last_finish": 0.656,
+   "echo_ms": {
+    "count": 84,
+    "p50": 0.291,
+    "p95": 0.942,
+    "max": 1.234
+   },
+   "redraw_ms": {
+    "count": 84,
+    "p50": 0.755,
+    "p95": 1.62,
+    "max": 2.197
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 2,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6487,
+   "app_cpu_cycles": 785542022,
+   "app_cpu_instructions": 924011317,
+   "app_wakeups": 253,
+   "app_footprint_bytes": 348603832,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.97,
+   "worst_update_delay_ms": 14.78,
+   "echo_ms": {
+    "count": 634,
+    "p50": 0.173,
+    "p95": 0.35,
+    "max": 2.437
+   },
+   "redraw_ms": {
+    "count": 634,
+    "p50": 0.307,
+    "p95": 0.625,
+    "max": 8.256
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.9602,
+   "app_cpu_cycles": 6140924876,
+   "app_cpu_instructions": 10652700790,
+   "app_wakeups": 1690,
+   "app_footprint_bytes": 674727400,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 39.17,
+   "worst_update_delay_ms": 5.08,
+   "echo_ms": {
+    "count": 410,
+    "p50": 0.4,
+    "p95": 2.895,
+    "max": 5.377
+   },
+   "redraw_ms": {
+    "count": 410,
+    "p50": 3.632,
+    "p95": 5.599,
+    "max": 8.987
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5317,
+   "app_cpu_cycles": 1652561426,
+   "app_cpu_instructions": 4132416557,
+   "app_wakeups": 46,
+   "app_footprint_bytes": 643384808,
+   "mib": 32.0,
+   "seconds": 0.36851,
+   "mib_per_second": 86.84,
+   "cpu_ms_per_mib": 16.62,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 32,
+    "p50": 0.854,
+    "p95": 3.748,
+    "max": 4.047
+   },
+   "redraw_ms": {
+    "count": 32,
+    "p50": 3.091,
+    "p95": 5.46,
+    "max": 12.782
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8443,
+   "app_cpu_cycles": 2556443939,
+   "app_cpu_instructions": 7301430142,
+   "app_wakeups": 92,
+   "app_footprint_bytes": 709953048,
+   "mib": 64.0,
+   "seconds": 0.44207,
+   "mib_per_second": 144.77,
+   "cpu_ms_per_mib": 13.19,
+   "first_over_last_finish": 0.969,
+   "echo_ms": {
+    "count": 10,
+    "p50": 23.583,
+    "p95": 29.369,
+    "max": 29.369
+   },
+   "redraw_ms": {
+    "count": 10,
+    "p50": 23.165,
+    "p95": 24.158,
+    "max": 24.158
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8441,
+   "app_cpu_cycles": 2626447711,
+   "app_cpu_instructions": 7079237997,
+   "app_wakeups": 162,
+   "app_footprint_bytes": 965986008,
+   "mib": 64.0,
+   "seconds": 0.47306,
+   "mib_per_second": 135.29,
+   "cpu_ms_per_mib": 13.19,
+   "first_over_last_finish": 0.891,
+   "echo_ms": {
+    "count": 4,
+    "p50": 101.435,
+    "p95": 111.005,
+    "max": 111.005
+   },
+   "redraw_ms": {
+    "count": 4,
+    "p50": 87.494,
+    "p95": 111.93,
+    "max": 111.93
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6128,
+   "app_cpu_cycles": 783959272,
+   "app_cpu_instructions": 749753822,
+   "app_wakeups": 668,
+   "app_footprint_bytes": 636864192,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.25,
+   "worst_update_delay_ms": 7.25,
+   "echo_ms": {
+    "count": 406,
+    "p50": 0.414,
+    "p95": 3.497,
+    "max": 4.345
+   },
+   "redraw_ms": {
+    "count": 406,
+    "p50": 3.984,
+    "p95": 4.544,
+    "max": 7.046
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.4885,
+   "app_cpu_cycles": 7742472842,
+   "app_cpu_instructions": 15061712693,
+   "app_wakeups": 90,
+   "app_footprint_bytes": 863127328,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 49.74,
+   "worst_update_delay_ms": 5.07,
+   "echo_ms": {
+    "count": 484,
+    "p50": 0.613,
+    "p95": 4.505,
+    "max": 17.907
+   },
+   "redraw_ms": {
+    "count": 484,
+    "p50": 1.109,
+    "p95": 5.129,
+    "max": 10.324
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3446,
+   "app_cpu_cycles": 1095082251,
+   "app_cpu_instructions": 4387274714,
+   "app_wakeups": 5,
+   "app_footprint_bytes": 808093472,
+   "mib": 32.0,
+   "seconds": 0.26179,
+   "mib_per_second": 122.24,
+   "cpu_ms_per_mib": 10.77,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 32,
+    "p50": 0.059,
+    "p95": 3.063,
+    "max": 3.109
+   },
+   "redraw_ms": {
+    "count": 32,
+    "p50": 0.709,
+    "p95": 3.428,
+    "max": 3.455
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.1543,
+   "app_cpu_cycles": 3844333913,
+   "app_cpu_instructions": 8966319387,
+   "app_wakeups": 9,
+   "app_footprint_bytes": 860243768,
+   "mib": 64.0,
+   "seconds": 0.27338,
+   "mib_per_second": 234.1,
+   "cpu_ms_per_mib": 18.04,
+   "first_over_last_finish": 0.952,
+   "echo_ms": {
+    "count": 22,
+    "p50": 3.544,
+    "p95": 6.04,
+    "max": 7.277
+   },
+   "redraw_ms": {
+    "count": 22,
+    "p50": 3.318,
+    "p95": 7.826,
+    "max": 8.681
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.807,
+   "app_cpu_cycles": 9491657080,
+   "app_cpu_instructions": 11698925348,
+   "app_wakeups": 5,
+   "app_footprint_bytes": 1053001624,
+   "mib": 64.0,
+   "seconds": 0.59525,
+   "mib_per_second": 107.52,
+   "cpu_ms_per_mib": 43.86,
+   "first_over_last_finish": 0.918,
+   "echo_ms": {
+    "count": 14,
+    "p50": 20.572,
+    "p95": 26.666,
+    "max": 26.666
+   },
+   "redraw_ms": {
+    "count": 14,
+    "p50": 20.35,
+    "p95": 50.171,
+    "max": 50.171
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5222,
+   "app_cpu_cycles": 690480248,
+   "app_cpu_instructions": 716728520,
+   "app_wakeups": 8,
+   "app_footprint_bytes": 565020568,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 10.42,
+   "worst_update_delay_ms": 6.5,
+   "echo_ms": {
+    "count": 630,
+    "p50": 0.204,
+    "p95": 0.455,
+    "max": 8.454
+   },
+   "redraw_ms": {
+    "count": 630,
+    "p50": 0.302,
+    "p95": 0.791,
+    "max": 10.425
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.1056,
+   "app_cpu_cycles": 8723191356,
+   "app_cpu_instructions": 13439650767,
+   "app_wakeups": 16794,
+   "app_footprint_bytes": 962513632,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 82.08,
+   "worst_update_delay_ms": 13.58,
+   "echo_ms": {
+    "count": 626,
+    "p50": 0.126,
+    "p95": 0.671,
+    "max": 3.072
+   },
+   "redraw_ms": {
+    "count": 626,
+    "p50": 0.234,
+    "p95": 1.348,
+    "max": 3.958
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.465,
+   "app_cpu_cycles": 1534633748,
+   "app_cpu_instructions": 5092755426,
+   "app_wakeups": 2793,
+   "app_footprint_bytes": 962939616,
+   "mib": 32.0,
+   "seconds": 0.13763,
+   "mib_per_second": 232.51,
+   "cpu_ms_per_mib": 14.53,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 20,
+    "p50": 0.053,
+    "p95": 0.1,
+    "max": 0.1
+   },
+   "redraw_ms": {
+    "count": 20,
+    "p50": 0.102,
+    "p95": 0.155,
+    "max": 0.155
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.7101,
+   "app_cpu_cycles": 12771876971,
+   "app_cpu_instructions": 9588489395,
+   "app_wakeups": 3275,
+   "app_footprint_bytes": 977111800,
+   "mib": 64.0,
+   "seconds": 0.47156,
+   "mib_per_second": 135.72,
+   "cpu_ms_per_mib": 57.97,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 64,
+    "p50": 0.126,
+    "p95": 0.176,
+    "max": 0.304
+   },
+   "redraw_ms": {
+    "count": 64,
+    "p50": 0.289,
+    "p95": 0.415,
+    "max": 0.465
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 70.2217,
+   "app_cpu_cycles": 232753499548,
+   "app_cpu_instructions": 27040964052,
+   "app_wakeups": 11930,
+   "app_footprint_bytes": 1035881256,
+   "mib": 64.0,
+   "seconds": 4.85387,
+   "mib_per_second": 13.19,
+   "cpu_ms_per_mib": 1097.22,
+   "first_over_last_finish": 0.82,
+   "echo_ms": {
+    "count": 148,
+    "p50": 0.946,
+    "p95": 25.648,
+    "max": 48.347
+   },
+   "redraw_ms": {
+    "count": 148,
+    "p50": 3.678,
+    "p95": 69.198,
+    "max": 124.691
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.2568,
+   "app_cpu_cycles": 2566327185,
+   "app_cpu_instructions": 4492948035,
+   "app_wakeups": 7589,
+   "app_footprint_bytes": 536660776,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 25.12,
+   "worst_update_delay_ms": 6.01,
+   "echo_ms": {
+    "count": 640,
+    "p50": 0.193,
+    "p95": 0.372,
+    "max": 1.808
+   },
+   "redraw_ms": {
+    "count": 640,
+    "p50": 0.333,
+    "p95": 0.654,
+    "max": 4.539
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.0191,
+   "app_cpu_cycles": 9907929669,
+   "app_cpu_instructions": 11462375606,
+   "app_wakeups": 9728,
+   "app_footprint_bytes": 741329488,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 80.34,
+   "worst_update_delay_ms": 6.8,
+   "echo_ms": {
+    "count": 644,
+    "p50": 0.11,
+    "p95": 0.338,
+    "max": 1.74
+   },
+   "redraw_ms": {
+    "count": 644,
+    "p50": 0.18,
+    "p95": 0.964,
+    "max": 2.271
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.2766,
+   "app_cpu_cycles": 914861625,
+   "app_cpu_instructions": 3024415283,
+   "app_wakeups": 516,
+   "app_footprint_bytes": 677055056,
+   "mib": 32.0,
+   "seconds": 0.12902,
+   "mib_per_second": 248.02,
+   "cpu_ms_per_mib": 8.64,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 20,
+    "p50": 0.05,
+    "p95": 0.089,
+    "max": 0.089
+   },
+   "redraw_ms": {
+    "count": 20,
+    "p50": 0.087,
+    "p95": 0.123,
+    "max": 0.123
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.2627,
+   "app_cpu_cycles": 7548724561,
+   "app_cpu_instructions": 7929432173,
+   "app_wakeups": 1658,
+   "app_footprint_bytes": 659901032,
+   "mib": 64.0,
+   "seconds": 0.46313,
+   "mib_per_second": 138.19,
+   "cpu_ms_per_mib": 35.36,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 62,
+    "p50": 0.117,
+    "p95": 0.172,
+    "max": 0.209
+   },
+   "redraw_ms": {
+    "count": 62,
+    "p50": 0.29,
+    "p95": 0.356,
+    "max": 0.412
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 2,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 68.6597,
+   "app_cpu_cycles": 228212107564,
+   "app_cpu_instructions": 26263584177,
+   "app_wakeups": 9188,
+   "app_footprint_bytes": 748571264,
+   "mib": 64.0,
+   "seconds": 4.84721,
+   "mib_per_second": 13.2,
+   "cpu_ms_per_mib": 1072.81,
+   "first_over_last_finish": 0.911,
+   "echo_ms": {
+    "count": 136,
+    "p50": 2.026,
+    "p95": 26.151,
+    "max": 42.802
+   },
+   "redraw_ms": {
+    "count": 136,
+    "p50": 6.365,
+    "p95": 47.488,
+    "max": 73.301
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 2,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.7261,
+   "app_cpu_cycles": 921843637,
+   "app_cpu_instructions": 808611225,
+   "app_wakeups": 5905,
+   "app_footprint_bytes": 258574976,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 14.52,
+   "worst_update_delay_ms": 5.59,
+   "echo_ms": {
+    "count": 638,
+    "p50": 0.2,
+    "p95": 0.371,
+    "max": 2.397
+   },
+   "redraw_ms": {
+    "count": 638,
+    "p50": 0.321,
+    "p95": 0.618,
+    "max": 1.495
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.4972,
+   "app_cpu_cycles": 7794418802,
+   "app_cpu_instructions": 15100968718,
+   "app_wakeups": 293,
+   "app_footprint_bytes": 875988720,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 49.93,
+   "worst_update_delay_ms": 5.05,
+   "echo_ms": {
+    "count": 472,
+    "p50": 0.616,
+    "p95": 4.436,
+    "max": 7.693
+   },
+   "redraw_ms": {
+    "count": 472,
+    "p50": 1.076,
+    "p95": 5.615,
+    "max": 17.772
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3263,
+   "app_cpu_cycles": 1013358463,
+   "app_cpu_instructions": 4362862386,
+   "app_wakeups": 17,
+   "app_footprint_bytes": 812304136,
+   "mib": 32.0,
+   "seconds": 0.24909,
+   "mib_per_second": 128.47,
+   "cpu_ms_per_mib": 10.2,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 34,
+    "p50": 0.064,
+    "p95": 1.492,
+    "max": 1.614
+   },
+   "redraw_ms": {
+    "count": 34,
+    "p50": 0.079,
+    "p95": 1.21,
+    "max": 2.056
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.1641,
+   "app_cpu_cycles": 3857235796,
+   "app_cpu_instructions": 9028357582,
+   "app_wakeups": 9,
+   "app_footprint_bytes": 865470240,
+   "mib": 64.0,
+   "seconds": 0.27097,
+   "mib_per_second": 236.19,
+   "cpu_ms_per_mib": 18.19,
+   "first_over_last_finish": 0.96,
+   "echo_ms": {
+    "count": 24,
+    "p50": 2.207,
+    "p95": 3.784,
+    "max": 4.831
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 2.668,
+    "p95": 7.947,
+    "max": 8.837
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.8013,
+   "app_cpu_cycles": 9449700099,
+   "app_cpu_instructions": 11574952388,
+   "app_wakeups": 2,
+   "app_footprint_bytes": 1050953576,
+   "mib": 64.0,
+   "seconds": 0.60794,
+   "mib_per_second": 105.27,
+   "cpu_ms_per_mib": 43.77,
+   "first_over_last_finish": 0.931,
+   "echo_ms": {
+    "count": 12,
+    "p50": 21.553,
+    "p95": 38.49,
+    "max": 38.49
+   },
+   "redraw_ms": {
+    "count": 12,
+    "p50": 22.206,
+    "p95": 27.348,
+    "max": 27.348
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5675,
+   "app_cpu_cycles": 718409160,
+   "app_cpu_instructions": 720478920,
+   "app_wakeups": 7,
+   "app_footprint_bytes": 569444200,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 11.34,
+   "worst_update_delay_ms": 5.91,
+   "echo_ms": {
+    "count": 626,
+    "p50": 0.232,
+    "p95": 0.429,
+    "max": 4.509
+   },
+   "redraw_ms": {
+    "count": 626,
+    "p50": 0.335,
+    "p95": 0.867,
+    "max": 11.405
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.9254,
+   "app_cpu_cycles": 6018010888,
+   "app_cpu_instructions": 10607262202,
+   "app_wakeups": 1652,
+   "app_footprint_bytes": 675825080,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 38.5,
+   "worst_update_delay_ms": 5.05,
+   "echo_ms": {
+    "count": 410,
+    "p50": 0.432,
+    "p95": 2.844,
+    "max": 6.394
+   },
+   "redraw_ms": {
+    "count": 410,
+    "p50": 3.61,
+    "p95": 5.769,
+    "max": 10.309
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5188,
+   "app_cpu_cycles": 1614875903,
+   "app_cpu_instructions": 4113200836,
+   "app_wakeups": 41,
+   "app_footprint_bytes": 638600632,
+   "mib": 32.0,
+   "seconds": 0.36325,
+   "mib_per_second": 88.09,
+   "cpu_ms_per_mib": 16.21,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 30,
+    "p50": 1.484,
+    "p95": 3.511,
+    "max": 4.065
+   },
+   "redraw_ms": {
+    "count": 30,
+    "p50": 3.083,
+    "p95": 6.94,
+    "max": 8.061
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8323,
+   "app_cpu_cycles": 2513916246,
+   "app_cpu_instructions": 7261144132,
+   "app_wakeups": 142,
+   "app_footprint_bytes": 711788008,
+   "mib": 64.0,
+   "seconds": 0.43421,
+   "mib_per_second": 147.4,
+   "cpu_ms_per_mib": 13.01,
+   "first_over_last_finish": 0.992,
+   "echo_ms": {
+    "count": 10,
+    "p50": 22.918,
+    "p95": 24.879,
+    "max": 24.879
+   },
+   "redraw_ms": {
+    "count": 10,
+    "p50": 23.168,
+    "p95": 24.174,
+    "max": 24.174
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8472,
+   "app_cpu_cycles": 2628891116,
+   "app_cpu_instructions": 7071106710,
+   "app_wakeups": 161,
+   "app_footprint_bytes": 967935680,
+   "mib": 64.0,
+   "seconds": 0.4721,
+   "mib_per_second": 135.56,
+   "cpu_ms_per_mib": 13.24,
+   "first_over_last_finish": 0.892,
+   "echo_ms": {
+    "count": 4,
+    "p50": 100.298,
+    "p95": 110.17,
+    "max": 110.17
+   },
+   "redraw_ms": {
+    "count": 4,
+    "p50": 87.342,
+    "p95": 112.864,
+    "max": 112.864
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6025,
+   "app_cpu_cycles": 747677455,
+   "app_cpu_instructions": 761371789,
+   "app_wakeups": 713,
+   "app_footprint_bytes": 638879424,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.04,
+   "worst_update_delay_ms": 5.56,
+   "echo_ms": {
+    "count": 412,
+    "p50": 0.374,
+    "p95": 2.791,
+    "max": 4.321
+   },
+   "redraw_ms": {
+    "count": 412,
+    "p50": 3.962,
+    "p95": 4.582,
+    "max": 5.096
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 3,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.0958,
+   "app_cpu_cycles": 5348984513,
+   "app_cpu_instructions": 5175807486,
+   "app_wakeups": 713,
+   "app_footprint_bytes": 537281880,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 61.83,
+   "worst_update_delay_ms": 11.41,
+   "echo_ms": {
+    "count": 558,
+    "p50": 0.147,
+    "p95": 0.703,
+    "max": 2.614
+   },
+   "redraw_ms": {
+    "count": 558,
+    "p50": 0.257,
+    "p95": 1.256,
+    "max": 4.685
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1624,
+   "app_cpu_cycles": 551219435,
+   "app_cpu_instructions": 1254929825,
+   "app_wakeups": 155,
+   "app_footprint_bytes": 509773144,
+   "mib": 32.0,
+   "seconds": 0.11016,
+   "mib_per_second": 290.48,
+   "cpu_ms_per_mib": 5.08,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 14,
+    "p50": 0.043,
+    "p95": 0.1,
+    "max": 0.1
+   },
+   "redraw_ms": {
+    "count": 14,
+    "p50": 0.086,
+    "p95": 0.138,
+    "max": 0.138
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.5554,
+   "app_cpu_cycles": 5081826399,
+   "app_cpu_instructions": 4361204561,
+   "app_wakeups": 227,
+   "app_footprint_bytes": 551994736,
+   "mib": 64.0,
+   "seconds": 0.43312,
+   "mib_per_second": 147.77,
+   "cpu_ms_per_mib": 24.3,
+   "first_over_last_finish": 0.999,
+   "echo_ms": {
+    "count": 50,
+    "p50": 0.112,
+    "p95": 0.171,
+    "max": 0.23
+   },
+   "redraw_ms": {
+    "count": 50,
+    "p50": 0.261,
+    "p95": 0.322,
+    "max": 0.353
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 5.7464,
+   "app_cpu_cycles": 19356953063,
+   "app_cpu_instructions": 6754029727,
+   "app_wakeups": 188,
+   "app_footprint_bytes": 704185784,
+   "mib": 64.0,
+   "seconds": 0.74459,
+   "mib_per_second": 85.95,
+   "cpu_ms_per_mib": 89.79,
+   "first_over_last_finish": 0.515,
+   "echo_ms": {
+    "count": 76,
+    "p50": 0.26,
+    "p95": 0.843,
+    "max": 1.089
+   },
+   "redraw_ms": {
+    "count": 76,
+    "p50": 0.714,
+    "p95": 1.768,
+    "max": 2.297
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 3,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.613,
+   "app_cpu_cycles": 886040529,
+   "app_cpu_instructions": 900643530,
+   "app_wakeups": 265,
+   "app_footprint_bytes": 344802696,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.24,
+   "worst_update_delay_ms": 10.3,
+   "echo_ms": {
+    "count": 572,
+    "p50": 0.161,
+    "p95": 0.334,
+    "max": 2.192
+   },
+   "redraw_ms": {
+    "count": 572,
+    "p50": 0.293,
+    "p95": 0.689,
+    "max": 4.964
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 3,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.0965,
+   "app_cpu_cycles": 5394974689,
+   "app_cpu_instructions": 5198658519,
+   "app_wakeups": 677,
+   "app_footprint_bytes": 537740632,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 61.84,
+   "worst_update_delay_ms": 13.15,
+   "echo_ms": {
+    "count": 558,
+    "p50": 0.147,
+    "p95": 0.589,
+    "max": 4.085
+   },
+   "redraw_ms": {
+    "count": 558,
+    "p50": 0.255,
+    "p95": 1.225,
+    "max": 3.228
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1603,
+   "app_cpu_cycles": 547998887,
+   "app_cpu_instructions": 1254472241,
+   "app_wakeups": 156,
+   "app_footprint_bytes": 507807064,
+   "mib": 32.0,
+   "seconds": 0.10844,
+   "mib_per_second": 295.09,
+   "cpu_ms_per_mib": 5.01,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 14,
+    "p50": 0.046,
+    "p95": 0.093,
+    "max": 0.093
+   },
+   "redraw_ms": {
+    "count": 14,
+    "p50": 0.082,
+    "p95": 0.113,
+    "max": 0.113
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6478,
+   "app_cpu_cycles": 2207927854,
+   "app_cpu_instructions": 3989039298,
+   "app_wakeups": 166,
+   "app_footprint_bytes": 545965424,
+   "mib": 64.0,
+   "seconds": 0.2093,
+   "mib_per_second": 305.79,
+   "cpu_ms_per_mib": 10.12,
+   "first_over_last_finish": 0.968,
+   "echo_ms": {
+    "count": 24,
+    "p50": 0.067,
+    "p95": 0.092,
+    "max": 0.102
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 0.471,
+    "p95": 0.766,
+    "max": 0.805
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8157,
+   "app_cpu_cycles": 2783617299,
+   "app_cpu_instructions": 4725967517,
+   "app_wakeups": 166,
+   "app_footprint_bytes": 701269432,
+   "mib": 64.0,
+   "seconds": 0.22356,
+   "mib_per_second": 286.27,
+   "cpu_ms_per_mib": 12.75,
+   "first_over_last_finish": 0.914,
+   "echo_ms": {
+    "count": 22,
+    "p50": 0.063,
+    "p95": 0.119,
+    "max": 0.209
+   },
+   "redraw_ms": {
+    "count": 22,
+    "p50": 2.103,
+    "p95": 2.447,
+    "max": 2.774
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 3,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6479,
+   "app_cpu_cycles": 935261283,
+   "app_cpu_instructions": 898216158,
+   "app_wakeups": 236,
+   "app_footprint_bytes": 342033848,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.94,
+   "worst_update_delay_ms": 11.69,
+   "echo_ms": {
+    "count": 560,
+    "p50": 0.202,
+    "p95": 0.447,
+    "max": 3.298
+   },
+   "redraw_ms": {
+    "count": 560,
+    "p50": 0.342,
+    "p95": 0.801,
+    "max": 2.617
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.3369,
+   "app_cpu_cycles": 10156498497,
+   "app_cpu_instructions": 11354488044,
+   "app_wakeups": 9830,
+   "app_footprint_bytes": 734481048,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 86.6,
+   "worst_update_delay_ms": 19.42,
+   "echo_ms": {
+    "count": 562,
+    "p50": 0.125,
+    "p95": 0.662,
+    "max": 2.253
+   },
+   "redraw_ms": {
+    "count": 562,
+    "p50": 0.232,
+    "p95": 1.238,
+    "max": 14.67
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.2845,
+   "app_cpu_cycles": 943093545,
+   "app_cpu_instructions": 3078704098,
+   "app_wakeups": 478,
+   "app_footprint_bytes": 669059736,
+   "mib": 32.0,
+   "seconds": 0.1319,
+   "mib_per_second": 242.6,
+   "cpu_ms_per_mib": 8.89,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.047,
+    "p95": 0.084,
+    "max": 0.084
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.089,
+    "p95": 0.142,
+    "max": 0.142
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.2976,
+   "app_cpu_cycles": 7659239420,
+   "app_cpu_instructions": 7880555790,
+   "app_wakeups": 1614,
+   "app_footprint_bytes": 655248024,
+   "mib": 64.0,
+   "seconds": 0.45785,
+   "mib_per_second": 139.78,
+   "cpu_ms_per_mib": 35.9,
+   "first_over_last_finish": 0.996,
+   "echo_ms": {
+    "count": 56,
+    "p50": 0.117,
+    "p95": 0.193,
+    "max": 0.225
+   },
+   "redraw_ms": {
+    "count": 56,
+    "p50": 0.276,
+    "p95": 0.382,
+    "max": 0.464
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 69.5296,
+   "app_cpu_cycles": 231326157493,
+   "app_cpu_instructions": 26627242723,
+   "app_wakeups": 9121,
+   "app_footprint_bytes": 733760176,
+   "mib": 64.0,
+   "seconds": 4.92611,
+   "mib_per_second": 12.99,
+   "cpu_ms_per_mib": 1086.41,
+   "first_over_last_finish": 0.96,
+   "echo_ms": {
+    "count": 130,
+    "p50": 1.707,
+    "p95": 26.519,
+    "max": 44.748
+   },
+   "redraw_ms": {
+    "count": 130,
+    "p50": 5.704,
+    "p95": 47.093,
+    "max": 64.971
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.7276,
+   "app_cpu_cycles": 1042140052,
+   "app_cpu_instructions": 775094067,
+   "app_wakeups": 5651,
+   "app_footprint_bytes": 250710704,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 14.53,
+   "worst_update_delay_ms": 10.9,
+   "echo_ms": {
+    "count": 574,
+    "p50": 0.224,
+    "p95": 0.46,
+    "max": 2.394
+   },
+   "redraw_ms": {
+    "count": 574,
+    "p50": 0.35,
+    "p95": 0.805,
+    "max": 2.71
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.2533,
+   "app_cpu_cycles": 8890291537,
+   "app_cpu_instructions": 13236388262,
+   "app_wakeups": 16084,
+   "app_footprint_bytes": 961170096,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 84.93,
+   "worst_update_delay_ms": 17.54,
+   "echo_ms": {
+    "count": 558,
+    "p50": 0.136,
+    "p95": 0.916,
+    "max": 10.916
+   },
+   "redraw_ms": {
+    "count": 558,
+    "p50": 0.251,
+    "p95": 1.565,
+    "max": 3.516
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3499,
+   "app_cpu_cycles": 1148527442,
+   "app_cpu_instructions": 4199875518,
+   "app_wakeups": 2694,
+   "app_footprint_bytes": 962005680,
+   "mib": 32.0,
+   "seconds": 0.11885,
+   "mib_per_second": 269.26,
+   "cpu_ms_per_mib": 10.93,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 16,
+    "p50": 0.059,
+    "p95": 0.089,
+    "max": 0.089
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 0.094,
+    "p95": 0.148,
+    "max": 0.148
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.597,
+   "app_cpu_cycles": 12429245730,
+   "app_cpu_instructions": 9603835980,
+   "app_wakeups": 3293,
+   "app_footprint_bytes": 973867720,
+   "mib": 64.0,
+   "seconds": 0.45885,
+   "mib_per_second": 139.48,
+   "cpu_ms_per_mib": 56.2,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 54,
+    "p50": 0.114,
+    "p95": 0.172,
+    "max": 0.206
+   },
+   "redraw_ms": {
+    "count": 54,
+    "p50": 0.286,
+    "p95": 0.386,
+    "max": 0.412
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 3,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 70.1248,
+   "app_cpu_cycles": 232657233290,
+   "app_cpu_instructions": 27504486493,
+   "app_wakeups": 12173,
+   "app_footprint_bytes": 1020545808,
+   "mib": 64.0,
+   "seconds": 4.88627,
+   "mib_per_second": 13.1,
+   "cpu_ms_per_mib": 1095.71,
+   "first_over_last_finish": 0.846,
+   "echo_ms": {
+    "count": 156,
+    "p50": 0.942,
+    "p95": 26.477,
+    "max": 60.965
+   },
+   "redraw_ms": {
+    "count": 156,
+    "p50": 3.547,
+    "p95": 47.405,
+    "max": 101.108
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 3,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.0954,
+   "app_cpu_cycles": 2543471715,
+   "app_cpu_instructions": 4453069348,
+   "app_wakeups": 7510,
+   "app_footprint_bytes": 536103696,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 21.87,
+   "worst_update_delay_ms": 10.58,
+   "echo_ms": {
+    "count": 576,
+    "p50": 0.188,
+    "p95": 0.329,
+    "max": 2.423
+   },
+   "redraw_ms": {
+    "count": 576,
+    "p50": 0.314,
+    "p95": 0.578,
+    "max": 2.507
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.8864,
+   "app_cpu_cycles": 5887044013,
+   "app_cpu_instructions": 10321924115,
+   "app_wakeups": 1441,
+   "app_footprint_bytes": 672662968,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 37.67,
+   "worst_update_delay_ms": 10.06,
+   "echo_ms": {
+    "count": 378,
+    "p50": 0.124,
+    "p95": 2.848,
+    "max": 8.333
+   },
+   "redraw_ms": {
+    "count": 378,
+    "p50": 3.888,
+    "p95": 5.546,
+    "max": 8.264
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5171,
+   "app_cpu_cycles": 1607685143,
+   "app_cpu_instructions": 4076628951,
+   "app_wakeups": 62,
+   "app_footprint_bytes": 631784912,
+   "mib": 32.0,
+   "seconds": 0.36797,
+   "mib_per_second": 86.96,
+   "cpu_ms_per_mib": 16.16,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 28,
+    "p50": 0.65,
+    "p95": 4.075,
+    "max": 4.264
+   },
+   "redraw_ms": {
+    "count": 28,
+    "p50": 3.621,
+    "p95": 6.501,
+    "max": 7.537
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8418,
+   "app_cpu_cycles": 2583767178,
+   "app_cpu_instructions": 7148383473,
+   "app_wakeups": 133,
+   "app_footprint_bytes": 706217472,
+   "mib": 64.0,
+   "seconds": 0.43612,
+   "mib_per_second": 146.75,
+   "cpu_ms_per_mib": 13.15,
+   "first_over_last_finish": 0.984,
+   "echo_ms": {
+    "count": 10,
+    "p50": 22.133,
+    "p95": 26.99,
+    "max": 26.99
+   },
+   "redraw_ms": {
+    "count": 10,
+    "p50": 23.136,
+    "p95": 24.483,
+    "max": 24.483
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8548,
+   "app_cpu_cycles": 2645518162,
+   "app_cpu_instructions": 7118373498,
+   "app_wakeups": 158,
+   "app_footprint_bytes": 962528960,
+   "mib": 64.0,
+   "seconds": 0.47763,
+   "mib_per_second": 133.99,
+   "cpu_ms_per_mib": 13.36,
+   "first_over_last_finish": 0.884,
+   "echo_ms": {
+    "count": 4,
+    "p50": 109.337,
+    "p95": 112.829,
+    "max": 112.829
+   },
+   "redraw_ms": {
+    "count": 4,
+    "p50": 70.31,
+    "p95": 113.485,
+    "max": 113.485
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5844,
+   "app_cpu_cycles": 758172436,
+   "app_cpu_instructions": 692038837,
+   "app_wakeups": 602,
+   "app_footprint_bytes": 633603776,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 11.67,
+   "worst_update_delay_ms": 17.22,
+   "echo_ms": {
+    "count": 374,
+    "p50": 0.373,
+    "p95": 3.511,
+    "max": 12.838
+   },
+   "redraw_ms": {
+    "count": 374,
+    "p50": 4.185,
+    "p95": 4.877,
+    "max": 7.783
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.5144,
+   "app_cpu_cycles": 7830194435,
+   "app_cpu_instructions": 15070762746,
+   "app_wakeups": 98,
+   "app_footprint_bytes": 867976944,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 50.22,
+   "worst_update_delay_ms": 10.09,
+   "echo_ms": {
+    "count": 406,
+    "p50": 0.975,
+    "p95": 5.316,
+    "max": 17.376
+   },
+   "redraw_ms": {
+    "count": 406,
+    "p50": 1.428,
+    "p95": 6.051,
+    "max": 11.988
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3308,
+   "app_cpu_cycles": 1033423897,
+   "app_cpu_instructions": 4363643531,
+   "app_wakeups": 4,
+   "app_footprint_bytes": 813057776,
+   "mib": 32.0,
+   "seconds": 0.25074,
+   "mib_per_second": 127.62,
+   "cpu_ms_per_mib": 10.34,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 28,
+    "p50": 0.056,
+    "p95": 1.69,
+    "max": 1.943
+   },
+   "redraw_ms": {
+    "count": 28,
+    "p50": 0.082,
+    "p95": 2.216,
+    "max": 5.687
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.1534,
+   "app_cpu_cycles": 3836125346,
+   "app_cpu_instructions": 8980023213,
+   "app_wakeups": 14,
+   "app_footprint_bytes": 860686088,
+   "mib": 64.0,
+   "seconds": 0.26958,
+   "mib_per_second": 237.41,
+   "cpu_ms_per_mib": 18.02,
+   "first_over_last_finish": 0.961,
+   "echo_ms": {
+    "count": 22,
+    "p50": 2.572,
+    "p95": 5.712,
+    "max": 8.789
+   },
+   "redraw_ms": {
+    "count": 22,
+    "p50": 2.702,
+    "p95": 5.986,
+    "max": 9.304
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.9656,
+   "app_cpu_cycles": 10001973536,
+   "app_cpu_instructions": 11943413686,
+   "app_wakeups": 4,
+   "app_footprint_bytes": 1047054184,
+   "mib": 64.0,
+   "seconds": 0.6197,
+   "mib_per_second": 103.28,
+   "cpu_ms_per_mib": 46.34,
+   "first_over_last_finish": 0.945,
+   "echo_ms": {
+    "count": 14,
+    "p50": 20.694,
+    "p95": 31.961,
+    "max": 31.961
+   },
+   "redraw_ms": {
+    "count": 14,
+    "p50": 19.518,
+    "p95": 24.849,
+    "max": 24.849
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5562,
+   "app_cpu_cycles": 737307965,
+   "app_cpu_instructions": 685373518,
+   "app_wakeups": 7,
+   "app_footprint_bytes": 563431272,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 11.11,
+   "worst_update_delay_ms": 11.05,
+   "echo_ms": {
+    "count": 568,
+    "p50": 0.24,
+    "p95": 0.571,
+    "max": 8.409
+   },
+   "redraw_ms": {
+    "count": 568,
+    "p50": 0.353,
+    "p95": 0.819,
+    "max": 2.159
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.3565,
+   "app_cpu_cycles": 9027238821,
+   "app_cpu_instructions": 13221230161,
+   "app_wakeups": 16340,
+   "app_footprint_bytes": 965348016,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 87.0,
+   "worst_update_delay_ms": 29.94,
+   "echo_ms": {
+    "count": 560,
+    "p50": 0.134,
+    "p95": 0.753,
+    "max": 2.547
+   },
+   "redraw_ms": {
+    "count": 560,
+    "p50": 0.269,
+    "p95": 1.752,
+    "max": 4.247
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3609,
+   "app_cpu_cycles": 1186123118,
+   "app_cpu_instructions": 4281708731,
+   "app_wakeups": 2474,
+   "app_footprint_bytes": 961137328,
+   "mib": 32.0,
+   "seconds": 0.12367,
+   "mib_per_second": 258.76,
+   "cpu_ms_per_mib": 11.28,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.049,
+    "p95": 0.125,
+    "max": 0.125
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.095,
+    "p95": 0.149,
+    "max": 0.149
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.6023,
+   "app_cpu_cycles": 12380594493,
+   "app_cpu_instructions": 9591055564,
+   "app_wakeups": 3237,
+   "app_footprint_bytes": 977586888,
+   "mib": 64.0,
+   "seconds": 0.45855,
+   "mib_per_second": 139.57,
+   "cpu_ms_per_mib": 56.29,
+   "first_over_last_finish": 0.997,
+   "echo_ms": {
+    "count": 54,
+    "p50": 0.122,
+    "p95": 0.199,
+    "max": 0.213
+   },
+   "redraw_ms": {
+    "count": 54,
+    "p50": 0.293,
+    "p95": 0.365,
+    "max": 0.393
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 59.267,
+   "app_cpu_cycles": 196297583686,
+   "app_cpu_instructions": 24841647040,
+   "app_wakeups": 10750,
+   "app_footprint_bytes": 1035701008,
+   "mib": 64.0,
+   "seconds": 4.08509,
+   "mib_per_second": 15.67,
+   "cpu_ms_per_mib": 926.05,
+   "first_over_last_finish": 0.917,
+   "echo_ms": {
+    "count": 132,
+    "p50": 1.146,
+    "p95": 22.873,
+    "max": 77.339
+   },
+   "redraw_ms": {
+    "count": 132,
+    "p50": 3.551,
+    "p95": 42.995,
+    "max": 170.676
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.0958,
+   "app_cpu_cycles": 2205446712,
+   "app_cpu_instructions": 4427283638,
+   "app_wakeups": 7333,
+   "app_footprint_bytes": 537922320,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 21.88,
+   "worst_update_delay_ms": 10.26,
+   "echo_ms": {
+    "count": 578,
+    "p50": 0.177,
+    "p95": 0.336,
+    "max": 1.156
+   },
+   "redraw_ms": {
+    "count": 578,
+    "p50": 0.303,
+    "p95": 0.592,
+    "max": 1.664
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.2584,
+   "app_cpu_cycles": 10115128514,
+   "app_cpu_instructions": 11338603160,
+   "app_wakeups": 9643,
+   "app_footprint_bytes": 742394496,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 85.05,
+   "worst_update_delay_ms": 11.2,
+   "echo_ms": {
+    "count": 572,
+    "p50": 0.122,
+    "p95": 0.585,
+    "max": 1.786
+   },
+   "redraw_ms": {
+    "count": 572,
+    "p50": 0.207,
+    "p95": 1.185,
+    "max": 3.12
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.2854,
+   "app_cpu_cycles": 948607271,
+   "app_cpu_instructions": 3051791355,
+   "app_wakeups": 457,
+   "app_footprint_bytes": 667552384,
+   "mib": 32.0,
+   "seconds": 0.13184,
+   "mib_per_second": 242.71,
+   "cpu_ms_per_mib": 8.92,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.056,
+    "p95": 0.164,
+    "max": 0.164
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.098,
+    "p95": 0.148,
+    "max": 0.148
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.3189,
+   "app_cpu_cycles": 7732382321,
+   "app_cpu_instructions": 7963622433,
+   "app_wakeups": 1596,
+   "app_footprint_bytes": 650381952,
+   "mib": 64.0,
+   "seconds": 0.464,
+   "mib_per_second": 137.93,
+   "cpu_ms_per_mib": 36.23,
+   "first_over_last_finish": 0.997,
+   "echo_ms": {
+    "count": 58,
+    "p50": 0.123,
+    "p95": 0.182,
+    "max": 0.264
+   },
+   "redraw_ms": {
+    "count": 58,
+    "p50": 0.28,
+    "p95": 0.368,
+    "max": 0.406
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 70.6574,
+   "app_cpu_cycles": 234946605773,
+   "app_cpu_instructions": 26613198160,
+   "app_wakeups": 9150,
+   "app_footprint_bytes": 731450008,
+   "mib": 64.0,
+   "seconds": 4.99071,
+   "mib_per_second": 12.82,
+   "cpu_ms_per_mib": 1104.03,
+   "first_over_last_finish": 0.912,
+   "echo_ms": {
+    "count": 134,
+    "p50": 1.77,
+    "p95": 24.737,
+    "max": 29.669
+   },
+   "redraw_ms": {
+    "count": 134,
+    "p50": 6.9,
+    "p95": 48.022,
+    "max": 75.325
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 4,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.709,
+   "app_cpu_cycles": 911730034,
+   "app_cpu_instructions": 771884539,
+   "app_wakeups": 5718,
+   "app_footprint_bytes": 249383576,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 14.16,
+   "worst_update_delay_ms": 11.26,
+   "echo_ms": {
+    "count": 576,
+    "p50": 0.213,
+    "p95": 0.387,
+    "max": 2.206
+   },
+   "redraw_ms": {
+    "count": 576,
+    "p50": 0.331,
+    "p95": 0.634,
+    "max": 2.685
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 4,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.0862,
+   "app_cpu_cycles": 5690028194,
+   "app_cpu_instructions": 5234791664,
+   "app_wakeups": 688,
+   "app_footprint_bytes": 540312920,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 61.63,
+   "worst_update_delay_ms": 13.65,
+   "echo_ms": {
+    "count": 558,
+    "p50": 0.146,
+    "p95": 0.646,
+    "max": 1.785
+   },
+   "redraw_ms": {
+    "count": 558,
+    "p50": 0.264,
+    "p95": 0.971,
+    "max": 5.211
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1641,
+   "app_cpu_cycles": 561685400,
+   "app_cpu_instructions": 1257885916,
+   "app_wakeups": 153,
+   "app_footprint_bytes": 514098520,
+   "mib": 32.0,
+   "seconds": 0.11169,
+   "mib_per_second": 286.51,
+   "cpu_ms_per_mib": 5.13,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 14,
+    "p50": 0.051,
+    "p95": 0.106,
+    "max": 0.106
+   },
+   "redraw_ms": {
+    "count": 14,
+    "p50": 0.083,
+    "p95": 0.135,
+    "max": 0.135
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6318,
+   "app_cpu_cycles": 2150367150,
+   "app_cpu_instructions": 3994144747,
+   "app_wakeups": 175,
+   "app_footprint_bytes": 554714480,
+   "mib": 64.0,
+   "seconds": 0.20648,
+   "mib_per_second": 309.96,
+   "cpu_ms_per_mib": 9.87,
+   "first_over_last_finish": 0.98,
+   "echo_ms": {
+    "count": 24,
+    "p50": 0.065,
+    "p95": 0.099,
+    "max": 0.167
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 0.502,
+    "p95": 0.778,
+    "max": 0.811
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8532,
+   "app_cpu_cycles": 2946464648,
+   "app_cpu_instructions": 4940178653,
+   "app_wakeups": 158,
+   "app_footprint_bytes": 704103864,
+   "mib": 64.0,
+   "seconds": 0.23684,
+   "mib_per_second": 270.22,
+   "cpu_ms_per_mib": 13.33,
+   "first_over_last_finish": 0.918,
+   "echo_ms": {
+    "count": 24,
+    "p50": 0.069,
+    "p95": 0.136,
+    "max": 0.168
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 2.069,
+    "p95": 3.507,
+    "max": 4.016
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 4,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5903,
+   "app_cpu_cycles": 873938985,
+   "app_cpu_instructions": 896263464,
+   "app_wakeups": 282,
+   "app_footprint_bytes": 343606712,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 11.79,
+   "worst_update_delay_ms": 10.82,
+   "echo_ms": {
+    "count": 570,
+    "p50": 0.171,
+    "p95": 0.372,
+    "max": 2.179
+   },
+   "redraw_ms": {
+    "count": 570,
+    "p50": 0.29,
+    "p95": 0.618,
+    "max": 3.505
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 4,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.2629,
+   "app_cpu_cycles": 5597566070,
+   "app_cpu_instructions": 5255817504,
+   "app_wakeups": 739,
+   "app_footprint_bytes": 530302296,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 65.16,
+   "worst_update_delay_ms": 11.39,
+   "echo_ms": {
+    "count": 558,
+    "p50": 0.155,
+    "p95": 0.711,
+    "max": 2.353
+   },
+   "redraw_ms": {
+    "count": 558,
+    "p50": 0.264,
+    "p95": 1.193,
+    "max": 4.62
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1627,
+   "app_cpu_cycles": 557839744,
+   "app_cpu_instructions": 1270179817,
+   "app_wakeups": 150,
+   "app_footprint_bytes": 512214360,
+   "mib": 32.0,
+   "seconds": 0.11145,
+   "mib_per_second": 287.11,
+   "cpu_ms_per_mib": 5.09,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 14,
+    "p50": 0.047,
+    "p95": 0.108,
+    "max": 0.108
+   },
+   "redraw_ms": {
+    "count": 14,
+    "p50": 0.084,
+    "p95": 0.189,
+    "max": 0.189
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.4547,
+   "app_cpu_cycles": 4687472694,
+   "app_cpu_instructions": 4179494388,
+   "app_wakeups": 221,
+   "app_footprint_bytes": 544425328,
+   "mib": 64.0,
+   "seconds": 0.40652,
+   "mib_per_second": 157.43,
+   "cpu_ms_per_mib": 22.73,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 48,
+    "p50": 0.108,
+    "p95": 0.139,
+    "max": 0.199
+   },
+   "redraw_ms": {
+    "count": 48,
+    "p50": 0.256,
+    "p95": 0.316,
+    "max": 0.344
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 4,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 5.0402,
+   "app_cpu_cycles": 16935224158,
+   "app_cpu_instructions": 6674220240,
+   "app_wakeups": 184,
+   "app_footprint_bytes": 704464336,
+   "mib": 64.0,
+   "seconds": 0.72632,
+   "mib_per_second": 88.12,
+   "cpu_ms_per_mib": 78.75,
+   "first_over_last_finish": 0.839,
+   "echo_ms": {
+    "count": 76,
+    "p50": 0.259,
+    "p95": 0.656,
+    "max": 1.345
+   },
+   "redraw_ms": {
+    "count": 76,
+    "p50": 0.704,
+    "p95": 1.62,
+    "max": 1.759
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 4,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6499,
+   "app_cpu_cycles": 820222255,
+   "app_cpu_instructions": 899776704,
+   "app_wakeups": 264,
+   "app_footprint_bytes": 342377936,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.98,
+   "worst_update_delay_ms": 12.03,
+   "echo_ms": {
+    "count": 570,
+    "p50": 0.183,
+    "p95": 0.367,
+    "max": 1.811
+   },
+   "redraw_ms": {
+    "count": 570,
+    "p50": 0.32,
+    "p95": 0.78,
+    "max": 7.897
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.4336,
+   "app_cpu_cycles": 10239129015,
+   "app_cpu_instructions": 11319421966,
+   "app_wakeups": 9629,
+   "app_footprint_bytes": 740166248,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 88.61,
+   "worst_update_delay_ms": 11.11,
+   "echo_ms": {
+    "count": 562,
+    "p50": 0.127,
+    "p95": 0.569,
+    "max": 1.613
+   },
+   "redraw_ms": {
+    "count": 562,
+    "p50": 0.223,
+    "p95": 1.325,
+    "max": 3.61
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.2584,
+   "app_cpu_cycles": 857312987,
+   "app_cpu_instructions": 2814488588,
+   "app_wakeups": 460,
+   "app_footprint_bytes": 669977192,
+   "mib": 32.0,
+   "seconds": 0.12202,
+   "mib_per_second": 262.25,
+   "cpu_ms_per_mib": 8.08,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 16,
+    "p50": 0.058,
+    "p95": 0.116,
+    "max": 0.116
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 0.085,
+    "p95": 0.195,
+    "max": 0.195
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.6951,
+   "app_cpu_cycles": 9142177320,
+   "app_cpu_instructions": 8231618711,
+   "app_wakeups": 1446,
+   "app_footprint_bytes": 652806760,
+   "mib": 64.0,
+   "seconds": 0.47563,
+   "mib_per_second": 134.56,
+   "cpu_ms_per_mib": 42.11,
+   "first_over_last_finish": 0.998,
+   "echo_ms": {
+    "count": 58,
+    "p50": 0.121,
+    "p95": 0.238,
+    "max": 0.248
+   },
+   "redraw_ms": {
+    "count": 58,
+    "p50": 0.287,
+    "p95": 0.432,
+    "max": 0.632
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 74.5452,
+   "app_cpu_cycles": 247933699309,
+   "app_cpu_instructions": 27711540978,
+   "app_wakeups": 9764,
+   "app_footprint_bytes": 729598592,
+   "mib": 64.0,
+   "seconds": 5.28228,
+   "mib_per_second": 12.12,
+   "cpu_ms_per_mib": 1164.78,
+   "first_over_last_finish": 0.928,
+   "echo_ms": {
+    "count": 148,
+    "p50": 2.502,
+    "p95": 25.258,
+    "max": 41.017
+   },
+   "redraw_ms": {
+    "count": 148,
+    "p50": 6.771,
+    "p95": 40.483,
+    "max": 52.615
+   }
+  },
+  {
+   "app": "ghostty",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.674,
+   "app_cpu_cycles": 869859532,
+   "app_cpu_instructions": 768376326,
+   "app_wakeups": 5855,
+   "app_footprint_bytes": 251415192,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 13.46,
+   "worst_update_delay_ms": 10.82,
+   "echo_ms": {
+    "count": 578,
+    "p50": 0.196,
+    "p95": 0.355,
+    "max": 3.126
+   },
+   "redraw_ms": {
+    "count": 578,
+    "p50": 0.32,
+    "p95": 0.614,
+    "max": 2.325
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.4582,
+   "app_cpu_cycles": 8928712963,
+   "app_cpu_instructions": 13265815405,
+   "app_wakeups": 16022,
+   "app_footprint_bytes": 967576264,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 89.04,
+   "worst_update_delay_ms": 19.1,
+   "echo_ms": {
+    "count": 562,
+    "p50": 0.145,
+    "p95": 0.748,
+    "max": 3.036
+   },
+   "redraw_ms": {
+    "count": 562,
+    "p50": 0.279,
+    "p95": 1.579,
+    "max": 3.535
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.39,
+   "app_cpu_cycles": 1274956186,
+   "app_cpu_instructions": 4543586915,
+   "app_wakeups": 2751,
+   "app_footprint_bytes": 958270152,
+   "mib": 32.0,
+   "seconds": 0.13216,
+   "mib_per_second": 242.13,
+   "cpu_ms_per_mib": 12.19,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.056,
+    "p95": 0.088,
+    "max": 0.088
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.109,
+    "p95": 0.152,
+    "max": 0.152
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.6089,
+   "app_cpu_cycles": 12385561566,
+   "app_cpu_instructions": 9626387135,
+   "app_wakeups": 3199,
+   "app_footprint_bytes": 972458720,
+   "mib": 64.0,
+   "seconds": 0.46698,
+   "mib_per_second": 137.05,
+   "cpu_ms_per_mib": 56.39,
+   "first_over_last_finish": 0.997,
+   "echo_ms": {
+    "count": 56,
+    "p50": 0.126,
+    "p95": 0.191,
+    "max": 0.211
+   },
+   "redraw_ms": {
+    "count": 56,
+    "p50": 0.302,
+    "p95": 0.393,
+    "max": 0.42
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 70.2008,
+   "app_cpu_cycles": 232588606072,
+   "app_cpu_instructions": 27014184146,
+   "app_wakeups": 11852,
+   "app_footprint_bytes": 1032325928,
+   "mib": 64.0,
+   "seconds": 4.85351,
+   "mib_per_second": 13.19,
+   "cpu_ms_per_mib": 1096.89,
+   "first_over_last_finish": 0.942,
+   "echo_ms": {
+    "count": 148,
+    "p50": 1.069,
+    "p95": 27.071,
+    "max": 67.633
+   },
+   "redraw_ms": {
+    "count": 148,
+    "p50": 4.017,
+    "p95": 50.784,
+    "max": 88.006
+   }
+  },
+  {
+   "app": "cmux",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.1984,
+   "app_cpu_cycles": 2609981174,
+   "app_cpu_instructions": 4444680831,
+   "app_wakeups": 7541,
+   "app_footprint_bytes": 536464168,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 23.93,
+   "worst_update_delay_ms": 10.27,
+   "echo_ms": {
+    "count": 574,
+    "p50": 0.205,
+    "p95": 0.408,
+    "max": 1.177
+   },
+   "redraw_ms": {
+    "count": 574,
+    "p50": 0.343,
+    "p95": 0.721,
+    "max": 1.346
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.5139,
+   "app_cpu_cycles": 7810457625,
+   "app_cpu_instructions": 15029132525,
+   "app_wakeups": 83,
+   "app_footprint_bytes": 873514760,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 50.19,
+   "worst_update_delay_ms": 10.09,
+   "echo_ms": {
+    "count": 402,
+    "p50": 0.851,
+    "p95": 5.729,
+    "max": 10.831
+   },
+   "redraw_ms": {
+    "count": 402,
+    "p50": 1.542,
+    "p95": 6.524,
+    "max": 19.027
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.3328,
+   "app_cpu_cycles": 1031765130,
+   "app_cpu_instructions": 4355382494,
+   "app_wakeups": 7,
+   "app_footprint_bytes": 811042592,
+   "mib": 32.0,
+   "seconds": 0.25317,
+   "mib_per_second": 126.4,
+   "cpu_ms_per_mib": 10.4,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 30,
+    "p50": 0.07,
+    "p95": 1.969,
+    "max": 1.99
+   },
+   "redraw_ms": {
+    "count": 30,
+    "p50": 0.084,
+    "p95": 1.829,
+    "max": 3.771
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.1547,
+   "app_cpu_cycles": 3833650749,
+   "app_cpu_instructions": 8944406364,
+   "app_wakeups": 9,
+   "app_footprint_bytes": 865748792,
+   "mib": 64.0,
+   "seconds": 0.26933,
+   "mib_per_second": 237.63,
+   "cpu_ms_per_mib": 18.04,
+   "first_over_last_finish": 0.95,
+   "echo_ms": {
+    "count": 22,
+    "p50": 2.365,
+    "p95": 4.996,
+    "max": 5.568
+   },
+   "redraw_ms": {
+    "count": 22,
+    "p50": 1.889,
+    "p95": 6.286,
+    "max": 8.985
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 2.8406,
+   "app_cpu_cycles": 9587385789,
+   "app_cpu_instructions": 11608219612,
+   "app_wakeups": 2,
+   "app_footprint_bytes": 1055098776,
+   "mib": 64.0,
+   "seconds": 0.61881,
+   "mib_per_second": 103.42,
+   "cpu_ms_per_mib": 44.39,
+   "first_over_last_finish": 0.878,
+   "echo_ms": {
+    "count": 12,
+    "p50": 23.104,
+    "p95": 36.133,
+    "max": 36.133
+   },
+   "redraw_ms": {
+    "count": 12,
+    "p50": 22.659,
+    "p95": 29.663,
+    "max": 29.663
+   }
+  },
+  {
+   "app": "alacritty",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5665,
+   "app_cpu_cycles": 778593502,
+   "app_cpu_instructions": 680996547,
+   "app_wakeups": 7,
+   "app_footprint_bytes": 565626776,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 11.31,
+   "worst_update_delay_ms": 11.8,
+   "echo_ms": {
+    "count": 558,
+    "p50": 0.26,
+    "p95": 0.594,
+    "max": 10.473
+   },
+   "redraw_ms": {
+    "count": 558,
+    "p50": 0.368,
+    "p95": 0.955,
+    "max": 10.719
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.9303,
+   "app_cpu_cycles": 6008505479,
+   "app_cpu_instructions": 10368311382,
+   "app_wakeups": 1462,
+   "app_footprint_bytes": 667813352,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 38.54,
+   "worst_update_delay_ms": 10.1,
+   "echo_ms": {
+    "count": 378,
+    "p50": 0.108,
+    "p95": 2.645,
+    "max": 6.327
+   },
+   "redraw_ms": {
+    "count": 378,
+    "p50": 3.895,
+    "p95": 5.929,
+    "max": 11.621
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.5136,
+   "app_cpu_cycles": 1603269835,
+   "app_cpu_instructions": 4098027194,
+   "app_wakeups": 39,
+   "app_footprint_bytes": 629982696,
+   "mib": 32.0,
+   "seconds": 0.36229,
+   "mib_per_second": 88.33,
+   "cpu_ms_per_mib": 16.05,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 30,
+    "p50": 0.372,
+    "p95": 2.015,
+    "max": 4.862
+   },
+   "redraw_ms": {
+    "count": 30,
+    "p50": 3.091,
+    "p95": 6.529,
+    "max": 6.733
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.8416,
+   "app_cpu_cycles": 2543454729,
+   "app_cpu_instructions": 7199544559,
+   "app_wakeups": 140,
+   "app_footprint_bytes": 696288816,
+   "mib": 64.0,
+   "seconds": 0.43791,
+   "mib_per_second": 146.15,
+   "cpu_ms_per_mib": 13.15,
+   "first_over_last_finish": 0.989,
+   "echo_ms": {
+    "count": 10,
+    "p50": 23.216,
+    "p95": 24.628,
+    "max": 24.628
+   },
+   "redraw_ms": {
+    "count": 10,
+    "p50": 23.357,
+    "p95": 27.136,
+    "max": 27.136
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.841,
+   "app_cpu_cycles": 2621611408,
+   "app_cpu_instructions": 7053512363,
+   "app_wakeups": 158,
+   "app_footprint_bytes": 959317720,
+   "mib": 64.0,
+   "seconds": 0.46632,
+   "mib_per_second": 137.24,
+   "cpu_ms_per_mib": 13.14,
+   "first_over_last_finish": 0.9,
+   "echo_ms": {
+    "count": 4,
+    "p50": 92.68,
+    "p95": 109.456,
+    "max": 109.456
+   },
+   "redraw_ms": {
+    "count": 4,
+    "p50": 89.17,
+    "p95": 112.595,
+    "max": 112.595
+   }
+  },
+  {
+   "app": "kitty",
+   "mode": null,
+   "round": 5,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6416,
+   "app_cpu_cycles": 1203379890,
+   "app_cpu_instructions": 761505718,
+   "app_wakeups": 655,
+   "app_footprint_bytes": 630359768,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.83,
+   "worst_update_delay_ms": 12.62,
+   "echo_ms": {
+    "count": 406,
+    "p50": 0.396,
+    "p95": 2.856,
+    "max": 4.328
+   },
+   "redraw_ms": {
+    "count": 406,
+    "p50": 4.008,
+    "p95": 4.748,
+    "max": 7.691
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 5,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.1488,
+   "app_cpu_cycles": 5664778547,
+   "app_cpu_instructions": 5265309122,
+   "app_wakeups": 635,
+   "app_footprint_bytes": 531514736,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 62.94,
+   "worst_update_delay_ms": 8.74,
+   "echo_ms": {
+    "count": 626,
+    "p50": 0.136,
+    "p95": 0.613,
+    "max": 2.623
+   },
+   "redraw_ms": {
+    "count": 626,
+    "p50": 0.25,
+    "p95": 0.935,
+    "max": 4.672
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1606,
+   "app_cpu_cycles": 547250791,
+   "app_cpu_instructions": 1257146555,
+   "app_wakeups": 175,
+   "app_footprint_bytes": 507463024,
+   "mib": 32.0,
+   "seconds": 0.10803,
+   "mib_per_second": 296.22,
+   "cpu_ms_per_mib": 5.02,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 16,
+    "p50": 0.041,
+    "p95": 0.097,
+    "max": 0.097
+   },
+   "redraw_ms": {
+    "count": 16,
+    "p50": 0.081,
+    "p95": 0.128,
+    "max": 0.128
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 1.4632,
+   "app_cpu_cycles": 4731000739,
+   "app_cpu_instructions": 4171483571,
+   "app_wakeups": 234,
+   "app_footprint_bytes": 545097096,
+   "mib": 64.0,
+   "seconds": 0.40609,
+   "mib_per_second": 157.6,
+   "cpu_ms_per_mib": 22.86,
+   "first_over_last_finish": 0.999,
+   "echo_ms": {
+    "count": 54,
+    "p50": 0.102,
+    "p95": 0.156,
+    "max": 0.205
+   },
+   "redraw_ms": {
+    "count": 54,
+    "p50": 0.256,
+    "p95": 0.306,
+    "max": 0.32
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 4.8931,
+   "app_cpu_cycles": 16581608780,
+   "app_cpu_instructions": 6413524529,
+   "app_wakeups": 188,
+   "app_footprint_bytes": 701449704,
+   "mib": 64.0,
+   "seconds": 0.68756,
+   "mib_per_second": 93.08,
+   "cpu_ms_per_mib": 76.46,
+   "first_over_last_finish": 0.382,
+   "echo_ms": {
+    "count": 82,
+    "p50": 0.259,
+    "p95": 0.535,
+    "max": 0.773
+   },
+   "redraw_ms": {
+    "count": 82,
+    "p50": 0.698,
+    "p95": 1.392,
+    "max": 2.017
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "standard",
+   "round": 5,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.666,
+   "app_cpu_cycles": 845804948,
+   "app_cpu_instructions": 932488561,
+   "app_wakeups": 268,
+   "app_footprint_bytes": 341788136,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 13.31,
+   "worst_update_delay_ms": 6.7,
+   "echo_ms": {
+    "count": 636,
+    "p50": 0.175,
+    "p95": 0.323,
+    "max": 4.135
+   },
+   "redraw_ms": {
+    "count": 636,
+    "p50": 0.314,
+    "p95": 0.616,
+    "max": 2.476
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 5,
+   "workload": "agents-visible",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 3.1621,
+   "app_cpu_cycles": 5416748280,
+   "app_cpu_instructions": 5232532325,
+   "app_wakeups": 667,
+   "app_footprint_bytes": 542737776,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 63.24,
+   "worst_update_delay_ms": 7.35,
+   "echo_ms": {
+    "count": 620,
+    "p50": 0.135,
+    "p95": 0.456,
+    "max": 2.904
+   },
+   "redraw_ms": {
+    "count": 620,
+    "p50": 0.248,
+    "p95": 1.409,
+    "max": 5.521
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 1,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.1659,
+   "app_cpu_cycles": 566679980,
+   "app_cpu_instructions": 1288901856,
+   "app_wakeups": 172,
+   "app_footprint_bytes": 516261232,
+   "mib": 32.0,
+   "seconds": 0.11292,
+   "mib_per_second": 283.38,
+   "cpu_ms_per_mib": 5.18,
+   "first_over_last_finish": 1.0,
+   "echo_ms": {
+    "count": 18,
+    "p50": 0.037,
+    "p95": 0.113,
+    "max": 0.113
+   },
+   "redraw_ms": {
+    "count": 18,
+    "p50": 0.078,
+    "p95": 0.137,
+    "max": 0.137
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 4,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6453,
+   "app_cpu_cycles": 2198128053,
+   "app_cpu_instructions": 4001589531,
+   "app_wakeups": 184,
+   "app_footprint_bytes": 555140488,
+   "mib": 64.0,
+   "seconds": 0.20653,
+   "mib_per_second": 309.88,
+   "cpu_ms_per_mib": 10.08,
+   "first_over_last_finish": 0.983,
+   "echo_ms": {
+    "count": 28,
+    "p50": 0.059,
+    "p95": 0.085,
+    "max": 0.099
+   },
+   "redraw_ms": {
+    "count": 28,
+    "p50": 0.492,
+    "p95": 0.816,
+    "max": 0.901
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 5,
+   "workload": "output",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.7912,
+   "app_cpu_cycles": 2698614460,
+   "app_cpu_instructions": 4691009935,
+   "app_wakeups": 155,
+   "app_footprint_bytes": 704841168,
+   "mib": 64.0,
+   "seconds": 0.21841,
+   "mib_per_second": 293.03,
+   "cpu_ms_per_mib": 12.36,
+   "first_over_last_finish": 0.906,
+   "echo_ms": {
+    "count": 24,
+    "p50": 0.062,
+    "p95": 0.075,
+    "max": 0.686
+   },
+   "redraw_ms": {
+    "count": 24,
+    "p50": 1.965,
+    "p95": 2.468,
+    "max": 2.474
+   }
+  },
+  {
+   "app": "akitty",
+   "mode": "ultra",
+   "round": 5,
+   "workload": "agents-hidden",
+   "busy_windows": 16,
+   "covered_windows": [
+    0,
+    0
+   ],
+   "app_cpu_seconds": 0.6451,
+   "app_cpu_cycles": 919611249,
+   "app_cpu_instructions": 932441891,
+   "app_wakeups": 252,
+   "app_footprint_bytes": 344622544,
+   "updates": 2399,
+   "bytes": 587596,
+   "cpu_percent": 12.89,
+   "worst_update_delay_ms": 6.84,
+   "echo_ms": {
+    "count": 636,
+    "p50": 0.178,
+    "p95": 0.361,
+    "max": 1.39
+   },
+   "redraw_ms": {
+    "count": 636,
+    "p50": 0.314,
+    "p95": 0.704,
+    "max": 6.22
+   }
+  }
+ ]
+}

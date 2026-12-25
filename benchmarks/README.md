@@ -152,9 +152,9 @@ own last line on screen. See the [measurements](../docs/PERFORMANCE.md#ultra-thr
 
 ## Several busy windows
 
-The [multi-window chart](../docs/images/macos-multi-window.svg) uses three launches
+The [multi-window chart](../docs/images/macos-multi-window.svg) uses five launches
 per app, recorded with app versions, hashes and settings in
-[one file](results/macos-multi-window-2026-12-25.json). See the
+[one file](results/macos-multi-window-2026-12-25-update.json). See the
 [method and limits](../docs/PERFORMANCE.md#several-busy-windows-in-five-terminals).
 Rebuild the chart without running a new benchmark:
 

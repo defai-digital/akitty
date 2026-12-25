@@ -270,16 +270,19 @@ of the five terminals. AkiTTY's default, **Standard**, was behind Alacritty with
 
 | | AkiTTY Standard | AkiTTY Ultra | Ghostty | cmux | Alacritty | Kitty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 busy window, MiB/s | 283.6 | **296.1** | 264.6 | 253.7 | 127.2 | 88.9 |
-| 4 busy windows, MiB/s | 157.5 | **308.9** | 138.9 | 136.4 | 233.7 | 145.4 |
-| 16 busy windows, MiB/s | 84.6 | **293.3** | 12.2 | 12.7 | 104.5 | 134.7 |
-| Redraw in another window during the 16-window test | **0.8 ms** | 2.1 ms | 7.7 ms | 3.3 ms | 19.4 ms | 75.5 ms |
-| App CPU, 16 simulated agents, all visible | 80% | 80% | 88% | 82% | 50% | **38%** |
-| App CPU, same agents, app hidden | 14% | 13% | 14% | 22% | 11% | 11% |
+| 1 busy window, MiB/s | 287.1 | **292.9** | 248.0 | 257.3 | 126.4 | 87.1 |
+| 4 busy windows, MiB/s | 157.4 | **309.9** | 138.2 | 137.1 | 236.2 | 146.2 |
+| 16 busy windows, MiB/s | 88.1 | **293.0** | 13.0 | 13.2 | 103.4 | 135.3 |
+| Redraw in another window during the 16-window test | **0.7 ms** | 2.1 ms | 6.4 ms | 3.7 ms | 20.4 ms | 87.3 ms |
+| App CPU, 16 simulated agents, all visible | 63% | 62% | 86% | 85% | 50% | **39%** |
+| App memory, same agents, all visible | **512 MiB** | 515 MiB | 706 MiB | 920 MiB | 832 MiB | 642 MiB |
+| App CPU, same agents, app hidden | 13% | 13% | 14% | 24% | 11% | 12% |
 
 100% CPU is one core. The simulated agents each update their window 30 times a
-second. For that lighter load Ultra makes no difference, and Kitty and Alacritty
-use less CPU than AkiTTY while the windows are visible. We tested an unreleased
+second. For that lighter load Ultra makes no difference. While the windows are
+visible, AkiTTY uses less CPU than Ghostty and cmux, but more than Kitty and
+Alacritty. Memory covers the main app process; with the app hidden, Ghostty used
+less than AkiTTY. We tested an unreleased
 AkiTTY build after 3.0.3 on December 25, 2026 (UTC) with 5,000 lines of
 scrollback, and the same releases of the other apps as above.
 [Method and limits](docs/PERFORMANCE.md#several-busy-windows-in-five-terminals)

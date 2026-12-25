@@ -2268,30 +2268,43 @@ spun was slower than one that slept, about 157 against 240 MiB/s.
 
 ## Several busy windows in five terminals
 
-On 25 December 2026 (UTC) we compared a release build of commit `d286e8a`, which is
+On 25 December 2026 (UTC) we compared a release build of commit `24616c2`, which is
 newer than 3.0.3, with Ghostty 1.4.0, cmux 0.65.2.2, Alacritty 0.17.0 and Kitty
 0.51.0 on an Apple M3 Max with macOS 27.2.1. Each app opened 17 windows of 100×24
 cells across three 1x displays, and no window covered another. The table shows
-medians of three app launches.
+medians of five app launches.
 
 | | AkiTTY Standard | AkiTTY Ultra | Ghostty | cmux | Alacritty | Kitty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 busy window, MiB/s | 283.6 | 296.1 | 264.6 | 253.7 | 127.2 | 88.9 |
-| 4 busy windows, MiB/s | 157.5 | 308.9 | 138.9 | 136.4 | 233.7 | 145.4 |
-| 16 busy windows, MiB/s | 84.6 | 293.3 | 12.2 | 12.7 | 104.5 | 134.7 |
-| 16 busy windows, app CPU ms/MiB | 81.7 | 12.2 | 1,144.1 | 1,133.0 | 46.0 | 13.2 |
-| 4 busy windows, 3 KiB redraw p50 | 0.25 ms | 0.51 ms | 0.27 ms | 0.30 ms | 4.17 ms | 23.13 ms |
-| 16 busy windows, 3 KiB redraw p50 | 0.84 ms | 2.08 ms | 7.72 ms | 3.30 ms | 19.40 ms | 75.54 ms |
-| 16 busy windows, 3 KiB redraw p95 | 1.63 ms | 2.62 ms | 49.37 ms | 48.87 ms | 36.86 ms | 111.27 ms |
-| 16 visible agents, app CPU | 80.1% | 80.2% | 88.3% | 82.5% | 50.3% | 37.9% |
-| 16 agents, app hidden, app CPU | 13.9% | 13.2% | 14.1% | 22.2% | 11.5% | 11.4% |
+| 1 busy window, MiB/s | 287.1 | 292.9 | 248.0 | 257.3 | 126.4 | 87.1 |
+| 4 busy windows, MiB/s | 157.4 | 309.9 | 138.2 | 137.1 | 236.2 | 146.2 |
+| 16 busy windows, MiB/s | 88.1 | 293.0 | 13.0 | 13.2 | 103.4 | 135.3 |
+| 16 busy windows, app CPU ms/MiB | 77.5 | 12.4 | 1,086.4 | 1,096.2 | 44.4 | 13.2 |
+| 4 busy windows, 3 KiB redraw p50 | 0.26 ms | 0.49 ms | 0.28 ms | 0.29 ms | 2.70 ms | 23.17 ms |
+| 16 busy windows, 3 KiB redraw p50 | 0.71 ms | 2.07 ms | 6.37 ms | 3.68 ms | 20.35 ms | 87.34 ms |
+| 16 busy windows, 3 KiB redraw p95 | 1.62 ms | 2.59 ms | 47.49 ms | 50.78 ms | 28.28 ms | 112.59 ms |
+| 16 visible agents, app CPU | 62.7% | 61.8% | 86.2% | 84.9% | 49.9% | 38.5% |
+| 16 visible agents, app CPU cycles, billions | 5.60 | 5.42 | 10.15 | 8.89 | 7.79 | 6.02 |
+| 16 visible agents, app memory, MiB | 512 | 515 | 706 | 920 | 832 | 642 |
+| 16 agents, app hidden, app CPU | 13.0% | 12.9% | 14.2% | 23.9% | 11.1% | 12.2% |
+| 16 agents, app hidden, app memory, MiB | 329 | 328 | 240 | 512 | 539 | 605 |
 
 **What this shows.** Ultra keeps its total with 16 busy windows, at 2.2 times
 Kitty, the next highest. Standard does not: Alacritty is ahead of it with 4
-windows, and Kitty and Alacritty with 16. AkiTTY used about as much CPU as Ghostty
-and cmux to show 16 simulated agents, 1.6 times Alacritty and 2.1 times Kitty.
-Hiding the app cut that from 80% to 14%, so most of it is the cost of showing
-updates.
+windows, and Kitty and Alacritty with 16. To show 16 simulated agents, AkiTTY used
+less CPU time than Ghostty and cmux, but 1.3 times Alacritty and 1.6 times Kitty.
+It used the least memory of the five while its windows were visible; with the app
+hidden, Ghostty used less.
+
+AkiTTY used the most CPU time after Ghostty and cmux, yet the fewest CPU cycles. Its
+work ran at a lower average clock speed. We did not measure energy, so we do not
+claim that it uses less power.
+
+**Change since the first run.** Earlier the same day we ran this test with commit
+`d286e8a`, three launches per app. AkiTTY then used 80.1% CPU and 600 MiB for the
+visible agents. With the three changes described in the next sections, it used 62.7%
+and 512 MiB. The other four apps used about the same CPU in both runs: Ghostty 88.3% then 86.2%, cmux 82.5%
+then 84.9%, Alacritty 50.3% then 49.9%, and Kitty 37.9% then 38.5%.
 
 **Method.** Busy windows each write 32, 16 or 4 MiB of ASCII, ANSI colour or CJK
 lines, starting together. The rate is all bytes divided by the time until the last
@@ -2301,19 +2314,18 @@ to the display. Each simulated agent writes a two-row status update and two log
 lines 30 times a second for 5 seconds. CPU is the main app process only, without
 the writing programs, helper processes, WindowServer or GPU.
 
-**Limits.** This is one Mac and three launches per app. The agents are simulated,
-and separate windows were used because Alacritty has no split panes. Scrollback
+**Limits.** This is one Mac and five launches per app. A virtual machine and a remote
+desktop app were running throughout. We rotated the launch order to spread their effect across the
+apps. The agents are simulated, and separate windows were used because Alacritty has no split panes. Scrollback
 was 5,000 lines, but this cmux release has no line limit, so it had a 5,000,000 byte
-limit. One Alacritty launch failed to open all its windows and was repeated at the end.
-An earlier run launched Ghostty in the background, and its windows were never
-shown. It then used 131% CPU for the hidden agents, which did not recur once the
-app was shown before it was hidden, so that run is not used here.
-[Raw results](../benchmarks/results/macos-multi-window-2026-12-25.json) ·
+limit. Memory is the footprint of the main app process only.
+[Raw results](../benchmarks/results/macos-multi-window-2026-12-25-update.json) ·
+[First run](../benchmarks/results/macos-multi-window-2026-12-25.json) ·
 [Rebuild the chart](../benchmarks/README.md#several-busy-windows)
 
 ## Glyph masks shared between text colours
 
-A profile of the 16 visible agents above found about 30% of AkiTTY's background-queue
+A profile of the 16 visible agents above, taken with commit `d286e8a`, found about 30% of AkiTTY's background-queue
 samples in drawing glyph masks. The cache kept one mask for every glyph and text
 colour, because macOS smooths text differently by colour. A status line that
 changes colour on every update therefore drew all its letters again each time.

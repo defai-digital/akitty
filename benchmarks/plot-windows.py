@@ -6,7 +6,7 @@ from html import escape
 from pathlib import Path
 from statistics import median
 
-RESULTS = Path(__file__).resolve().parent / "results" / "macos-multi-window-2026-12-25.json"
+RESULTS = Path(__file__).resolve().parent / "results" / "macos-multi-window-2026-12-25-update.json"
 ROWS = [
     ("akitty", "standard", "AkiTTY Standard"),
     ("akitty", "ultra", "AkiTTY Ultra"),
@@ -22,7 +22,7 @@ SCALE = 0.42  # points per MiB/s
 def rates(record, app, mode, windows):
     runs = [r["mib_per_second"] for r in record["runs"]
             if (r["app"], r["mode"], r["workload"], r["busy_windows"]) == (app, mode, "output", windows)]
-    if len(runs) != 3 or max(runs) > 340:
+    if len(runs) != 5 or max(runs) > 340:
         raise ValueError(f"unexpected runs for {app} {mode} with {windows} windows")
     return runs
 
@@ -67,7 +67,7 @@ def plot():
             print(f'      <text x="328" y="6" class="{"highlight" if ours else "number"}" text-anchor="end">{rate:.1f}</text>')
             print('    </g>')
         print('  </g>')
-    print('''  <text x="24" y="404" class="muted">Medians of three app launches. AkiTTY is an unreleased build after 3.0.3. Standard is its default.</text>
+    print('''  <text x="24" y="404" class="muted">Medians of five app launches. AkiTTY is an unreleased build after 3.0.3. Standard is its default.</text>
   <text x="1096" y="404" class="muted" text-anchor="end">github.com/defai-digital/akitty#performance</text>
 </svg>''')
 
