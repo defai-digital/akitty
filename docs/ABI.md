@@ -54,6 +54,7 @@ selects the request. Session operations use the nonreused integer `id` returned 
 | --- | --- | --- |
 | version | none | Version/platform information |
 | command_palette | query | Rank native command descriptors without a session; see below |
+| throughput | mode | `standard` or `ultra`, for every session in this process, including those already running. Standard is the initial mode. In Ultra, at most two running sessions with saturated output normally read their PTYs at a time (three while the CPU is contended) and the others wait their turn, for up to 50 ms. Output already read is always applied before a session waits. Workspace daemons are separate processes and always use Standard |
 | create | cols, rows; optional shell, cwd, headless, scrollback, shell_integration_dir, folder_history | Create session; absolute shell path; default login shell |
 | close | id | Stop/reap the child; idempotent |
 | snapshot | id; optional since, compact, allow_shift, cells, links_delta | Current snapshot, changed=false, or a partial snapshot (below). `cells` is `"binary"` only together with `compact: true` |

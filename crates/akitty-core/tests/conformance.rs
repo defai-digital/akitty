@@ -86,6 +86,20 @@ fn integrated_shell_conformance_ignores_caller_startup_files() {
 }
 
 #[test]
+fn throughput_mode_is_process_wide_and_rejects_other_shapes() {
+    let headless = call(json!({"op":"create","cols":20,"rows":3,"headless":true}))["id"].clone();
+    for mode in ["ultra", "ultra", "standard"] {
+        assert_eq!(call(json!({"op":"throughput","mode":mode})), json!({}));
+        assert_eq!(response(json!({"op":"feed","id":headless,"text":"ok"}))["ok"], true);
+    }
+    for bad in [json!({"op":"throughput"}), json!({"op":"throughput","mode":"turbo"}),
+                json!({"op":"throughput","mode":true}), json!({"op":"throughput","mode":"ultra","id":headless})] {
+        assert_eq!(response(bad)["ok"], false);
+    }
+    call(json!({"op":"close","id":headless}));
+}
+
+#[test]
 fn command_palette_is_bounded_deterministic_and_session_independent() {
     let all = call(json!({"op":"command_palette","query":""}));
     assert_eq!(all["version"], 1);

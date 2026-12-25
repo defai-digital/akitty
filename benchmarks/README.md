@@ -137,6 +137,19 @@ for the workload definitions and limitations. For the pooled table, calculate
 each pass rate from `bytes_per_sample` and the median of its `ns` array.
 Take the median of the 48 rates per engine and workload across both files.
 
+## Several busy sessions
+
+This compares the Standard and Ultra throughput settings through the core, with
+1 to 32 shells printing at once and one more answering short requests. It takes
+about a minute and does not open windows. Run it on an otherwise idle Mac.
+
+```sh
+cargo test --release --locked -p akitty-core --test pty_throughput pty_many_sessions -- --ignored --nocapture
+```
+
+The two settings alternate which goes first. Every session must finish with its
+own last line on screen. See the [measurements](../docs/PERFORMANCE.md#ultra-throughput-with-several-busy-sessions).
+
 ## macOS PTY apps and settings
 
 The [README chart](../docs/images/macos-pty-throughput.svg) uses macOS

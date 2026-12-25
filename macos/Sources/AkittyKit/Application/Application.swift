@@ -515,6 +515,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         if AgentRequestsLaunchSetting.isOn() {
             do { try setAgentRequests(true) } catch { NSAlert(error: error).runModal() }
         }
+        do { try TerminalPreferences.load().throughput.apply() } catch { NSAlert(error: error).runModal() }
         do { try configureQuickTerminal(.load()) } catch { NSAlert(error: error).runModal() }
         // Intent/service launches must not create an extra shell. A folder or
         // intent delivered before didFinishLaunching also replaces the default.

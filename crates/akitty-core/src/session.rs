@@ -1,6 +1,7 @@
 use crate::chrome;
 use crate::child::{ChildGuard, ChildSlot};
 use crate::model::{Model, Size};
+use crate::turns::{self, Turns};
 use akitty_vt::screen::Position;
 use portable_pty::{CommandBuilder, PtySize};
 use serde_json::{Value, json};
@@ -1020,6 +1021,7 @@ fn earliest(a: Option<Instant>, b: Option<Instant>) -> Option<Instant> {
 }
 
 /// How one drain of ready bytes ended.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Fill {
     /// The read would block (or a stop/finish arrived): nothing more is readable now.
     Idle,
@@ -1239,7 +1241,7 @@ fn fill_ring(
     wake: &Wake,
     read: impl FnMut(&mut [u8]) -> Result<Option<usize>, String>,
 ) -> Result<Fill, String> {
-    fill_ring_coalescing(ring, stopping, wake, read, || Bridge::Deliver)
+    fill_ring_coalescing(ring, &Turns::new(1), stopping, wake, read, || Bridge::Deliver)
 }
 
 /// How a reader's bridge wait ended.
@@ -1272,13 +1274,19 @@ const BRIDGE_BUDGET: Duration = Duration::from_millis(3);
 /// for more bytes while the parser is still busy, within [`BRIDGE_BUDGET`] per slot. A short read,
 /// an idle parser, a quiet stream or a stop publishes immediately, so interactive output and a
 /// program waiting on a reply are never delayed.
+///
+/// In Ultra a saturated stream also needs a turn (see [`crate::turns`]). A reader waits for one
+/// only between slots, with everything it read already published, and never holds one while it
+/// sleeps in `bridge` or waits for the parser to return a slot.
 fn fill_ring_coalescing(
     ring: &Ring,
+    turns: &Turns,
     stopping: impl Fn() -> bool,
     wake: &Wake,
     mut read: impl FnMut(&mut [u8]) -> Result<Option<usize>, String>,
     mut bridge: impl FnMut() -> Bridge,
 ) -> Result<Fill, String> {
+    let mut turn = None;
     loop {
         if stopping() { return Ok(Fill::Idle); }
         let Some(mut slot) = ring.checkout() else { return Ok(Fill::Full) };
@@ -1303,6 +1311,8 @@ fn fill_ring_coalescing(
                                 spins += 1;
                                 continue;
                             }
+                            // The writer has paused. Let another pane read before this one sleeps.
+                            turn = None;
                             if ring.begin_bridge() {
                                 let outcome = bridge();
                                 ring.end_bridge();
@@ -1319,12 +1329,24 @@ fn fill_ring_coalescing(
                     spins = 0;
                     if filled == slot.len() {
                         publish_slot(ring, wake, slot, filled);
+                        // One slot is one turn. The stream is still saturated, so line up again.
+                        turn = None;
+                        if turns.ultra() { turn = Some(turns.wait(&stopping)); }
                         break;
                     }
                     // A stop still publishes what was already gathered.
                     if stopping() {
                         publish_slot(ring, wake, slot, filled);
                         return Ok(Fill::Idle);
+                    }
+                    // Typing, prompts and replies stay under this and never queue for a turn.
+                    if filled >= SATURATED_BYTES && turn.is_none() && turns.ultra() {
+                        turn = turns.try_take();
+                        if turn.is_none() {
+                            publish_slot(ring, wake, slot, filled);
+                            turn = Some(turns.wait(&stopping));
+                            break;
+                        }
                     }
                 }
                 Err(error) => {
@@ -1445,7 +1467,7 @@ fn read_until_end(fd: i32, ring: &Ring, control: &ReaderControl, wake: &Wake, de
                 && poll[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) == 0;
             if ready > 0 && readable && poll[1].revents == 0 && poll[2].revents == 0 { Bridge::Readable } else { Bridge::Deliver }
         };
-        match fill_ring_coalescing(ring, stopping, wake, |buffer| read_pty(fd, buffer, hung_up), bridge) {
+        match fill_ring_coalescing(ring, turns::shared(), stopping, wake, |buffer| read_pty(fd, buffer, hung_up), bridge) {
             Ok(Fill::Idle) => {}
             // The parser holds every slot: wait for one back before reading the readable bytes.
             Ok(Fill::Full) => ring.wait_space(stopping),
@@ -3555,11 +3577,64 @@ mod reply_tests {
     }
 
     #[test]
+    fn ultra_publishes_before_waiting_and_a_short_read_never_queues() {
+        let turns = Turns::new(1);
+        turns.set_ultra(true);
+        let ring = Ring::new();
+        let wake = Wake::new().unwrap();
+        let held = turns.try_take().unwrap();
+        // Another pane holds the only turn. A short read is delivered without lining up.
+        let result = fill_ring_coalescing(&ring, &turns, || false, &wake, scripted(vec![Some(1023)]), || Bridge::Deliver);
+        assert_eq!(result, Ok(Fill::Idle));
+        assert_eq!(ring.take_ready_up_to(usize::MAX).unwrap().1, 1023);
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                fill_ring_coalescing(&ring, &turns, || false, &wake, scripted(vec![Some(1024), Some(1024), Some(10)]), || Bridge::Deliver)
+            });
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while turns.counts().1 == 0 && !reader.is_finished() { assert!(Instant::now() < deadline); std::thread::yield_now(); }
+            // The reader is in line, and a query in its first full read already reached the parser.
+            assert_eq!(ring.take_ready_up_to(usize::MAX).unwrap().1, 1024);
+            drop(held);
+            assert_eq!(reader.join().unwrap(), Ok(Fill::Idle));
+        });
+        assert_eq!(ring.take_ready_up_to(usize::MAX).unwrap().1, 1034);
+        assert_eq!(turns.counts(), (1, 0));
+    }
+
+    #[test]
+    fn ultra_holds_no_turn_while_bridging_or_after_any_way_a_fill_ends() {
+        let turns = Turns::new(1);
+        turns.set_ultra(true);
+        let wake = Wake::new().unwrap();
+        let (ring, held) = busy_bridging_ring();
+        let mut free = Vec::new();
+        let result = fill_ring_coalescing(&ring, &turns, || false, &wake, scripted(vec![Some(1024)]), || {
+            free.push(turns.counts().0);
+            Bridge::Deliver
+        });
+        assert_eq!((result, free), (Ok(Fill::Idle), vec![1]), "a sleeping reader must let another pane read");
+        ring.recycle(held);
+        for end in [Ok(Some(0)), Err("read failed".to_string())] {
+            let ring = Ring::new();
+            let mut steps = vec![Ok(Some(1024)), end.clone()].into_iter();
+            let result = fill_ring_coalescing(&ring, &turns, || false, &wake, |_| steps.next().unwrap(), || Bridge::Deliver);
+            assert_eq!(result, end.map(|_| Fill::Ended));
+            assert_eq!(turns.counts(), (1, 0));
+        }
+        // Endless output fills every slot. The reader then waits for the parser without a turn.
+        let ring = Ring::new();
+        let result = fill_ring_coalescing(&ring, &turns, || false, &wake, |buffer| Ok(Some(buffer.len().min(1024))), || Bridge::Deliver);
+        assert_eq!(result, Ok(Fill::Full));
+        assert_eq!(turns.counts(), (1, 0));
+    }
+
+    #[test]
     fn a_short_read_is_published_without_bridging_even_when_the_parser_is_busy() {
         let (ring, held) = busy_bridging_ring();
         let wake = Wake::new().unwrap();
         let mut bridged = 0;
-        let result = fill_ring_coalescing(&ring, || false, &wake, scripted(vec![Some(100)]), || { bridged += 1; Bridge::Readable });
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || false, &wake, scripted(vec![Some(100)]), || { bridged += 1; Bridge::Readable });
         assert!(matches!(result, Ok(Fill::Idle)));
         assert_eq!(bridged, 0, "interactive output below one full read is never held");
         let (slot, len) = ring.take_ready_up_to(usize::MAX).expect("published at once");
@@ -3573,7 +3648,7 @@ mod reply_tests {
         let ring = Ring::with_idle_wake().unwrap();
         let wake = Wake::new().unwrap();
         let mut bridged = 0;
-        let result = fill_ring_coalescing(&ring, || false, &wake, scripted(vec![Some(1024)]), || { bridged += 1; Bridge::Readable });
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || false, &wake, scripted(vec![Some(1024)]), || { bridged += 1; Bridge::Readable });
         assert!(matches!(result, Ok(Fill::Idle)));
         assert_eq!(bridged, 0, "holding bytes from an idle parser would only add latency");
         assert_eq!(ring.take_ready_up_to(usize::MAX).map(|(_, len)| len), Some(1024));
@@ -3588,7 +3663,7 @@ mod reply_tests {
         script.extend(std::iter::repeat_n(None, BRIDGE_SPINS + 1));
         script.push(Some(1024));
         let mut bridged = 0;
-        let result = fill_ring_coalescing(&ring, || false, &wake, scripted(script), || {
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || false, &wake, scripted(script), || {
             bridged += 1;
             if bridged == 1 { Bridge::Readable } else { Bridge::Deliver }
         });
@@ -3608,7 +3683,7 @@ mod reply_tests {
         let idle_fd = ring.idle_fd().unwrap();
         let mut held = Some(held);
         let mut signalled = false;
-        let result = fill_ring_coalescing(&ring, || false, &wake, scripted(vec![Some(1024)]), || {
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || false, &wake, scripted(vec![Some(1024)]), || {
             // The parser returns its last slot during the wait: the reader must be told at once.
             ring.recycle(held.take().unwrap());
             let mut poll = libc::pollfd { fd: idle_fd, events: libc::POLLIN, revents: 0 };
@@ -3635,7 +3710,7 @@ mod reply_tests {
         let mut bridged = 0;
         let started = Instant::now();
         // The master never refills, yet every wait reports readable: only the budget ends the slot.
-        let result = fill_ring_coalescing(&ring, || false, &wake, scripted(vec![Some(1024)]), || {
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || false, &wake, scripted(vec![Some(1024)]), || {
             bridged += 1;
             std::thread::sleep(Duration::from_millis(1));
             Bridge::Readable
@@ -3651,7 +3726,7 @@ mod reply_tests {
         let (ring, held) = busy_bridging_ring();
         let wake = Wake::new().unwrap();
         let mut step = 0;
-        let result = fill_ring_coalescing(&ring, || false, &wake, |buffer| {
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || false, &wake, |buffer| {
             step += 1;
             match step {
                 1 => { buffer[..SATURATED_BYTES].fill(b'x'); Ok(Some(SATURATED_BYTES)) }
@@ -3674,7 +3749,7 @@ mod reply_tests {
         let (ring, held) = busy_bridging_ring();
         let wake = Wake::new().unwrap();
         let stop = AtomicBool::new(false);
-        let result = fill_ring_coalescing(&ring, || stop.load(Ordering::SeqCst), &wake, scripted(vec![Some(1024)]), || {
+        let result = fill_ring_coalescing(&ring, &Turns::new(1), || stop.load(Ordering::SeqCst), &wake, scripted(vec![Some(1024)]), || {
             stop.store(true, Ordering::SeqCst);
             Bridge::Readable
         });

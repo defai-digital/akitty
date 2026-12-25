@@ -18,6 +18,8 @@ Native Mac app and browser rendering need separate measurements.
 - [macOS PTY throughput](#macos-pty-throughput) compares the signed 2.7.2 download
   with four other terminals. [Paired release checks](#paired-release-checks)
   measure the effect of upgrading with and without scrollback.
+- [Ultra throughput](#ultra-throughput-with-several-busy-sessions) compares the
+  Standard and Ultra settings with 1 to 32 sessions printing at once.
 - [Reference engine throughput](#reference-engine-throughput) compares headless
   parsing and grid updates with libghostty-vt, Alacritty and Kitty.
 - [Earlier foreground checks](#akitty-271-foreground-checks) measure
@@ -2199,6 +2201,67 @@ before inline storage. The [inline-combining raw record](../benchmarks/results/u
 contains direct samples, paired history measurements, rejected-experiment results, source hashes
 and the canonical result. Ghostty remains faster, and no full-application or physical-input parity
 is claimed.
+
+## Ultra throughput with several busy sessions
+
+On 24 December 2026 we compared the Standard and Ultra settings on an Apple M3
+Max with macOS 27.2. The [benchmark](../benchmarks/README.md#several-busy-sessions)
+runs real shells, the PTY workers and the parser, without drawing. Each run
+prints 64 MiB of ASCII, coloured and CJK text split evenly between the sessions.
+One more shell answers with a few bytes or with a 3 KiB redraw. Values are
+medians of six runs per setting in alternating order. Other apps were open.
+
+| Busy sessions | Standard MiB/s | Ultra MiB/s | Standard CPU ms/MiB | Ultra CPU ms/MiB | Standard 3 KiB redraw p50 / p95 | Ultra 3 KiB redraw p50 / p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 263.9 | 266.3 | 7.5 | 7.5 | 0.17 / 0.26 ms | 0.17 / 0.21 ms |
+| 2 | 300.0 | 302.6 | 12.9 | 12.6 | 0.19 / 0.29 ms | 0.27 / 0.53 ms |
+| 4 | 140.7 | 286.3 | 46.0 | 14.4 | 0.36 / 0.39 ms | 0.59 / 0.87 ms |
+| 8 | 107.7 | 271.3 | 94.5 | 17.4 | 0.54 / 0.66 ms | 1.12 / 1.47 ms |
+| 16 | 79.6 | 283.2 | 171.8 | 19.6 | 0.71 / 2.19 ms | 2.23 / 2.70 ms |
+| 32 | 75.2 | 267.3 | 182.9 | 23.9 | 0.74 / 4.17 ms | 4.54 / 5.15 ms |
+
+CPU covers the shells, `cat` and AkiTTY's core, without the test's own polling.
+Latency percentiles are taken per run, then the median across runs. A short echo
+stayed at 0.09 ms p50 in Ultra at every count.
+
+**Why.** XNU's PTY output queue holds 1 KiB, so each read returns at most that
+much and wakes the writer. With four or more busy PTYs, those calls contend in
+the kernel. A reader that only discarded the bytes showed the same drop, so the
+parser is not the cause. Ultra lets two readers drain at a time, one 64 KiB slot
+per turn, first in, first out. A reader publishes what it has before it waits.
+
+**When the CPU is busy.** In an earlier version, one of six Ultra runs with 32
+sessions fell to 109.4 MiB/s. The system load was not recorded, so its cause is
+not proven. The run did not recur in 70 further runs on the same Mac. Starting 16
+other busy processes gave runs that slow. The programs and readers then wait to
+be scheduled, turns change hands after a few KiB, and a turn stands idle until
+its next reader runs. Ultra now admits a third reader for 25 ms whenever a turn
+starts 200 µs late. The table shows milliseconds to finish 64 MiB next to 16 busy
+processes, from 24 interleaved runs each.
+
+| Busy sessions | Mode | Median | p90 | Longest |
+| ---: | --- | ---: | ---: | ---: |
+| 4 | Standard | 527 | 632 | 861 |
+| 4 | Ultra, always two readers | 719 | 889 | 1,081 |
+| 4 | Ultra | 590 | 697 | 772 |
+| 32 | Standard | 632 | 711 | 874 |
+| 32 | Ultra, always two readers | 420 | 690 | 867 |
+| 32 | Ultra | 355 | 477 | 672 |
+
+So with four busy sessions on a Mac whose CPU is already full, Ultra is still
+about 12% slower than Standard. A third reader all the time took 13% longer with 32
+sessions on an idle Mac. Holding a turn 20 to 200 µs longer for a paused program
+saved up to 9% on an idle Mac but was slower on a busy one.
+
+**Limits.** One and two sessions show no gain. The total stays near 300 MiB/s
+or below because each PTY still moves 1 KiB at a time. The redraw column is the cost: at
+32 sessions the median grows by about 4 ms. Drawing was not measured.
+Workspace daemons and other apps are separate processes and do not share turns.
+
+**Rejected: longer spinning.** Retrying an empty read for 20, 50 or 200 µs
+instead of 16 times gave no repeatable gain for one session (ASCII medians of
+264 to 267 MiB/s in every variant). With four sessions, a discarding reader that
+spun was slower than one that slept, about 157 against 240 MiB/s.
 
 ## PTY refill bridging and filter pass-through
 

@@ -14,6 +14,7 @@ mod placeholder;
 mod program_status;
 mod session;
 mod shell;
+mod turns;
 #[doc(hidden)]
 pub mod workspace;
 
@@ -28,10 +29,16 @@ const MAX_REQUEST: usize = 1_048_576;
 const MAX_RESPONSE: usize = 8 * 1_048_576;
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ThroughputMode { Standard, Ultra }
+
+#[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Version {},
     CommandPalette { query: String },
+    /// Process-wide: how readers of heavily printing panes share the PTYs.
+    Throughput { mode: ThroughputMode },
     Create {
         cols: usize,
         rows: usize,
@@ -264,6 +271,10 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
             json!({"abi": ABI_VERSION, "schema": 1, "platform": std::env::consts::OS, "engine": "akitty-vt"}),
         ),
         Request::CommandPalette { query } => palette::search(&query),
+        Request::Throughput { mode } => {
+            turns::shared().set_ultra(matches!(mode, ThroughputMode::Ultra));
+            Ok(json!({}))
+        }
         Request::Create {
             cols,
             rows,
@@ -338,7 +349,7 @@ fn dispatch(bytes: &[u8], allow_binary: bool) -> Result<Reply, String> {
                 | Request::ProgramChrome { id, .. }
                 | Request::Theme { id, .. }
                 | Request::NotifyFd { id } => *id,
-                Request::Version {} | Request::CommandPalette { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
+                Request::Version {} | Request::CommandPalette { .. } | Request::Throughput { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
             };
             let session = registry
                 .sessions
@@ -450,7 +461,7 @@ fn dispatch_session(request: Request, session: &session::Session, allow_binary: 
             }
         }
         Request::NotifyFd { .. } => session.notify_fd(),
-        Request::Version {} | Request::CommandPalette { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
+        Request::Version {} | Request::CommandPalette { .. } | Request::Throughput { .. } | Request::Create { .. } | Request::Close { .. } => unreachable!(),
     };
     if wakes_host { session.notify_host(); }
     result.map(Reply::Value)

@@ -2,6 +2,14 @@ import AppKit
 import Darwin
 import SwiftUI
 
+/// How panes that print heavily share the Mac's terminal devices. The raw values are the core's modes.
+enum TerminalThroughput: String, Codable, CaseIterable {
+    case standard, ultra
+    var title: String { self == .standard ? "Standard" : "Ultra" }
+    /// Applies to every ordinary terminal in this process, including open ones. Workspace daemons stay on Standard.
+    func apply() throws { _ = try CoreBridge.call(["op": "throughput", "mode": rawValue]) }
+}
+
 struct TerminalPreferences: Codable, Equatable {
     var fontName = "System Monospaced"
     /// Empty means Automatic: the renderer follows the system language's preferred CJK face.
@@ -24,6 +32,8 @@ struct TerminalPreferences: Codable, Equatable {
     var shellIntegration = true
     /// zsh integration also saves commands per folder for Tab and Up/Down; off starts it with AKITTY_FOLDER_HISTORY=0.
     var folderHistory = true
+    /// Ultra lets busy panes read in turns: more output in total, slightly later redraws in the other panes.
+    var throughput = TerminalThroughput.standard
     var quickTerminal = false
     var quickShortcut = 0
     /// Colour theme and cursor of panes opened without a profile.
@@ -163,7 +173,7 @@ extension Notification.Name { static let terminalPreferencesChanged = Notificati
 
 extension TerminalPreferences {
     private enum CodingKeys: String, CodingKey {
-        case fontName, cjkFont, fontSize, shell, directory, scrollback, optionAsAlt, confirmPaste, confirmClipboardWrite, audibleBell, errorSound, programChrome, shellIntegration, folderHistory, quickTerminal, quickShortcut, theme, cursorStyle, profiles
+        case fontName, cjkFont, fontSize, shell, directory, scrollback, optionAsAlt, confirmPaste, confirmClipboardWrite, audibleBell, errorSound, programChrome, shellIntegration, folderHistory, throughput, quickTerminal, quickShortcut, theme, cursorStyle, profiles
         /// Present once shell integration defaulted on; earlier saves stored the old default (off), not a user choice.
         case shellIntegrationDefaultOn
         /// Read only: earlier versions kept a Silent mode switch that muted the bell and error sounds.
@@ -187,6 +197,7 @@ extension TerminalPreferences {
         // A saved Silent mode was a choice to hear nothing; keep it until the user turns a sound on.
         if (try? container.decodeIfPresent(Bool.self, forKey: .silentMode)) == true { audibleBell = false; errorSound = false }
         // Missing on preferences saved before this switch existed. Default on so current sessions keep program chrome.
+        throughput = (try? container.decodeIfPresent(TerminalThroughput.self, forKey: .throughput)) ?? throughput
         quickTerminal = (try? container.decodeIfPresent(Bool.self, forKey: .quickTerminal)) ?? quickTerminal
         quickShortcut = (try? container.decodeIfPresent(Int.self, forKey: .quickShortcut)) ?? quickShortcut
         theme = (try? container.decodeIfPresent(String.self, forKey: .theme)) ?? theme
@@ -216,6 +227,7 @@ extension TerminalPreferences {
         try container.encode(shellIntegration, forKey: .shellIntegration)
         try container.encode(folderHistory, forKey: .folderHistory)
         try container.encode(true, forKey: .shellIntegrationDefaultOn)
+        try container.encode(throughput, forKey: .throughput)
         try container.encode(quickTerminal, forKey: .quickTerminal)
         try container.encode(quickShortcut, forKey: .quickShortcut)
         try container.encode(theme, forKey: .theme)
@@ -433,6 +445,13 @@ struct SettingsFontChoices {
                         Stepper("Scrollback: \(draft.scrollback) lines", value: $state.draft.scrollback, in: 0...20000, step: 1000)
                         Text("Shell, directory and scrollback changes apply to new tabs and splits.").font(.caption).foregroundStyle(.secondary)
                     }
+                    Section("Performance") {
+                        Picker("Terminal throughput", selection: $state.draft.throughput) {
+                            ForEach(TerminalThroughput.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }.pickerStyle(.segmented)
+                            .accessibilityIdentifier("terminal-throughput")
+                        Text("Ultra finishes heavy output sooner and with less CPU when three or more panes print at once. Other panes may redraw a few milliseconds later meanwhile. One or two busy panes run no faster. Applies to open terminals, but not to persistent workspaces.").font(.caption).foregroundStyle(.secondary)
+                    }
                 }.formStyle(.grouped)
                     .tabItem { Text("Sessions") }.tag(SettingsTab.sessions)
                 soundTab
@@ -478,6 +497,7 @@ struct SettingsFontChoices {
                     do {
                         _ = try draft.validated()
                         try (NSApp.delegate as? AkittyApplication)?.configureQuickTerminal(draft)
+                        try draft.throughput.apply()
                         try draft.save(to: defaults); updater.automaticChecks = automaticChecks
                         state.markSaved(); error = ""
                     } catch { self.error = error.localizedDescription }

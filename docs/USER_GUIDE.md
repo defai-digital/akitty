@@ -586,6 +586,7 @@ For pairing help, choose **Help → Remote Control Guide** on the Mac.
 | --- | --- |
 | Default font, CJK font, size, colours, and cursor | **Settings → Appearance**. **Match System** uses AkiTTY Light or Dark to follow macOS. Use **⌘+**, **⌘−**, and **⌘0** for the current pane's zoom. |
 | Shell, starting directory, and scrollback for new sessions | **Settings → Sessions → New Terminals**. Scrollback is 0–20,000 lines. |
+| Faster output when several panes are busy | **Settings → Sessions → Performance**. [Choose Standard or Ultra](#terminal-throughput). |
 | Shell integration and folder-aware command suggestions | **Settings → Sessions → New Terminals**. Shell integration supports bash and zsh. |
 | Bell and error sounds (all off by default) | **Settings → Sound**, or type `sound`, `bell` or `beep` in the command palette |
 | Clipboard prompts | **Settings → Sessions → Clipboard** |
@@ -608,6 +609,22 @@ Click **Apply**. **Play Sample** plays the macOS alert sound so you can check it
 volume, which follows **System Settings → Sound → Alert sound**. These settings
 apply to open terminals and are saved across restarts. If you turned on
 **Silent mode** in an earlier version, both sounds stay off.
+
+### Terminal throughput
+
+Open **Settings → Sessions → Performance** and choose how busy panes share the
+Mac's terminal devices. Click **Apply**. Open terminals change at once.
+
+| Mode | Choose it when |
+| --- | --- |
+| **Standard** (default) | You usually have one or two panes printing heavily, or want the quickest redraws in every pane. |
+| **Ultra** | Three or more panes often print heavily at once, such as parallel builds or agents. All of them finish sooner and use less CPU. |
+
+In Ultra, busy panes take turns to read. A larger redraw in another pane can
+appear a few milliseconds later while they do. Typing a short line is not
+affected. One or two busy panes run no faster in Ultra. If other apps already
+keep every CPU core busy, a few busy panes can run slower than in Standard.
+Persistent workspaces always use Standard. [Measurements](PERFORMANCE.md#ultra-throughput-with-several-busy-sessions)
 
 ### Display setup
 

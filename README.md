@@ -250,7 +250,8 @@ uses the median duration of 110 transfers, timed from the first PTY write
 to the cursor position reply. This measures output throughput. Visible
 drawing and input latency need separate tests.
 
-Those four workloads were already near the macOS PTY ceiling. The
+Those four workloads are limited mostly by the cost of moving output
+through a macOS PTY, 1 KiB at a time. The
 [2.7.3 escape-heavy comparison](docs/PERFORMANCE.md#escape-heavy-output-one-filter-scan-and-csi-eviction-without-allocation)
 used hidden windows and 5,000 lines of scrollback. RGB logs rose 13.1%,
 synchronized status lines 37.0%, cursor redraws 23.4%, and coloured CJK
@@ -258,6 +259,15 @@ and emoji 9.1%. ASCII, ANSI colour, and plain CJK in that run stayed at
 the same ceiling, so the chart above is unchanged. Later workspace
 presentation measurements are in
 [Performance](docs/PERFORMANCE.md#persistent-workspace-presentation).
+
+**Several busy panes.** Choose **Ultra** under **Settings → Sessions →
+Performance** if you often run parallel builds or agents. In a core test with
+16 sessions printing at once, the total rose from 80 to 283 MiB/s and CPU per
+MiB fell by 89%. The median 3 KiB redraw in another session took 2.2 ms instead
+of 0.7 ms. The gain shrinks when other work already fills the CPU, and four busy
+panes can then run slower than in Standard. One or two busy panes run at the same speed in both modes, so
+**Standard** stays the default. Persistent workspaces always use Standard.
+[Ultra measurements](docs/PERFORMANCE.md#ultra-throughput-with-several-busy-sessions)
 
 In a [separate comparison with the previous release](docs/PERFORMANCE.md#paired-release-checks),
 AkiTTY 2.7.2 gained **3.50%** across these four workloads with the default

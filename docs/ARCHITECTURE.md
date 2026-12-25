@@ -163,7 +163,14 @@ re-reads, then 1 ms polls while the parser still has published bytes, within
 3 ms per slot. The parser interrupts a bridge through a ring-owned idle pipe the
 moment it runs dry, and a stop or hangup publishes at once, so bridging only
 overlaps parse time and never delays an idle terminal. Bytes gathered before a
-failure are applied before it is reported. The
+failure are applied before it is reported.
+With the Ultra throughput setting, a saturated reader also needs one of two
+process-wide turns, first in, first out, for each 64 KiB slot (`turns.rs`).
+It publishes what it has read before it waits, holds no ring slot while waiting
+and gives the turn up before it sleeps in a bridge or for the parser. A stop or a
+switch to Standard ends the wait within 10 ms, and after 50 ms it reads without a
+turn. A turn that starts 200 µs late means other work competes for the CPU, so a
+third reader is admitted for the next 25 ms. Exit and close drains never wait for a turn. [Measurements](PERFORMANCE.md#ultra-throughput-with-several-busy-sessions). The
 worker applies at most one ring (256 KiB) per pass, with each model lock covering
 at most 8 KiB, so input and resize keep their turn, and it wakes the host once
 per applied batch rather than once per parsed chunk.
