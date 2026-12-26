@@ -179,6 +179,7 @@ final class AkittyTests: XCTestCase {
     }
     @MainActor func testNativeCommandFallbackMatchesRustRanking() {
         let rust = CommandProvider(), fallback = CommandProvider { _ in throw AkittyError.core("test") }
+        XCTAssertEqual(fallback.search("").map(\.shortcut), rust.search("").map(\.shortcut))
         var queries = ["", "phone", "another phone", "share pane to remote control", "add pane to phone share",
                        "reorder", "bell", "side", "sound mute", "settings profiles", "remote qr", "qt", "cp", "rc",
                        "nwtab", "ｓｐｌｉｔ", "\u{0} split \u{2028}", "cloudflare", "🚀unknown"]

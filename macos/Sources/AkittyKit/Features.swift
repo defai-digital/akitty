@@ -57,6 +57,34 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .shareToAnotherPhone: return "Share Pane to New Remote Control Session…"
         }
     }
+    var shortcut: String {
+        switch self {
+        case .newWindow: return "⌘N"
+        case .newTab: return "⌘T"
+        case .split: return "⌘D"
+        case .closePane: return "⌘W"
+        case .copy: return "⌘C"
+        case .paste: return "⌘V"
+        case .find: return "⌘F"
+        case .findNext: return "⌘G"
+        case .findPrevious: return "⌘⇧G"
+        case .findAll: return "⌥⌘F"
+        case .fontIncrease: return "⌘+"
+        case .fontDecrease: return "⌘−"
+        case .fontReset: return "⌘0"
+        case .agentOverview: return "⌥⌘A"
+        case .nextTab: return "⇧⌘]"
+        case .previousTab: return "⇧⌘["
+        case .nextPane: return "⌥⌘→"
+        case .previousPane: return "⌥⌘←"
+        case .restartTerminal: return "⇧⌘R"
+        case .settings: return "⌘,"
+        case .toggleFullScreen: return "⌃⌘F"
+        case .moveTabLeft, .moveTabRight, .quickTerminal, .soundSettings,
+             .saveLayout, .reclaimControl, .resumeAgent, .agentIntegrations, .agentTimeline,
+             .checkUpdates, .remoteControl, .addToPhoneShare, .shareToAnotherPhone: return ""
+        }
+    }
     var keywords: [String] {
         switch self {
         case .newWindow, .newTab: return ["terminal", "shell"]
@@ -197,7 +225,7 @@ private struct CommandEnvelope: Codable { let version: Int; let commands: [Comma
             return $0.index < $1.index
         }
         return ranked.map {
-            CommandDescriptor(id: $0.command, title: $0.command.title, shortcut: "", keywords: $0.command.keywords)
+            CommandDescriptor(id: $0.command, title: $0.command.title, shortcut: $0.command.shortcut, keywords: $0.command.keywords)
         }
     }
     public static func decode(_ data: Data) throws -> [CommandDescriptor] {

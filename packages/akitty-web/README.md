@@ -50,7 +50,7 @@ every OS/font combination.
 
 ## Status
 
-- Source version **0.6.33**. The package version moves independently of the native app.
+- Source version **0.6.34**. The package version moves independently of the native app.
 - The package is **private** (`"private": true`) and is **not published** to npm or GitHub Packages. Consume it from
   source, for example through a workspace or Git dependency.
 - It exports TypeScript source (`lib/index.ts`) and `akitty-vt.wasm`. A host can compile the source or use
@@ -59,6 +59,11 @@ every OS/font combination.
   Desktop's copy is not updated automatically, so the two can diverge until Desktop switches to this one.
 - `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.100.1.
   `wasm-provenance.json` binds the binary hash to its source/build inputs.
+
+### Changes since 0.6.33
+
+Re-enabling input after a read-only interval discards mouse presses and
+partial alternate-screen wheel gestures from that interval.
 
 ### Changes since 0.6.32
 
@@ -83,13 +88,13 @@ version and the separately published program SDK do not select this engine.
 
 From the AkiTTY repository root, select a reviewed full commit ID and the
 matching Web version independently of the copy being checked. For example,
-to stage the committed 0.6.33 tree in a new directory, run
+to stage the committed 0.6.34 tree in a new directory, run
 
 ```sh
 revision=$(git rev-parse HEAD)
 stage=$(mktemp -d)
-python3 scripts/web-source.py export "$revision" 0.6.33 "$stage/web"
-python3 scripts/web-source.py verify "$revision" 0.6.33 "$stage/web"
+python3 scripts/web-source.py export "$revision" 0.6.34 "$stage/web"
+python3 scripts/web-source.py verify "$revision" 0.6.34 "$stage/web"
 ```
 
 This reads local Git objects, checks the WASM digest and records the imported
@@ -105,7 +110,7 @@ commit, run the following from AkiTTY, adding the release tag when applicable.
 
 ```sh
 desktop="$PWD/../ax-code-desktop"
-python3 scripts/web-source.py verify-desktop "$revision" 0.6.33 "$desktop/desktop/packages/akitty-web"
+python3 scripts/web-source.py verify-desktop "$revision" 0.6.34 "$desktop/desktop/packages/akitty-web"
 ```
 
 This compares the exact imported file set, bytes and manifest. Desktop

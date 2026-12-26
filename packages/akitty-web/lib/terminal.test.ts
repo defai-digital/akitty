@@ -1167,6 +1167,45 @@ describe('Terminal', () => {
       expect(activated).toBe(false);
     });
 
+    test('read-only presses do not send orphaned drag and release reports after enabling input', async () => {
+      const term = await createIsolatedTerminal({ disableStdin: true });
+      term.open(container);
+      try {
+        term.write('\x1b[?1002h\x1b[?1006h');
+        const reports: string[] = [];
+        term.onData(data => reports.push(data));
+        const press = () => container.dispatchEvent(new MouseEvent('mousedown', { button: 0, buttons: 1 }));
+        press();
+        term.options.disableStdin = false;
+        container.dispatchEvent(new MouseEvent('mousemove', { buttons: 1 }));
+        document.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+        expect(reports).toEqual([]);
+        press();
+        document.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+        expect(reports).toHaveLength(2);
+      } finally { term.dispose(); }
+    });
+
+    test('alternate screen wheel fractions never cross read-only intervals', async () => {
+      const term = await createIsolatedTerminal();
+      term.open(container);
+      try {
+        term.write('\x1b[?1049h\x1b[?1007h');
+        const reports: string[] = [];
+        term.onData(data => reports.push(data));
+        const scroll = () => container.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
+        scroll();
+        term.options.disableStdin = true;
+        scroll();
+        scroll();
+        term.options.disableStdin = false;
+        scroll();
+        expect(reports).toEqual([]);
+        scroll();
+        expect(reports).toEqual(['\x1b[B']);
+      } finally { term.dispose(); }
+    });
+
     test('disableStdin blocks alternate screen wheel input', async () => {
       const term = await createIsolatedTerminal({ disableStdin: true });
       term.open(container);

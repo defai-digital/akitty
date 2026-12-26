@@ -154,6 +154,11 @@ export class Terminal implements ITerminalCore {
       palette: themeKeys.map(key => color(theme[key]) ?? 0) };
   }
   private handleOptionChange(key: keyof ITerminalOptions): void {
+    if (key === 'disableStdin' && this.options.disableStdin) {
+      this.mouseButtons.clear();
+      this.alternateWheelRemainder = 0;
+      return;
+    }
     if (key === 'cols' || key === 'rows') { this.resize(this.options.cols, this.options.rows); return; }
     const renderer = this.renderer; if (!renderer) return;
     if (key === 'cursorStyle') renderer.setCursorStyle(this.options.cursorStyle);
@@ -544,7 +549,7 @@ export class Terminal implements ITerminalCore {
       this.emitInput(mouseReport(button, x, y, false, engine.getMode(1006), engine.getMode(1005))); return;
     }
     if (engine.isAlternateScreen()) {
-      if (!engine.getMode(1007)) { this.alternateWheelRemainder = 0; return; }
+      if (this.options.disableStdin || !engine.getMode(1007)) { this.alternateWheelRemainder = 0; return; }
       const delta = event.deltaMode === 1 ? event.deltaY : event.deltaMode === 2 ? event.deltaY * this.rows : event.deltaY / 33;
       this.alternateWheelRemainder += delta;
       const steps = Math.trunc(this.alternateWheelRemainder);
@@ -575,7 +580,7 @@ export class Terminal implements ITerminalCore {
     }
     if (MOUSE_BUTTON_MASKS[event.button] && terminal.hasMouseTracking() && !event.shiftKey) {
       event.preventDefault(); event.stopImmediatePropagation(); this.focus();
-      if (!this.isCurrentTerminal(terminal) || !terminal.hasMouseTracking()) return;
+      if (!this.isCurrentTerminal(terminal) || this.options.disableStdin || !terminal.hasMouseTracking()) return;
       const { x, y } = this.pointer(event);
       const report = mouseReport(event.button | this.mouseModifiers(event), x, y, false, terminal.getMode(1006), terminal.getMode(1005));
       if (!report) return;
