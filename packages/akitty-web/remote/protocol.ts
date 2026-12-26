@@ -11,7 +11,7 @@ export const MAX_PANES = 16;
 export const MAX_PANE_ID = 64;
 export const MAX_RESUME_TOKEN = 128;
 export const DEFAULT_GRACE = 120;
-export const MAX_GRACE = 28800;
+export const MAX_GRACE = 259200;
 
 export type EndReason = 'stopped' | 'denied' | 'expired' | 'closed' | 'replaced' | 'error';
 

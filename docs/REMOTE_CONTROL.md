@@ -3,7 +3,7 @@
 Use a phone browser to check a running job, copy output, or type in the
 same shell you use on your Mac. Start each share on the Mac. Keep it awake
 and connected to the internet, even when the shell runs on an SSH host.
-Locking the Mac ends a share unless you choose [Keep sharing for up to 8
+Locking the Mac ends a share unless you choose [Keep sharing for up to 72
 hours](#keep-sharing-for-longer). The phone can use cellular data or a different Wi-Fi network.
 
 **What you share** includes the live screen and up to 200 lines of earlier
@@ -154,7 +154,7 @@ shells, including panes the phone could not see. If opening fails, use
 not start a replacement shell. Losing the connection, a selected pane
 exiting or a selected screen going stale ends the whole background share.
 After sleep or quit you need to pair again, and also after a lock unless
-[**Keep sharing for up to 8 hours**](#keep-sharing-for-longer) is checked.
+[**Keep sharing for up to 72 hours**](#keep-sharing-for-longer) is checked.
 
 ## See what is shared
 
@@ -351,14 +351,14 @@ once. To share again, choose **Remote Control…** for a new QR code.
 
 ### Keep sharing for longer
 
-A share ends 1 hour after pairing, or when the Mac locks or its display
-sleeps. To follow a longer job, check **Keep sharing for up to 8 hours** in
+A share ends 2 hours after pairing, or when the Mac locks or its display
+sleeps. To follow a longer job, check **Keep sharing for up to 72 hours** in
 that phone's panel. You can check it before or after you approve the phone,
 and it applies only to that share.
 
 While the option is on:
 
-- The share can last 8 hours from pairing.
+- The share can last 72 hours from pairing.
 - AkiTTY stops the Mac from going to sleep when idle. The display can still
   turn off. Closing the lid of a laptop, choosing **Sleep**, or a flat battery
   still puts the Mac to sleep and ends the share.
@@ -368,7 +368,7 @@ While the option is on:
 
 The phone can still see new output while the Mac is locked. Leave the option
 off if the phone might be out of your hands. Turning it off again restores the
-1-hour limit, so a share that is already older ends.
+2-hour limit, so a share that is already older ends.
 
 ## Stop sharing
 
@@ -387,12 +387,12 @@ happens:
 - The Mac sleeps or you switch users. This stops every phone share.
 - The Mac's display sleeps or its screen locks. This stops every phone share
   except an approved one with
-  [**Keep sharing for up to 8 hours**](#keep-sharing-for-longer) checked.
+  [**Keep sharing for up to 72 hours**](#keep-sharing-for-longer) checked.
 - You quit AkiTTY. Every phone share stops together.
 - **Stop Remote Control** in the Dock menu stops every phone share.
 - That phone disconnects before you approve it, or sends an invalid message.
 - The QR code expires before it is scanned, or that phone's session reaches its
-  1-hour limit, or 8 hours if you extended it.
+  2-hour limit, or 72 hours if you extended it.
 
 The phone then shows **Session ended**. To pair again, choose the command
 for your pane or workspace on the Mac and scan the new QR code.
@@ -521,7 +521,7 @@ share output you could not risk exposing.
 | Phones at once | Up to 4, each with its own share |
 | Phones per share | 1 |
 | Pane on more than one phone | Not allowed. A pane is on one phone at a time |
-| Session | Ends 1 hour after pairing, or 8 hours if you check **Keep sharing for up to 8 hours** |
+| Session | Ends 2 hours after pairing, or 72 hours if you check **Keep sharing for up to 72 hours** |
 | QR code | One use, valid for 5 minutes, per phone share |
 | Text | Live screen only, 10–24 px (14 px by default) |
 | Screen | Up to 4× zoom |

@@ -433,15 +433,15 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertFalse(pairing.authenticate(cookie: result.cookie + "x"))
         XCTAssertFalse(pairing.authenticate(cookie: ""))
 
-        clock.advance(3599)
+        clock.advance(2 * 3600 - 1)
         XCTAssertTrue(pairing.authenticate(cookie: result.cookie), "a sleeping phone may return until the limit")
         clock.advance(1)
         XCTAssertFalse(pairing.authenticate(cookie: result.cookie))
         pairing.extended = true
-        clock.advance(7 * 3600 - 1)
+        clock.advance(70 * 3600 - 1)
         XCTAssertTrue(pairing.authenticate(cookie: result.cookie))
         clock.advance(1)
-        XCTAssertFalse(pairing.authenticate(cookie: result.cookie), "eight hours counts from pairing")
+        XCTAssertFalse(pairing.authenticate(cookie: result.cookie), "72 hours counts from pairing")
     }
 
     func testSecureChannelMatchesTheSharedVectors() throws {
@@ -532,7 +532,7 @@ final class RemoteControlTests: XCTestCase {
 
         XCTAssertEqual(RemotePairing.cookieName, "__Host-akitty-remote")
         XCTAssertEqual(RemotePairing.setCookieHeader(value: "abc"),
-                       "__Host-akitty-remote=abc; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=28800")
+                       "__Host-akitty-remote=abc; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=259200")
         XCTAssertEqual(RemotePairing.cookieValue(named: RemotePairing.cookieName, in: RemotePairing.setCookieHeader(value: "abc")), "abc")
     }
 

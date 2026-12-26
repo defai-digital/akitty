@@ -12,9 +12,9 @@ final class RemotePairing {
     static let tokenTTL: TimeInterval = 300
     static let maxRedeemAttempts = 10
     static let ticketTTL: TimeInterval = 60
-    static let sessionLifetime: TimeInterval = 3600
+    static let sessionLifetime: TimeInterval = 2 * 3600
     /// Total limit once the user keeps a share connected.
-    static let extendedLifetime: TimeInterval = 8 * 3600
+    static let extendedLifetime: TimeInterval = 72 * 3600
     static let cookieName = "__Host-akitty-remote"
 
     enum Redeem: Equatable {

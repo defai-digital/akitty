@@ -398,9 +398,9 @@ describe('startRemoteClient', () => {
     expect(first.read(0)).toEqual({ t: 'hello', ticket: 't'.repeat(43), v: 2 });
     first.send(panesMessage());
     first.send(screenMessage());
-    first.send({ t: 'resume', token: RESUME_TOKEN, grace: 28800 });
+    first.send({ t: 'resume', token: RESUME_TOKEN, grace: 259200 });
     await vi.waitFor(() => expect(storage.data.get('akitty-remote-secret')).toBe(SECRET));
-    expect(Number(storage.data.get('akitty-remote-ends-at'))).toBeGreaterThanOrEqual(Date.now() + 28799000);
+    expect(Number(storage.data.get('akitty-remote-ends-at'))).toBeGreaterThanOrEqual(Date.now() + 259199000);
     expect(storage.data.has('akitty-remote-grace')).toBe(false);
     await wakeVisible();
     await vi.waitFor(() => expect(socket.sent).toHaveLength(4));
@@ -3027,8 +3027,8 @@ describe('startRemoteClient', () => {
     const storage = memoryStorage({
       'akitty-remote-resume': RESUME_TOKEN,
       'akitty-remote-secret': SECRET,
-      'akitty-remote-ends-at': bad === 'too far' ? String(now + 28800001) : bad,
-      'akitty-remote-grace': '28800',
+      'akitty-remote-ends-at': bad === 'too far' ? String(now + 259200001) : bad,
+      'akitty-remote-grace': '259200',
       'akitty-remote-reconnect-deadline': String(now + 99999999),
     });
     const first = setup({ noHash: true, storage });
@@ -3084,8 +3084,8 @@ describe('startRemoteClient', () => {
     vi.useFakeTimers();
     const { handle, socket, storage } = await goLive();
     socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 600 });
-    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 28800 });
-    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 28801 });
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 259200 });
+    socket.message({ t: 'resume', token: RESUME_TOKEN, grace: 259201 });
     const drop = Date.now();
     socket.closeFromServer();
     handle.dispose();
@@ -3109,7 +3109,7 @@ describe('startRemoteClient', () => {
     FakeSocket.instances[3].closeFromServer();
     window.dispatchEvent(new Event('online'));
     expect(FakeSocket.instances).toHaveLength(5);
-    vi.setSystemTime(drop + 28800000);
+    vi.setSystemTime(drop + 259200000);
     window.dispatchEvent(new Event('pageshow'));
     await expectLastTryThenEnd(root);
     expect(storage.data.size).toBe(0);

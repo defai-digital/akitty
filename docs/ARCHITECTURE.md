@@ -713,7 +713,7 @@ that crosses them:
 - **Stopping.** Stop, Deny, expiry and tunnel failure end one share. Sleep,
   session resign, quit, **Stop All Sharing** and the Dock's **Stop Remote
   Control** end all of them, including failed ones. Display sleep and screen
-  lock end every share except an approved one with **Keep sharing for up to 8
+  lock end every share except an approved one with **Keep sharing for up to 72
   hours** on, which becomes view only (see below). Quit
   stops every tunnel in parallel before any terminal closes, so it waits about
   one second in total for `cloudflared` instead of one second per share.
@@ -802,8 +802,8 @@ hello, the Mac clears `pairedAt`; the ticket-TTL check in `checkExpiry` tests
 After **Allow** the session is `.live`. Only an approved share survives a
 disconnect. Closing the owner socket, the liveness timeout below, or 60 seconds
 without an acknowledgement moves a `.live` session to
-`.reconnecting(deadline)`. The deadline is the end of the share: 1 hour after
-pairing, or 8 hours with **Keep sharing for up to 8 hours**. Phones sleep
+`.reconnecting(deadline)`. The deadline is the end of the share: 2 hours after
+pairing, or 72 hours with **Keep sharing for up to 72 hours**. Phones sleep
 within a minute or two, so there is no shorter idle or reconnect limit. The
 tunnel and listener keep running. The Mac clears `acked`, `inFlight`,
 `unackedSince`, `lastPanesMessage` and every pane's `reported` state and
@@ -825,8 +825,8 @@ Each share has one resume token generated with the same RNG and encoding as
 Remote Pairing tokens: 32 random bytes encoded as 43 base64url characters.
 When the session first becomes `.live` with a hello'd socket (after **Allow**,
 or immediately in `afterHello` if already live), the Mac sends
-`{"t":"resume","token":"…","grace":3600}`. `grace` is the number of seconds
-until the share ends, 120–28,800. The Mac repeats the message with the same
+`{"t":"resume","token":"…","grace":7200}`. `grace` is the number of seconds
+until the share ends, 120–259,200. The Mac repeats the message with the same
 token when the user changes the limit. The token stays the same for the
 whole share (no rotation), lives in `SharedState` under the lock, is compared
 in constant time, and is set to nil in `stopRuntime` and `revoke`. The
@@ -991,7 +991,7 @@ a ping and reconnects if no pong arrives within 3 seconds. The phone stops
 trying at the end of the share, computed from `grace` when it arrives, so a drop
 or reload never extends it. The user may have extended the share while the phone
 slept, so past that time a visible page keeps trying for 15 more seconds before
-it gives up. A saved time more than 8 hours ahead is not
+it gives up. A saved time more than 72 hours ahead is not
 trusted; without a valid one the phone tries for 120 seconds from page load. The
 Mac enforces its own deadline throughout. The phone checks the local deadline
 before sending a resume hello or accepting a delayed reply, even if sleep

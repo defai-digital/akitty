@@ -34,11 +34,11 @@ const parse = (value: unknown) => parseServerMessage(JSON.stringify(value));
 
 describe('parseServerMessage', () => {
   test('checks reconnect grace and input access', () => {
-    for (const grace of [120, 300, 28800]) {
+    for (const grace of [120, 300, 259200]) {
       const message = { t: 'resume', token: 'abc', grace };
       expect(parse(message)).toEqual(message);
     }
-    for (const grace of [null, '120', 119, 120.5, 28801, true]) {
+    for (const grace of [null, '120', 119, 120.5, 259201, true]) {
       expect(parse({ t: 'resume', token: 'abc', grace })).toBeNull();
     }
     for (const input of [true, false]) expect(parse({ t: 'access', input })).toEqual({ t: 'access', input });

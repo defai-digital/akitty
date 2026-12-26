@@ -3028,13 +3028,13 @@ final class RemoteShareTests: XCTestCase {
         let extended = try await readJSON(live.socket)
         XCTAssertEqual(extended["t"] as? String, "resume")
         XCTAssertEqual(extended["token"] as? String, live.resumeToken)
-        XCTAssertEqual((extended["grace"] as? NSNumber)?.intValue, 8 * 3600 - 600)
+        XCTAssertEqual((extended["grace"] as? NSNumber)?.intValue, 72 * 3600 - 600)
 
         live.socket.disconnect()
         await waitForReconnecting(live.session)
-        XCTAssertEqual(live.session.state, .reconnecting(deadline: start.addingTimeInterval(8 * 3600)))
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: start.addingTimeInterval(72 * 3600)))
         live.session.keepsConnected = false
-        XCTAssertEqual(live.session.state, .reconnecting(deadline: start.addingTimeInterval(3600)))
+        XCTAssertEqual(live.session.state, .reconnecting(deadline: start.addingTimeInterval(2 * 3600)))
 
         // The phone missed that change, so it hears the new limit when it returns.
         let back = try await openRawWebSocket(
@@ -3044,7 +3044,7 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(resumed["t"] as? String, "resumed")
         let shortened = try await readJSON(back.socket)
         XCTAssertEqual(shortened["t"] as? String, "resume")
-        XCTAssertEqual((shortened["grace"] as? NSNumber)?.intValue, 3000)
+        XCTAssertEqual((shortened["grace"] as? NSNumber)?.intValue, 2 * 3600 - 600)
 
         // Skip the panes and screen that follow a resume.
         func next(_ type: String) async throws -> [String: Any] {
@@ -3055,11 +3055,11 @@ final class RemoteShareTests: XCTestCase {
         }
         live.session.keepsConnected = true
         _ = try await next("resume")
-        clock.advance(3600)
+        clock.advance(2 * 3600)
         try await back.socket.sendText("{\"t\":\"ping\"}")
         _ = try await next("pong")
         live.session.keepsConnected = false
-        XCTAssertEqual(live.session.state, .ended(.expired), "one hour has already passed")
+        XCTAssertEqual(live.session.state, .ended(.expired), "two hours have already passed")
         _ = try await next("end")
     }
 
@@ -3141,7 +3141,7 @@ final class RemoteShareTests: XCTestCase {
         try await waitUntil { kept.state == .live && ordinary.state == .live }
         let panel = try XCTUnwrap(NSApp.windows.compactMap { $0 as? RemoteControlPanel }.first { $0.isVisible && $0.phoneNumber == 1 })
         func buttons(_ view: NSView) -> [NSButton] { (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(buttons) }
-        let keep = try XCTUnwrap(panel.contentView.map(buttons)?.first { $0.title == "Keep sharing for up to 8 hours" })
+        let keep = try XCTUnwrap(panel.contentView.map(buttons)?.first { $0.title == "Keep sharing for up to 72 hours" })
         XCTAssertEqual(keep.state, .off, "sharing past a lock is always a choice")
         XCTAssertFalse(keep.isHiddenOrHasHiddenAncestor)
         keep.performClick(nil)

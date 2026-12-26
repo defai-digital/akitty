@@ -70,7 +70,7 @@ until you click **Allow**, and stopping the share leaves the shell running.
 4. Choose **Stop Sharing** from the phone icon in the Mac menu bar when
    you finish. Closing the panel leaves an approved share active. Locking
    the Mac, putting it to sleep, or quitting AkiTTY ends all shares. To watch
-   a long job while the Mac is locked, check **Keep sharing for up to 8 hours**.
+   a long job while the Mac is locked, check **Keep sharing for up to 72 hours**.
 
 | What you want to do | Where to start |
 | --- | --- |

@@ -71,5 +71,5 @@
   <path class="secure" d="M141 380 V418 H835 V380"/>
   <rect x="316" y="406" width="344" height="24" fill="#f5f8fc"/>
   <text class="securetext" x="488" y="423" text-anchor="middle">Session encrypted between Mac and phone</text>
-  <text class="body" x="40" y="464">The QR code carries the secret for the keys. Locking the Mac ends the share unless you extend it to 8 hours.</text>
+  <text class="body" x="40" y="464">The QR code carries the secret for the keys. Locking the Mac ends the share unless you extend it to 72 hours.</text>
 </svg>

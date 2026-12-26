@@ -346,13 +346,13 @@ struct RemoteRoute: Equatable {
     var paneIDs: [String] { paneOrder }
     private(set) var selectedPaneID: String?
 
-    /// The user's choice to share for up to eight hours, including while the Mac is locked.
+    /// The user's choice to share for up to 72 hours, including while the Mac is locked.
     /// Off for every new share.
     var keepsConnected = false {
         didSet {
             guard keepsConnected != oldValue, !finished else { return }
             shared.setExtended(keepsConnected)
-            // Going back to one hour can end an older share now.
+            // Going back to two hours can end an older share now.
             checkExpiry()
             guard !finished else { return }
             if case .reconnecting = state { setState(.reconnecting(deadline: reconnectDeadline())) }

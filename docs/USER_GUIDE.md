@@ -543,7 +543,7 @@ a server log. Leave the Mac awake with AkiTTY running. Your
 phone can use a different network. Cloudflare carries the connection, and the
 screen, History and typing are encrypted between the Mac and the phone. If the
 phone sleeps, open the page again and it reconnects. To keep watching while the
-Mac is locked, check [**Keep sharing for up to 8
+Mac is locked, check [**Keep sharing for up to 72
 hours**](REMOTE_CONTROL.md#keep-sharing-for-longer) in the panel.
 
 On a phone or tablet, **Text** wraps output to fit by default, and **Screen** shows the Mac layout.
