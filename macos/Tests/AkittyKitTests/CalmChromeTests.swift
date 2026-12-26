@@ -684,10 +684,10 @@ final class CalmChromeTests: XCTestCase {
         let provider = CommandProvider()
         let ids = provider.search("").map(\.id)
         XCTAssertNil(provider.warning)
-        XCTAssertEqual(Set(ids), Set(NativeCommand.allCases), "every Rust descriptor has a native action and vice versa")
-        XCTAssertEqual(ids.count, NativeCommand.allCases.count)
+        XCTAssertEqual(ids, NativeCommand.allCases, "Rust and native commands retain one declaration order")
         for descriptor in provider.search("") {
             XCTAssertEqual(descriptor.title, descriptor.id.title, "menus and the palette use one name")
+            XCTAssertEqual(descriptor.keywords, descriptor.id.keywords, "native fallback searches the same keywords")
             XCTAssertNotNil(NSImage(systemSymbolName: descriptor.id.symbolName, accessibilityDescription: nil), descriptor.id.symbolName)
         }
     }

@@ -109,6 +109,9 @@ fn command_palette_is_bounded_deterministic_and_session_independent() {
     assert_eq!(call(json!({"op":"command_palette","query":"ｓｐｌｉｔ"}))["commands"][0]["id"], "split");
     assert_eq!(call(json!({"op":"command_palette","query":"nwtab"}))["commands"][0]["id"], "new-tab");
     assert_eq!(call(json!({"op":"command_palette","query":"side"}))["commands"][0]["id"], "split");
+    let reorder = call(json!({"op":"command_palette","query":"reorder"}));
+    assert_eq!(reorder["commands"].as_array().unwrap().iter().map(|command| command["id"].as_str().unwrap()).collect::<Vec<_>>(),
+               ["move-tab-left", "move-tab-right"]);
     assert_eq!(call(json!({"op":"command_palette","query":"🚀unknown"}))["commands"], json!([]));
     assert_eq!(response(json!({"op":"command_palette","query":"x".repeat(513)}))["ok"], false);
     assert_eq!(response(json!({"op":"command_palette","query":"split","id":1}))["ok"], false);

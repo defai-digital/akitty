@@ -46,7 +46,7 @@ const COMMANDS: &[Command] = &[
     Command { id: "check-updates", title: "Check for Updates…", shortcut: "", keywords: &["update", "version", "upgrade"] },
     Command { id: "toggle-full-screen", title: "Toggle Full Screen", shortcut: "⌃⌘F", keywords: &["fullscreen", "window", "maximize"] },
     Command { id: "remote-control", title: "Remote Control…", shortcut: "", keywords: &["phone", "mobile", "qr", "share", "tunnel", "share pane to remote control", "cloudflare"] },
-    Command { id: "add-to-phone-share", title: "Add Pane to Remote Control", shortcut: "", keywords: &["phone", "share", "remote", "pane"] },
+    Command { id: "add-to-phone-share", title: "Add Pane to Remote Control", shortcut: "", keywords: &["phone", "share", "remote", "pane", "add pane to phone share"] },
     Command { id: "share-to-another-phone", title: "Share Pane to New Remote Control Session…", shortcut: "", keywords: &["phone", "share", "remote", "second", "qr", "share pane to another phone"] },
 ];
 
@@ -63,8 +63,18 @@ pub fn search(input: &str) -> Result<Value, String> {
         let (sparse, distance) = if let Some(offset) = haystack.find(&contiguous) {
             (false, offset)
         } else {
-            let haystack = haystack.chars().collect::<Vec<_>>();
-            let Some(skipped) = alignment_score(&needle, &haystack) else { continue; };
+            let fields = std::iter::once(command.title)
+                .chain(std::iter::once(command.id))
+                .chain(command.keywords.iter().copied());
+            let mut skipped = fields.filter_map(|field| {
+                let field = normalize(field).chars().collect::<Vec<_>>();
+                alignment_score(&needle, &field)
+            }).min();
+            let terms = contiguous.split_whitespace().collect::<Vec<_>>();
+            if skipped.is_none() && terms.len() > 1 && terms.iter().all(|term| haystack.contains(term)) {
+                skipped = alignment_score(&needle, &haystack.chars().collect::<Vec<_>>());
+            }
+            let Some(skipped) = skipped else { continue; };
             (true, skipped)
         };
         ranked.push(((sparse, distance, index), command));
@@ -137,9 +147,17 @@ mod tests {
             assert_eq!(ids(query).first().map(String::as_str), Some("sound-settings"), "{query}");
         }
         assert_eq!(ids("next pane").first().map(String::as_str), Some("next-pane"));
-        assert_eq!(ids("reorder")[..2], ["move-tab-left", "move-tab-right"]);
+        assert_eq!(ids("bell"), ["sound-settings"]);
+        assert_eq!(ids("side"), ["split"]);
+        assert_eq!(ids("reorder"), ["move-tab-left", "move-tab-right"]);
         assert_eq!(ids("move tab right")[0], "move-tab-right");
         assert_eq!(ids("quick").first().map(String::as_str), Some("quick-terminal"));
+        for (query, id) in [("sound mute", "sound-settings"), ("settings profiles", "settings")] {
+            assert_eq!(ids(query).first().map(String::as_str), Some(id), "{query}");
+        }
+        for (query, id) in [("remote qr", "remote-control"), ("qt", "quick-terminal"), ("cp", "close-pane"), ("rc", "remote-control")] {
+            assert!(ids(query).contains(&id.to_owned()), "{query}");
+        }
     }
 
     #[test]

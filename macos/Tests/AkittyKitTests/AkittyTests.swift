@@ -167,8 +167,27 @@ final class AkittyTests: XCTestCase {
     @MainActor func testCommandProviderFailureFallsBackToNativeCommands() {
         let commands = CommandProvider { _ in throw AkittyError.core("test") }
         XCTAssertEqual(commands.search("split").first?.id,.split)
+        XCTAssertEqual(commands.search("phone").map(\.id), [.remoteControl, .addToPhoneShare, .shareToAnotherPhone])
+        XCTAssertEqual(commands.search("another phone").map(\.id), [.shareToAnotherPhone])
+        XCTAssertEqual(commands.search("share pane to remote control").first?.id, .remoteControl)
+        XCTAssertEqual(commands.search("add pane to phone share").map(\.id), [.addToPhoneShare])
+        XCTAssertEqual(commands.search("reorder").map(\.id), [.moveTabLeft, .moveTabRight])
+        XCTAssertEqual(commands.search("bell").map(\.id), [.soundSettings])
+        XCTAssertEqual(commands.search("cloudflare").map(\.id), [.remoteControl])
         XCTAssertNotNil(commands.warning)
         XCTAssertEqual(commands.search("").count,NativeCommand.allCases.count)
+    }
+    @MainActor func testNativeCommandFallbackMatchesRustRanking() {
+        let rust = CommandProvider(), fallback = CommandProvider { _ in throw AkittyError.core("test") }
+        var queries = ["", "phone", "another phone", "share pane to remote control", "add pane to phone share",
+                       "reorder", "bell", "side", "sound mute", "settings profiles", "remote qr", "qt", "cp", "rc",
+                       "nwtab", "ｓｐｌｉｔ", "\u{0} split \u{2028}", "cloudflare", "🚀unknown"]
+        queries.append(String(repeating: "q", count: 64) + "\u{301}split")
+        for query in queries {
+            XCTAssertEqual(fallback.search(query).map(\.id), rust.search(query).map(\.id), query)
+        }
+        XCTAssertNotNil(fallback.warning)
+        XCTAssertNil(rust.warning)
     }
     @MainActor func testMalformedCommandResponsesFallBack() {
         for response in ["null", "{}"] {

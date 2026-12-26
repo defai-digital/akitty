@@ -80,9 +80,11 @@ selects the request. Session operations use the nonreused integer `id` returned 
 UTF-8 bytes; ranking uses its first 128 Unicode scalar values after replacing
 control/line-separator characters with spaces, trimming, NFKC normalization, and
 lowercasing. Contiguous matches outrank sparse ordered-character matches.
-Earlier contiguous matches and fewer skips in sparse matches rank higher.
-The searchable text includes the title, command ID, and keywords. Equal scores
-retain declaration order. An empty query returns the complete catalog. The host
+Sparse matches stay within one title, command ID, or keyword field unless every
+whitespace-separated query term has a contiguous match. Earlier contiguous
+matches and fewer skips in sparse matches rank higher. The searchable text
+includes the title, command ID, and keywords. Equal scores retain declaration
+order. An empty query returns the complete catalog. The host
 must validate the closed command IDs before dispatching an action.
 The catalog includes `move-tab-left` and `move-tab-right` with empty default
 shortcuts. The host checks which moves are available for the selected tab.

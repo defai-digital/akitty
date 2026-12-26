@@ -5,8 +5,8 @@ public enum NativeCommand: String, CaseIterable, Codable {
     case copy, paste, find, findNext = "find-next", findPrevious = "find-previous", findAll = "find-all"
     case fontIncrease = "font-increase", fontDecrease = "font-decrease", fontReset = "font-reset"
     case agentOverview = "agent-overview"
-    case nextTab = "next-tab", previousTab = "previous-tab", nextPane = "next-pane", previousPane = "previous-pane"
-    case moveTabLeft = "move-tab-left", moveTabRight = "move-tab-right"
+    case nextTab = "next-tab", previousTab = "previous-tab", moveTabLeft = "move-tab-left", moveTabRight = "move-tab-right"
+    case nextPane = "next-pane", previousPane = "previous-pane"
     case restartTerminal = "restart-terminal", quickTerminal = "quick-terminal", settings, soundSettings = "sound-settings", saveLayout = "save-layout"
     case reclaimControl = "reclaim-control", resumeAgent = "resume-agent", agentIntegrations = "agent-integrations"
     case agentTimeline = "agent-timeline", checkUpdates = "check-updates", toggleFullScreen = "toggle-full-screen"
@@ -55,6 +55,43 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .remoteControl: return "Remote Control…"
         case .addToPhoneShare: return "Add Pane to Remote Control"
         case .shareToAnotherPhone: return "Share Pane to New Remote Control Session…"
+        }
+    }
+    var keywords: [String] {
+        switch self {
+        case .newWindow, .newTab: return ["terminal", "shell"]
+        case .split: return ["vertical", "side by side"]
+        case .closePane: return ["close", "shell"]
+        case .copy: return ["clipboard", "shell"]
+        case .paste: return ["clipboard"]
+        case .find: return ["search", "history"]
+        case .findNext: return ["search", "next"]
+        case .findPrevious: return ["search", "previous"]
+        case .findAll: return ["search", "all", "tabs", "windows"]
+        case .fontIncrease: return ["zoom", "larger"]
+        case .fontDecrease: return ["zoom", "smaller"]
+        case .fontReset: return ["zoom", "default"]
+        case .agentOverview: return ["agents", "control", "reclaim", "sessions"]
+        case .nextTab: return ["tab", "switch", "right"]
+        case .previousTab: return ["tab", "switch", "left"]
+        case .moveTabLeft: return ["tab", "reorder", "earlier"]
+        case .moveTabRight: return ["tab", "reorder", "later"]
+        case .nextPane: return ["split", "pane", "switch", "right"]
+        case .previousPane: return ["split", "pane", "switch", "left"]
+        case .restartTerminal: return ["reset", "relaunch", "shell"]
+        case .quickTerminal: return ["dropdown", "hotkey", "global"]
+        case .settings: return ["preferences", "font", "theme", "colours", "colors", "profiles"]
+        case .soundSettings: return ["bell", "beep", "alert", "audio", "mute", "silent", "quiet"]
+        case .saveLayout: return ["workspace", "session", "restore"]
+        case .reclaimControl: return ["agent", "lease", "input", "control"]
+        case .resumeAgent: return ["agent", "conversation", "continue"]
+        case .agentIntegrations: return ["agent", "hooks", "mcp", "setup", "install"]
+        case .agentTimeline: return ["agent", "events", "log", "history"]
+        case .checkUpdates: return ["update", "version", "upgrade"]
+        case .toggleFullScreen: return ["fullscreen", "window", "maximize"]
+        case .remoteControl: return ["phone", "mobile", "qr", "share", "tunnel", "share pane to remote control", "cloudflare"]
+        case .addToPhoneShare: return ["phone", "share", "remote", "pane", "add pane to phone share"]
+        case .shareToAnotherPhone: return ["phone", "share", "remote", "second", "qr", "share pane to another phone"]
         }
     }
     /// The SF Symbol the command palette shows beside the command.
@@ -109,6 +146,60 @@ private struct CommandEnvelope: Codable { let version: Int; let commands: [Comma
     public private(set) var warning: String?
     public init() { request = CoreBridge.call }
     init(request: @escaping ([String: Any]) throws -> Data) { self.request = request }
+    private static func normalize(_ input: String) -> String {
+        let scalars = input.unicodeScalars.map { scalar -> UnicodeScalar in
+            switch scalar.value {
+            case 0...0x1f, 0x7f...0x9f, 0x2028, 0x2029: return " "
+            default: return scalar
+            }
+        }
+        return String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCompatibilityMapping.lowercased()
+    }
+    private static func alignmentScore(needle: [UnicodeScalar], haystack: [UnicodeScalar]) -> Int? {
+        guard !haystack.isEmpty else { return nil }
+        var previous = Array(repeating: 0, count: haystack.count + 1)
+        for wanted in needle {
+            var current = Array(repeating: Int.max, count: haystack.count + 1)
+            for column in 1...haystack.count {
+                if current[column - 1] != Int.max { current[column] = current[column - 1] + 1 }
+                if haystack[column - 1] == wanted { current[column] = min(current[column], previous[column - 1]) }
+            }
+            previous = current
+        }
+        guard let score = previous.min(), score != Int.max else { return nil }
+        return score
+    }
+    private static func nativeSearch(_ query: String) -> [CommandDescriptor] {
+        let needle = Array(normalize(query).unicodeScalars.prefix(128))
+        let contiguous = String(String.UnicodeScalarView(needle))
+        let terms = contiguous.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var ranked: [(command: NativeCommand, sparse: Bool, distance: Int, index: Int)] = []
+        for (index, command) in NativeCommand.allCases.enumerated() {
+            if needle.isEmpty {
+                ranked.append((command, false, 0, index)); continue
+            }
+            let fields = ([command.title, command.rawValue] + command.keywords).map(normalize)
+            let searchable = fields.joined(separator: " ")
+            if let match = searchable.range(of: contiguous) {
+                let distance = searchable.utf8.distance(from: searchable.utf8.startIndex, to: match.lowerBound)
+                ranked.append((command, false, distance, index)); continue
+            }
+            var skipped = fields.compactMap { alignmentScore(needle: needle, haystack: Array($0.unicodeScalars)) }.min()
+            if skipped == nil && terms.count > 1 && terms.allSatisfy({ searchable.contains($0) }) {
+                skipped = alignmentScore(needle: needle, haystack: Array(searchable.unicodeScalars))
+            }
+            if let skipped { ranked.append((command, true, skipped, index)) }
+        }
+        ranked.sort {
+            if $0.sparse != $1.sparse { return !$0.sparse }
+            if $0.distance != $1.distance { return $0.distance < $1.distance }
+            return $0.index < $1.index
+        }
+        return ranked.map {
+            CommandDescriptor(id: $0.command, title: $0.command.title, shortcut: "", keywords: $0.command.keywords)
+        }
+    }
     public static func decode(_ data: Data) throws -> [CommandDescriptor] {
         guard data.count <= 65536 else { throw AkittyError.core("Palette response too large") }
         let envelope = try JSONDecoder().decode(CommandEnvelope.self, from: data)
@@ -135,9 +226,7 @@ private struct CommandEnvelope: Codable { let version: Int; let commands: [Comma
             return entries
         } catch {
             warning = "Rust command ranking unavailable; using native commands."
-            return NativeCommand.allCases.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }.map {
-                CommandDescriptor(id: $0, title: $0.title, shortcut: "", keywords: [])
-            }
+            return Self.nativeSearch(query)
         }
     }
 }
