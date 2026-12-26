@@ -70,6 +70,10 @@ final class AccessibilityTests: XCTestCase {
             return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                 timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         }
+        for (col, expected) in [1, 1, 2, 2, 4].enumerated() {
+            let point = try event(.leftMouseDown, col + 1).locationInWindow
+            XCTAssertEqual(terminal.characterIndex(for: window.convertPoint(toScreen: point)), expected)
+        }
         for (start, end, expected, offset) in [(2, 5, "中🙂e\u{301}", 1), (5, 2, "中🙂e\u{301}", 1),
                                                (4, 4, "🙂", 2), (3, 3, "🙂", 2), (5, 5, "e\u{301}", 4)] {
             let revision = try XCTUnwrap(terminal.snapshot?.revision)

@@ -71,6 +71,11 @@ enum RemoteScreen {
                 continue
             }
             let row = cell.row - rowOffset
+            // The phone expands each wide cell itself. Its empty spacer would
+            // overwrite the continuation and add a blank to reader text.
+            if cell.text.isEmpty, let lead = perRow[row].last, lead.col + 1 == cell.col, lead.attrs & 16 != 0 {
+                continue
+            }
             var attrs = 0
             if cell.bold { attrs |= 1 }
             if cell.italic { attrs |= 2 }

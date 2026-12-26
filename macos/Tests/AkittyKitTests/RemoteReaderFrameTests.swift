@@ -53,6 +53,18 @@ final class RemoteReaderFrameTests: XCTestCase {
         (value as? [Any])?.compactMap { intValue($0) }
     }
 
+    func testWideGlyphReservesItsSecondColumnOnThePhone() throws {
+        let session = try TerminalSession(cols: 10, rows: 3, headless: true)
+        defer { try? session.close() }
+        _ = try session.call("feed", ["text": "界🙂x"])
+        let snapshot = try XCTUnwrap(session.snapshot())
+        let rows = RemoteScreen.encodedRows(snapshot, appearance: .standard)
+        // The phone creates the continuation from the wide flag. Sending another
+        // cell there overwrites it with a space and shifts the reader text.
+        XCTAssertEqual(rows.cells[0].map(\.col), [0, 2, 4])
+        XCTAssertEqual(rows.cells[0].map { $0.attrs & 16 }, [16, 16, 0])
+    }
+
     func testFullFrameCarriesWrappedAndAlternateOnlyWhenSet() throws {
         let plain = try frameObject(try snapshot())
         XCTAssertNil(plain["wrapped"])

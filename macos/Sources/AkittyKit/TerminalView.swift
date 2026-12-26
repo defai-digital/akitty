@@ -1487,8 +1487,11 @@ struct RenderReuse: Equatable {
     public func characterIndex(for point: NSPoint) -> Int {
         guard let window else { return 0 }
         let local = convert(window.convertPoint(fromScreen: point), from: nil)
-        let cell = position(local)
-        return snapshot?.textOffset(row: cell.0, col: cell.1) ?? 0
+        guard let snapshot else { return 0 }
+        let (row, col) = position(local)
+        // A hit on the spacer belongs to the same character as the wide lead.
+        let trailingHalf = col > 0 && snapshot.cells(in: row).contains { $0.col == col - 1 && $0.wide }
+        return snapshot.textOffset(row: row, col: trailingHalf ? col - 1 : col)
     }
     private func position(_ point: NSPoint) -> (Int, Int) {
         Self.cell(at: point, cellSize: cellSize, rows: snapshot?.rows ?? 1, cols: snapshot?.cols ?? 1)
