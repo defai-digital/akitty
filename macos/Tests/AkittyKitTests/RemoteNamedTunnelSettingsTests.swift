@@ -51,7 +51,9 @@ private struct AXNode {
 }
 
 private enum NamedTunnelAX {
-    nonisolated static func nodes(window title: String) -> [AXNode]? {
+    /// Reads this process's own tree, which AppKit answers on the calling thread. SwiftUI's nested
+    /// label lookups overflow the small stack of a background task and race with layout there.
+    @MainActor static func nodes(window title: String) -> [AXNode]? {
         let app = AXUIElementCreateApplication(getpid())
         AXUIElementSetMessagingTimeout(app, 5)
         func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
@@ -120,7 +122,7 @@ private enum NamedTunnelAX {
         defer { window.close() }
         var nodes: [AXNode] = []
         for _ in 0..<40 {
-            nodes = await Task.detached { NamedTunnelAX.nodes(window: title) }.value ?? []
+            nodes = NamedTunnelAX.nodes(window: title) ?? []
             if condition(nodes) { break }
             try await Task.sleep(nanoseconds: 100_000_000)
         }
