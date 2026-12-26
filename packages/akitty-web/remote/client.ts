@@ -1195,7 +1195,9 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     let target = reader.element.querySelector<HTMLElement>('.remote-reader-cursor');
     if (!target) {
       const cursor = buffer.getCursor();
-      for (const line of reader.element.querySelectorAll<HTMLElement>('.remote-reader-line')) {
+      const lines = reader.element.querySelectorAll<HTMLElement>('.remote-reader-line');
+      for (let index = 0; index < lines.length; index++) {
+        const line = lines.item(index);
         const first = Number(line.dataset.firstRow);
         const last = Number(line.dataset.lastRow);
         if (Number.isFinite(first) && Number.isFinite(last) && cursor.y >= first && cursor.y <= last) {
