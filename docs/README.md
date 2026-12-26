@@ -8,8 +8,14 @@ Read the [latest published release notes](https://github.com/defai-digital/akitt
 
 ## Remote Control
 
-- [Pair a phone with an open terminal](REMOTE_CONTROL.md#share-a-pane) or [share a detached workspace](REMOTE_CONTROL.md#share-a-detached-workspace).
-- [Choose panes for each phone](REMOTE_CONTROL.md#choose-panes-and-phones) and [switch between Single, Split, and Grid](REMOTE_CONTROL.md#switch-panes).
+On the Mac, open **Shell** and choose the command for your session.
+
+- [Share Pane to Remote Control…](REMOTE_CONTROL.md#share-a-pane) pairs a phone with the focused pane.
+- [Add Pane to Remote Control](REMOTE_CONTROL.md#choose-panes-and-phones) shares another pane with a connected phone.
+- [Share Pane to New Remote Control Session…](REMOTE_CONTROL.md#choose-panes-and-phones) pairs another phone.
+- [Share Detached Workspace to Remote Control…](REMOTE_CONTROL.md#share-a-detached-workspace) shares selected panes on this Mac or an SSH host while the window stays closed.
+
+- [Switch between Single, Split, and Grid](REMOTE_CONTROL.md#switch-panes).
 - [Reconnect after a drop](REMOTE_CONTROL.md#reconnect-after-a-drop), [stop sharing](REMOTE_CONTROL.md#stop-sharing), or [troubleshoot the tunnel](REMOTE_CONTROL.md#troubleshooting).
 
 ## Use the app

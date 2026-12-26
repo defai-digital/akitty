@@ -256,7 +256,7 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertFalse(mark.canBecomeKeyView)
         XCTAssertTrue(mark.isAccessibilityElement())
         XCTAssertEqual(mark.accessibilityRole(), .image)
-        XCTAssertEqual(mark.accessibilityLabel(), "Shared with phone")
+        XCTAssertEqual(mark.accessibilityLabel(), "Shared via Remote Control")
         pane.accessibilityDisplayChanged()
         pane.sharedWithPhone = false
         XCTAssertTrue(mark.isHidden)
@@ -270,11 +270,11 @@ final class RemoteControlStatusTests: XCTestCase {
         chip.frame = NSRect(x: 0, y: 0, width: 240, height: 32)
         chip.layoutSubtreeIfNeeded()
         XCTAssertTrue(chip.sharedMark.isHidden)
-        XCTAssertFalse(chip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertFalse(chip.accessibilityLabel()?.contains("shared via Remote Control") == true)
         chip.sharedWithPhone = true
         chip.layoutSubtreeIfNeeded()
         XCTAssertFalse(chip.sharedMark.isHidden)
-        XCTAssertTrue(chip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertTrue(chip.accessibilityLabel()?.contains("shared via Remote Control") == true)
         XCTAssertFalse(chip.sharedMark.frame.intersects(chip.activityMark.frame))
         XCTAssertFalse(chip.sharedMark.frame.intersects(chip.closeButton.frame))
         let shortcut = try XCTUnwrap(chip.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "⌘1" })
@@ -290,14 +290,14 @@ final class RemoteControlStatusTests: XCTestCase {
         chip.frame = NSRect(x: 0, y: 0, width: 56, height: 32)
         chip.layoutSubtreeIfNeeded()
         XCTAssertTrue(chip.sharedMark.isHidden)
-        XCTAssertTrue(chip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertTrue(chip.accessibilityLabel()?.contains("shared via Remote Control") == true)
         chip.frame.size.width = 240
         chip.layoutSubtreeIfNeeded()
         XCTAssertFalse(chip.sharedMark.isHidden)
         chip.sharedWithPhone = false
         chip.layoutSubtreeIfNeeded()
         XCTAssertTrue(chip.sharedMark.isHidden)
-        XCTAssertFalse(chip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertFalse(chip.accessibilityLabel()?.contains("shared via Remote Control") == true)
     }
 
     @MainActor func testShareMarksSharedPaneTabAndLeavesUnsharedTabAlone() async throws {
@@ -328,7 +328,7 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertFalse(paneA.sharedMark.isHidden)
         XCTAssertTrue(sharedChip.sharedWithPhone)
         XCTAssertFalse(sharedChip.sharedMark.isHidden)
-        XCTAssertTrue(sharedChip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertTrue(sharedChip.accessibilityLabel()?.contains("shared via Remote Control") == true)
         XCTAssertFalse(paneB.sharedWithPhone)
         XCTAssertTrue(paneB.sharedMark.isHidden)
         XCTAssertFalse(unsharedChip.sharedWithPhone)
@@ -336,7 +336,7 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertEqual(unsharedChip.label, beforeLabel)
         XCTAssertEqual(unsharedChip.accessibilityLabel(), beforeAccessibility)
         XCTAssertEqual(unsharedChip.frame, beforeFrame)
-        XCTAssertFalse(unsharedChip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertFalse(unsharedChip.accessibilityLabel()?.contains("shared via Remote Control") == true)
 
         // Starting from another pane during a share only shows the panel.
         controller.start(for: paneB.terminal, anchor: nil)
@@ -351,7 +351,7 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertTrue(paneB.sharedWithPhone)
         XCTAssertFalse(paneB.sharedMark.isHidden)
         XCTAssertTrue(unsharedChip.sharedWithPhone)
-        XCTAssertTrue(unsharedChip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertTrue(unsharedChip.accessibilityLabel()?.contains("shared via Remote Control") == true)
         XCTAssertFalse(controller.canAdd(paneB.terminal))
         XCTAssertFalse(controller.canAdd(paneA.terminal))
 
@@ -363,8 +363,8 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertTrue(paneB.sharedMark.isHidden)
         XCTAssertFalse(sharedChip.sharedWithPhone)
         XCTAssertFalse(unsharedChip.sharedWithPhone)
-        XCTAssertFalse(sharedChip.accessibilityLabel()?.contains("shared with phone") == true)
-        XCTAssertFalse(unsharedChip.accessibilityLabel()?.contains("shared with phone") == true)
+        XCTAssertFalse(sharedChip.accessibilityLabel()?.contains("shared via Remote Control") == true)
+        XCTAssertFalse(unsharedChip.accessibilityLabel()?.contains("shared via Remote Control") == true)
     }
 
     @MainActor func testMarkersFollowSplitNewTabAndTransfer() async throws {
@@ -494,14 +494,14 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertEqual(controller.activeShares.count, 2)
         XCTAssertTrue(paneA.sharedWithPhone)
         XCTAssertEqual(paneA.sharedPhoneNumber, 1)
-        XCTAssertEqual(paneA.sharedMark.accessibilityLabel(), "Shared with Phone 1")
+        XCTAssertEqual(paneA.sharedMark.accessibilityLabel(), "Shared via Remote Control on Phone 1")
         XCTAssertTrue(paneB.sharedWithPhone)
         XCTAssertEqual(paneB.sharedPhoneNumber, 2)
-        XCTAssertEqual(paneB.sharedMark.accessibilityLabel(), "Shared with Phone 2")
+        XCTAssertEqual(paneB.sharedMark.accessibilityLabel(), "Shared via Remote Control on Phone 2")
         let chip = try XCTUnwrap(window.tabChips.first)
         XCTAssertTrue(chip.sharedWithPhone)
         XCTAssertEqual(chip.sharedPhoneNumbers, [1, 2])
-        XCTAssertTrue(chip.accessibilityLabel()?.contains(", shared with Phone 1 and Phone 2") == true)
+        XCTAssertTrue(chip.accessibilityLabel()?.contains(", shared via Remote Control on Phone 1 and Phone 2") == true)
 
         let first = try XCTUnwrap(controller.shares.first)
         controller.stop(first)
@@ -510,10 +510,10 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertTrue(paneA.sharedMark.isHidden)
         XCTAssertTrue(paneB.sharedWithPhone)
         XCTAssertNil(paneB.sharedPhoneNumber)
-        XCTAssertEqual(paneB.sharedMark.accessibilityLabel(), "Shared with phone")
+        XCTAssertEqual(paneB.sharedMark.accessibilityLabel(), "Shared via Remote Control")
         XCTAssertTrue(chip.sharedWithPhone)
         XCTAssertEqual(chip.sharedPhoneNumbers, [])
-        XCTAssertTrue(chip.accessibilityLabel()?.contains(", shared with phone") == true)
+        XCTAssertTrue(chip.accessibilityLabel()?.contains(", shared via Remote Control") == true)
         XCTAssertFalse(chip.accessibilityLabel()?.contains("Phone 1") == true)
     }
 }

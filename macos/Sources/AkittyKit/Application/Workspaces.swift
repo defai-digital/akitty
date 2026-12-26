@@ -279,8 +279,8 @@ extension AkittyApplication {
         let hostField = Self.workspaceField("SSH host (blank for this Mac)", identifier: "workspace-host")
         let prompt = NSAlert()
         prompt.window.identifier = NSUserInterfaceItemIdentifier("background-host")
-        prompt.messageText = "Share Detached Workspace"
-        prompt.informativeText = "Choose the machine running your workspace. You have two minutes to finish setup."
+        prompt.messageText = "Share Detached Workspace to Remote Control"
+        prompt.informativeText = "Your phone can control selected panes while the workspace window stays closed. Leave the SSH host blank for this Mac or enter the host where the detached workspace runs. You have two minutes to finish setup."
         Self.workspaceFields([hostField], in: prompt)
         prompt.window.initialFirstResponder = hostField
         prompt.addButton(withTitle: "List Workspaces")

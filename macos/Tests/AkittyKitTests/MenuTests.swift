@@ -73,8 +73,8 @@ final class MenuTests: XCTestCase {
                 submenu("New Window with Profile"), submenu("New Tab with Profile"), sep,
                 item("Split Pane", "d", [.command]), item("Close Pane", "w", [.command]),
                 item("Restart Terminal", "r", [.command, .shift]), sep,
-                item("Share Pane to Phone…"), item("Share Pane to Another Phone…", hidden: true), item("Show Remote Control…", hidden: true), item("Stop Sharing", hidden: true),
-                item("Share Detached Workspace…"), sep,
+                item("Share Pane to Remote Control…"), item("Share Pane to New Remote Control Session…", hidden: true), item("Show Remote Control…", hidden: true), item("Stop Sharing", hidden: true),
+                item("Share Detached Workspace to Remote Control…"), sep,
                 item("New Workspace…"), item("Attach Workspace…"),
                 submenu("Current Workspace", [
                     item("Split Workspace Pane Below"),
@@ -192,7 +192,7 @@ final class MenuTests: XCTestCase {
 
         focus(windowB, paneB)
         XCTAssertTrue(refresh())
-        XCTAssertEqual(share.title, "Share Pane to Phone…")
+        XCTAssertEqual(share.title, "Share Pane to Remote Control…")
         XCTAssertNil(share.toolTip)
         XCTAssertTrue(show.isHidden); XCTAssertTrue(stop.isHidden)
         XCTAssertEqual(show.title, "Show Remote Control…"); XCTAssertEqual(stop.title, "Stop Sharing")
@@ -203,7 +203,7 @@ final class MenuTests: XCTestCase {
         app.keyTerminalWindow = { windowB }
         focus(windowB, paneB)
         XCTAssertTrue(refresh())
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         XCTAssertFalse(show.isHidden); XCTAssertFalse(stop.isHidden)
         XCTAssertNil(share.toolTip)
         XCTAssertTrue(app.validateMenuItem(show)); XCTAssertTrue(app.validateMenuItem(stop))
@@ -216,7 +216,7 @@ final class MenuTests: XCTestCase {
         app.keyTerminalWindow = { windowA }
         focus(windowA, paneA)
         XCTAssertFalse(refresh())
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         XCTAssertNotNil(share.toolTip)
 
         controller.stop()
@@ -224,7 +224,7 @@ final class MenuTests: XCTestCase {
         app.keyTerminalWindow = { windowB }
         focus(windowB, paneB)
         XCTAssertTrue(refresh())
-        XCTAssertEqual(share.title, "Share Pane to Phone…")
+        XCTAssertEqual(share.title, "Share Pane to Remote Control…")
         XCTAssertTrue(show.isHidden); XCTAssertTrue(stop.isHidden)
         let dockAfter = try XCTUnwrap(app.applicationDockMenu(NSApp))
         XCTAssertFalse(dockAfter.items.contains { $0.title == "Stop Remote Control" })
@@ -252,7 +252,7 @@ final class MenuTests: XCTestCase {
         controller.start(for: terminal, anchor: nil)
         XCTAssertTrue(controller.isActive)
         shell.delegate?.menuNeedsUpdate?(shell)
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         XCTAssertFalse(app.validateMenuItem(share))
         XCTAssertNotNil(share.toolTip)
         XCTAssertFalse(show.isHidden); XCTAssertFalse(stop.isHidden)
@@ -292,7 +292,7 @@ final class MenuTests: XCTestCase {
         focus(windowB, paneB)
         shell.delegate?.menuNeedsUpdate?(shell)
         XCTAssertTrue(app.validateMenuItem(share))
-        XCTAssertEqual(share.title, "Share Pane to Phone…")
+        XCTAssertEqual(share.title, "Share Pane to Remote Control…")
 
         // A stale Share choice made during a share only shows the panel.
         controller.start(for: paneA, anchor: nil)
@@ -306,7 +306,7 @@ final class MenuTests: XCTestCase {
         focus(windowB, paneB)
         shell.delegate?.menuNeedsUpdate?(shell)
         XCTAssertTrue(app.validateMenuItem(share))
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         controller.stop()
         focus(windowB, paneB)
         app.sharePaneToPhone(share)
@@ -318,7 +318,7 @@ final class MenuTests: XCTestCase {
         focus(windowB, paneB)
         shell.delegate?.menuNeedsUpdate?(shell)
         XCTAssertTrue(app.validateMenuItem(share))
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         app.showRemoteControl(show)
         XCTAssertEqual(controller.sharedPaneCount, 1)
         XCTAssertFalse(controller.isSharing(paneB))
@@ -439,14 +439,14 @@ final class MenuTests: XCTestCase {
         }
         app.makeMenu()
         let shell = try shellMenu()
-        XCTAssertEqual(shell.item(withTitle: "Share Pane to Another Phone…")?.isHidden, true)
+        XCTAssertEqual(shell.item(withTitle: "Share Pane to New Remote Control Session…")?.isHidden, true)
 
         controller.start(for: paneA, anchor: nil)
         app.keyTerminalWindow = { windowB }
         focus(windowB, paneC)
         shell.delegate?.menuNeedsUpdate?(shell)
-        let another = try XCTUnwrap(shell.item(withTitle: "Share Pane to Another Phone…"))
-        let share = try XCTUnwrap(shell.items.first { $0.title == "Add Pane to Phone Share" })
+        let another = try XCTUnwrap(shell.item(withTitle: "Share Pane to New Remote Control Session…"))
+        let share = try XCTUnwrap(shell.items.first { $0.title == "Add Pane to Remote Control" })
         XCTAssertEqual(shell.index(of: another), shell.index(of: share) + 1)
         XCTAssertEqual(another.action, #selector(AkittyApplication.sharePaneToAnotherPhone(_:)))
         XCTAssertTrue(app.validateMenuItem(another))
@@ -469,7 +469,7 @@ final class MenuTests: XCTestCase {
         focus(windowB, paneB)
         shell.delegate?.menuNeedsUpdate?(shell)
 
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         XCTAssertEqual(share.submenu?.items.map(\.title), ["Phone 1", "Phone 2"])
         let show = try XCTUnwrap(shell.items.first { $0.title == "Show Remote Control…" })
         XCTAssertEqual(show.submenu?.items.map(\.title), ["Phone 1", "Phone 2"])
@@ -514,7 +514,7 @@ final class MenuTests: XCTestCase {
         XCTAssertFalse(controller.isSharing(paneC))
 
         shell.delegate?.menuNeedsUpdate?(shell)
-        XCTAssertEqual(share.title, "Add Pane to Phone Share")
+        XCTAssertEqual(share.title, "Add Pane to Remote Control")
         XCTAssertTrue(share.submenu == nil)
         XCTAssertEqual(share.action, #selector(AkittyApplication.sharePaneToPhone(_:)))
         XCTAssertTrue(show.submenu == nil)
@@ -523,7 +523,7 @@ final class MenuTests: XCTestCase {
         XCTAssertTrue(stop.submenu == nil)
         XCTAssertEqual(stop.action, #selector(AkittyApplication.stopRemoteControl(_:)))
         XCTAssertFalse(stop.isHidden)
-        let restoredAnother = try XCTUnwrap(shell.item(withTitle: "Share Pane to Another Phone…"))
+        let restoredAnother = try XCTUnwrap(shell.item(withTitle: "Share Pane to New Remote Control Session…"))
         XCTAssertEqual(restoredAnother.action, #selector(AkittyApplication.sharePaneToAnotherPhone(_:)))
     }
 
@@ -555,7 +555,7 @@ final class MenuTests: XCTestCase {
         let shell = try shellMenu()
         focus(window, terminals[4])
         shell.delegate?.menuNeedsUpdate?(shell)
-        let another = try XCTUnwrap(shell.item(withTitle: "Share Pane to Another Phone…"))
+        let another = try XCTUnwrap(shell.item(withTitle: "Share Pane to New Remote Control Session…"))
         XCTAssertFalse(app.validateMenuItem(another))
         XCTAssertNotNil(another.toolTip)
     }

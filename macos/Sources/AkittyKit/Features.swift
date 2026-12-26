@@ -53,8 +53,8 @@ public enum NativeCommand: String, CaseIterable, Codable {
         case .checkUpdates: return "Check for Updates…"
         case .toggleFullScreen: return "Toggle Full Screen"
         case .remoteControl: return "Remote Control…"
-        case .addToPhoneShare: return "Add Pane to Phone Share"
-        case .shareToAnotherPhone: return "Share Pane to Another Phone…"
+        case .addToPhoneShare: return "Add Pane to Remote Control"
+        case .shareToAnotherPhone: return "Share Pane to New Remote Control Session…"
         }
     }
     /// The SF Symbol the command palette shows beside the command.

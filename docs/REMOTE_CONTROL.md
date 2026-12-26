@@ -19,9 +19,10 @@ Check for sensitive output before you select a pane.
 
 | Where is the shell? | On the Mac | When you finish |
 | --- | --- | --- |
-| Open in a window, including an attached workspace | [Share a pane](#share-a-pane). Add or remove panes while connected. | **Stop Sharing** leaves the window open. Detaching removes that workspace’s panes from the phone. |
-| Running in a detached workspace | [Share a detached workspace](#share-a-detached-workspace). Choose the panes before pairing. | **Stop Sharing** leaves the workspace detached. **Open on Mac** brings back all its panes. |
-| Already sharing with another phone | [Choose panes and phones](#choose-panes-and-phones). Start a separate share with an unshared pane. | Stop one phone from the menu bar or choose **Stop All Sharing**. |
+| Open in a window, including an attached workspace | [Shell → Share Pane to Remote Control…](#share-a-pane) | **Stop Sharing** leaves the window open. Detaching removes that workspace’s panes from the phone. |
+| Open in another pane for the same phone | [Shell → Add Pane to Remote Control](#choose-panes-and-phones) | Uncheck the pane in **Shared panes** to remove it. |
+| Open in an unshared pane for a second phone | [Shell → Share Pane to New Remote Control Session…](#choose-panes-and-phones) | Stop one phone from the menu bar or choose **Stop All Sharing**. |
+| Running in a detached workspace on this Mac or an SSH host | [Shell → Share Detached Workspace to Remote Control…](#share-a-detached-workspace) | **Stop Sharing** leaves the workspace detached. **Open on Mac** brings back all its panes. |
 
 ## First connection
 
@@ -52,7 +53,7 @@ for one phone.
 ## Share a pane
 
 1. Click in the terminal pane you want to use from the phone.
-2. Choose **Shell → Share Pane to Phone…**. You can also press **⇧⌘P**, type
+2. Choose **Shell → Share Pane to Remote Control…**. You can also press **⇧⌘P**, type
    `remote` (or `phone`, `qr` or `cloudflare`), and choose **Remote Control…**.
 3. Wait for the QR code. AkiTTY checks the address before displaying it.
    Cloudflare can take up to 30 minutes to publish a temporary address.
@@ -105,34 +106,35 @@ cannot attach to a detached workspace or open its own SSH connection.
 
 While a share is active, the Shell menu changes:
 
-- **Share Pane to Another Phone…** starts another phone share for the focused
-  pane, up to 4 phones. It is disabled if the pane is already shared, 4 phones
-  are active, or the pane is unavailable for sharing.
-- **Add Pane to Phone Share** gives the phone the focused pane. With one
+- **Share Pane to New Remote Control Session…** shares the focused pane with a
+  different phone. The command is disabled if 4 phones are connected or the
+  pane is already shared or unavailable.
+- **Add Pane to Remote Control** gives the phone the focused pane. With one
   phone, it is disabled if the pane is already shared, 16 panes are shared, or
-  the pane is unavailable for sharing. With several phones, **Add**
+  the pane is unavailable for sharing. With several phones, **Add Pane to Remote Control**
   lists **Phone 1** to **Phone 4**; each entry adds the focused pane to that
   phone and is disabled when the pane is on a phone, that phone has 16 panes,
   or the pane is unavailable for sharing. The panel's checkboxes also
-  add panes when several phones are shared. The palette's **Add Pane to Phone
-  Share** works with one phone only.
+  add panes when several phones are shared. The palette's **Add Pane to Remote Control**
+  works with one phone only.
 - **Show Remote Control…** opens the panel and never adds a pane. With several
-  phones, **Show** lists **Phone 1** to **Phone 4**; opening Remote Control
+  phones, **Show Remote Control…** lists **Phone 1** to **Phone 4**; opening Remote Control
   shows every phone panel, and the first takes the keyboard. The palette's
   **Remote Control…** does the same during a share.
-- **Stop Sharing** ends the share. With several phones, **Stop** lists **Phone
+- **Stop Sharing** ends the share. With several phones, **Stop Sharing** lists **Phone
   1** to **Phone 4** to stop one phone, and **Stop All Sharing** stops every
   phone.
 
 ## Share a detached workspace
 
-Use this when the persistent shells are running and you want to keep the
-terminal window closed. Closing an attached workspace window still removes
-its panes from any ordinary phone share.
+Use this when the workspace is running in the background with its window
+closed. If the workspace is open, choose **Shell → Current Workspace → Detach Workspace**
+first. Detaching removes its panes from an existing Remote Control session.
 
-1. On the Mac, choose **Shell → Share Detached Workspace…**. Leave the
-   SSH host blank for this Mac or enter the destination and choose **List
-   Workspaces**. The Mac must be able to connect to the SSH host.
+1. On the Mac, choose **Shell → Share Detached Workspace to Remote Control…**. Leave the
+   SSH host blank for this Mac or enter the [SSH host](USER_GUIDE.md#use-an-ssh-host)
+   where the workspace runs. Choose **List Workspaces**. For an SSH workspace, the Mac connects
+   to the host and relays the selected panes to your phone.
 2. Choose an available workspace and click **Choose Panes**. Busy and
    finished workspaces are omitted. The helper must support workspace IDs
    and layouts. The Mac reserves the entire workspace while you choose.
@@ -392,9 +394,12 @@ happens:
 - The QR code expires before it is scanned, or that phone's session reaches its
   1-hour limit, or 8 hours if you extended it.
 
-The phone then shows **Session ended**. To share again, choose **Share Pane
-to Phone…** or **Share Detached Workspace…** on the Mac and pair with a new
-QR code.
+The phone then shows **Session ended**. To pair again, choose the command
+for your pane or workspace on the Mac and scan the new QR code.
+
+- **Shell → Share Pane to Remote Control…** for an open pane
+- **Shell → Share Detached Workspace to Remote Control…** for a workspace running
+  in the background
 
 ## Install cloudflared
 

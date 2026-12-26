@@ -192,7 +192,7 @@ enum TabTitle {
     }
 }
 
-/// The chip's phone badge for a tab that holds a pane shared with Remote Control. It is only
+/// The chip's phone badge for a tab that holds a pane shared via Remote Control. It is only
 /// visual; the chip's accessibility label names the state so narrow tabs can hide the badge.
 @MainActor final class TabSharedMark: NSView {
     private static let symbol = NSImage(systemSymbolName: "iphone.radiowaves.left.and.right", accessibilityDescription: nil)?
@@ -344,11 +344,11 @@ enum TabTitle {
     }
     required init?(coder: NSCoder) { nil }
     private static func sharedDescription(_ numbers: [Int]) -> String {
-        guard !numbers.isEmpty else { return ", shared with phone" }
+        guard !numbers.isEmpty else { return ", shared via Remote Control" }
         let names = numbers.map { "Phone \($0)" }
-        if names.count == 1 { return ", shared with \(names[0])" }
-        if names.count == 2 { return ", shared with \(names[0]) and \(names[1])" }
-        return ", shared with " + names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        if names.count == 1 { return ", shared via Remote Control on \(names[0])" }
+        if names.count == 2 { return ", shared via Remote Control on \(names[0]) and \(names[1])" }
+        return ", shared via Remote Control on " + names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
     }
     private func refresh() {
         closeButton.alphaValue = (isSelected && !isSole) || hovering ? 1 : 0

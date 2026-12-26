@@ -666,7 +666,7 @@ requests. See [Siri and Shortcuts](SIRI.md).
 
 ## Remote Control
 
-Choose **Shell → Share Pane to Phone…** or the palette's **Remote Control…** to
+Choose **Shell → Share Pane to Remote Control…** or the palette's **Remote Control…** to
 share up to 16 panes with a phone. Local and SSH workspaces require a current
 screen and a connected writer whose host matches the target. For layouts,
 the attachment also checks the target, writer object and live pane ID. The
@@ -675,7 +675,8 @@ never opens an SSH connection. Only the Mac panel adds the destination and
 workspace identifiers. The phone receives an SSH prefix on the pane title.
 Titles and screen content remain shell-controlled.
 
-For a detached workspace, `RemoteWorkspaceLease` attaches by workspace ID
+**Shell → Share Detached Workspace to Remote Control…** starts a background
+session on this Mac or an SSH host. `RemoteWorkspaceLease` attaches by workspace ID
 with agent requests disabled. It retains the complete opening. Only reviewed
 pane IDs get an offscreen terminal view and a screen reader. These views poll
 without mounting a window, subscribing to workspace updates or writing sizes.
@@ -706,9 +707,9 @@ that crosses them:
   discarded when none are left. Retry uses only the panes it still holds. A
   share clears the `TerminalView` callbacks only of panes in its own map.
 - **Starting and adding.** Remote Control during a share only shows panels.
-  **Share Pane to Another Phone…** starts the next share. **Add Pane to Phone
-  Share** needs a target when several shares are active, so the Shell menu lists
-  the phones and the palette hides the command.
+  **Share Pane to New Remote Control Session…** starts the next share.
+  **Add Pane to Remote Control** needs a target when several shares are active,
+  so the Shell menu lists the phones and the palette hides the command.
 - **Stopping.** Stop, Deny, expiry and tunnel failure end one share. Sleep,
   session resign, quit, **Stop All Sharing** and the Dock's **Stop Remote
   Control** end all of them, including failed ones. Display sleep and screen

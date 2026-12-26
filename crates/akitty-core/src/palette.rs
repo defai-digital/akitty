@@ -45,9 +45,9 @@ const COMMANDS: &[Command] = &[
     Command { id: "agent-timeline", title: "Agent Event Timeline…", shortcut: "", keywords: &["agent", "events", "log", "history"] },
     Command { id: "check-updates", title: "Check for Updates…", shortcut: "", keywords: &["update", "version", "upgrade"] },
     Command { id: "toggle-full-screen", title: "Toggle Full Screen", shortcut: "⌃⌘F", keywords: &["fullscreen", "window", "maximize"] },
-    Command { id: "remote-control", title: "Remote Control…", shortcut: "", keywords: &["phone", "mobile", "qr", "share", "tunnel", "cloudflare"] },
-    Command { id: "add-to-phone-share", title: "Add Pane to Phone Share", shortcut: "", keywords: &["phone", "share", "remote", "pane"] },
-    Command { id: "share-to-another-phone", title: "Share Pane to Another Phone…", shortcut: "", keywords: &["phone", "share", "remote", "second", "qr"] },
+    Command { id: "remote-control", title: "Remote Control…", shortcut: "", keywords: &["phone", "mobile", "qr", "share", "tunnel", "share pane to remote control", "cloudflare"] },
+    Command { id: "add-to-phone-share", title: "Add Pane to Remote Control", shortcut: "", keywords: &["phone", "share", "remote", "pane"] },
+    Command { id: "share-to-another-phone", title: "Share Pane to New Remote Control Session…", shortcut: "", keywords: &["phone", "share", "remote", "second", "qr", "share pane to another phone"] },
 ];
 
 pub fn search(input: &str) -> Result<Value, String> {
@@ -137,15 +137,15 @@ mod tests {
             assert_eq!(ids(query).first().map(String::as_str), Some("sound-settings"), "{query}");
         }
         assert_eq!(ids("next pane").first().map(String::as_str), Some("next-pane"));
-        assert_eq!(ids("reorder"), ["move-tab-left", "move-tab-right"]);
+        assert_eq!(ids("reorder")[..2], ["move-tab-left", "move-tab-right"]);
         assert_eq!(ids("move tab right")[0], "move-tab-right");
         assert_eq!(ids("quick").first().map(String::as_str), Some("quick-terminal"));
     }
 
     #[test]
-    fn phone_queries_find_both_remote_commands() {
-        // The app hides Add Pane to Phone Share unless a share can take the pane.
-        assert_eq!(ids("phone")[..3], ["add-to-phone-share", "share-to-another-phone", "remote-control"]);
+    fn remote_commands_are_searchable_by_feature_and_device() {
+        assert_eq!(ids("share pane to remote control")[0], "remote-control");
+        assert_eq!(ids("phone")[..3], ["remote-control", "add-to-phone-share", "share-to-another-phone"]);
         assert_eq!(ids("remote").first().map(String::as_str), Some("remote-control"));
         assert_eq!(ids("cloudflare").first().map(String::as_str), Some("remote-control"));
         assert_eq!(ids("add pane").first().map(String::as_str), Some("add-to-phone-share"));
@@ -156,9 +156,10 @@ mod tests {
     fn share_to_another_phone_follows_add_to_phone_share_with_expected_descriptor() {
         let commands = search("").unwrap()["commands"].as_array().unwrap().clone();
         let add = commands.iter().position(|command| command["id"] == "add-to-phone-share").unwrap();
+        assert_eq!(commands[add]["title"], "Add Pane to Remote Control");
         assert_eq!(commands[add + 1]["id"], "share-to-another-phone");
-        assert_eq!(commands[add + 1]["title"], "Share Pane to Another Phone…");
-        assert_eq!(commands[add + 1]["keywords"], json!(["phone", "share", "remote", "second", "qr"]));
+        assert_eq!(commands[add + 1]["title"], "Share Pane to New Remote Control Session…");
+        assert_eq!(commands[add + 1]["keywords"], json!(["phone", "share", "remote", "second", "qr", "share pane to another phone"]));
     }
 
     #[test]

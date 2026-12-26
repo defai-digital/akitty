@@ -336,13 +336,13 @@ struct PaneTitleSchedule {
         super.init(frame: .zero)
         isHidden = true
         setAccessibilityElement(true); setAccessibilityRole(.image)
-        setAccessibilityLabel("Shared with phone"); setAccessibilityIdentifier("shared-with-phone")
+        setAccessibilityLabel("Shared via Remote Control"); setAccessibilityIdentifier("shared-with-phone")
     }
     required init?(coder: NSCoder) { nil }
     func setPhoneNumber(_ number: Int?) {
         guard number != phoneNumber else { return }
         phoneNumber = number
-        setAccessibilityLabel(number.map { "Shared with Phone \($0)" } ?? "Shared with phone")
+        setAccessibilityLabel(number.map { "Shared via Remote Control on Phone \($0)" } ?? "Shared via Remote Control")
     }
     override var acceptsFirstResponder: Bool { false }
     override var canBecomeKeyView: Bool { false }

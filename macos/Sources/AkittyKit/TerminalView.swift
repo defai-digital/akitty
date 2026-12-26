@@ -271,7 +271,7 @@ struct RenderReuse: Equatable {
         guard session.workspace != nil else { return nil }
         guard session.hasMatchingWorkspaceWriter,
               workspaceDisplayState == .notifications || workspaceDisplayState == .polling
-        else { return "Phone sharing needs an attached workspace with a live screen and matching writer." }
+        else { return "Remote Control needs an attached workspace with a live screen and matching writer." }
         return nil
     }
 

@@ -250,7 +250,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         } else {
             remoteSubmenuShareIDs = []
             let idle = active.isEmpty
-            restoreRemoteItem(share, title: idle ? "Share Pane to Phone…" : NativeCommand.addToPhoneShare.title,
+            restoreRemoteItem(share, title: idle ? "Share Pane to Remote Control…" : NativeCommand.addToPhoneShare.title,
                               action: #selector(sharePaneToPhone(_:)), represented: idle ? "share" : "add")
             restoreRemoteItem(show, title: "Show Remote Control…", action: #selector(showRemoteControl(_:)), represented: nil)
             restoreRemoteItem(stop, title: "Stop Sharing", action: #selector(stopRemoteControl(_:)), represented: nil)
@@ -371,24 +371,24 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     private func remoteShareDisabledReason(_ terminal: TerminalView?, share: RemoteShare? = nil) -> String {
         if (share ?? remoteControl.activeShares.first)?.backgroundTarget != nil {
-            return "Stop sharing and choose Share Detached Workspace… to change the selected panes."
+            return "Stop sharing and choose Share Detached Workspace to Remote Control… to change the selected panes."
         }
-        guard let terminal else { return "Click a terminal pane to share it with the phone." }
+        guard let terminal else { return "Click a terminal pane to share it via Remote Control." }
         if let reason = terminal.phoneShareDisabledReason { return reason }
-        if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
+        if remoteControl.isSharing(terminal) { return "This pane is already shared via Remote Control." }
         let count = share?.paneCount ?? remoteControl.sharedPaneCount
-        if count >= RemoteShareSession.maxPanes { return "The phone share already has the maximum number of panes." }
-        return "This pane cannot be added to the phone share."
+        if count >= RemoteShareSession.maxPanes { return "This Remote Control session has reached its pane limit." }
+        return "This pane cannot be added to this Remote Control session."
     }
     private func shareAnotherDisabledReason(_ terminal: TerminalView?) -> String {
-        guard let terminal else { return "Click a terminal pane to share it with the phone." }
+        guard let terminal else { return "Click a terminal pane to share it via Remote Control." }
         if let reason = terminal.phoneShareDisabledReason { return reason }
-        if remoteControl.isSharing(terminal) { return "This pane is already shared with the phone." }
+        if remoteControl.isSharing(terminal) { return "This pane is already shared via Remote Control." }
         if remoteControl.activeShares.count >= RemoteControlController.maxShares {
             return "Remote Control supports at most \(RemoteControlController.maxShares) phones."
         }
-        if remoteControl.activeShares.isEmpty { return "Start sharing with a phone first." }
-        return "This pane cannot be shared with another phone."
+        if remoteControl.activeShares.isEmpty { return "Start a Remote Control session first." }
+        return "This pane cannot start a new Remote Control session."
     }
     @objc func sharePaneToPhone(_ sender: NSMenuItem) {
         let target = remoteMenuWindow()
@@ -1179,7 +1179,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let restart = file.addItem(withTitle: "Restart Terminal", action: #selector(restartTerminal(_:)), keyEquivalent: "r")
         restart.keyEquivalentModifierMask = [.command, .shift]; restart.target = self
         file.addItem(.separator())
-        let share = RemoteMenuItem(title: "Share Pane to Phone…", action: #selector(sharePaneToPhone(_:)), keyEquivalent: "")
+        let share = RemoteMenuItem(title: "Share Pane to Remote Control…", action: #selector(sharePaneToPhone(_:)), keyEquivalent: "")
         share.target = self; share.representedObject = "share"
         file.addItem(share)
         let another = file.addItem(withTitle: NativeCommand.shareToAnotherPhone.title, action: #selector(sharePaneToAnotherPhone(_:)), keyEquivalent: "")
@@ -1190,7 +1190,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let stopRemote = RemoteMenuItem(title: "Stop Sharing", action: #selector(stopRemoteControl(_:)), keyEquivalent: "")
         stopRemote.target = self; stopRemote.isHidden = true
         file.addItem(stopRemote)
-        let detached = file.addItem(withTitle: "Share Detached Workspace…", action: #selector(shareDetachedWorkspace(_:)), keyEquivalent: "")
+        let detached = file.addItem(withTitle: "Share Detached Workspace to Remote Control…", action: #selector(shareDetachedWorkspace(_:)), keyEquivalent: "")
         detached.target = self
         remoteShareItem = share; remoteAnotherItem = another; showRemoteItem = showRemote; stopRemoteItem = stopRemote
         file.addItem(.separator())

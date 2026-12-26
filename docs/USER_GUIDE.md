@@ -550,13 +550,14 @@ On a phone or tablet, **Text** wraps output to fit by default, and **Screen** sh
 
 ### Follow two running shells
 
-1. Focus the tests on the Mac. Choose **Shell → Share Pane to Phone…**.
+1. Focus the tests on the Mac. Choose **Shell → Share Pane to Remote Control…**.
    Click **Download cloudflared** if prompted. Wait for the QR code, then
    scan it with the phone camera.
 2. Check that the six digits match on both devices. Click **Allow** on
    the Mac for your own matching request. Deny unexpected requests.
-3. In **Shared panes**, check the server log. For an SSH pane, verify the
-   destination on the Mac. The phone uses the Mac’s existing connection.
+3. Focus the server log and choose **Shell → Add Pane to Remote Control**.
+   You can also check the log in **Shared panes**. For an SSH pane, verify
+   the destination on the Mac. The phone uses the Mac’s existing connection.
 4. Tap the title on the phone and choose **Split**. Rotate the phone to
    see the terminals side by side. Tap the tests to focus them. Check the
    blue border before sending a key such as **^C**.
@@ -566,11 +567,17 @@ On a phone or tablet, **Text** wraps output to fit by default, and **Screen** sh
 6. Use the Mac menu bar’s phone icon to stop sharing. To keep just the
    tests on the phone, uncheck the log in **Shared panes**.
 
+To connect a second phone, focus an unshared pane and choose
+**Shell → Share Pane to New Remote Control Session…**. Pair the second phone
+with its own QR code. To add more panes, choose **Shell → Add Pane to Remote Control**
+and select the phone by number.
+
 ### Leave a persistent workspace detached
 
 Detaching an open workspace removes its panes from an ordinary share.
-To use it with the window closed, choose **Shell → Share Detached Workspace…**
-on the Mac. Choose the host, workspace, and panes, then pair the phone.
+To use it with the window closed, choose **Shell → Share Detached Workspace to Remote Control…**
+on the Mac. Leave the SSH host blank for this Mac or enter the host where the
+workspace runs. Choose the workspace and panes, then pair the phone.
 The Mac reserves the whole workspace. **Stop Sharing** leaves it detached.
 **Open on Mac** ends the share and brings back all its panes.
 

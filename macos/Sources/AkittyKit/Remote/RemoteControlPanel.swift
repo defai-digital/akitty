@@ -201,7 +201,7 @@ struct RemotePaneItem {
             closeButton.isHidden = false
             retryButton.isHidden = true
             useTemporaryButton.isHidden = true
-            if !isNotInstalled { failureLabel.stringValue += " The workspace was released. Choose Share Detached Workspace… to try again." }
+            if !isNotInstalled { failureLabel.stringValue += " The workspace was released. Choose Share Detached Workspace to Remote Control… to try again." }
         }
         applyPanesVisibility()
         fit()

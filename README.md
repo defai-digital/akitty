@@ -58,7 +58,7 @@ The Mac starts and approves every share. `cloudflared` makes an outbound
 connection, so AkiTTY opens no port to your network. The phone sees nothing
 until you click **Allow**, and stopping the share leaves the shell running.
 
-1. Click the pane on your Mac and choose **Shell → Share Pane to Phone…**.
+1. Click the pane on your Mac and choose **Shell → Share Pane to Remote Control…**.
    If prompted, click **Download cloudflared**.
 2. Scan the QR code within five minutes. Compare the six digits on both
    screens. Click **Allow** on the Mac only if they match and you initiated
@@ -75,8 +75,9 @@ until you click **Allow**, and stopping the share leaves the shell running.
 | What you want to do | Where to start |
 | --- | --- |
 | Read a wide log | Double-tap the tile to expand it. **Text** wraps long lines to fit your phone. Tap **Screen** for the Mac layout and pinch to zoom. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
-| Keep a workspace window closed | Choose **Shell → Share Detached Workspace…** on the Mac. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |
-| Connect another phone | Focus an unshared pane and choose **Shell → Share Pane to Another Phone…**. Each of up to four phones gets its own approval and up to 16 panes. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
+| Add a pane to an existing session | Focus an unshared pane and choose **Shell → Add Pane to Remote Control**. If several phones are connected, choose the phone by number. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
+| Control a detached workspace with its window closed | Choose **Shell → Share Detached Workspace to Remote Control…**. Leave the SSH host blank for this Mac or enter the host where the workspace runs. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |
+| Connect another phone | Focus an unshared pane and choose **Shell → Share Pane to New Remote Control Session…**. Each of up to four phones gets its own approval and up to 16 panes. [Choose phones](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
 | Come back after the phone sleeps | Open the page again. An approved phone reconnects by itself until the share ends. [Reconnect](docs/REMOTE_CONTROL.md#reconnect-after-a-drop) |
 
 [Remote Control manual](docs/REMOTE_CONTROL.md) ·
@@ -113,7 +114,7 @@ on each attachment. SSH approval support remains a separate preview.
 | Review requests in a persistent local shell | Enable **Local Agent Requests** and select **Review local agent requests while attached** when creating a workspace on this Mac. Select the checkbox again on each attach. [Workspace approvals](docs/USER_GUIDE.md#review-requests-in-a-local-workspace) |
 | Return to a window arrangement | Save named window layouts with **Window → Window Layouts**. Reopening starts fresh shells and can include a short scrollback excerpt. |
 | Reach a shell from another app | Enable the global Quick Terminal shortcut in **Settings → Keyboard**. Hiding the Quick Terminal keeps its shells running. |
-| Use the focused pane from your phone | Choose **Shell → Share Pane to Phone…** and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
+| Use the focused pane from your phone | Choose **Shell → Share Pane to Remote Control…** and scan the QR code. [Use a pane from your phone](#use-a-pane-from-your-phone) · [Remote Control manual](docs/REMOTE_CONTROL.md) |
 | Recall a command from this folder | In zsh, type a prefix and press **Tab**. Commands run in the current folder come first. [Folder-aware history](docs/USER_GUIDE.md#folder-aware-command-history) |
 | Open Unix executables from Finder | Choose **AkiTTY → Make AkiTTY the Default Terminal**. AkiTTY asks before it runs a program. [Open folders and programs](docs/USER_GUIDE.md#open-folders-and-programs) |
 | Find an app command | Press **⇧⌘P** and search by name or keyword. For example, `zoom` finds the font size commands. |
