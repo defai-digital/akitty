@@ -267,7 +267,7 @@ With 4 or 16 windows printing at once, **Ultra** had the highest total output
 of the five terminals. AkiTTY's default, **Standard**, was behind Alacritty with
 4 windows, and behind Kitty and Alacritty with 16.
 
-[![Total output with 1, 4 and 16 busy windows for AkiTTY Standard, AkiTTY Ultra, Ghostty, cmux, Alacritty and Kitty. The table below lists the same medians.](docs/images/macos-multi-window.svg)](docs/images/macos-multi-window.svg)
+[![Total output with 1, 4 and 16 busy windows for AkiTTY Standard, AkiTTY Ultra, Ghostty, cmux, Alacritty and Kitty. Each dot is one launch. Rings mark median throughput across five launches.](docs/images/macos-multi-window.svg)](docs/images/macos-multi-window.svg)
 
 | | AkiTTY Standard | AkiTTY Ultra | Ghostty | cmux | Alacritty | Kitty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

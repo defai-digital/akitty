@@ -156,6 +156,11 @@ The [multi-window chart](../docs/images/macos-multi-window.svg) uses five launch
 per app, recorded with app versions, hashes and settings in
 [one file](results/macos-multi-window-2026-12-25-update.json). See the
 [method and limits](../docs/PERFORMANCE.md#several-busy-windows-in-five-terminals).
+
+Each dot shows total throughput for one launch. Vertical offsets separate
+nearby dots. The thin line spans all five launches, the thick line spans
+the middle 50%, and the ring marks the median rate.
+
 Rebuild the chart without running a new benchmark:
 
 ```sh
