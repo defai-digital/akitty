@@ -2843,6 +2843,16 @@ final class RemoteShareTests: XCTestCase {
         XCTAssertEqual(live.session.state, .ended(.expired))
     }
 
+    func testExtendingAtExpiryCannotReviveShareBeforeTimerFires() async throws {
+        try requireLoopbackBind()
+        let clock = TestClock()
+        let live = try await connectLiveDetailed(now: { clock.now })
+        defer { live.session.stop() }
+        clock.advance(RemotePairing.sessionLifetime)
+        live.session.keepsConnected = true
+        XCTAssertEqual(live.session.state, .ended(.expired))
+    }
+
     func testShareLimitEndsAReconnectingShare() async throws {
         try requireLoopbackBind()
         let clock = TestClock()

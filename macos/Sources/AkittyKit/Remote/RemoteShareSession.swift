@@ -184,9 +184,12 @@ struct RemoteRoute: Equatable {
             return pairing?.openChannel(phoneNonce: phoneNonce)
         }
 
-        func setExtended(_ extended: Bool) {
+        func setExtended(_ extended: Bool, now: () -> Date) -> Bool {
             lock.lock(); defer { lock.unlock() }
+            // A delayed timer after wake must not let a longer limit revive an expired share.
+            if let deadline = pairing?.endsAt, now() >= deadline { return false }
             pairing?.extended = extended
+            return true
         }
 
         func endsAt() -> Date? {
@@ -351,7 +354,10 @@ struct RemoteRoute: Equatable {
     var keepsConnected = false {
         didSet {
             guard keepsConnected != oldValue, !finished else { return }
-            shared.setExtended(keepsConnected)
+            guard shared.setExtended(keepsConnected, now: now) else {
+                end(.expired)
+                return
+            }
             // Going back to two hours can end an older share now.
             checkExpiry()
             guard !finished else { return }
