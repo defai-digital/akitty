@@ -187,7 +187,7 @@ struct RemoteRoute: Equatable {
         func setExtended(_ extended: Bool, now: () -> Date) -> Bool {
             lock.lock(); defer { lock.unlock() }
             // A delayed timer after wake must not let a longer limit revive an expired share.
-            if let deadline = pairing?.endsAt, now() >= deadline { return false }
+            if let deadline = pairing?.endsAt, !(now() < deadline) { return false }
             pairing?.extended = extended
             return true
         }
