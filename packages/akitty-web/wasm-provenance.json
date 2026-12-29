@@ -2,12 +2,12 @@
   "schema": 1,
   "engine": "akitty-vt",
   "abi": 1,
-  "rust": "1.100.1",
+  "rust": "1.101.0",
   "artifact": "akitty-vt.wasm",
-  "sha256": "7830e29c9c1af3a99d66d555c6265efca0aae4772f6a25aa1e5534248af53936",
+  "sha256": "3e8c6ce72836712476b93ffb949a4e1a789a10085635c712d0aeb0752b1bf332",
   "inputs": {
     "Cargo.lock": "a61e87bcc3e00ae0e6195f706862aa68f80a478befcc0802c5a15d79731e9cde",
-    "Cargo.toml": "05c2eb48b73136e0df50e794958c5968f7d8d756bb9d44e86ea7485a8cc53bb2",
+    "Cargo.toml": "2af5264e834a29f6a61f084136de120379f99b2c399ded9b1ab56a1b87651423",
     "crates/akitty-vt/Cargo.toml": "16c6833e8fed57d9a291ad2be1160a67754841960ece98b89ba5605f059012ad",
     "crates/akitty-vt/examples/benchmark.rs": "1eb1881470b3ef4455a35da9ef79585bce236955ba130da9ed5afc437cc71676",
     "crates/akitty-vt/src/cell.rs": "99577eb8660f530dc0cf21305f31beedb390eb35a8114cc8226646b096e6acb1",
@@ -20,7 +20,7 @@
     "crates/akitty-vt/src/wasm.rs": "9aef2005cd5037cc75da16f60c5d8d01c728f2406e24b01a51ea4a28ae7942e4",
     "crates/akitty-vt/tests/c1_controls.rs": "67b4ca80884cc80a0b39bc3bbac74168dcdf0e5442b2998fab288b48b408b958",
     "crates/akitty-vt/tests/contracts.rs": "21ff1f6997656833069334d4a0117ae7bcef4ed3db8a50c642d0a81e0bfff005",
-    "rust-toolchain.toml": "77dc22d16ad4eee400d0f656e5ec71c596daafa0e150111a035c69224958cb64",
+    "rust-toolchain.toml": "363089138a2b7d4844d951109f8e70dc42e3a521f41d83cbb88e796c39fad943",
     "scripts/build-vt-wasm.sh": "c0c8a5b7f8d245819faae89a9bcb085ede3eff51eb944ad6c3f29f2c8c745665",
     "scripts/rust-toolchain.sh": "1e62e874b8567223accf700937e0176f3828593171e25d6a24c618e896e2e211"
   }

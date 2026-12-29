@@ -33,7 +33,7 @@ jobs:
             packages/akitty-sdk/package-lock.json
             packages/akitty-web/package-lock.json
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
+        run: rustup toolchain install 1.101.0 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
       - name: Verify Rust, TypeScript, Swift, C ABI and public files
         run: scripts/verify.sh
       - name: Exercise Swift App Intents in a private Mac app
@@ -71,7 +71,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install 1.100.1 --profile minimal
+      - run: rustup toolchain install 1.101.0 --profile minimal
       - name: Test the Linux workspace helper
         run: |
           cargo test --locked -p akitty-core --test workspaces

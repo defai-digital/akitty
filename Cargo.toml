@@ -7,7 +7,7 @@ resolver = "2"
 version = "3.0.7"
 edition = "2024"
 license = "MIT"
-rust-version = "1.100"
+rust-version = "1.101"
 
 [profile.release]
 lto = "thin"

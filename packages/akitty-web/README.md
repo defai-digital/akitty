@@ -57,7 +57,7 @@ every OS/font combination.
   the standalone browser build below.
 - It was first developed in `defai-digital/ax-code-desktop` (`desktop/packages/akitty-web`) and migrated here.
   Desktop's copy is not updated automatically, so the two can diverge until Desktop switches to this one.
-- `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.100.1.
+- `akitty-vt.wasm` is built from this repository's Rust source with Rust 1.101.0.
   `wasm-provenance.json` binds the binary hash to its source/build inputs.
 
 ### Changes since 0.6.33
@@ -339,7 +339,7 @@ The browser timing probe is opt-in. Run
 to collect per-engine timing samples.
 
 `npm run build:wasm` rebuilds `akitty-vt.wasm` from `crates/akitty-vt` using Rust
-1.100.1. Install its `wasm32-unknown-unknown` target, or matching Rust sources and
+1.101.0. Install its `wasm32-unknown-unknown` target, or matching Rust sources and
 `wasm-ld` for the distribution-toolchain fallback. No Zig compiler or upstream
 source checkout is needed. After an intentional rebuild, run
 `python3 scripts/vt-provenance.py --write` from the repository root and commit
