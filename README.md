@@ -317,11 +317,11 @@ and try it on a static site. The host supplies the shell and PTY.
 
 ## Build from source
 
-Requires Apple Silicon, macOS 27.2+, Xcode 27.2, Rust 1.100.1 (pinned in
+Requires Apple Silicon, macOS 27.2+, Xcode 27.2, Rust 1.101.0 (pinned in
 `rust-toolchain.toml`) and Node 22.18+.
 
 ```sh
-rustup toolchain install 1.100.1 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
+rustup toolchain install 1.101.0 --profile minimal --component clippy --component rustfmt --target wasm32-unknown-unknown
 scripts/build-app.sh debug     # try local changes
 open build/Akitty.app
 ```

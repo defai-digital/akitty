@@ -1,5 +1,5 @@
 # Disposable Linux test fixture. Build from the tracked paths in CONTRIBUTING.md.
-FROM rust:1.100.1-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85 AS clients
+FROM rust:1.101.0-bookworm@sha256:2c873f08f668851095c2df73442a1a3097ba696d5a3ad46b05b52b69cf6b2e19 AS clients
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server \
     && rm -f /etc/ssh/ssh_host_* && rm -rf /var/lib/apt/lists/* \
     && useradd -m -s /bin/sh -p '*' akittycheck && mkdir -p /run/sshd

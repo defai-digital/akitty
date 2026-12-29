@@ -1306,7 +1306,7 @@ normalized (`/C:/…` to `C:/…`); browsers load the module with `fetch`. There
   for a static host. The build preserves the public runtime exports, checks the WASM
   against the recorded SHA-256 and includes notices, provenance and a file manifest.
   Neither path publishes to a registry or connects the preview to a shell.
-- **Build:** pinned Rust 1.100.1 compiles the owned WASM; no Zig or upstream terminal checkout.
+- **Build:** pinned Rust 1.101.0 compiles the owned WASM; no Zig or upstream terminal checkout.
 - **Ownership:** production frontend and engine implementations are AkiTTY-authored.
   `packages/akitty-web/PROVENANCE.md` records historical test provenance and artifact hashes.
   Clipboard, link and mouse behavior still needs host-specific policy qualification.

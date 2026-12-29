@@ -6,8 +6,8 @@ bundled. `wasm-provenance.json` records the exact artifact SHA-256, pinned compi
 and source/build input hashes. `scripts/build-wasm.sh` builds those local sources;
 it does not fetch a terminal project or apply an upstream patch.
 
-The 0.6.35 Web artifact is built with Rust 1.100.1. Its SHA-256 is
-`7830e29c9c1af3a99d66d555c6265efca0aae4772f6a25aa1e5534248af53936`.
+The 0.6.35 Web artifact is built with Rust 1.101.0. Its SHA-256 is
+`3e8c6ce72836712476b93ffb949a4e1a789a10085635c712d0aeb0752b1bf332`.
 The matching workspace and engine input hashes are in `wasm-provenance.json`.
 
 ## Current implementation
@@ -47,7 +47,7 @@ python3 scripts/check-engine-source.py
 node scripts/test-vt-wasm.ts packages/akitty-web/akitty-vt.wasm
 ```
 
-Rust 1.100.1 is pinned. Use its `wasm32-unknown-unknown` target, or matching Rust
+Rust 1.101.0 is pinned. Use its `wasm32-unknown-unknown` target, or matching Rust
 sources plus `wasm-ld` for the distribution-toolchain fallback. Build output can
 differ between standard-library/linker distributions; the manifest identifies
 one exact committed artifact. The required gate runs the ABI suite on the fresh
