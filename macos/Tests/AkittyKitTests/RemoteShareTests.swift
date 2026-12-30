@@ -248,8 +248,53 @@ private final class FakeTunnel: RemoteTunnel {
     }
 }
 
+private final class RegisteringTunnel: RemoteTunnel {
+    private var handler: (() -> Void)?
+    private var exited: ((Int32) -> Void)?
+
+    func observeRegistration(_ handler: @escaping () -> Void) { self.handler = handler }
+    func register() { handler?() }
+
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+        self.exited = exited
+        ready(.success(URL(string: "https://test-tunnel.trycloudflare.com")!))
+    }
+
+    func stop() {}
+    func stopForTermination() {}
+}
+
+private final class PauseGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var resume: (() -> Void)?
+    private var pending = false
+
+    func pause(_: TimeInterval) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            lock.lock()
+            if pending {
+                pending = false
+                lock.unlock()
+                cont.resume()
+                return
+            }
+            resume = { cont.resume() }
+            lock.unlock()
+        }
+    }
+
+    func fire() {
+        lock.lock()
+        let resume = self.resume
+        self.resume = nil
+        if resume == nil { pending = true }
+        lock.unlock()
+        resume?()
+    }
+}
+
 private final class ImmediateReadiness: RemoteTunnelReadiness {
-    func waitUntilReachable(host: String, timeout: TimeInterval, completion: @escaping (Bool) -> Void) {
+    func waitUntilReachable(host: String, timeout: TimeInterval, progress: @escaping (RemoteTunnelWait) -> Void, completion: @escaping (Bool) -> Void) {
         completion(true)
     }
 
@@ -266,11 +311,18 @@ private final class HoldingReadiness: RemoteTunnelReadiness {
 
     var isWaiting: Bool { completion != nil }
 
-    func waitUntilReachable(host: String, timeout: TimeInterval, completion: @escaping (Bool) -> Void) {
+    private(set) var progress: ((RemoteTunnelWait) -> Void)?
+
+    func waitUntilReachable(host: String, timeout: TimeInterval, progress: @escaping (RemoteTunnelWait) -> Void, completion: @escaping (Bool) -> Void) {
         self.host = host
         self.timeout = timeout
+        self.progress = progress
         self.completion = completion
         onWait?()
+    }
+
+    func report(_ wait: RemoteTunnelWait) {
+        progress?(wait)
     }
 
     func complete(_ reachable: Bool) {
@@ -1185,6 +1237,61 @@ final class RemoteShareTests: XCTestCase {
         }
         XCTAssertEqual(qrURL.host, tunnelHost)
         XCTAssertNotNil(qrURL.fragment)
+    }
+
+    func testFailureTextNamesEachWaitProblem() {
+        let temporary = RemoteRoute.temporary
+        XCTAssertEqual(temporary.failureText(for: .notConnected), RemoteWaitProblem.notConnected.detail)
+        XCTAssertEqual(temporary.failureText(for: .dnsUnreachable), RemoteWaitProblem.dnsUnreachable.detail)
+        XCTAssertEqual(temporary.failureText(for: .notAnswering), RemoteWaitProblem.notAnswering.detail)
+        XCTAssertEqual(temporary.failureText(for: .unpublished), temporary.unreachableMessage)
+        XCTAssertEqual(temporary.failureText(for: nil), temporary.unreachableMessage)
+        let named = RemoteRoute.named("terminal.example.com")
+        XCTAssertEqual(named.failureText(for: .notConnected), RemoteWaitProblem.notConnected.detail)
+        XCTAssertEqual(named.failureText(for: .dnsUnreachable), RemoteWaitProblem.dnsUnreachable.detail)
+        XCTAssertEqual(named.failureText(for: .notAnswering), named.unreachableMessage)
+        XCTAssertEqual(named.failureText(for: .unpublished), named.unreachableMessage)
+    }
+
+    func testWaitProblemFollowsRegistrationAndTheProbe() async throws {
+        try requireLoopbackBind()
+        let gate = PauseGate()
+        var now = Date(timeIntervalSince1970: 1_700_000_000)
+        let tunnel = RegisteringTunnel()
+        let readiness = HoldingReadiness()
+        let assets = bundledAssets
+        let session = RemoteShareSession(tunnel: tunnel, assets: { assets[$0] }, input: { _, _ in .sent },
+                                         history: { nil }, now: { now }, readiness: readiness,
+                                         pause: { await gate.pause($0) })
+        defer { session.stop() }
+        session.start()
+        await waitForReadiness(readiness)
+        XCTAssertNil(session.waitProblem)
+
+        let unpublished = expectation(description: "unpublished")
+        session.onWaitProblem = { if session.waitProblem == .unpublished { unpublished.fulfill() } }
+        readiness.report(.unpublished)
+        await fulfillment(of: [unpublished], timeout: 2)
+
+        now = now.addingTimeInterval(RemoteShareSession.registrationGrace)
+        let blocked = expectation(description: "not connected")
+        session.onWaitProblem = { if session.waitProblem == .notConnected { blocked.fulfill() } }
+        gate.fire()
+        await fulfillment(of: [blocked], timeout: 2)
+
+        let restored = expectation(description: "registration")
+        session.onWaitProblem = { if session.waitProblem == .unpublished { restored.fulfill() } }
+        tunnel.register()
+        await fulfillment(of: [restored], timeout: 2)
+
+        let lookup = expectation(description: "dns")
+        session.onWaitProblem = { if session.waitProblem == .dnsUnreachable { lookup.fulfill() } }
+        readiness.report(.dnsUnreachable)
+        await fulfillment(of: [lookup], timeout: 2)
+
+        readiness.complete(true)
+        await waitForState(session, isWaitingForScan)
+        XCTAssertNil(session.waitProblem)
     }
 
     func testReadinessFailureFailsSession() async throws {

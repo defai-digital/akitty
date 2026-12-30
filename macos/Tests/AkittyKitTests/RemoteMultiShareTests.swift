@@ -586,7 +586,7 @@ final class RemoteMultiShareTests: XCTestCase {
                       panel.publishElapsedText)
         let fields = allSubviews(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSTextField }
         XCTAssertTrue(fields.contains {
-            $0.stringValue == "This usually takes seconds, but Cloudflare can need many minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait."
+            $0.stringValue == "Cloudflare often needs several minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait."
         })
         XCTAssertNotNil(button(titled: "Stop Sharing", in: panel))
 

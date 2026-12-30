@@ -146,7 +146,10 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     func requestSiriCommand(_ command: String, in terminal: TerminalView) async throws {
         _ = try await agentRequests.request(command, in: terminal, origin: .siri)
     }
-    public func applicationWillTerminate(_ notification: Notification) { agentRequests.stop(); quickTerminal.stop(); remoteControl.stop(terminating: true) }
+    public func applicationWillTerminate(_ notification: Notification) {
+        agentRequests.stop(); quickTerminal.stop(); remoteControl.stop(terminating: true)
+        RemoteTunnelSetup.shared.stopForTermination()
+    }
 
     // MARK: Workspace restore
 

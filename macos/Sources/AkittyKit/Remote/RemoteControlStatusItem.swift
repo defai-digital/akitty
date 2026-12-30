@@ -85,7 +85,8 @@ import AppKit
 
     /// The menu phase line. Reconnecting counts down and publishing counts up from the state's
     /// date each time the menu opens; neither ever shows a negative time.
-    nonisolated static func phaseText(_ state: RemoteShareSession.State, now: Date) -> String {
+    nonisolated static func phaseText(_ state: RemoteShareSession.State, problem: RemoteWaitProblem? = nil,
+                                     hostname: String? = nil, now: Date) -> String {
         switch state {
         case .reconnecting(let deadline):
             let remaining = max(0, deadline.timeIntervalSince(now))
@@ -93,8 +94,7 @@ import AppKit
             if seconds >= 3600 { return "Reconnecting, up to \(seconds / 3600) hr \(seconds % 3600 / 60) min left" }
             return "Reconnecting, up to \(seconds / 60):\(String(format: "%02d", seconds % 60)) left"
         case .publishingAddress(let since):
-            let seconds = Int(max(0, now.timeIntervalSince(since)))
-            return "Waiting for Cloudflare, \(seconds / 60):\(String(format: "%02d", seconds % 60))"
+            return RemoteControlPanel.publishingText(since: since, now: now, hostname: hostname, problem: problem)
         default:
             return phaseName(state)
         }
@@ -144,7 +144,10 @@ import AppKit
             rebuildMultiShareMenu(menu, active: active)
             return
         }
-        let phaseTitle = controller?.activeState.map { Self.phaseText($0, now: now()) } ?? "Remote Control"
+        let share = active.first
+        let phaseTitle = share?.state.map {
+            Self.phaseText($0, problem: share?.waitProblem, hostname: share?.namedHost, now: now())
+        } ?? "Remote Control"
         let phase = NSMenuItem(title: phaseTitle, action: nil, keyEquivalent: "")
         phase.isEnabled = false
         menu.addItem(phase)
@@ -166,7 +169,9 @@ import AppKit
 
     private func rebuildMultiShareMenu(_ menu: NSMenu, active: [RemoteShare]) {
         for share in active {
-            let stateTitle = share.state.map { Self.phaseText($0, now: now()) } ?? "Remote Control"
+            let stateTitle = share.state.map {
+                Self.phaseText($0, problem: share.waitProblem, hostname: share.namedHost, now: now())
+            } ?? "Remote Control"
             let row = NSMenuItem(title: "Phone \(share.number): \(stateTitle)", action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: row.title)
             let count = share.paneCount

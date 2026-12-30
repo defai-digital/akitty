@@ -33,6 +33,7 @@ enum HelpLinks {
 @MainActor struct RemoteControlSettingsView: View {
     @ObservedObject var manager: CloudflaredManager
     @ObservedObject var named: RemoteNamedTunnelSettings
+    @ObservedObject var setup: RemoteTunnelSetup
     @State private var confirmRemove = false
     @State private var removalError = ""
     @State private var shareActive = false
@@ -42,9 +43,10 @@ enum HelpLinks {
     @State private var namedError = ""
     @State private var confirmRemoveNamed = false
 
-    init(manager: CloudflaredManager? = nil, named: RemoteNamedTunnelSettings? = nil) {
+    init(manager: CloudflaredManager? = nil, named: RemoteNamedTunnelSettings? = nil, setup: RemoteTunnelSetup? = nil) {
         _manager = ObservedObject(wrappedValue: manager ?? .shared)
         _named = ObservedObject(wrappedValue: named ?? .shared)
+        _setup = ObservedObject(wrappedValue: setup ?? .shared)
     }
 
     private var installation: CloudflaredManager.Installation? { manager.installation }
@@ -71,7 +73,6 @@ enum HelpLinks {
     private var removeDisabled: Bool { manager.isDownloading || manager.isManagedCopyInUse }
     private var downloadMegabytes: Int { max(1, Int(CloudflaredRelease.pinned.size / 1_000_000)) }
 
-    private var showsNamedFields: Bool { named.hostname == nil || editingNamed }
     private var namedSaveDisabled: Bool {
         namedHostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || (named.hostname == nil && namedToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -149,7 +150,7 @@ enum HelpLinks {
             namedSection
 
             Section("Privacy") {
-                Text("Cloudflare ends the encryption of the tunnel and can read the shared screen, History text and input.")
+                Text("Your screen, History text and typing are encrypted between this Mac and the phone. Cloudflare delivers the phone page and can see when data is sent.")
                     .font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("remote-control-privacy")
                 Button("Remote Control Guide") { NSWorkspace.shared.open(HelpLinks.remoteControl) }
@@ -172,6 +173,9 @@ enum HelpLinks {
             // A copy can be installed from an AkiTTY terminal, without the app ever becoming active again.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
                 if (note.object as? NSWindow)?.windowController is PreferencesWindow { reload() }
+            }
+            .onChange(of: named.hostname) { _, _ in
+                editingNamed = false
             }
     }
 
@@ -204,29 +208,16 @@ enum HelpLinks {
         }
     }
 
+    private var cloudflaredMissing: Bool { manager.locate() == nil }
+
     private var namedSection: some View {
         Section("Your Own Address (Optional)") {
             Text("By default each share gets a temporary Cloudflare address, which can take several minutes to appear. If you have a domain on Cloudflare, one phone at a time can use a fixed address that is ready at once.")
                 .font(.caption).foregroundStyle(.secondary)
-            if showsNamedFields {
-                TextField("Host name", text: $namedHostname, prompt: Text("terminal.example.com"))
-                    .accessibilityIdentifier("remote-control-named-host")
-                SecureField("Tunnel token", text: $namedToken, prompt: Text(namedTokenPrompt))
-                    .accessibilityIdentifier("remote-control-named-token")
-                namedServiceURL
-                HStack {
-                    Button("Save") { saveNamed() }
-                        .accessibilityIdentifier("remote-control-named-save")
-                        .disabled(namedSaveDisabled)
-                    if editingNamed {
-                        Button("Cancel") { cancelNamed() }
-                            .accessibilityIdentifier("remote-control-named-cancel")
-                    }
-                }
-            } else if let hostname = named.hostname {
+            if let hostname = named.hostname, !editingNamed {
                 LabeledContent("Address", value: hostname)
                     .accessibilityIdentifier("remote-control-named-address")
-                namedServiceURL
+                namedServiceURL(dashboard: false)
                 HStack {
                     Button("Change…") { beginChangeNamed() }
                         .accessibilityIdentifier("remote-control-named-change")
@@ -238,9 +229,17 @@ enum HelpLinks {
                             Button("Cancel", role: .cancel) {}
                                 .accessibilityIdentifier("remote-control-named-remove-cancel")
                         } message: {
-                            Text("Deletes the tunnel token from the keychain. Nothing changes in your Cloudflare account.")
+                            Text("The tunnel and DNS record stay in the Cloudflare account. You can delete them in the dashboard. This only removes the saved address from this Mac.")
                         }
                 }
+            } else if named.hostname != nil {
+                manualTunnelFields
+            } else {
+                setupControls
+                DisclosureGroup("Use an Existing Tunnel", isExpanded: $editingNamed) {
+                    manualTunnelFields
+                }
+                .accessibilityIdentifier("remote-control-named-manual")
             }
             if !namedError.isEmpty {
                 Text(namedError).font(.caption).foregroundStyle(.red)
@@ -251,7 +250,73 @@ enum HelpLinks {
         }
     }
 
-    private var namedServiceURL: some View {
+    @ViewBuilder private var setupControls: some View {
+        switch setup.phase {
+        case .running(let step):
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                    .accessibilityIdentifier("remote-control-named-setup-progress")
+                Text(setupStepText(step))
+                    .accessibilityIdentifier("remote-control-named-setup-status")
+                Button("Cancel") { setup.cancel() }
+                    .accessibilityIdentifier("remote-control-named-setup-cancel")
+            }
+        case .cleaning:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Cleaning up…")
+                    .accessibilityIdentifier("remote-control-named-setup-status")
+                Button("Set Up with Cloudflare…") {}
+                    .disabled(true)
+                    .accessibilityIdentifier("remote-control-named-setup")
+            }
+        case .idle, .failed:
+            Button("Set Up with Cloudflare…") { setup.start() }
+                .disabled(cloudflaredMissing)
+                .accessibilityIdentifier("remote-control-named-setup")
+                .help(cloudflaredMissing ? "Install cloudflared to set this up automatically." : "Set up a tunnel on a domain you choose in the browser.")
+            if cloudflaredMissing {
+                Text("Install cloudflared to set this up automatically.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("remote-control-named-setup-unavailable")
+            }
+            Text("Sign in to Cloudflare in your browser and choose a domain. AkiTTY creates the tunnel and address for you.")
+                .font(.caption).foregroundStyle(.secondary)
+            if case .failed(let message) = setup.phase {
+                Text(message).font(.caption).foregroundStyle(.red)
+                    .accessibilityIdentifier("remote-control-named-setup-error")
+            }
+        }
+    }
+
+    private func setupStepText(_ step: RemoteTunnelSetup.Step) -> String {
+        switch step {
+        case .login: return "Choose your domain in the browser…"
+        case .creatingTunnel: return "Creating the tunnel…"
+        case .creatingAddress: return "Creating the address…"
+        }
+    }
+
+    private var manualTunnelFields: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Host name", text: $namedHostname, prompt: Text("terminal.example.com"))
+                .accessibilityIdentifier("remote-control-named-host")
+            SecureField("Tunnel token", text: $namedToken, prompt: Text(namedTokenPrompt))
+                .accessibilityIdentifier("remote-control-named-token")
+            namedServiceURL(dashboard: true)
+            HStack {
+                Button("Save") { saveNamed() }
+                    .accessibilityIdentifier("remote-control-named-save")
+                    .disabled(namedSaveDisabled)
+                if named.hostname != nil {
+                    Button("Cancel") { cancelNamed() }
+                        .accessibilityIdentifier("remote-control-named-cancel")
+                }
+            }
+        }
+    }
+
+    private func namedServiceURL(dashboard: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Service URL")
@@ -263,7 +328,9 @@ enum HelpLinks {
                 Button("Copy") { copyServiceURL() }
                     .accessibilityIdentifier("remote-control-named-service-copy")
             }
-            Text("Enter this as the service URL in the Cloudflare dashboard.")
+            Text(dashboard
+                 ? "Enter this as the service URL in the Cloudflare dashboard."
+                 : "Only a tunnel you set up in the Cloudflare dashboard needs this.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

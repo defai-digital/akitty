@@ -4,6 +4,12 @@ protocol RemoteTunnel: AnyObject {
     func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void)
     func stop()
     func stopForTermination()
+    /// Called once, when cloudflared logs that the tunnel connection is registered. Output is not passed.
+    func observeRegistration(_ handler: @escaping () -> Void)
+}
+
+extension RemoteTunnel {
+    func observeRegistration(_ handler: @escaping () -> Void) {}
 }
 
 enum RemoteTunnelError: Error, Equatable, LocalizedError {
@@ -37,7 +43,10 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private static let partialLineLimit = 64 * 1024
     private static let killGrace: TimeInterval = 2
     /// Runs once per launch, however many tunnels start at the same time on their own queues.
-    private static let sweptOrphans: Void = CloudflaredOrphans.sweep()
+    private static let sweptOrphans: Void = {
+        CloudflaredOrphans.sweep()
+        RemoteTunnelSetup.sweepStaleDirectories()
+    }()
 
     private let queue = DispatchQueue(label: "com.defai.akitty.remote.cloudflared")
     private let named: RemoteNamedTunnel?
@@ -50,6 +59,8 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private var exitedHandler: ((Int32) -> Void)?
     private var delivered = false
     private var reportedURL = false
+    private var reportedRegistration = false
+    private var registrationHandler: (() -> Void)?
     private var tokenRejected = false
     private var exitedNotified = false
     private var stopped = false
@@ -64,7 +75,10 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     /// never from arguments or the environment.
     static func arguments(port: UInt16, tokenFile: String? = nil) -> [String] {
         if let tokenFile {
-            return ["tunnel", "--no-autoupdate", "--grace-period", "1s", "run", "--token-file", tokenFile]
+            // `--url` lets a tunnel created with `tunnel create` run without a dashboard route.
+            // A route configured in the dashboard still wins over this flag.
+            return ["tunnel", "--no-autoupdate", "--grace-period", "1s", "--url",
+                    "http://127.0.0.1:\(port)", "run", "--token-file", tokenFile]
         }
         return ["tunnel", "--no-autoupdate", "--grace-period", "1s", "--url", "http://127.0.0.1:\(port)"]
     }
@@ -82,6 +96,13 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         let lower = line.lowercased()
         return ["tunnel token is not valid", "invalid token", "unauthorized",
                 "invalid tunnel secret", "provided tunnel credentials are invalid"].contains { lower.contains($0) }
+    }
+
+    func observeRegistration(_ handler: @escaping () -> Void) {
+        queue.async { [weak self] in
+            guard let self, !self.reportedRegistration else { return }
+            self.registrationHandler = handler
+        }
     }
 
     func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
@@ -268,6 +289,12 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
             let line = Array(lineBuffer[..<newline])
             lineBuffer.removeFirst(newline + 1)
             let text = String(decoding: line, as: UTF8.self)
+            if !reportedRegistration, Self.isTunnelRegistered(text) {
+                reportedRegistration = true
+                let handler = registrationHandler
+                registrationHandler = nil
+                handler?()
+            }
             if !reportedURL {
                 if let named {
                     if Self.isTokenRejected(text) {

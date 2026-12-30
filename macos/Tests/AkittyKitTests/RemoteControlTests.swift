@@ -1061,11 +1061,15 @@ final class RemoteControlTests: XCTestCase {
         var resolvedHosts: [String] = []
         var connectedAddresses: [String] = []
         let probe = RemoteTunnelProbe(
-            resolver: { host, completion in
+            nameServers: { _, completion in
+                completion(nil)
+                return {}
+            },
+            resolver: { host, _, completion in
                 lock.lock()
                 resolvedHosts.append(host)
                 lock.unlock()
-                completion(["192.0.2.1", "192.0.2.2"])
+                completion(.answered(["192.0.2.1", "192.0.2.2"]))
                 return {}
             },
             connector: { address, _, completion in
@@ -1093,12 +1097,12 @@ final class RemoteControlTests: XCTestCase {
 
     private final class ControlledResolver: @unchecked Sendable {
         private let lock = NSLock()
-        private var completion: (([String]) -> Void)?
+        private var completion: ((RemoteTunnelProbe.DohOutcome) -> Void)?
         private var cancels = 0
         private var hosts: [String] = []
 
-        func resolver() -> RemoteTunnelProbe.Resolver {
-            { [self] host, completion in
+        func resolver() -> RemoteTunnelProbe.DohResolver {
+            { [self] host, _, completion in
                 lock.lock()
                 hosts.append(host)
                 self.completion = completion
@@ -1121,127 +1125,338 @@ final class RemoteControlTests: XCTestCase {
             return cancels
         }
 
-        func answer(_ addresses: [String]) {
+        func answer(_ outcome: RemoteTunnelProbe.DohOutcome) {
             lock.lock()
             let completion = self.completion
             lock.unlock()
-            completion?(addresses)
+            completion?(outcome)
         }
     }
 
     private final class AnswerLog: @unchecked Sendable {
         private let lock = NSLock()
-        private var values: [[String]] = []
+        private var values: [RemoteTunnelProbe.DohOutcome] = []
 
-        func append(_ addresses: [String]) {
+        func append(_ outcome: RemoteTunnelProbe.DohOutcome) {
             lock.lock()
-            values.append(addresses)
+            values.append(outcome)
             lock.unlock()
         }
 
-        var all: [[String]] {
+        var all: [RemoteTunnelProbe.DohOutcome] {
             lock.lock(); defer { lock.unlock() }
             return values
         }
     }
 
-    func testFirstAnswerWaitsForSecondResolverWhenFirstIsEmpty() {
+    func testFirstOutcomeWaitsForSecondResolverWhenFirstIsEmpty() {
         let first = ControlledResolver(), second = ControlledResolver()
         let log = AnswerLog()
-        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+        let cancel = RemoteTunnelProbe.firstOutcome(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com", "A") {
             log.append($0)
         }
         defer { cancel() }
         XCTAssertEqual(first.hostsAsked, ["probe.trycloudflare.com"])
         XCTAssertEqual(second.hostsAsked, ["probe.trycloudflare.com"])
-        first.answer([])
+        first.answer(.answered([]))
         XCTAssertEqual(log.all, [])
-        second.answer(["104.16.1.2"])
-        XCTAssertEqual(log.all, [["104.16.1.2"]])
+        second.answer(.answered(["104.16.1.2"]))
+        XCTAssertEqual(log.all, [.answered(["104.16.1.2"])])
         XCTAssertEqual(first.cancelCount, 1)
     }
 
-    func testFirstAnswerCancelsOtherResolverWhenOneHasAddresses() {
+    func testFirstOutcomeCancelsOtherResolverWhenOneHasAddresses() {
         let first = ControlledResolver(), second = ControlledResolver()
         let log = AnswerLog()
-        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+        let cancel = RemoteTunnelProbe.firstOutcome(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com", "A") {
             log.append($0)
         }
         defer { cancel() }
-        first.answer(["104.16.1.2"])
-        XCTAssertEqual(log.all, [["104.16.1.2"]])
+        first.answer(.answered(["104.16.1.2"]))
+        XCTAssertEqual(log.all, [.answered(["104.16.1.2"])])
         XCTAssertEqual(second.cancelCount, 1)
         XCTAssertEqual(first.cancelCount, 0)
     }
 
-    func testFirstAnswerCompletesWithEmptyOnlyAfterBothAreEmpty() {
+    func testFirstOutcomeCompletesWithEmptyOnlyAfterBothAreEmpty() {
         let first = ControlledResolver(), second = ControlledResolver()
         let log = AnswerLog()
-        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+        let cancel = RemoteTunnelProbe.firstOutcome(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com", "A") {
             log.append($0)
         }
         defer { cancel() }
-        first.answer([])
+        first.answer(.answered([]))
         XCTAssertEqual(log.all, [])
-        second.answer([])
-        XCTAssertEqual(log.all, [[]])
-        first.answer([])
-        second.answer(["104.16.1.2"])
-        XCTAssertEqual(log.all, [[]], "only one completion")
+        second.answer(.answered([]))
+        XCTAssertEqual(log.all, [.answered([])])
+        first.answer(.answered([]))
+        second.answer(.answered(["104.16.1.2"]))
+        XCTAssertEqual(log.all, [.answered([])], "only one completion")
     }
 
-    func testFirstAnswerCancelCancelsBothAndSuppressesCompletion() {
+    func testFirstOutcomeCancelCancelsBothAndSuppressesCompletion() {
         let first = ControlledResolver(), second = ControlledResolver()
         let log = AnswerLog()
-        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+        let cancel = RemoteTunnelProbe.firstOutcome(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com", "A") {
             log.append($0)
         }
         cancel()
         XCTAssertEqual(first.cancelCount, 1)
         XCTAssertEqual(second.cancelCount, 1)
-        first.answer(["104.16.1.2"])
-        second.answer(["104.16.1.3"])
+        first.answer(.answered(["104.16.1.2"]))
+        second.answer(.answered(["104.16.1.3"]))
         XCTAssertEqual(log.all, [])
     }
 
-    func testFirstAnswerIgnoresDuplicateAndLateAnswers() {
+    func testFirstOutcomeIgnoresDuplicateAndLateAnswers() {
         let first = ControlledResolver(), second = ControlledResolver()
         let log = AnswerLog()
-        let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+        let cancel = RemoteTunnelProbe.firstOutcome(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com", "A") {
             log.append($0)
         }
         defer { cancel() }
-        first.answer(["104.16.1.2"])
-        first.answer(["104.16.1.9"])
-        second.answer(["104.16.1.3"])
-        XCTAssertEqual(log.all, [["104.16.1.2"]])
+        first.answer(.answered(["104.16.1.2"]))
+        first.answer(.answered(["104.16.1.9"]))
+        second.answer(.answered(["104.16.1.3"]))
+        XCTAssertEqual(log.all, [.answered(["104.16.1.2"])])
         XCTAssertEqual(second.cancelCount, 1)
     }
 
-    func testFirstAnswerIsThreadSafeUnderConcurrentAnswers() {
+    func testFirstOutcomeIsThreadSafeUnderConcurrentAnswers() {
         for _ in 0..<20 {
             let first = ControlledResolver(), second = ControlledResolver()
             let log = AnswerLog()
-            let cancel = RemoteTunnelProbe.firstAnswer(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com") {
+            let cancel = RemoteTunnelProbe.firstOutcome(of: [first.resolver(), second.resolver()])("probe.trycloudflare.com", "A") {
                 log.append($0)
             }
             let group = DispatchGroup()
             group.enter()
             DispatchQueue.global().async {
-                first.answer(["104.16.1.2"])
+                first.answer(.answered(["104.16.1.2"]))
                 group.leave()
             }
             group.enter()
             DispatchQueue.global().async {
-                second.answer(["104.16.1.3"])
+                second.answer(.answered(["104.16.1.3"]))
                 group.leave()
             }
             XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
             XCTAssertEqual(log.all.count, 1)
             let answer = log.all.first
-            XCTAssertTrue(answer == ["104.16.1.2"] || answer == ["104.16.1.3"])
+            XCTAssertTrue(answer == .answered(["104.16.1.2"]) || answer == .answered(["104.16.1.3"]))
             XCTAssertEqual(first.cancelCount + second.cancelCount, 1)
             cancel()
         }
+    }
+
+    func testParentZonesNeverIncludeTheTunnelHost() {
+        XCTAssertEqual(RemoteTunnelProbe.parentZones(of: "abc.trycloudflare.com"), ["trycloudflare.com"])
+        XCTAssertEqual(RemoteTunnelProbe.parentZones(of: "foo.bar.trycloudflare.com"),
+                       ["bar.trycloudflare.com", "trycloudflare.com"])
+        XCTAssertEqual(RemoteTunnelProbe.parentZones(of: "trycloudflare.com"), [])
+    }
+
+    func testAuthoritativePacketRequiresTheAABit() throws {
+        let host = "abc.trycloudflare.com"
+        let query = try XCTUnwrap(RemoteDNS.encodeQuery(id: 0x1234, host: host))
+        var response = query
+        response[2] = 0x84 // QR + AA
+        response[3] = 0x00
+        response[6] = 0
+        response[7] = 1
+        let answer = Data([0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04, 192, 0, 2, 1])
+        response.append(answer)
+        XCTAssertEqual(RemoteDNS.classify(response: response, id: 0x1234, host: host), .published(["192.0.2.1"]))
+
+        var intercepted = response
+        intercepted[2] = 0x80 // QR, no AA
+        XCTAssertEqual(RemoteDNS.classify(response: intercepted, id: 0x1234, host: host), .rejected)
+
+        var nxdomain = query
+        nxdomain[2] = 0x84
+        nxdomain[3] = 0x03
+        XCTAssertEqual(RemoteDNS.classify(response: nxdomain, id: 0x1234, host: host), .notPublished)
+
+        var nodata = query
+        nodata[2] = 0x84
+        nodata[3] = 0x00
+        XCTAssertEqual(RemoteDNS.classify(response: nodata, id: 0x1234, host: host), .notPublished)
+
+        var loop = response
+        loop.append(contentsOf: [0xC0, UInt8(loop.count)]) // not used; replace answer pointer with a loop
+        var looping = Data(query)
+        looping[2] = 0x84
+        looping[6] = 0
+        looping[7] = 1
+        let looped = Data([0xC0, 0x0C]) + Data([0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04, 1, 2, 3, 4])
+        // Point the name at itself by patching the compression pointer after the header to a pointer that points at itself.
+        var selfPointer = Data([0x00, 0x00, 0x84, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        selfPointer.append(contentsOf: [0xC0, 0x0C])
+        XCTAssertNil(RemoteDNS.classify(response: selfPointer, id: 0, host: host))
+        _ = looped
+
+        var padded = Data([0xAB, 0xCD])
+        padded.append(response)
+        XCTAssertEqual(RemoteDNS.classify(response: padded.dropFirst(2), id: 0x1234, host: host), .published(["192.0.2.1"]))
+
+        XCTAssertNil(RemoteDNS.classify(response: response.prefix(20), id: 0x1234, host: host))
+        XCTAssertEqual(RemoteDNS.classify(response: response, id: 0x9999, host: host), .rejected)
+
+        var truncated = response
+        truncated[2] = 0x86 // QR + AA + TC
+        XCTAssertEqual(RemoteDNS.classify(response: truncated, id: 0x1234, host: host), .rejected)
+
+        var cname = query
+        cname[2] = 0x84
+        cname[7] = 2
+        // CNAME to a name at the question, then an A record.
+        cname.append(contentsOf: [0xC0, 0x0C, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x02, 0xC0, 0x0C])
+        cname.append(contentsOf: [0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3C, 0x00, 0x04, 192, 0, 2, 9])
+        XCTAssertEqual(RemoteDNS.classify(response: cname, id: 0x1234, host: host), .published(["192.0.2.9"]))
+    }
+
+    func testProbeAsksAuthoritativeServersBeforePublicResolvers() {
+        let askedZones = ProbeLog()
+        let askedA = ProbeLog()
+        let connected = ProbeLog()
+        let progress = ProbeLog()
+        let probe = RemoteTunnelProbe(
+            nameServers: { zone, completion in
+                askedZones.add(zone)
+                completion(zone == "trycloudflare.com" ? ["ns.cloudflare.com"] : [])
+                return {}
+            },
+            authoritative: { host, servers, completion in
+                askedA.add(host + " " + servers.joined(separator: ","))
+                completion(.notPublished)
+                return {}
+            },
+            resolver: { host, _, completion in
+                askedA.add("doh " + host)
+                completion(.answered([]))
+                return {}
+            },
+            connector: { address, _, completion in
+                connected.add(address)
+                completion(false)
+                return {}
+            })
+        let finished = expectation(description: "timeout")
+        probe.waitUntilReachable(host: "abc.trycloudflare.com", timeout: 0.4, progress: { progress.add($0 == .unpublished ? "unpublished" : "other") }) { reachable in
+            XCTAssertFalse(reachable)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(askedZones.values.first, "trycloudflare.com")
+        XCTAssertFalse(askedZones.values.contains("abc.trycloudflare.com"))
+        XCTAssertTrue(askedA.values.contains("abc.trycloudflare.com ns.cloudflare.com"))
+        XCTAssertFalse(askedA.values.contains { $0.hasPrefix("doh ") }, "notPublished does not ask public resolvers")
+        XCTAssertEqual(connected.values, [])
+        XCTAssertEqual(progress.values.first, "unpublished")
+    }
+
+    func testProbeUsesAuthoritativeAddressesWhenBothResolversAreUnreachable() {
+        let connected = ProbeLog()
+        let progress = ProbeLog()
+        var polls = 0
+        let probe = RemoteTunnelProbe(
+            nameServers: { _, completion in
+                completion(["ns.example.net"])
+                return {}
+            },
+            authoritative: { _, _, completion in
+                completion(.published(["192.0.2.9"]))
+                return {}
+            },
+            resolver: { _, _, completion in
+                polls += 1
+                completion(.unreachable)
+                return {}
+            },
+            connector: { address, _, completion in
+                connected.add(address)
+                completion(true)
+                return {}
+            })
+        let finished = expectation(description: "ready")
+        probe.waitUntilReachable(host: "tunnel.example.com", timeout: 2, progress: { wait in
+            progress.add(String(describing: wait))
+        }) { reachable in
+            XCTAssertTrue(reachable)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(connected.values, ["192.0.2.9"])
+        XCTAssertEqual(polls, 1)
+        XCTAssertFalse(progress.values.contains("dnsUnreachable"))
+    }
+
+    func testProbeReportsDNSUnreachableWhenNothingAnswers() {
+        let progress = ProbeLog()
+        let probe = RemoteTunnelProbe(
+            nameServers: { _, completion in
+                completion(nil)
+                return {}
+            },
+            resolver: { _, _, completion in
+                completion(.unreachable)
+                return {}
+            },
+            connector: { _, _, completion in
+                completion(false)
+                return {}
+            })
+        let finished = expectation(description: "timeout")
+        probe.waitUntilReachable(host: "abc.trycloudflare.com", timeout: 0.3, progress: { wait in
+            progress.add(String(describing: wait))
+        }) { _ in finished.fulfill() }
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(progress.values.first, "dnsUnreachable")
+        XCTAssertEqual(Set(progress.values).count, 1, "progress is reported only when it changes")
+    }
+
+    func testProbeUsesSystemNameServersWhenDoHIsUnreachableFromTheStart() {
+        let zones = ProbeLog()
+        let connected = ProbeLog()
+        let probe = RemoteTunnelProbe(
+            systemNameServers: { zone, completion in
+                zones.add(zone)
+                completion(["ns.example.net"])
+                return {}
+            },
+            authoritative: { _, servers, completion in
+                XCTAssertEqual(servers, ["ns.example.net"])
+                completion(.published(["192.0.2.9"]))
+                return {}
+            },
+            resolver: { _, _, completion in
+                completion(.unreachable)
+                return {}
+            },
+            connector: { address, _, completion in
+                connected.add(address)
+                completion(true)
+                return {}
+            })
+        let finished = expectation(description: "ready")
+        probe.waitUntilReachable(host: "tunnel.example.com", timeout: 2) { reachable in
+            XCTAssertTrue(reachable)
+            finished.fulfill()
+        }
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(zones.values, ["example.com"])
+        XCTAssertEqual(connected.values, ["192.0.2.9"])
+    }
+}
+
+private final class ProbeLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func add(_ value: String) {
+        lock.lock(); items.append(value); lock.unlock()
+    }
+    var values: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return items
     }
 }

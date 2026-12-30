@@ -93,14 +93,17 @@ final class RemoteControlStatusTests: XCTestCase {
         XCTAssertEqual(RemoteControlStatusItem.phaseName(.publishingAddress(since: now.addingTimeInterval(500))),
                        "Waiting for Cloudflare")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now), now: now),
-                       "Waiting for Cloudflare, 0:00")
+                       "Waiting for Cloudflare to publish the address… 0:00")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(-65)), now: now),
-                       "Waiting for Cloudflare, 1:05")
+                       "Waiting for Cloudflare to publish the address… 1:05")
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(-899)), now: now),
-                       "Waiting for Cloudflare, 14:59")
+                       "Waiting for Cloudflare to publish the address… 14:59")
         // A clock before the state's start date must clamp to 0:00 instead of going negative.
         XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(30)), now: now),
-                       "Waiting for Cloudflare, 0:00")
+                       "Waiting for Cloudflare to publish the address… 0:00")
+        XCTAssertEqual(RemoteControlStatusItem.phaseText(.publishingAddress(since: now.addingTimeInterval(-65)),
+                                                         problem: .notConnected, now: now),
+                       "cloudflared can't connect to Cloudflare. A firewall or VPN may be blocking port 7844. 1:05")
     }
 
     @MainActor func testStatusImageIsATemplate() {

@@ -142,16 +142,14 @@ private enum NamedTunnelAX {
         XCTAssertNil(named.hostname)
         XCTAssertNil(named.tunnel)
         let nodes = try await hostedNodes(RemoteControlSettingsView(manager: makeManager(), named: named)) { nodes in
-            nodes.contains { $0.identifier == "remote-control-named-host" }
+            nodes.contains { $0.identifier == "remote-control-named-setup" }
         }
         let tree = spoken(nodes)
-        for id in ["remote-control-named-host", "remote-control-named-token", "remote-control-named-service",
-                   "remote-control-named-service-copy", "remote-control-named-save"] {
-            XCTAssertTrue(nodes.contains { $0.identifier == id }, "\(id) is in the tree: \(tree)")
-        }
+        XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-setup" }, tree)
+        XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-manual" }, tree)
+        XCTAssertTrue(tree.contains("Sign in to Cloudflare in your browser"), tree)
         XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-named-change" }, tree)
         XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-named-remove" }, tree)
-        XCTAssertTrue(tree.contains("terminal.example.com"), "the prompt names an example host: \(tree)")
         XCTAssertEqual(store.readCount, 0, "the view never reads the token")
     }
 

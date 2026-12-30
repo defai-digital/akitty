@@ -93,6 +93,8 @@ func loadRemoteAsset(_ name: String) -> Data? {
     var isActive: Bool { hasActiveShare }
     /// The active share's state, or nil when nothing is shared.
     var state: RemoteShareSession.State? { hasActiveShare ? session?.state : nil }
+    var waitProblem: RemoteWaitProblem? { session?.waitProblem }
+    var namedHost: String? { namedHostname }
     /// Whether this share outlives a lock: the user asked for it and approved the phone.
     var staysWhileLocked: Bool {
         guard let session, session.keepsConnected else { return false }
@@ -270,6 +272,11 @@ func loadRemoteAsset(_ name: String) -> Data? {
             route: route
         )
         self.session = session
+        session.onWaitProblem = { [weak self] in
+            guard let self else { return }
+            self.panel?.apply(waitProblem: self.session?.waitProblem)
+            self.notifyChange()
+        }
         for assignment in assignments {
             paneTerminals[assignment.id] = WeakTerminal(assignment.terminal)
         }
@@ -286,6 +293,13 @@ func loadRemoteAsset(_ name: String) -> Data? {
         panel.onStop = { [weak self] in self?.stop() }
         panel.onRetry = { [weak self] in self?.retry() }
         panel.onUseTemporaryAddress = { [weak self] in self?.useTemporaryAddress() }
+        panel.onSetUpOwnAddress = { [weak self] in self?.openRemoteSettings() }
+        panel.onUseOwnAddress = { [weak self] in self?.retry() }
+        panel.ownAddress = { [weak self] in
+            guard let self else { return (nil, false) }
+            guard let host = self.namedTunnel()?.hostname else { return (nil, false) }
+            return (host, self.otherShareUsesNamedTunnel(self))
+        }
         panel.onDownload = { [weak self] in self?.cloudflared.install { _ in } }
         panel.onClose = { [weak self] in self?.panelClosed() }
         panel.onTogglePane = { [weak self] identifier, share in self?.togglePane(identifier, share: share) }
@@ -372,8 +386,13 @@ func loadRemoteAsset(_ name: String) -> Data? {
         restart(with: terminals, anchor: anchoredWindow, temporary: temporary)
     }
 
+    private func openRemoteSettings() {
+        (NSApp.delegate as? AkittyApplication)?.showSettings(tab: .remoteControl)
+    }
+
     private func render(_ state: RemoteShareSession.State) {
         panel?.render(state, download: cloudflared.download)
+        panel?.apply(waitProblem: session?.waitProblem)
         switch state {
         case .ended(let reason):
             // A hidden panel has nobody to explain the end to; keeping it would leak it.

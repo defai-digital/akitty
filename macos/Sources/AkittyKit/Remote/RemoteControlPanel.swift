@@ -26,6 +26,10 @@ struct RemotePaneItem {
     var onStop: (() -> Void)?
     var onRetry: (() -> Void)?
     var onUseTemporaryAddress: (() -> Void)?
+    var onSetUpOwnAddress: (() -> Void)?
+    var onUseOwnAddress: (() -> Void)?
+    /// The saved host name, and whether another share is already using it. Read while waiting.
+    var ownAddress: () -> (host: String?, blocked: Bool) = { (nil, false) }
     var onDownload: (() -> Void)?
     var onClose: (() -> Void)?
     var onTogglePane: ((ObjectIdentifier, Bool) -> Void)?
@@ -35,7 +39,10 @@ struct RemotePaneItem {
     private let spinner = NSProgressIndicator()
     private let startingLabel = NSTextField(labelWithString: "Starting a Cloudflare tunnel…")
     private let publishingLabel = NSTextField(labelWithString: "")
-    private let publishingDetailLabel = NSTextField(labelWithString: "This usually takes seconds, but Cloudflare can need many minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait.")
+    private let publishingDetailLabel = NSTextField(labelWithString: "Cloudflare often needs several minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait.")
+    private let ownAddressHint = NSTextField(labelWithString: "Have a domain on Cloudflare? Use your own address and skip this wait.")
+    private let setUpOwnAddressButton = NSButton(title: "Set Up Your Own Address…", target: nil, action: nil)
+    private let useOwnAddressButton = NSButton(title: "Use Your Address Now", target: nil, action: nil)
     private let qrImageView = NSImageView()
     private let scanLabel = NSTextField(labelWithString: "Scan with your phone's camera. The code works once and expires in 5 minutes.")
     private let codeLabel = NSTextField(labelWithString: "")
@@ -68,6 +75,7 @@ struct RemotePaneItem {
 
     private let startingGroup = NSStackView()
     private let publishingGroup = NSStackView()
+    private var ownAddressGroup = NSStackView()
     private let publishingHeader = NSStackView()
     private let qrGroup = NSStackView()
     private let approvalGroup = NSStackView()
@@ -83,17 +91,32 @@ struct RemotePaneItem {
     private var isFailedState = false
     private var publishSince: Date?
     private var publishTimer: Timer?
+    private var waitProblem: RemoteWaitProblem?
+    private var failedUnpublished = false
+    private var ownAddressVisible = false
 
     /// Tests observe the elapsed label and its timer without a window server.
     var publishElapsedText: String { publishingLabel.stringValue }
     var publishTimerActive: Bool { publishTimer?.isValid == true }
+    var showsOwnAddressHint: Bool { !ownAddressHint.isHidden }
+    var showsSetUpOwnAddress: Bool { !setUpOwnAddressButton.isHidden }
+    var showsUseOwnAddress: Bool { !useOwnAddressButton.isHidden }
+
+    /// The probe's last problem, or the session's not-connected report. The label updates in place.
+    func apply(waitProblem: RemoteWaitProblem?) {
+        guard self.waitProblem != waitProblem else { return }
+        self.waitProblem = waitProblem
+        refreshPublishingLabel(now: Date())
+        updateOwnAddressOffer(now: Date())
+        fit()
+    }
 
     /// The named tunnel's host name for the waiting and failed states, or nil for a temporary share.
     var namedHostname: String? {
         didSet {
             guard namedHostname != oldValue else { return }
             if let since = publishSince {
-                publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname)
+                publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname, problem: waitProblem)
                 publishingDetailLabel.isHidden = namedHostname != nil
             }
             if isFailedState {
@@ -131,6 +154,9 @@ struct RemotePaneItem {
         publishSince = nil
         publishTimer?.invalidate()
         publishTimer = nil
+        waitProblem = nil
+        failedUnpublished = false
+        hideOwnAddressOffer()
         for group in [startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup,
                       failureGroup, installGroup, panesGroup, keepGroup] {
             group.isHidden = true
@@ -153,8 +179,8 @@ struct RemotePaneItem {
             publishingGroup.isHidden = false
             placeSpinner(in: publishingHeader)
             publishSince = since
-            publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname)
-            publishingDetailLabel.isHidden = namedHostname != nil
+            publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname, problem: waitProblem)
+            publishingDetailLabel.isHidden = namedHostname != nil || (waitProblem != nil && waitProblem != .unpublished)
             spinner.startAnimation(nil)
         case .waitingForScan(let url):
             qrGroup.isHidden = false
@@ -182,6 +208,7 @@ struct RemotePaneItem {
                 failureLabel.stringValue = message
             }
             retryButton.isHidden = false
+            failedUnpublished = namedHostname == nil && message == RemoteRoute.temporary.unreachableMessage
             if namedHostname != nil, message != RemoteTunnelError.notInstalledMessage {
                 useTemporaryButton.isHidden = false
             }
@@ -204,36 +231,97 @@ struct RemotePaneItem {
             if !isNotInstalled { failureLabel.stringValue += " The workspace was released. Choose Share Detached Workspace to Remote Control… to try again." }
         }
         applyPanesVisibility()
+        updateOwnAddressOffer(now: Date())
         fit()
         syncPublishTimer()
     }
 
-    /// "Waiting for Cloudflare to publish the address… m:ss" or the named host's wait, never negative.
-    nonisolated static func publishingText(since: Date, now: Date, hostname: String? = nil) -> String {
+    /// Waiting copy. Elapsed time stays on every sentence. A named host keeps its own sentence
+    /// unless cloudflared is not connected or DNS could not be reached.
+    nonisolated static func publishingText(since: Date, now: Date, hostname: String? = nil,
+                                           problem: RemoteWaitProblem? = nil) -> String {
         let seconds = Int(max(0, now.timeIntervalSince(since)))
-        if let hostname {
-            return String(format: "Waiting for %@ to answer… %d:%02d", hostname, seconds / 60, seconds % 60)
+        let clock = String(format: "%d:%02d", seconds / 60, seconds % 60)
+        if let detail = problem?.detail {
+            return "\(detail) \(clock)"
         }
-        return String(format: "Waiting for Cloudflare to publish the address… %d:%02d", seconds / 60, seconds % 60)
+        if let hostname {
+            return "Waiting for \(hostname) to answer… \(clock)"
+        }
+        return "Waiting for Cloudflare to publish the address… \(clock)"
     }
+
+    /// How long a temporary share waits before offering the user's own address.
+    static let ownAddressHintDelay: TimeInterval = 30
 
     /// The timer only exists while this state is shown on a visible panel.
     private func syncPublishTimer() {
-        guard let since = publishSince, isVisible else {
+        guard publishSince != nil, isVisible else {
             publishTimer?.invalidate()
             publishTimer = nil
             return
         }
-        publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname)
+        refreshPublishingLabel(now: Date())
         guard publishTimer?.isValid != true else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let since = self.publishSince else { return }
-                self.publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: self.namedHostname)
+                guard let self else { return }
+                self.refreshPublishingLabel(now: Date())
+                let wasShowing = self.ownAddressVisible
+                self.updateOwnAddressOffer(now: Date())
+                if self.ownAddressVisible != wasShowing { self.fit() }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
         publishTimer = timer
+    }
+
+    private func refreshPublishingLabel(now: Date) {
+        guard let since = publishSince else { return }
+        publishingLabel.stringValue = Self.publishingText(since: since, now: now, hostname: namedHostname, problem: waitProblem)
+        publishingDetailLabel.isHidden = namedHostname != nil || (waitProblem != nil && waitProblem != .unpublished)
+    }
+
+    /// Shown for a temporary share that is still unpublished after 30 seconds, and again if that
+    /// wait fails the same way. It does not order the panel front or take keyboard focus.
+    private func updateOwnAddressOffer(now: Date) {
+        let waitingQuietly = publishSince.map { since in
+            namedHostname == nil && backgroundTitle == nil
+                && now.timeIntervalSince(since) >= Self.ownAddressHintDelay
+                && (waitProblem == nil || waitProblem == .unpublished)
+        } ?? false
+        let failedQuietly = failedUnpublished && namedHostname == nil && backgroundTitle == nil
+        guard waitingQuietly || failedQuietly else {
+            hideOwnAddressOffer()
+            return
+        }
+        let offer = ownAddress()
+        if offer.blocked {
+            hideOwnAddressOffer()
+            return
+        }
+        ownAddressVisible = true
+        ownAddressGroup.isHidden = false
+        if let host = offer.host {
+            ownAddressHint.isHidden = true
+            setUpOwnAddressButton.isHidden = true
+            useOwnAddressButton.isHidden = false
+            useOwnAddressButton.title = "Use \(host) Now"
+            useOwnAddressButton.setAccessibilityLabel("Use \(host) Now")
+        } else {
+            ownAddressHint.isHidden = false
+            setUpOwnAddressButton.isHidden = false
+            useOwnAddressButton.isHidden = true
+            setUpOwnAddressButton.setAccessibilityLabel("Set Up Your Own Address…")
+        }
+    }
+
+    private func hideOwnAddressOffer() {
+        ownAddressVisible = false
+        ownAddressGroup.isHidden = true
+        ownAddressHint.isHidden = true
+        setUpOwnAddressButton.isHidden = true
+        useOwnAddressButton.isHidden = true
     }
 
     /// The spinner is shared by the two waiting states; a view can only live in one stack at a time.
@@ -414,7 +502,7 @@ struct RemotePaneItem {
             field.alignment = .center
             field.translatesAutoresizingMaskIntoConstraints = false
         }
-        for field in [startingLabel, publishingLabel, publishingDetailLabel, scanLabel, approvalLabel, liveLabel,
+        for field in [startingLabel, publishingLabel, publishingDetailLabel, ownAddressHint, scanLabel, approvalLabel, liveLabel,
                       reconnectingLabel, failureLabel, installLabel, downloadExplanation, downloadingLabel,
                       downloadErrorLabel, footnote, sharedPanesLabel, keepDetail] {
             configure(field)
@@ -461,7 +549,7 @@ struct RemotePaneItem {
         qrImageView.setAccessibilityLabel("QR code for Remote Control")
 
         for button in [openOnMac, allowButton, denyButton, stopButton, closeButton, copyButton, retryButton,
-                       useTemporaryButton, downloadButton, retryDownloadButton] {
+                       useTemporaryButton, setUpOwnAddressButton, useOwnAddressButton, downloadButton, retryDownloadButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.bezelStyle = .rounded
             button.target = self
@@ -475,6 +563,12 @@ struct RemotePaneItem {
         copyButton.action = #selector(copyClicked)
         retryButton.action = #selector(retryClicked)
         useTemporaryButton.action = #selector(useTemporaryClicked)
+        setUpOwnAddressButton.action = #selector(setUpOwnAddressClicked)
+        useOwnAddressButton.action = #selector(useOwnAddressClicked)
+        setUpOwnAddressButton.setAccessibilityLabel("Set Up Your Own Address…")
+        ownAddressHint.isHidden = true
+        setUpOwnAddressButton.isHidden = true
+        useOwnAddressButton.isHidden = true
         downloadButton.action = #selector(downloadClicked)
         retryDownloadButton.action = #selector(downloadClicked)
 
@@ -493,6 +587,12 @@ struct RemotePaneItem {
         publishingGroup.spacing = 6
         publishingGroup.addArrangedSubview(publishingHeader)
         publishingGroup.addArrangedSubview(publishingDetailLabel)
+        let ownAddressGroup = NSStackView(views: [ownAddressHint, setUpOwnAddressButton, useOwnAddressButton])
+        ownAddressGroup.orientation = .vertical
+        ownAddressGroup.alignment = .centerX
+        ownAddressGroup.spacing = 8
+        self.ownAddressGroup = ownAddressGroup
+        ownAddressGroup.isHidden = true
 
         qrGroup.orientation = .vertical
         qrGroup.alignment = .centerX
@@ -564,7 +664,7 @@ struct RemotePaneItem {
         failureButtons.orientation = .horizontal
         failureButtons.alignment = .centerY
         failureButtons.spacing = 10
-        let root = NSStackView(views: [backgroundLabel, startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup,
+        let root = NSStackView(views: [backgroundLabel, startingGroup, publishingGroup, ownAddressGroup, qrGroup, approvalGroup, liveGroup,
                                        reconnectingGroup, panesGroup, keepGroup, failureGroup, installGroup, failureButtons,
                                        footnote, openOnMac, stopButton, closeButton])
         root.orientation = .vertical
@@ -588,6 +688,7 @@ struct RemotePaneItem {
             startingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
             publishingLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 300),
             publishingDetailLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
+            ownAddressHint.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             scanLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             approvalLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             liveLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
@@ -638,6 +739,8 @@ struct RemotePaneItem {
     @objc private func closeClicked() { onClose?() }
     @objc private func retryClicked() { onRetry?() }
     @objc private func useTemporaryClicked() { onUseTemporaryAddress?() }
+    @objc private func setUpOwnAddressClicked() { onSetUpOwnAddress?() }
+    @objc private func useOwnAddressClicked() { onUseOwnAddress?() }
     @objc private func downloadClicked() { onDownload?() }
     @objc private func keepConnectedChanged() {
         onKeepConnected?(keepButton.state == .on)

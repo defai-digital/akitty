@@ -30,8 +30,19 @@ final class RemoteLiveTunnelTests: XCTestCase {
         XCTAssertNotEqual(hosts[0], hosts[1])
     }
 
-    /// Runs one share over its own quick tunnel and returns the tunnel host.
-    private func exerciseRealTunnel(browserDirectory: URL?) async throws -> String? {
+    /// A tunnel that is not configured in the dashboard, on a host whose DNS record already points to it.
+    /// Set `AKITTY_REMOTE_NAMED_HOST` and `AKITTY_REMOTE_NAMED_TOKEN_FILE`.
+    func testNamedTunnelWithoutADashboardRouteIsReadyWithinItsLimit() async throws {
+        guard let host = environment["AKITTY_REMOTE_NAMED_HOST"], let file = environment["AKITTY_REMOTE_NAMED_TOKEN_FILE"] else {
+            throw XCTSkip("Set AKITTY_REMOTE_NAMED_HOST and AKITTY_REMOTE_NAMED_TOKEN_FILE to use your own tunnel.")
+        }
+        let named = RemoteNamedTunnel(hostname: host, readToken: { try String(contentsOfFile: file, encoding: .utf8) })
+        let used = try await exerciseRealTunnel(browserDirectory: nil, named: named)
+        XCTAssertEqual(used, host)
+    }
+
+    /// Runs one share over its own tunnel and returns the tunnel host.
+    private func exerciseRealTunnel(browserDirectory: URL?, named: RemoteNamedTunnel? = nil) async throws -> String? {
         guard environment["AKITTY_REMOTE_LIVE"] == "1" else { throw XCTSkip("Set AKITTY_REMOTE_LIVE=1 to use a real Cloudflare tunnel.") }
         let assetDirectory = try XCTUnwrap(environment["AKITTY_REMOTE_ASSETS"], "AKITTY_REMOTE_ASSETS is required")
         let assets = [
@@ -41,14 +52,18 @@ final class RemoteLiveTunnelTests: XCTestCase {
         var inputs: [String] = []
         var pastes: [String] = []
         var historyCalls = 0
-        let session = RemoteShareSession(tunnel: CloudflaredTunnel(), assets: { assets[$0] }, input: { text, paste in
+        let session = RemoteShareSession(tunnel: CloudflaredTunnel(named: named), assets: { assets[$0] }, input: { text, paste in
             if paste { pastes.append(text) } else { inputs.append(text) }
             return .sent
         }, history: {
             historyCalls += 1
             return "HISTORY-LINE-1\nLIVE-OK from the Mac"
-        })
+        }, route: named.map { .named($0.hostname) } ?? .temporary)
         defer { session.stop() }
+        let started = Date()
+        session.onWaitProblem = { [weak session] in
+            print("live: \(Int(Date().timeIntervalSince(started))) s, waiting because \(String(describing: session?.waitProblem))")
+        }
         session.start()
 
         let qrURL = try await waitFor(timeout: 920, "tunnel URL") { () -> URL? in
@@ -57,6 +72,7 @@ final class RemoteLiveTunnelTests: XCTestCase {
             return nil
         }
         guard qrURL.scheme == "https" else { return nil }
+        print(String(format: "live: QR code after %.1f s", Date().timeIntervalSince(started)))
         let host = try XCTUnwrap(qrURL.host)
         let origin = "https://\(host)"
         // No extra wait: the session shows the QR only once the address answers, so a scan right
@@ -213,5 +229,30 @@ extension RemoteLiveTunnelTests {
             XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, url)
             XCTAssertFalse(RemoteTunnelProbe.parseAddresses(data).isEmpty, url)
         }
+    }
+
+    /// With both DNS-over-HTTPS services blocked, the Mac's resolver still names the zone's servers
+    /// and those servers still give the address. Needs the network, but no tunnel.
+    func testProbeFindsAnAddressWithoutDNSOverHTTPS() async throws {
+        guard ProcessInfo.processInfo.environment["AKITTY_REMOTE_LIVE"] == "1" else {
+            throw XCTSkip("Set AKITTY_REMOTE_LIVE=1 to use the network.")
+        }
+        let blocked: RemoteTunnelProbe.DohResolver = { _, _, completion in completion(.unreachable); return {} }
+        let connected = expectation(description: "address")
+        connected.assertForOverFulfill = false
+        let probe = RemoteTunnelProbe(nameServers: RemoteTunnelProbe.discoveringNameServers(
+                                          doh: blocked, system: RemoteTunnelProbe.querySystemNameServers),
+                                      resolver: blocked,
+                                      connector: { address, _, completion in
+                                          XCTAssertTrue(RemoteTunnelProbe.isIPv4DottedQuad(address))
+                                          connected.fulfill()
+                                          completion(true)
+                                          return {}
+                                      })
+        let reachable = await withCheckedContinuation { continuation in
+            probe.waitUntilReachable(host: "www.cloudflare.com", timeout: 20) { continuation.resume(returning: $0) }
+        }
+        XCTAssertTrue(reachable)
+        await fulfillment(of: [connected], timeout: 1)
     }
 }

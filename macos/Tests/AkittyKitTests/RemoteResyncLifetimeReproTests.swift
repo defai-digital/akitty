@@ -215,7 +215,7 @@ private final class ReproTunnel: RemoteTunnel {
 }
 
 private final class ReproReadiness: RemoteTunnelReadiness {
-    func waitUntilReachable(host: String, timeout: TimeInterval, completion: @escaping (Bool) -> Void) {
+    func waitUntilReachable(host: String, timeout: TimeInterval, progress: @escaping (RemoteTunnelWait) -> Void, completion: @escaping (Bool) -> Void) {
         completion(true)
     }
 

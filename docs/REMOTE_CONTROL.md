@@ -438,20 +438,27 @@ brew install cloudflared
 
 ## Use your own address (optional)
 
-A temporary address needs no setup, but Cloudflare can take several minutes to
-publish it. If you have a domain on Cloudflare, you can set up a tunnel once
+A temporary address needs no setup, but Cloudflare can still take many minutes
+to publish it. If you have a domain on Cloudflare, you can set up a tunnel once
 and use a fixed address that is ready at once.
 
-1. In the [Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/tunnels),
-   create a tunnel. Copy the install command it shows, but **do not run it**.
-   AkiTTY runs `cloudflared` itself, and only while you share.
-2. In AkiTTY, open **Settings → Remote Control**. Under **Your Own Address**,
-   enter the host name you want, for example `terminal.example.com`, and paste
-   the command or its token into **Tunnel token**. Click **Save**.
-3. In the dashboard, open the tunnel's **Routes** tab and add a **Published
-   application** with that host name and the service URL
-   `http://127.0.0.1:47831`. Do not put Cloudflare Access in front of it: it
-   would block AkiTTY's own check and the phone.
+**Automatic setup.** In **Settings → Remote Control**, under **Your Own Address**,
+click **Set Up with Cloudflare…**. AkiTTY opens your browser so you can sign in
+to Cloudflare and choose a domain. It then creates a tunnel and an address on
+that domain. The browser sign-in grants cloudflared a certificate, which AkiTTY
+deletes from this Mac when setup finishes, fails, or is cancelled. The matching
+API token stays listed in the Cloudflare account until you delete it there.
+
+**An existing tunnel.** Open **Use an Existing Tunnel**. In the
+[Cloudflare dashboard](https://dash.cloudflare.com/?to=/:account/tunnels),
+create a tunnel. Copy the install command it shows, but **do not run it**.
+AkiTTY runs `cloudflared` itself, and only while you share. Enter the host name
+you want, for example `terminal.example.com`, and paste the command or its token
+into **Tunnel token**. Click **Save**. In the dashboard, open the tunnel's
+**Routes** tab and add a **Published application** with that host name and the
+service URL `http://127.0.0.1:47831`. Do not put Cloudflare Access in front of
+it: it would block AkiTTY's own check and the phone. A tunnel AkiTTY created
+with **Set Up with Cloudflare…** needs no dashboard route.
 
 The next share uses this address. One phone at a time can use it. If it is
 taken, the other phones get temporary addresses, and so does **Retry** on a
@@ -459,9 +466,15 @@ share that lost it to another phone. If the address does not
 answer, the panel offers **Retry** and **Use Temporary Address**. AkiTTY never
 switches by itself.
 
+While a temporary share is still waiting, the panel can offer **Set Up Your Own
+Address…** or, if an address is already saved and no other share is using it,
+**Use &lt;your address&gt; Now**. Sharing keeps waiting until you choose. A background
+workspace share does not offer that button.
+
 The token is stored in your keychain. Anyone who has it can answer at that
 address, so treat it like a password. **Remove** in Settings deletes it from
-the Mac; delete the tunnel in the dashboard to make the token useless. The host
+the Mac. The tunnel and its DNS record stay in the Cloudflare account; delete
+them in the dashboard to make the token useless. The host
 name is the same for every share and can be found in public certificate logs.
 Nothing answers there while you are not sharing, and each share still needs a
 new QR code and your approval.
@@ -541,7 +554,10 @@ In **Screen**, a wide pane can make the text small on the phone.
 | --- | --- |
 | **Remote Control uses cloudflared to create a Cloudflare tunnel…** | `cloudflared` was not found. Click **Download cloudflared**, or run `brew install cloudflared` and click **Retry**. |
 | **The cloudflared download failed its Cloudflare signature check** or **…is damaged or does not match the pinned release** | The download was not the expected file. Click **Retry download**, or install with Homebrew. |
-| **Waiting for Cloudflare to publish the address…** for several minutes | Cloudflare is publishing new addresses slowly. Leave it waiting. Stopping and starting again gets a new address and restarts the wait. |
+| **Waiting for Cloudflare to publish the address…** for several minutes | Cloudflare is publishing new addresses slowly. A temporary address can still take many minutes. Leave it waiting. Stopping and starting again gets a new address and restarts the wait. After 30 seconds AkiTTY offers **Set Up Your Own Address…** if you have a domain on Cloudflare. |
+| **cloudflared can't connect to Cloudflare. A firewall or VPN may be blocking port 7844.** | cloudflared has not registered a connection to Cloudflare. Allow outbound UDP or TCP port 7844, or try another network. |
+| **AkiTTY can't look up the address. A firewall or VPN may be blocking DNS lookups.** | AkiTTY could not reach the name servers or the public DNS resolvers. Allow DNS (UDP port 53, and HTTPS to 1.1.1.1 and dns.google). |
+| **The address exists, but it doesn't reach this Mac yet.** | The name is in DNS, but this Mac's `/ready` check did not succeed. Leave it waiting, or check that a firewall is not blocking cloudflared. |
 | **Cloudflare did not publish the tunnel address within 30 minutes. Try again.** | Check the Mac's internet connection and click **Retry**, or try again later. Networks that block outbound connections to Cloudflare stop quick tunnels. |
 | **… did not answer. In the Cloudflare dashboard, check that this tunnel publishes it…** | Check the route's host name and service URL, and that Cloudflare Access is not in front of it. Click **Retry**, or **Use Temporary Address** to share now. |
 | **Cloudflare did not accept the tunnel token…** | The token is wrong, or its tunnel was deleted. Copy the token again from the Cloudflare dashboard and save it in **Settings → Remote Control**. |

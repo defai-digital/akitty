@@ -1,5 +1,35 @@
 import Foundation
 
+/// Why a share is still waiting for its address. Cleared in every state except publishing.
+enum RemoteWaitProblem: Equatable {
+    case notConnected
+    case unpublished
+    case dnsUnreachable
+    case notAnswering
+
+    init(_ wait: RemoteTunnelWait) {
+        switch wait {
+        case .unpublished: self = .unpublished
+        case .dnsUnreachable: self = .dnsUnreachable
+        case .notAnswering: self = .notAnswering
+        }
+    }
+
+    /// The sentence for a problem that is not simply "still unpublished".
+    var detail: String? {
+        switch self {
+        case .notConnected:
+            return "cloudflared can't connect to Cloudflare. A firewall or VPN may be blocking port 7844."
+        case .dnsUnreachable:
+            return "AkiTTY can't look up the address. A firewall or VPN may be blocking DNS lookups."
+        case .notAnswering:
+            return "The address exists, but it doesn't reach this Mac yet."
+        case .unpublished:
+            return nil
+        }
+    }
+}
+
 enum RemoteEndReason: String, Equatable, Sendable {
     case stopped, denied, expired, closed, replaced, error
 }
@@ -42,6 +72,19 @@ struct RemoteRoute: Equatable {
         readyTimeout: 1800,
         unreachableMessage: "Cloudflare did not publish the tunnel address within 30 minutes. Try again."
     )
+
+    /// The failure sentence for a wait that ran out. Unpublished keeps the route's own sentence,
+    /// and a named host that merely is not answering does too. The other problems name themselves.
+    func failureText(for problem: RemoteWaitProblem?) -> String {
+        switch problem {
+        case .notConnected, .dnsUnreachable:
+            return problem?.detail ?? unreachableMessage
+        case .notAnswering where hostname == nil:
+            return RemoteWaitProblem.notAnswering.detail ?? unreachableMessage
+        case .notAnswering, .unpublished, nil:
+            return unreachableMessage
+        }
+    }
 
     static func named(_ hostname: String) -> RemoteRoute {
         RemoteRoute(
@@ -307,6 +350,16 @@ struct RemoteRoute: Equatable {
         }
     }
     var onChange: ((State) -> Void)?
+    /// Fires when `waitProblem` changes, including when it is cleared.
+    var onWaitProblem: (() -> Void)?
+    /// Set only while the share is in `publishingAddress`.
+    private(set) var waitProblem: RemoteWaitProblem?
+    private var probeProblem: RemoteWaitProblem?
+    private var tunnelRegistered = false
+    private var registrationTask: Task<Void, Never>?
+    private let pause: (TimeInterval) async -> Void
+    /// How long publishing may run before a missing registration is reported as not connected.
+    static let registrationGrace: TimeInterval = 15
 
     private var started = false
     private var finished = false
@@ -379,11 +432,15 @@ struct RemoteRoute: Equatable {
          panes: [RemoteSharedPane],
          now: @escaping () -> Date = Date.init,
          readiness: RemoteTunnelReadiness = RemoteTunnelProbe(),
-         route: RemoteRoute = .temporary) {
+         route: RemoteRoute = .temporary,
+         pause: @escaping (TimeInterval) async -> Void = { delay in
+             try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+         }) {
         self.tunnel = tunnel
         self.readiness = readiness
         self.now = now
         self.route = route
+        self.pause = pause
         self.server = RemoteLoopbackServer()
         self.selectedPaneID = nil
         self.shared.setAssets(assets)
@@ -394,6 +451,9 @@ struct RemoteRoute: Equatable {
             self.paneOrder.append(pane.id)
         }
         self.selectedPaneID = self.paneOrder.first
+        tunnel.observeRegistration { [weak self] in
+            remoteOnMain { self?.tunnelDidRegister() }
+        }
     }
 
     /// Existing single-pane initializer kept for tests/back-compat: one pane with id "1".
@@ -403,10 +463,13 @@ struct RemoteRoute: Equatable {
                      history: @escaping () -> String?,
                      now: @escaping () -> Date = Date.init,
                      readiness: RemoteTunnelReadiness = RemoteTunnelProbe(),
-                     route: RemoteRoute = .temporary) {
+                     route: RemoteRoute = .temporary,
+                     pause: @escaping (TimeInterval) async -> Void = { delay in
+                         try? await Task.sleep(nanoseconds: UInt64(max(0, delay) * 1_000_000_000))
+                     }) {
         self.init(tunnel: tunnel, assets: assets,
                   panes: [RemoteSharedPane(id: Self.defaultPaneID, input: input, history: history)],
-                  now: now, readiness: readiness, route: route)
+                  now: now, readiness: readiness, route: route, pause: pause)
     }
 
     @discardableResult
@@ -584,18 +647,60 @@ struct RemoteRoute: Equatable {
             // Keep the same hostname and cloudflared process for the whole wait so the address
             // counters are never reset by a retry.
             setState(.publishingAddress(since: now()))
-            readiness.waitUntilReachable(host: host, timeout: route.readyTimeout) { [weak self] reachable in
+            scheduleRegistrationCheck()
+            readiness.waitUntilReachable(host: host, timeout: route.readyTimeout, progress: { [weak self] wait in
+                remoteOnMain { [weak self] in self?.probeReported(wait, generation: generation) }
+            }, completion: { [weak self] reachable in
                 remoteOnMain { [weak self] in
                     self?.tunnelReachability(reachable, generation: generation)
                 }
-            }
+            })
         }
+    }
+
+    private func tunnelDidRegister() {
+        tunnelRegistered = true
+        refreshWaitProblem()
+    }
+
+    private func probeReported(_ wait: RemoteTunnelWait, generation: Int) {
+        guard !finished, generation == readinessGeneration, case .publishingAddress = state else { return }
+        probeProblem = RemoteWaitProblem(wait)
+        refreshWaitProblem()
+    }
+
+    private func scheduleRegistrationCheck() {
+        registrationTask?.cancel()
+        registrationTask = Task { [weak self] in
+            await self?.pause(Self.registrationGrace)
+            guard !Task.isCancelled else { return }
+            self?.refreshWaitProblem()
+        }
+    }
+
+    /// notConnected wins until cloudflared registers. After that, the probe's last report is shown.
+    private func refreshWaitProblem() {
+        guard case .publishingAddress(let since) = state else {
+            setWaitProblem(nil)
+            return
+        }
+        if !tunnelRegistered, now().timeIntervalSince(since) >= Self.registrationGrace {
+            setWaitProblem(.notConnected)
+        } else {
+            setWaitProblem(probeProblem)
+        }
+    }
+
+    private func setWaitProblem(_ problem: RemoteWaitProblem?) {
+        guard waitProblem != problem else { return }
+        waitProblem = problem
+        onWaitProblem?()
     }
 
     private func tunnelReachability(_ reachable: Bool, generation: Int) {
         guard !finished, generation == readinessGeneration, case .publishingAddress = state else { return }
         guard reachable else {
-            fail(route.unreachableMessage)
+            fail(route.failureText(for: waitProblem))
             return
         }
         let pairing: RemotePairing
@@ -632,6 +737,8 @@ struct RemoteRoute: Equatable {
 
     private func stopRuntime(terminating: Bool = false) {
         readinessGeneration &+= 1
+        registrationTask?.cancel()
+        registrationTask = nil
         readiness.cancel()
         expiryTask?.cancel()
         expiryTask = nil
@@ -667,6 +774,10 @@ struct RemoteRoute: Equatable {
 
     private func setState(_ next: State) {
         if state != next { state = next }
+        if case .publishingAddress = next {} else {
+            probeProblem = nil
+            setWaitProblem(nil)
+        }
     }
 
     private var isAwaitingApproval: Bool {

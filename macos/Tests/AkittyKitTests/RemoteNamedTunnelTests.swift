@@ -302,10 +302,10 @@ final class RemoteNamedTunnelTests: XCTestCase {
         let token = makeToken()
         let path = "/private/var/folders/example/akitty-cloudflared-123/token"
         let arguments = CloudflaredTunnel.arguments(port: RemoteNamedTunnel.servicePort, tokenFile: path)
-        XCTAssertEqual(arguments, ["tunnel", "--no-autoupdate", "--grace-period", "1s", "run", "--token-file", path])
+        XCTAssertEqual(arguments, ["tunnel", "--no-autoupdate", "--grace-period", "1s", "--url",
+                                   "http://127.0.0.1:\(RemoteNamedTunnel.servicePort)", "run", "--token-file", path])
         XCTAssertTrue(arguments.contains(path))
         XCTAssertFalse(arguments.contains { $0.contains(token) })
-        XCTAssertFalse(arguments.contains("--url"))
     }
 
     func testCloudflaredArgumentsUnchangedForQuickTunnel() {
@@ -827,7 +827,7 @@ final class RemoteNamedTunnelTests: XCTestCase {
         XCTAssertTrue(panel.publishElapsedText.hasPrefix("Waiting for terminal.example.com to answer… 1:05"),
                       panel.publishElapsedText)
         let detail = allSubviews(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSTextField }.first {
-            $0.stringValue.hasPrefix("This usually takes seconds")
+            $0.stringValue.hasPrefix("Cloudflare often needs several minutes")
         }
         XCTAssertEqual(detail?.isHidden, true)
         let plain = RemoteControlPanel.publishingText(since: since, now: Date())
@@ -856,5 +856,55 @@ final class RemoteNamedTunnelTests: XCTestCase {
         panel.namedHostname = nil
         panel.render(.failed("something else"), download: .idle)
         XCTAssertTrue(buttons(in: panel).first { $0.title == "Use Temporary Address" }?.isHidden ?? true)
+    }
+
+    func testOwnAddressHintWaitsThirtySecondsAndSkipsABackgroundShare() throws {
+        _ = NSApplication.shared
+        let panel = RemoteControlPanel()
+        defer { panel.close() }
+        let quiet = Date().addingTimeInterval(-31)
+
+        panel.render(.publishingAddress(since: Date()))
+        XCTAssertFalse(panel.showsOwnAddressHint)
+
+        panel.render(.publishingAddress(since: quiet))
+        XCTAssertTrue(panel.showsOwnAddressHint)
+        XCTAssertFalse(buttons(in: panel).first { $0.title == "Set Up Your Own Address…" }?.isHidden ?? true)
+
+        panel.namedHostname = "terminal.example.com"
+        panel.render(.publishingAddress(since: quiet))
+        XCTAssertFalse(panel.showsOwnAddressHint)
+
+        panel.namedHostname = nil
+        panel.render(.publishingAddress(since: quiet))
+        for problem in [RemoteWaitProblem.notConnected, .dnsUnreachable, .notAnswering] {
+            panel.apply(waitProblem: problem)
+            XCTAssertFalse(panel.showsOwnAddressHint, "\(problem)")
+        }
+        panel.apply(waitProblem: .unpublished)
+        XCTAssertTrue(panel.showsOwnAddressHint)
+
+        panel.ownAddress = { ("mine.example.com", false) }
+        panel.render(.publishingAddress(since: quiet))
+        let use = buttons(in: panel).first { $0.title == "Use mine.example.com Now" }
+        XCTAssertEqual(use?.isHidden, false)
+        XCTAssertFalse(panel.showsOwnAddressHint)
+
+        panel.ownAddress = { ("mine.example.com", true) }
+        panel.render(.publishingAddress(since: quiet))
+        XCTAssertFalse(panel.showsOwnAddressHint)
+        XCTAssertTrue(buttons(in: panel).first { $0.title == "Use mine.example.com Now" }?.isHidden ?? true)
+
+        panel.ownAddress = { (nil, false) }
+        panel.render(.failed(RemoteRoute.temporary.unreachableMessage))
+        XCTAssertTrue(panel.showsOwnAddressHint)
+
+        panel.backgroundTitle = "Workspace"
+        panel.ownAddress = { ("mine.example.com", false) }
+        panel.render(.publishingAddress(since: quiet))
+        XCTAssertFalse(panel.showsOwnAddressHint)
+        XCTAssertTrue(buttons(in: panel).first { $0.title == "Use mine.example.com Now" }?.isHidden ?? true)
+        panel.render(.failed(RemoteRoute.temporary.unreachableMessage))
+        XCTAssertFalse(panel.showsOwnAddressHint)
     }
 }

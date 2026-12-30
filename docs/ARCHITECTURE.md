@@ -1011,32 +1011,56 @@ also ends at once. Nothing typed while disconnected is queued or replayed.
 Each share runs its own `cloudflared` process. `cloudflared tunnel
 --no-autoupdate --grace-period 1s --url http://127.0.0.1:<port>` runs with a
 throwaway HOME/TMPDIR and `PATH=/usr/bin:/bin`. Its output is parsed only for
-the tunnel hostname and never logged. The QR code appears only after the Mac
-resolves the tunnel hostname with DNS-over-HTTPS (`https://1.1.1.1/dns-query`
-and `https://dns.google/resolve`, never the system resolver) and completes a TLS probe to the resolved IPv4
+the tunnel hostname and for the line that says the tunnel connection registered,
+and is never logged. The QR code appears only after the Mac can reach the
+hostname. The probe asks the zone's authoritative name servers first: DNS-over-HTTPS
+`type=NS` for parent domains only (never for the tunnel host). If those resolvers
+cannot be reached, it asks the system resolver for the same parent zone, still
+never for the tunnel host. The name servers are remembered until an authoritative
+query gets no answer. It then sends a UDP query on port 53 for the A record.
+The answer counts only when the AA bit is set, so a network that intercepts port 53
+is treated as no answer. An authoritative NXDOMAIN or NODATA waits and asks again,
+without querying 1.1.1.1 or dns.google, because those resolvers cache a negative
+answer (about 60 seconds for trycloudflare.com, and much longer for an ordinary
+zone) and only Cloudflare can make a brand-new quick-tunnel name resolvable.
+Once an authoritative server has published the name, the probe stops asking the
+name servers and uses DNS-over-HTTPS (`https://1.1.1.1/dns-query` and
+`https://dns.google/resolve`). If both of those are unreachable, it connects to
+the authoritative addresses instead. It then completes a TLS probe to the IPv4
 address with the tunnel hostname as SNI, requesting `/ready`, until a `204`
-comes back; the 5-minute QR token and scan deadline start when the QR is shown.
-This avoids negative DNS caching on the Mac and phone while a new quick-tunnel
-hostname is still unpublished. The session stays in `publishingAddress` for up
-to 30 minutes with the same process and hostname, because Cloudflare can take
-many minutes to publish a name and a restart gets a new one. The probe polls
-every 2 seconds for the first minute, then every 5, and asks Cloudflare's and
-Google's DNS-over-HTTPS services together so one blocked service does not fail
-the share. The controller keeps the display awake only while a share is in this
+comes back. The 5-minute QR token and scan deadline start when the QR is shown.
+The session stays in `publishingAddress` for up to 30 minutes with the same
+process and hostname, because Cloudflare can still take many minutes to publish
+a name and a restart gets a new one. The probe polls every 2 seconds for the
+first minute, then every 5. The panel says when cloudflared has not registered
+its connection, when DNS cannot be reached, or when the address does not answer.
+The controller keeps the display awake only while a share is in this
 state, because display sleep ends a share that is not approved. A hidden panel returns when
 the QR code is ready.
 
 `RemoteNamedTunnelSettings` holds an optional tunnel on the user's own domain:
 the host name in preferences, the token in the keychain. The first active share
-uses it and any other share uses a quick tunnel. `cloudflared tunnel run
---token-file` reads the token from a 0600 file in the throwaway folder, which
+uses it and any other share uses a quick tunnel. `cloudflared tunnel
+--no-autoupdate --grace-period 1s --url http://127.0.0.1:47831 run --token-file`
+reads the token from a 0600 file in the throwaway folder, which
 AkiTTY deletes once the connection registers; the token is never an argument or
-environment variable. Cloudflare stores the service URL, so this share listens
+environment variable. `--url` is what lets a tunnel created with `tunnel create`
+serve the Mac without a dashboard route. A route that is already in the dashboard
+still wins over that flag. This share listens
 on the fixed loopback port 47831 and fails if another process holds it. The
 same `/ready` probe must succeed within 60 seconds. A failure never changes
 provider by itself: the panel offers **Use Temporary Address**. A token that
 Cloudflare rejects is reported at once from fixed patterns in the output, which
 is still never logged or shown.
+
+**Set Up with Cloudflare…** runs `cloudflared tunnel login` (the browser sign-in
+writes a certificate under a throwaway HOME), `tunnel create`, `route dns`, and
+`token`, then saves the host name and token. It never passes `--overwrite-dns`.
+The certificate is deleted when setup succeeds, fails, is cancelled, or the app
+quits. The API token that the sign-in created remains in the Cloudflare account
+until the user deletes it there. A crash leaves the throwaway directory; the next
+setup, and the first tunnel launch, delete stale ones that no live cloudflared
+is still using.
 
 A `cloudflared` whose AkiTTY was killed keeps running, so each child's pid and
 start time are recorded under `~/Library/Application Support/Akitty/run/cloudflared`.
