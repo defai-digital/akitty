@@ -12,6 +12,7 @@ On the Mac, open **Shell** and choose the command for your session.
 [Pair by QR code or Copy Link](REMOTE_CONTROL.md#first-connection), then compare
 the six digits and click **Allow** on the Mac if they match your request.
 
+- [Choose a temporary address or your own domain](REMOTE_CONTROL.md#what-you-need). The default is a new `*.trycloudflare.com` name and needs no Cloudflare account. A domain you already have on Cloudflare can be set up once and reused.
 - [Share Pane to Remote Control…](REMOTE_CONTROL.md#share-a-pane) pairs a phone with the focused pane.
 - [Add Pane to Remote Control](REMOTE_CONTROL.md#choose-panes-and-phones) shares another pane with a connected phone.
 - [Share Pane to New Remote Control Session…](REMOTE_CONTROL.md#choose-panes-and-phones) pairs another phone.
@@ -25,7 +26,7 @@ the six digits and click **Allow** on the Mac if they match your request.
 | Guide | Covers |
 | --- | --- |
 | [User guide](USER_GUIDE.md) | Opening folders and programs, tabs and splits, search, profiles, window layouts, persistent workspaces of up to eight panes, phone sharing, the Quick Terminal, sounds, agent tasks, settings, and keyboard shortcuts. |
-| [Remote Control](REMOTE_CONTROL.md) | Share panes with up to four phones, configure a tunnel, pair devices and troubleshoot connections. |
+| [Remote Control](REMOTE_CONTROL.md) | Share panes with up to four phones, choose a temporary `*.trycloudflare.com` address or your own Cloudflare domain, pair devices and troubleshoot connections. |
 | [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |

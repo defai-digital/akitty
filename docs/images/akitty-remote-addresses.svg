@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 420" width="960" height="420" role="img" aria-labelledby="title desc">
+  <title id="title">Remote Control addresses</title>
+  <desc id="desc">Remote Control has two addresses. The default is a new trycloudflare.com name for each share, with no Cloudflare account. Your own domain is optional: set it up once if that domain is already on Cloudflare, and later shares use the same hostname. Both paths use an outbound cloudflared tunnel to the Cloudflare edge, then the browser. AkiTTY listens on 127.0.0.1 only. The session stays encrypted between the Mac and the browser, and you still click Allow.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>
+    </marker>
+    <style>
+      text { font-family: Helvetica, Arial, sans-serif; }
+      .heading { fill: #142033; font-size: 28px; font-weight: 700; }
+      .subhead { fill: #142033; font-size: 16px; font-weight: 700; }
+      .body { fill: #3d4c5c; font-size: 14px; }
+      .section { fill: #1b3a4b; font-size: 14px; font-weight: 700; letter-spacing: 1.2px; }
+      .edge { fill: none; stroke: #70869c; stroke-width: 2; }
+      .securetext { fill: #1f6b42; font-size: 14px; font-weight: 700; }
+    </style>
+  </defs>
+  <rect width="960" height="420" rx="16" fill="#f5f8fc"/>
+  <text class="heading" x="40" y="46">Two ways to reach Remote Control</text>
+
+  <rect x="40" y="72" width="428" height="210" rx="12" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="section" x="58" y="100">DEFAULT</text>
+  <text class="subhead" x="58" y="128">Temporary address</text>
+  <text class="body" x="58" y="156">No Cloudflare account.</text>
+  <text class="body" x="58" y="178">A new *.trycloudflare.com name</text>
+  <text class="body" x="58" y="200">for each share.</text>
+  <text class="body" x="58" y="222">The name stops when the share ends.</text>
+  <text class="body" x="58" y="244">Publishing the name can take minutes.</text>
+
+  <rect x="492" y="72" width="428" height="210" rx="12" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="section" x="510" y="100">OPTIONAL</text>
+  <text class="subhead" x="510" y="128">Your own domain</text>
+  <text class="body" x="510" y="156">The domain is already on Cloudflare.</text>
+  <text class="body" x="510" y="178">Set it up once under Phone Address.</text>
+  <text class="body" x="510" y="200">Later shares use the same hostname</text>
+  <text class="body" x="510" y="222">and are ready at once.</text>
+  <text class="body" x="510" y="244">Nothing answers while you are not sharing.</text>
+
+  <text class="section" x="40" y="318">BOTH ADDRESSES</text>
+  <rect x="40" y="332" width="168" height="52" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="124" y="354" text-anchor="middle">AkiTTY</text>
+  <text class="body" x="124" y="372" text-anchor="middle">127.0.0.1 only</text>
+  <rect x="248" y="332" width="168" height="52" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="332" y="354" text-anchor="middle">cloudflared</text>
+  <text class="body" x="332" y="372" text-anchor="middle">Outbound only</text>
+  <rect x="456" y="332" width="168" height="52" rx="10" fill="#ffffff" stroke="#c5d4e4"/>
+  <text class="subhead" x="540" y="354" text-anchor="middle">Cloudflare</text>
+  <text class="body" x="540" y="372" text-anchor="middle">No session keys</text>
+  <rect x="664" y="332" width="256" height="52" rx="10" fill="#e8f6ee" stroke="#b7e0c8"/>
+  <text class="subhead" x="792" y="354" text-anchor="middle">Browser</text>
+  <text class="body" x="792" y="372" text-anchor="middle">Allow on the Mac first</text>
+  <path class="edge" d="M208 358 H242" marker-end="url(#arrow)"/>
+  <path class="edge" d="M416 358 H450" marker-end="url(#arrow)"/>
+  <path class="edge" d="M624 358 H658" marker-end="url(#arrow)"/>
+  <text class="securetext" x="40" y="408">You still approve each share. The screen and keystrokes stay encrypted between the Mac and the browser.</text>
+</svg>

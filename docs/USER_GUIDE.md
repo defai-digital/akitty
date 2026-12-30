@@ -540,7 +540,11 @@ shells, tabs, and scrollback available next time you show it.
 
 Suppose you started a test suite and want to follow its progress alongside
 a server log. Leave the Mac awake with AkiTTY running. Your
-phone can use a different network. Cloudflare carries the connection, and the
+phone can use a different network. By default each share gets a new
+`*.trycloudflare.com` address and needs no Cloudflare account. If your domain
+is already on Cloudflare, set that hostname up once so later shares are ready
+at once. [Choose an address](REMOTE_CONTROL.md#what-you-need).
+Cloudflare carries the connection, and the
 screen, History and typing are encrypted between the Mac and the phone. If the
 phone sleeps, open the page again and it reconnects. To keep watching while the
 Mac is locked, check [**Keep sharing for up to 72
