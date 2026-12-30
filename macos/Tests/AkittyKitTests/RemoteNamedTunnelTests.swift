@@ -222,7 +222,7 @@ private final class RawClient {
 final class RemoteNamedTunnelTests: XCTestCase {
     private func makeToken(account: String = "account", tunnel: String = "tunnel",
                            secret: String = "c2VjcmV0") -> String {
-        let data = try! JSONSerialization.data(withJSONObject: ["a": account, "t": tunnel, "s": secret])
+        let data = try! JSONSerialization.data(withJSONObject: ["a": account, "t": tunnel, "s": secret], options: [.sortedKeys])
         return data.base64EncodedString()
     }
 

@@ -6,7 +6,7 @@ import XCTest
     private let host = "akitty-abc123.example.com"
 
     private func token() -> String {
-        let data = try! JSONSerialization.data(withJSONObject: ["a": "account", "t": "tunnel", "s": "c2VjcmV0"])
+        let data = try! JSONSerialization.data(withJSONObject: ["a": "account", "t": "tunnel", "s": "c2VjcmV0"], options: [.sortedKeys])
         return data.base64EncodedString()
     }
 
