@@ -1,13 +1,13 @@
 # AkiTTY Web provenance
 
-Version 0.6.35 uses the AkiTTY-owned Rust engine in `../../crates/akitty-vt`, compiled
+Version 0.6.36 uses the AkiTTY-owned Rust engine in `../../crates/akitty-vt`, compiled
 into `akitty-vt.wasm`. No Ghostty, Alacritty or VTE implementation is built or
 bundled. `wasm-provenance.json` records the exact artifact SHA-256, pinned compiler
 and source/build input hashes. `scripts/build-wasm.sh` builds those local sources;
 it does not fetch a terminal project or apply an upstream patch.
 
-The 0.6.35 Web artifact is built with Rust 1.101.0. Its SHA-256 is
-`3e8c6ce72836712476b93ffb949a4e1a789a10085635c712d0aeb0752b1bf332`.
+The 0.6.36 Web artifact is built with Rust 1.101.0. Its SHA-256 is
+`e784a7c5073c52e0c2541ea57c9ba5b8585b1bd94f7a4fdb60bd8ffeb330c387`.
 The matching workspace and engine input hashes are in `wasm-provenance.json`.
 
 ## Current implementation
