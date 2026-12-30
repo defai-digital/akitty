@@ -76,7 +76,7 @@ const SECRET_KEY = 'akitty-remote-secret';
 const STALE_SOCKET_AFTER = 45000;
 const LONG_RETRY_AFTER = 120000;
 const LAST_TRY = 15000;
-const RESUME_OPEN_TIMEOUT = 10000;
+const SOCKET_OPEN_TIMEOUT = 10000;
 const RECONNECT_BACKOFF = [1000, 2000, 4000, 8000, 8000] as const;
 const WAKE_PING_TIMEOUT = 3000;
 const NOTICE_DURATION = 4000;
@@ -2029,14 +2029,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     }
     socket = nextSocket;
     lastFrameAt = Date.now();
-    if (resumeAttempt) {
-      // A network change can leave the browser connecting without an error event.
-      // Bound this attempt independently of the original reconnect deadline.
-      openingTimer = setTimeout(() => {
-        if (socket !== nextSocket || socketOpened || !reconnecting) return;
-        handleSocketError(nextSocket);
-      }, RESUME_OPEN_TIMEOUT);
-    }
+    // A network change can leave the browser connecting without an error event.
+    // Bound every attempt, including the first pairing socket after the QR code is redeemed.
+    openingTimer = setTimeout(() => {
+      if (socket !== nextSocket || socketOpened || (resumeAttempt && !reconnecting)) return;
+      handleSocketError(nextSocket);
+    }, SOCKET_OPEN_TIMEOUT);
     const current = (): boolean => socket === nextSocket && !ended && !disposed && !expireReconnect();
     const nextChannel = factory.connect(secret, {
       write(frame) {

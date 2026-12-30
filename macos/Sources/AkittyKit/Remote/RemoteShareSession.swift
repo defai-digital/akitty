@@ -705,6 +705,7 @@ struct RemoteRoute: Equatable {
             fail(route.failureText(for: waitProblem))
             return
         }
+        tunnel.discardStartupSecrets()
         let pairing: RemotePairing
         do {
             pairing = try RemotePairing(now: now)

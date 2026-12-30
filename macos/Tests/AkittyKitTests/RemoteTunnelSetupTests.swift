@@ -185,6 +185,73 @@ import XCTest
         XCTAssertFalse(FileManager.default.fileExists(atPath: runner.specs[0].home))
     }
 
+    func testReleasingSetupTerminatesItsChildAndRemovesTheDirectory() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (settings, defaults, suite, _) = try makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runner = ScriptedCommands(scripts: [.init(hang: true, exitsLate: true)])
+        var setup: RemoteTunnelSetup? = makeSetup(root: root, runner: runner, settings: settings)
+        weak let released = setup
+        setup?.start()
+        let home = try XCTUnwrap(runner.specs.first?.home)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: home))
+
+        setup = nil
+        XCTAssertNil(released)
+        XCTAssertNotNil(runner.lateExit)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home))
+    }
+
+    func testLateOutputFromAnOldStepCannotCorruptTheCurrentStep() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (settings, defaults, suite, _) = try makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runner = ScriptedCommands(scripts: [
+            .init(writeCertificate: true), .init(hang: true, exitsLate: true),
+            .init(writeCertificate: true), .init(hang: true, exitsLate: true)
+        ])
+        let setup = makeSetup(root: root, runner: runner, settings: settings)
+        setup.start()
+        setup.stopForTermination()
+        setup.start()
+        XCTAssertEqual(runner.lateOutputHandlers.count, 2)
+
+        runner.lateOutputHandlers[0](#"{"id":"wrong"}"#, "")
+        runner.lateOutputHandlers[1](#"{"id":"tun-2"}"#, "")
+        try XCTUnwrap(runner.finishLateStep)()
+
+        XCTAssertTrue(runner.specs.contains {
+            $0.arguments.contains("route") && $0.arguments.contains("tun-2")
+        }, "only the current step's JSON reaches tunnel creation: \(setup.phase) \(runner.specs.map(\.arguments))")
+    }
+
+    func testTerminationDuringCleanupResetsSetupAndTerminatesTheChild() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (settings, defaults, suite, _) = try makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runner = ScriptedCommands(scripts: [
+            .init(writeCertificate: true), .init(status: 1), .init(hang: true, exitsLate: true),
+            .init(hang: true, exitsLate: true)
+        ])
+        let setup = makeSetup(root: root, runner: runner, settings: settings)
+        setup.start()
+        XCTAssertEqual(setup.phase, .cleaning)
+        XCTAssertEqual(runner.specs.count, 3)
+
+        setup.stopForTermination()
+        XCTAssertEqual(setup.phase, .idle)
+        let lateExit = try XCTUnwrap(runner.lateExit, "termination uses the handle's SIGKILL fallback")
+        lateExit()
+        XCTAssertEqual(setup.phase, .idle, "a late cleanup exit cannot restore the old failure")
+
+        setup.start()
+        XCTAssertEqual(runner.specs.count, 4, "a later start is not blocked by stale cleanup state")
+        XCTAssertEqual(runner.specs.last?.arguments, RemoteTunnelSetup.loginArguments())
+    }
+
     func testLoginTimeoutIsDistinct() async throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -318,6 +385,8 @@ private final class ScriptedCommands: RemoteCommandRunning, @unchecked Sendable 
     private(set) var specs: [RemoteCommandSpec] = []
     /// Ends a terminated `exitsLate` child when the test calls it.
     private(set) var lateExit: (() -> Void)?
+    private(set) var finishLateStep: (() -> Void)?
+    private(set) var lateOutputHandlers: [(String, String) -> Void] = []
 
     init(scripts: [Script]) { self.scripts = scripts }
 
@@ -340,8 +409,13 @@ private final class ScriptedCommands: RemoteCommandRunning, @unchecked Sendable 
             FileManager.default.createFile(atPath: directory.appendingPathComponent("cert.pem").path, contents: Data("cert".utf8))
         }
         if script.hang {
+            if script.exitsLate { finishLateStep = { exited(script.status) } }
+            lateOutputHandlers.append { out, err in
+                if !out.isEmpty { stdout(Data(out.utf8)) }
+                if !err.isEmpty { stderr(Data(err.utf8)) }
+            }
             handle.onTerminate = { [weak self] in
-                if script.exitsLate { self?.lateExit = { exited(143) } } else { exited(143) }
+                if script.exitsLate { self?.lateExit = { exited(script.status) } } else { exited(143) }
             }
         } else {
             if !script.stdout.isEmpty { stdout(Data(script.stdout.utf8)) }

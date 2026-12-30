@@ -482,6 +482,25 @@ describe('startRemoteClient', () => {
     expect(root.textContent).toContain('Confirm on your Mac: 654321');
   });
 
+  test('a stalled initial pairing socket fails visibly after 10 seconds', async () => {
+    vi.useFakeTimers();
+    const { root } = setup();
+    await flush();
+    const socket = FakeSocket.instances[0];
+    expect(root.dataset.state).toBe('pending');
+
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(socket.closed).toBe(false);
+    expect(root.dataset.state).toBe('pending');
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(socket.closed).toBe(true);
+    expect(root.dataset.state).toBe('error');
+    expect(root.textContent).toContain('connection failed');
+    socket.open();
+    expect(socket.sent).toEqual([]);
+  });
+
   test('renders a screen and acks its sequence', async () => {
     const { root } = setup();
     await flush();

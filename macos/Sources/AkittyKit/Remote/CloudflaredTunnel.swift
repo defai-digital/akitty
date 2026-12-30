@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 protocol RemoteTunnel: AnyObject {
@@ -6,10 +7,13 @@ protocol RemoteTunnel: AnyObject {
     func stopForTermination()
     /// Called once, when cloudflared logs that the tunnel connection is registered. Output is not passed.
     func observeRegistration(_ handler: @escaping () -> Void)
+    /// The address answers, so cloudflared no longer needs any startup secret kept on disk.
+    func discardStartupSecrets()
 }
 
 extension RemoteTunnel {
     func observeRegistration(_ handler: @escaping () -> Void) {}
+    func discardStartupSecrets() {}
 }
 
 enum RemoteTunnelError: Error, Equatable, LocalizedError {
@@ -42,6 +46,7 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private static let startupTimeout: TimeInterval = 20
     private static let partialLineLimit = 64 * 1024
     private static let killGrace: TimeInterval = 2
+    private static let terminationDrainGrace: TimeInterval = 1
     /// Runs once per launch, however many tunnels start at the same time on their own queues.
     private static let sweptOrphans: Void = {
         CloudflaredOrphans.sweep()
@@ -65,12 +70,16 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
                   let modified = attributes[.modificationDate] as? Date,
                   now.timeIntervalSince(modified) > 300 else { continue }
             // Never recursively remove a directory in place of the token.
-            _ = unlink(file.path)
+            if unlink(file.path) == 0 { _ = rmdir(directory.path) }
         }
     }
 
     private let queue = DispatchQueue(label: "com.defai.akitty.remote.cloudflared")
+    private let queueKey = DispatchSpecificKey<Void>()
     private let named: RemoteNamedTunnel?
+    private let startupTimeout: TimeInterval
+    private let locateBinary: () -> String?
+    private let temporaryRoot: URL
     private var process: Process?
     private var pipe: Pipe?
     private var directory: URL?
@@ -85,11 +94,33 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private var tokenRejected = false
     private var exitedNotified = false
     private var stopped = false
+    private var terminationStatus: Int32?
+    private var pipeClosed = false
     private var timeoutItem: DispatchWorkItem?
     private var killItem: DispatchWorkItem?
+    private var terminationDrainItem: DispatchWorkItem?
 
-    init(named: RemoteNamedTunnel? = nil) {
+    init(named: RemoteNamedTunnel? = nil,
+         startupTimeout: TimeInterval = CloudflaredTunnel.startupTimeout,
+         locateBinary: @escaping () -> String? = {
+             CloudflaredLocator.locate(pathEnvironment: ProcessInfo.processInfo.environment["PATH"],
+                                       managedPath: CloudflaredInstaller.managedPath,
+                                       isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+         },
+         temporaryRoot: URL = FileManager.default.temporaryDirectory) {
         self.named = named
+        self.startupTimeout = startupTimeout
+        self.locateBinary = locateBinary
+        self.temporaryRoot = temporaryRoot
+        queue.setSpecific(key: queueKey, value: ())
+    }
+
+    deinit {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            stopOnQueue()
+        } else {
+            queue.sync(flags: []) { stopOnQueue() }
+        }
     }
 
     /// Quick tunnels take the loopback port as `--url`; named tunnels read the token from a file,
@@ -121,9 +152,14 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
 
     func observeRegistration(_ handler: @escaping () -> Void) {
         queue.async { [weak self] in
-            guard let self, !self.reportedRegistration else { return }
+            guard let self, !self.stopped, !self.reportedRegistration,
+                  self.process != nil || !self.delivered else { return }
             self.registrationHandler = handler
         }
+    }
+
+    func discardStartupSecrets() {
+        queue.async { [weak self] in self?.removeTokenFile() }
     }
 
     func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
@@ -154,10 +190,7 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         readyHandler = ready
         exitedHandler = exited
         let managedPath = CloudflaredInstaller.managedPath
-        let binary = CloudflaredLocator.locate(pathEnvironment: ProcessInfo.processInfo.environment["PATH"],
-                                                 managedPath: managedPath,
-                                                 isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
-        guard let binary else {
+        guard let binary = locateBinary() else {
             deliver(.failure(RemoteTunnelError.notInstalled))
             return
         }
@@ -165,17 +198,18 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
             deliver(.failure(RemoteTunnelError.launchFailed("cloudflared failed its signature check")))
             return
         }
-        let directory = FileManager.default.temporaryDirectory
+        let directory = temporaryRoot
             .appendingPathComponent("akitty-cloudflared-\(UUID().uuidString)", isDirectory: true)
+        self.directory = directory
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         } catch {
             deliver(.failure(RemoteTunnelError.launchFailed("temporary directory")))
+            cleanupDirectory()
             return
         }
-        self.directory = directory
         var tokenFilePath: String?
         if self.named != nil {
             guard let token else {
@@ -211,18 +245,21 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        process.terminationHandler = { [weak self] finished in
+        process.terminationHandler = { [weak self, directory] finished in
             // A stopped share releases its tunnel before cloudflared has exited, so this cannot depend on `self`.
             CloudflaredOrphans.forget(pid: finished.processIdentifier)
-            self?.queue.async { self?.processTerminated(status: finished.terminationStatus) }
+            try? FileManager.default.removeItem(at: directory)
+            self?.queue.async {
+                self?.terminationStatus = finished.terminationStatus
+                self?.finishTerminationIfDrained()
+                self?.scheduleTerminationDrain()
+            }
         }
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard let self else { return }
-            if data.isEmpty {
-                handle.readabilityHandler = nil
-            } else {
-                self.queue.async { self.consume(data) }
+            guard let self else { handle.readabilityHandler = nil; return }
+            self.queue.async {
+                self.drainAvailableOutput()
+                if self.pipeClosed { self.finishTerminationIfDrained() }
             }
         }
         self.process = process
@@ -231,26 +268,47 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
             guard let self, !self.reportedURL, !self.stopped else { return }
             if let named = self.named {
                 // A named tunnel's address already exists; AkiTTY's /ready probe decides if it answers.
-                guard self.process?.isRunning == true else { return }
-                self.reportedURL = true
-                self.timeoutItem = nil
-                if let url = URL(string: "https://\(named.hostname)") {
-                    self.deliver(.success(url))
+                self.drainAvailableOutput()
+                self.evaluateBufferedOutput()
+                guard !self.stopped else { return }
+                if self.process?.isRunning == true, self.terminationStatus == nil {
+                    self.reportedURL = true
+                    self.timeoutItem = nil
+                    if let url = URL(string: "https://\(named.hostname)") {
+                        self.deliver(.success(url))
+                    } else {
+                        self.deliver(.failure(RemoteTunnelError.launchFailed("invalid tunnel host name")))
+                        self.stopOnQueue()
+                    }
                 } else {
-                    self.deliver(.failure(RemoteTunnelError.launchFailed("invalid tunnel host name")))
-                    self.stopOnQueue()
+                    self.drainAvailableOutput(final: true)
+                    self.closeOutput()
+                    self.finishTerminationIfDrained()
                 }
+                return
+            }
+            self.drainAvailableOutput()
+            if self.terminationStatus != nil || self.process?.isRunning == false {
+                self.drainAvailableOutput(final: true)
+                self.closeOutput()
+                self.finishTerminationIfDrained()
+                return
+            }
+            self.evaluateBufferedOutput()
+            guard !self.stopped, !self.delivered else {
+                self.finishTerminationIfDrained()
                 return
             }
             self.deliver(.failure(RemoteTunnelError.timedOut))
             self.stopOnQueue()
         }
         self.timeoutItem = timeout
-        self.queue.asyncAfter(deadline: .now() + Self.startupTimeout, execute: timeout)
+        self.queue.asyncAfter(deadline: .now() + startupTimeout, execute: timeout)
         _ = Self.sweptOrphans
         do {
             try process.run()
             CloudflaredOrphans.record(pid: process.processIdentifier)
+            if !process.isRunning { CloudflaredOrphans.forget(pid: process.processIdentifier) }
         } catch {
             self.deliver(.failure(RemoteTunnelError.launchFailed(error.localizedDescription)))
             self.stopOnQueue()
@@ -272,12 +330,17 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     func stopForTermination() {
         let (target, directoryToRemove): (Process?, URL?) = queue.sync {
             stopped = true
+            readyHandler = nil
             exitedHandler = nil
+            registrationHandler = nil
             timeoutItem?.cancel()
             timeoutItem = nil
             killItem?.cancel()
             killItem = nil
+            terminationDrainItem?.cancel()
+            terminationDrainItem = nil
             pipe?.fileHandleForReading.readabilityHandler = nil
+            pipe = nil
             let target = process
             let directoryToRemove = directory
             process = nil
@@ -309,45 +372,123 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         while let newline = lineBuffer.firstIndex(of: 0x0A) {
             let line = Array(lineBuffer[..<newline])
             lineBuffer.removeFirst(newline + 1)
-            let text = String(decoding: line, as: UTF8.self)
-            if !reportedRegistration, Self.isTunnelRegistered(text) {
-                reportedRegistration = true
-                // Also when it registers after the startup timeout already reported the address.
-                removeTokenFile()
-                let handler = registrationHandler
-                registrationHandler = nil
-                handler?()
-            }
-            if !reportedURL {
-                if let named {
-                    if Self.isTokenRejected(text) {
-                        tokenRejected = true
-                        timeoutItem?.cancel()
-                        timeoutItem = nil
-                        deliver(.failure(RemoteTunnelError.tokenRejected))
-                        stopOnQueue()
-                    } else if Self.isTunnelRegistered(text) {
-                        reportedURL = true
-                        timeoutItem?.cancel()
-                        timeoutItem = nil
-                        if let url = URL(string: "https://\(named.hostname)") {
-                            deliver(.success(url))
-                        } else {
-                            deliver(.failure(RemoteTunnelError.launchFailed("invalid tunnel host name")))
-                            stopOnQueue()
-                        }
-                    }
-                } else if let url = CloudflaredLocator.tunnelURL(in: text) {
-                    reportedURL = true
-                    timeoutItem?.cancel()
-                    timeoutItem = nil
-                    deliver(.success(url))
-                }
-            }
+            consumeLine(String(decoding: line, as: UTF8.self))
         }
         if lineBuffer.count > Self.partialLineLimit {
             lineBuffer.removeFirst(lineBuffer.count - Self.partialLineLimit)
         }
+    }
+
+    private func finishOutput() {
+        guard !lineBuffer.isEmpty else { return }
+        let text = String(decoding: lineBuffer, as: UTF8.self)
+        lineBuffer.removeAll()
+        consumeLine(text)
+    }
+
+    private func evaluateBufferedOutput() {
+        guard !lineBuffer.isEmpty else { return }
+        let text = String(decoding: lineBuffer, as: UTF8.self)
+        let resultIsComplete = Self.isTokenRejected(text) || Self.isTunnelRegistered(text)
+            || (named == nil && CloudflaredLocator.tunnelURL(in: text) != nil)
+        if resultIsComplete { finishOutput() }
+    }
+
+    private func consumeLine(_ text: String) {
+        guard !stopped else { return }
+        if !reportedRegistration, Self.isTunnelRegistered(text) {
+            reportedRegistration = true
+            // Also when it registers after the startup timeout already reported the address.
+            removeTokenFile()
+            let handler = registrationHandler
+            registrationHandler = nil
+            handler?()
+        }
+        if !reportedURL {
+            if let named {
+                if Self.isTokenRejected(text) {
+                    tokenRejected = true
+                    timeoutItem?.cancel()
+                    timeoutItem = nil
+                    deliver(.failure(RemoteTunnelError.tokenRejected))
+                    stopOnQueue()
+                } else if Self.isTunnelRegistered(text) {
+                    reportedURL = true
+                    timeoutItem?.cancel()
+                    timeoutItem = nil
+                    if let url = URL(string: "https://\(named.hostname)") {
+                        deliver(.success(url))
+                    } else {
+                        deliver(.failure(RemoteTunnelError.launchFailed("invalid tunnel host name")))
+                        stopOnQueue()
+                    }
+                }
+            } else if let url = CloudflaredLocator.tunnelURL(in: text) {
+                reportedURL = true
+                timeoutItem?.cancel()
+                timeoutItem = nil
+                deliver(.success(url))
+            }
+        }
+    }
+
+    private func drainAvailableOutput(final: Bool = false) {
+        guard let pipe else { return }
+        let handle = pipe.fileHandleForReading
+        if final { handle.readabilityHandler = nil }
+        let descriptor = handle.fileDescriptor
+        let flags = fcntl(descriptor, F_GETFL)
+        guard flags >= 0, fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0 else {
+            closeOutput()
+            return
+        }
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { bytes in
+                read(descriptor, bytes.baseAddress, bytes.count)
+            }
+            if count > 0 {
+                consume(Data(buffer.prefix(count)))
+            } else if count == 0 {
+                closeOutput()
+                return
+            } else if errno == EINTR {
+                continue
+            } else if errno == EAGAIN || errno == EWOULDBLOCK {
+                return
+            } else {
+                closeOutput()
+                return
+            }
+        }
+    }
+
+    private func closeOutput() {
+        pipe?.fileHandleForReading.readabilityHandler = nil
+        finishOutput()
+        pipeClosed = true
+    }
+
+    private func scheduleTerminationDrain() {
+        guard terminationStatus != nil, !pipeClosed, !stopped, terminationDrainItem == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.terminationDrainItem = nil
+            guard self.terminationStatus != nil else { return }
+            if !self.pipeClosed {
+                self.drainAvailableOutput(final: true)
+                self.closeOutput()
+            }
+            self.finishTerminationIfDrained()
+        }
+        terminationDrainItem = item
+        queue.asyncAfter(deadline: .now() + Self.terminationDrainGrace, execute: item)
+    }
+
+    private func finishTerminationIfDrained() {
+        guard let status = terminationStatus, stopped || pipeClosed else { return }
+        terminationStatus = nil
+        processTerminated(status: status)
     }
 
     private func processTerminated(status: Int32) {
@@ -362,7 +503,11 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         timeoutItem = nil
         killItem?.cancel()
         killItem = nil
+        terminationDrainItem?.cancel()
+        terminationDrainItem = nil
         pipe?.fileHandleForReading.readabilityHandler = nil
+        pipe = nil
+        registrationHandler = nil
         cleanupDirectory()
         process = nil
     }
@@ -370,6 +515,10 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private func deliver(_ result: Result<URL, Error>) {
         guard !delivered else { return }
         delivered = true
+        if case .failure = result {
+            exitedHandler = nil
+            registrationHandler = nil
+        }
         let handler = readyHandler
         readyHandler = nil
         handler?(result)
@@ -386,12 +535,17 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private func stopOnQueue() {
         if stopped { return }
         stopped = true
+        readyHandler = nil
         exitedHandler = nil
+        registrationHandler = nil
         timeoutItem?.cancel()
         timeoutItem = nil
+        terminationDrainItem?.cancel()
+        terminationDrainItem = nil
         pipe?.fileHandleForReading.readabilityHandler = nil
-        cleanupDirectory()
-        guard let process else { return }
+        pipe = nil
+        removeTokenFile()
+        guard let process else { cleanupDirectory(); return }
         if process.isRunning {
             process.terminate()
             let item = DispatchWorkItem { [process] in
@@ -403,6 +557,7 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         } else {
             CloudflaredOrphans.forget(pid: process.processIdentifier)
             self.process = nil
+            cleanupDirectory()
         }
     }
 

@@ -104,6 +104,14 @@ protocol RemoteCommandRunning: AnyObject {
         self.sleep = sleep
     }
 
+    deinit {
+        handle?.terminate()
+        if let directory {
+            Self.release(directory)
+            try? FileManager.default.removeItem(at: directory)
+        }
+    }
+
     nonisolated static func randomLabel() -> String {
         String(format: "akitty-%06x", UInt32.random(in: 0...0xFFFFFF))
     }
@@ -170,16 +178,17 @@ protocol RemoteCommandRunning: AnyObject {
             return
         }
         let directory = scratchRoot.appendingPathComponent("akitty-cloudflared-setup-\(UUID().uuidString)", isDirectory: true)
+        Self.retain(directory)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
         } catch {
+            Self.release(directory)
             phase = .failed(Self.createFailed)
             return
         }
         self.directory = directory
-        Self.retain(directory)
         cancelled = false
         tunnelID = nil
         tunnelName = nil
@@ -213,10 +222,9 @@ protocol RemoteCommandRunning: AnyObject {
         let running = handle
         handle = nil
         stopping = nil
+        cleaning = false
         phase = .idle
-        if let running, running.processIdentifier > 0 {
-            kill(running.processIdentifier, SIGTERM)
-        }
+        running?.terminate()
         removeDirectory()
     }
 
@@ -380,9 +388,15 @@ protocol RemoteCommandRunning: AnyObject {
         let spec = RemoteCommandSpec(executable: binary, arguments: arguments, home: home)
         // The runner delivers output and exit together on the main actor, in that order.
         let handle = runner.run(spec, stdout: { [weak self] data in
-            MainActor.assumeIsolated { self?.stdout.append(data) }
+            MainActor.assumeIsolated {
+                guard let self, step == self.step, self.awaitingStep else { return }
+                self.stdout.append(data)
+            }
         }, stderr: { [weak self] data in
-            MainActor.assumeIsolated { self?.stderr.append(data) }
+            MainActor.assumeIsolated {
+                guard let self, step == self.step, self.awaitingStep else { return }
+                self.stderr.append(data)
+            }
         }, exited: { [weak self] status in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -538,6 +552,7 @@ final class CloudflaredCommandRunner: RemoteCommandRunning, @unchecked Sendable 
         do {
             try process.run()
             CloudflaredOrphans.record(pid: process.processIdentifier)
+            if !process.isRunning { CloudflaredOrphans.forget(pid: process.processIdentifier) }
         } catch {
             // Only a launched child closes these; without this both reads would wait forever.
             try? out.fileHandleForWriting.close()

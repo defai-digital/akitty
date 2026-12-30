@@ -355,6 +355,13 @@ final class RemoteNamedTunnelTests: XCTestCase {
         return directory
     }
 
+    private func writeCloudflaredScript(_ body: String, to root: URL) throws -> String {
+        let script = root.appendingPathComponent("cloudflared")
+        try Data("#!/bin/sh\n\(body)\n".utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return script.path
+    }
+
     private func spawnSleep() throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
@@ -757,6 +764,290 @@ final class RemoteNamedTunnelTests: XCTestCase {
         tunnel.stop()
     }
 
+    func testNamedStartupTokenIsDiscardedAfterReachability() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("sleep 30", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 0.05,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        let ready = expectation(description: "named tunnel reports its existing address")
+        let result = ResultBox<Result<URL, Error>>()
+        tunnel.start(port: 47831, ready: {
+            result.store($0)
+            ready.fulfill()
+        }, exited: { _ in })
+        await fulfillment(of: [ready], timeout: 2)
+        guard case .success = try XCTUnwrap(result.current) else {
+            return XCTFail("the running named tunnel should report its address")
+        }
+        func tokenDirectories() -> [String] {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            return names.filter { name in
+                name.hasPrefix("akitty-cloudflared-")
+                    && FileManager.default.fileExists(atPath: root.appendingPathComponent(name).appendingPathComponent("token").path)
+            }
+        }
+        XCTAssertEqual(tokenDirectories().count, 1, "a slow wrapper can still need its token after the startup timeout")
+        tunnel.discardStartupSecrets()
+        for _ in 0..<50 {
+            if tokenDirectories().isEmpty { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(tokenDirectories(), [], "confirmed reachability discards the token")
+    }
+
+    func testNamedTimeoutRejectsAnUnterminatedTokenError() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("printf 'tunnel token is not valid'; sleep 30", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 0.2,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        let ready = expectation(description: "an unterminated rejection fails before named success")
+        let result = ResultBox<Result<URL, Error>>()
+        tunnel.start(port: 47831, ready: {
+            result.store($0)
+            ready.fulfill()
+        }, exited: { _ in })
+        await fulfillment(of: [ready], timeout: 2)
+        guard case .failure(let error) = try XCTUnwrap(result.current) else {
+            return XCTFail("a token rejection must not become a successful named tunnel")
+        }
+        XCTAssertEqual(error as? RemoteTunnelError, .tokenRejected)
+    }
+
+    func testQuickTimeoutPreservesABufferedTunnelURL() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("printf 'https://brave-cat.trycloudflare.com'; sleep 30", to: root)
+        let tunnel = CloudflaredTunnel(startupTimeout: 0.2, locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        let ready = expectation(description: "a buffered quick-tunnel URL beats the timeout error")
+        let result = ResultBox<Result<URL, Error>>()
+        tunnel.start(port: 47831, ready: {
+            result.store($0)
+            ready.fulfill()
+        }, exited: { _ in })
+        await fulfillment(of: [ready], timeout: 2)
+        guard case .success(let url) = try XCTUnwrap(result.current) else {
+            return XCTFail("a complete URL without a newline must not time out")
+        }
+        XCTAssertEqual(url.host, "brave-cat.trycloudflare.com")
+    }
+
+    func testNamedTimeoutKeepsAPartialRegistrationForLaterCompletion() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("printf 'Registered tunnel '; sleep 0.15; echo 'connection'; sleep 30", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 0.05,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        let registered = expectation(description: "the completed registration line is not truncated")
+        tunnel.observeRegistration { registered.fulfill() }
+        tunnel.start(port: 47831, ready: { _ in }, exited: { _ in })
+        await fulfillment(of: [registered], timeout: 2)
+    }
+
+    func testNamedTimeoutReportsALiveProcessWithClosedOutput() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("exec 1>&- 2>&-; sleep 30", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 0.05,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        let ready = expectation(description: "a live named tunnel does not hang when its output closes")
+        tunnel.start(port: 47831, ready: { _ in
+            ready.fulfill()
+        }, exited: { _ in })
+        await fulfillment(of: [ready], timeout: 2)
+    }
+
+    func testQuickTimeoutUsesTheExitStatusWhenTheProcessAlreadyExited() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("sleep 30 & echo $! > \"$HOME/child.pid\"; exit 1", to: root)
+        let tunnel = CloudflaredTunnel(startupTimeout: 0.2, locateBinary: { binary }, temporaryRoot: root)
+        defer {
+            tunnel.stop()
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+                let file = root.appendingPathComponent(name).appendingPathComponent("child.pid")
+                guard let text = try? String(contentsOf: file, encoding: .utf8),
+                      let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+                kill(pid, SIGKILL)
+            }
+        }
+        let ready = expectation(description: "an exited quick tunnel reports its status")
+        let result = ResultBox<Result<URL, Error>>()
+        tunnel.start(port: 47831, ready: {
+            result.store($0)
+            ready.fulfill()
+        }, exited: { _ in })
+        await fulfillment(of: [ready], timeout: 2)
+        guard case .failure(let error) = try XCTUnwrap(result.current) else {
+            return XCTFail("an exited quick tunnel must fail")
+        }
+        XCTAssertEqual(error as? RemoteTunnelError, .exited(1))
+    }
+
+    func testStopRemovesTheTokenButKeepsTheHomeUntilCloudflaredExits() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("echo $$ > \"$HOME/cloudflared.pid\"; trap '' TERM; while :; do sleep 1; done", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 5,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        tunnel.start(port: 47831, ready: { _ in }, exited: { _ in })
+        var home: URL?
+        var pid: Int32?
+        for _ in 0..<50 {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("akitty-cloudflared-") {
+                let directory = root.appendingPathComponent(name)
+                guard let text = try? String(contentsOf: directory.appendingPathComponent("cloudflared.pid"), encoding: .utf8),
+                      let child = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+                home = directory
+                pid = child
+            }
+            if pid != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let runningHome = try XCTUnwrap(home)
+        let child = try XCTUnwrap(pid)
+
+        tunnel.stop()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runningHome.appendingPathComponent("token").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: runningHome.path), "a live child keeps its HOME and TMPDIR")
+        kill(child, SIGKILL)
+        for _ in 0..<50 {
+            if !FileManager.default.fileExists(atPath: runningHome.path) { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runningHome.path), "exit completes directory cleanup")
+    }
+
+    func testReleasingATunnelStopsItsChildAndCleansUpWithoutAnExplicitStop() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("echo $$ > \"$HOME/cloudflared.pid\"; trap '' TERM; while :; do sleep 1; done", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        var tunnel: CloudflaredTunnel? = CloudflaredTunnel(named: named, startupTimeout: 5,
+                                                           locateBinary: { binary }, temporaryRoot: root)
+        weak let released = tunnel
+        tunnel?.start(port: 47831, ready: { _ in }, exited: { _ in })
+        var home: URL?
+        var pid: Int32?
+        for _ in 0..<50 {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] where name.hasPrefix("akitty-cloudflared-") {
+                let directory = root.appendingPathComponent(name)
+                guard let text = try? String(contentsOf: directory.appendingPathComponent("cloudflared.pid"), encoding: .utf8),
+                      let child = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+                home = directory
+                pid = child
+            }
+            if pid != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let runningHome = try XCTUnwrap(home)
+        let child = try XCTUnwrap(pid)
+
+        tunnel = nil
+        XCTAssertNil(released)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runningHome.appendingPathComponent("token").path))
+        kill(child, SIGKILL)
+        for _ in 0..<50 {
+            if !FileManager.default.fileExists(atPath: runningHome.path) { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runningHome.path))
+    }
+
+    func testNamedStartupTimeoutFinishesWhenADescendantHoldsThePipeOpen() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("echo 'tunnel token is not valid' >&2; sleep 30 & echo $! > \"$HOME/child.pid\"; exit 1", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 0.2,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer {
+            tunnel.stop()
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+                let file = root.appendingPathComponent(name).appendingPathComponent("child.pid")
+                guard let text = try? String(contentsOf: file, encoding: .utf8),
+                      let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+                kill(pid, SIGKILL)
+            }
+        }
+        let ready = expectation(description: "an exited parent cannot wait forever for an inherited pipe")
+        let result = ResultBox<Result<URL, Error>>()
+        tunnel.start(port: 47831, ready: {
+            result.store($0)
+            ready.fulfill()
+        }, exited: { _ in })
+        await fulfillment(of: [ready], timeout: 1)
+        guard case .failure(let error) = try XCTUnwrap(result.current) else {
+            return XCTFail("an exited cloudflared parent must report its failure")
+        }
+        XCTAssertEqual(error as? RemoteTunnelError, .tokenRejected, "the final drain preserves unread stderr")
+    }
+
+    func testExitAfterReadinessFinishesWhenADescendantHoldsThePipeOpen() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("echo 'Registered tunnel connection'; sleep 30 & echo $! > \"$HOME/child.pid\"; exit 1", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 5,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer {
+            tunnel.stop()
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [] {
+                let file = root.appendingPathComponent(name).appendingPathComponent("child.pid")
+                guard let text = try? String(contentsOf: file, encoding: .utf8),
+                      let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { continue }
+                kill(pid, SIGKILL)
+            }
+        }
+        let ready = expectation(description: "named tunnel becomes ready")
+        let exited = expectation(description: "exit is reported despite the inherited pipe")
+        let status = ResultBox<Int32>()
+        tunnel.start(port: 47831, ready: { _ in
+            ready.fulfill()
+        }, exited: {
+            status.store($0)
+            exited.fulfill()
+        })
+        await fulfillment(of: [ready], timeout: 2)
+        await fulfillment(of: [exited], timeout: 2)
+        XCTAssertEqual(status.current, 1)
+    }
+
+    func testTokenRejectionIsNotLostWhenCloudflaredExitsImmediately() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("printf 'tunnel token is not valid' >&2; exit 1", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        for _ in 0..<12 {
+            let tunnel = CloudflaredTunnel(named: named, startupTimeout: 1,
+                                           locateBinary: { binary }, temporaryRoot: root)
+            let ready = expectation(description: "rejected token reports an error")
+            let result = ResultBox<Result<URL, Error>>()
+            tunnel.start(port: 47831, ready: {
+                result.store($0)
+                ready.fulfill()
+            }, exited: { _ in })
+            await fulfillment(of: [ready], timeout: 2)
+            guard case .failure(let error) = try XCTUnwrap(result.current) else {
+                return XCTFail("an invalid token must fail")
+            }
+            XCTAssertEqual(error as? RemoteTunnelError, .tokenRejected)
+            tunnel.stop()
+        }
+    }
+
     // MARK: Loopback server fixed port
 
     func testFixedPortInUseReportsFailureWithinTwoSeconds() async throws {
@@ -877,6 +1168,7 @@ final class RemoteNamedTunnelTests: XCTestCase {
         }
         CloudflaredTunnel.sweepStaleTokens(in: root)
         XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.deletingLastPathComponent().path), "an empty stale directory is removed too")
         XCTAssertTrue(FileManager.default.fileExists(atPath: new.path), "a tunnel that is starting still needs its token")
         XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
     }
