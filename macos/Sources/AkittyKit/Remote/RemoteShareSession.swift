@@ -31,7 +31,7 @@ enum RemoteWaitProblem: Equatable {
 }
 
 enum RemoteEndReason: String, Equatable, Sendable {
-    case stopped, denied, expired, closed, replaced, error
+    case stopped, denied, expired, closed
 }
 
 enum RemoteInputResult: Equatable, Sendable {
@@ -1366,34 +1366,26 @@ struct RemoteRoute: Equatable {
 
     // Dates are compared with `<` only: Foundation's `Date` `>`, `>=` and `<=` are strong symbols that the macOS 27.0
     // CI runners lack, so a test bundle referencing them fails to load there.
-    private func inputWindowHasRoom(_ current: Date) -> Bool {
+    private static func windowHasRoom(_ times: inout [Date], now current: Date, limit: Int) -> Bool {
         let cutoff = current.addingTimeInterval(-1)
-        if let keep = inputTimes.firstIndex(where: { cutoff < $0 }) {
-            if keep > 0 { inputTimes.removeFirst(keep) }
+        if let keep = times.firstIndex(where: { cutoff < $0 }) {
+            if keep > 0 { times.removeFirst(keep) }
         } else {
-            inputTimes.removeAll()
+            times.removeAll()
         }
-        return inputTimes.count < 64
+        return times.count < limit
+    }
+
+    private func inputWindowHasRoom(_ current: Date) -> Bool {
+        Self.windowHasRoom(&inputTimes, now: current, limit: 64)
     }
 
     private func pasteWindowHasRoom(_ current: Date) -> Bool {
-        let cutoff = current.addingTimeInterval(-1)
-        if let keep = pasteTimes.firstIndex(where: { cutoff < $0 }) {
-            if keep > 0 { pasteTimes.removeFirst(keep) }
-        } else {
-            pasteTimes.removeAll()
-        }
-        return pasteTimes.count < Self.maxPastesPerSecond
+        Self.windowHasRoom(&pasteTimes, now: current, limit: Self.maxPastesPerSecond)
     }
 
     private func selectWindowHasRoom(_ current: Date) -> Bool {
-        let cutoff = current.addingTimeInterval(-1)
-        if let keep = selectTimes.firstIndex(where: { cutoff < $0 }) {
-            if keep > 0 { selectTimes.removeFirst(keep) }
-        } else {
-            selectTimes.removeAll()
-        }
-        return selectTimes.count < Self.maxSelectsPerSecond
+        Self.windowHasRoom(&selectTimes, now: current, limit: Self.maxSelectsPerSecond)
     }
 
     private func sendLockedNotice(_ id: ConnectionID) {
@@ -1438,13 +1430,8 @@ struct RemoteRoute: Equatable {
     }
 
     private func handleResync(_ id: ConnectionID) {
-        let current = now(), cutoff = current.addingTimeInterval(-1)
-        if let keep = resyncTimes.firstIndex(where: { cutoff < $0 }) {
-            if keep > 0 { resyncTimes.removeFirst(keep) }
-        } else {
-            resyncTimes.removeAll()
-        }
-        guard resyncTimes.count < 10 else {
+        let current = now()
+        guard Self.windowHasRoom(&resyncTimes, now: current, limit: 10) else {
             closeWithPolicyViolation(id, reason: "resync")
             return
         }
@@ -1518,7 +1505,7 @@ struct RemoteRoute: Equatable {
 
     private static func metadata(for snapshot: Snapshot) -> PaneState.Metadata {
         PaneState.Metadata(
-            title: truncatedTitle(snapshot.title),
+            title: RemoteScreen.truncate(snapshot.title, toUTF16: RemoteScreen.maxTitle),
             agent: snapshot.control?.agent == true,
             exited: snapshot.exited
         )
@@ -1526,20 +1513,6 @@ struct RemoteRoute: Equatable {
 
     private static func metadata(for pane: PaneState) -> PaneState.Metadata {
         pane.latestMetadata
-    }
-
-    /// Same 1024-UTF-16-unit rule as `RemoteScreen.maxTitle`.
-    private static func truncatedTitle(_ value: String) -> String {
-        guard value.utf16.count > RemoteScreen.maxTitle else { return value }
-        var result = ""
-        var units = 0
-        for character in value {
-            let count = String(character).utf16.count
-            if units + count > RemoteScreen.maxTitle { break }
-            result.append(character)
-            units += count
-        }
-        return result
     }
 
     private func currentPanesMessage() -> PanesMessage? {
@@ -1550,7 +1523,7 @@ struct RemoteRoute: Equatable {
             let meta = Self.metadata(for: pane)
             // Expose only the transport kind. Host and workspace labels stay in the Mac panel.
             let label = meta.title.isEmpty ? "Terminal \(id)" : meta.title
-            let title = pane.isSSH ? Self.truncatedTitle("SSH · " + label) : meta.title
+            let title = pane.isSSH ? RemoteScreen.truncate("SSH · " + label, toUTF16: RemoteScreen.maxTitle) : meta.title
             items.append(PanesMessage.Item(id: id, title: title, agent: meta.agent, exited: meta.exited))
         }
         guard !items.isEmpty else { return nil }
@@ -1679,7 +1652,7 @@ struct RemoteRoute: Equatable {
         return object
     }
 
-    private static func jsonInt(_ value: Any?) -> Int? {
+    nonisolated static func jsonInt(_ value: Any?) -> Int? {
         guard let value, let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
         let double = number.doubleValue
         guard double.isFinite, double.rounded(.towardZero) == double,

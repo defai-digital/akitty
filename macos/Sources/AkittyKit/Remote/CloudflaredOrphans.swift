@@ -81,22 +81,21 @@ enum CloudflaredOrphans {
         return URL(fileURLWithPath: String(cString: buffer)).lastPathComponent
     }
 
-    static func parentPID(_ pid: pid_t) -> pid_t? {
+    private static func processInfo(_ pid: pid_t) -> kinfo_proc? {
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         let result = sysctl(&mib, u_int(mib.count), &info, &size, nil, 0)
         guard result == 0, size > 0 else { return nil }
-        return info.kp_eproc.e_ppid
+        return info
+    }
+
+    static func parentPID(_ pid: pid_t) -> pid_t? {
+        processInfo(pid)?.kp_eproc.e_ppid
     }
 
     static func startTime(_ pid: pid_t) -> String? {
-        var info = kinfo_proc()
-        var size = MemoryLayout<kinfo_proc>.stride
-        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
-        let result = sysctl(&mib, u_int(mib.count), &info, &size, nil, 0)
-        guard result == 0, size > 0 else { return nil }
-        let start = info.kp_proc.p_starttime
+        guard let start = processInfo(pid)?.kp_proc.p_starttime else { return nil }
         return "\(start.tv_sec).\(String(format: "%06d", Int32(start.tv_usec)))"
     }
 

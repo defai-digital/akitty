@@ -495,11 +495,7 @@ fn open_reviews(terminal: &mut Attachment<'_>, data: UnixStream, peer: peer::Tok
 }
 
 pub(super) fn is_handshake(bytes: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    struct Header {
-        version: u32,
-    }
-    serde_json::from_slice::<Header>(bytes).is_ok_and(|header| header.version == VERSION)
+    super::has_protocol_version(bytes, VERSION)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {

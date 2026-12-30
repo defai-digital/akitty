@@ -157,6 +157,19 @@ const isColor = (value: unknown): value is number => isInteger(value, 0, 0xfffff
 const isAttrs = (value: unknown): value is number => isInteger(value, 0, 0x1ffff);
 const isEndReason = (value: string): value is EndReason => (END_REASONS as readonly string[]).includes(value);
 
+function parseRowIndices(raw: unknown, rows: number, allowed?: ReadonlySet<number>): number[] | null {
+  const limit = allowed ? allowed.size : rows;
+  if (!Array.isArray(raw) || raw.length > limit) return null;
+  const indices: number[] = [];
+  let previous = -1;
+  for (const value of raw) {
+    if (!isInteger(value, 0, rows - 1) || value <= previous || (allowed && !allowed.has(value))) return null;
+    previous = value;
+    indices.push(value);
+  }
+  return indices;
+}
+
 function parseCell(value: unknown, cols: number, rows: number): RemoteCell | null {
   if (!Array.isArray(value) || (value.length !== 6 && value.length !== 7)) return null;
   const [row, col, text, fg, bg, attrs, ucolor] = value;
@@ -190,14 +203,9 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
   let expectedLineCount = rows;
   let maxCellCount = cols * rows;
   if (base > 0) {
-    if (!Array.isArray(raw.changed) || raw.changed.length > rows) return null;
-    changed = [];
-    let previous = -1;
-    for (const value of raw.changed) {
-      if (!isInteger(value, 0, rows - 1) || value <= previous) return null;
-      previous = value;
-      changed.push(value);
-    }
+    const parsed = parseRowIndices(raw.changed, rows);
+    if (!parsed) return null;
+    changed = parsed;
     expectedLineCount = changed.length;
     maxCellCount = changed.length * cols;
   }
@@ -218,24 +226,16 @@ function parseScreen(raw: Record<string, unknown>): ScreenMessage | null {
   }
   let wrapped: number[] | undefined;
   if (raw.wrapped !== undefined) {
-    if (!Array.isArray(raw.wrapped) || raw.wrapped.length > rows) return null;
-    wrapped = [];
-    let previous = -1;
-    for (const value of raw.wrapped) {
-      if (!isInteger(value, 0, rows - 1) || value <= previous) return null;
-      previous = value;
-      wrapped.push(value);
-    }
+    const parsed = parseRowIndices(raw.wrapped, rows);
+    if (!parsed) return null;
+    wrapped = parsed;
   }
-  const wrapPadding = raw.wrapPadding;
-  if (wrapPadding !== undefined) {
-    if (!Array.isArray(wrapPadding) || !wrapped || wrapPadding.length > wrapped.length) return null;
-    const continued = new Set(wrapped);
-    let previous = -1;
-    for (const row of wrapPadding) {
-      if (!isInteger(row, 0, rows - 1) || row <= previous || !continued.has(row)) return null;
-      previous = row;
-    }
+  let wrapPadding: number[] | undefined;
+  if (raw.wrapPadding !== undefined) {
+    if (!wrapped) return null;
+    const parsed = parseRowIndices(raw.wrapPadding, rows, new Set(wrapped));
+    if (!parsed) return null;
+    wrapPadding = parsed;
   }
   const alternate = raw.alternate;
   if (alternate !== undefined && !isBoolean(alternate)) return null;

@@ -31,8 +31,12 @@ impl Subscription {
         Self { key, state: Mutex::new(State::Offered) }
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn bind(&self, key: &str, stream: &UnixStream) -> Result<(), String> {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         if self.key != key || !matches!(*state, State::Offered) {
             return Err("Workspace update offer is unavailable.".into());
         }
@@ -41,14 +45,14 @@ impl Subscription {
     }
 
     pub(super) fn revoke(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         if let State::Bound(socket) = std::mem::replace(&mut *state, State::Revoked) {
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
 
     fn drain(&self, session: &Session) -> io::Result<bool> {
-        let state = self.state.lock().unwrap();
+        let state = self.lock();
         if !matches!(*state, State::Bound(_)) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "workspace updates revoked"));
         }

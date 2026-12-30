@@ -275,8 +275,12 @@ struct AgentOverviewRow: Equatable {
         window?.makeFirstResponder(table)
         // Cached snapshots are read once a second; each pane's own poll keeps them current.
         if timer == nil {
-            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { guard let self, self.window?.isVisible == true else { return }; self.pollPanes(); self.refresh() }
+            timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+                MainActor.assumeIsolated {
+                    guard let self else { timer.invalidate(); return }
+                    guard self.window?.isVisible == true else { return }
+                    self.pollPanes(); self.refresh()
+                }
             }
         }
     }

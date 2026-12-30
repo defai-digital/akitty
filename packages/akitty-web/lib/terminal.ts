@@ -81,6 +81,7 @@ export class Terminal implements ITerminalCore {
   private visibilityObserver?: IntersectionObserver;
   private lastCursor = { x: 0, y: 0 };
   private syncTimer?: ReturnType<typeof setTimeout>;
+  private readonly writeTimers = new Set<ReturnType<typeof setTimeout>>();
   private readonly outputQueue = new OutputQueue(bytes => this.writeNow(bytes));
   viewportY = 0;
   private targetViewportY = 0;
@@ -248,7 +249,13 @@ export class Terminal implements ITerminalCore {
     this.assertOpen();
     if (this.outputQueue.pending) throw new Error('Asynchronous output is pending; await writeAsync() before calling write()');
     this.writeNow(data);
-    if (callback) setTimeout(callback, 0);
+    if (callback && !this.isDisposed) {
+      const timer = setTimeout(() => {
+        this.writeTimers.delete(timer);
+        if (!this.isDisposed) callback();
+      }, 0);
+      this.writeTimers.add(timer);
+    }
   }
   /** Bounded FIFO output that yields between parsing turns. Resolves after parsing. */
   writeAsync(data: string | Uint8Array): Promise<void> {
@@ -406,6 +413,8 @@ export class Terminal implements ITerminalCore {
     this.inputHandler?.reset();
     this.mouseButtons.clear(); this.dragging = undefined; this.alternateWheelRemainder = 0;
     this.cancelScrolling(); clearTimeout(this.syncTimer); this.syncTimer = undefined;
+    for (const timer of this.writeTimers) clearTimeout(timer);
+    this.writeTimers.clear();
     this.viewportY = this.targetViewportY = 0; this.scrollbarOpacity = 0; this.scrollbarVisible = false;
     this.linkDetector?.invalidateCache(); this.renderer?.clear(); this.revision++;
     this.selectionManager?.setTerminal(replacement);
@@ -707,6 +716,8 @@ export class Terminal implements ITerminalCore {
     release(() => this.isDisposed ? this.outputQueue.close() : this.outputQueue.cancel(new Error('Terminal is not open')));
     if (this.animationFrameId !== undefined) cancelAnimationFrame(this.animationFrameId); this.animationFrameId = undefined;
     this.cancelScrolling(); clearTimeout(this.syncTimer); this.syncTimer = undefined;
+    for (const timer of this.writeTimers) clearTimeout(timer);
+    this.writeTimers.clear();
     release(() => this.handleMouseLeave(new Event('mouseleave')));
     this.visibilityObserver?.disconnect(); this.visibilityObserver = undefined;
     for (const [target, type, callback, options] of this.listeners) release(() => target.removeEventListener(type, callback, options));

@@ -253,7 +253,7 @@ enum RemoteScreen {
         return (try? JSONSerialization.data(withJSONObject: object)) ?? Data()
     }
 
-    private static func truncate(_ value: String, toUTF16 limit: Int) -> String {
+    static func truncate(_ value: String, toUTF16 limit: Int) -> String {
         guard value.utf16.count > limit else { return value }
         var result = ""
         var units = 0

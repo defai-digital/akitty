@@ -248,8 +248,14 @@ impl Sessions {
     }
 
     fn entries(&self) -> MutexGuard<'_, Registry> {
-        self.registry.lock().unwrap()
+        self.registry.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+fn has_protocol_version(bytes: &[u8], version: u32) -> bool {
+    #[derive(Deserialize)]
+    struct Header { version: u32 }
+    serde_json::from_slice::<Header>(bytes).is_ok_and(|header| header.version == version)
 }
 
 #[cfg(test)]

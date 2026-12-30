@@ -1541,7 +1541,7 @@ import AppKit
         NotificationCenter.default.removeObserver(self, name: .remoteControlChanged, object: nil)
         workspaceBar?.cancelAttach()
         prepareWorkspaceDetach()
-        closing = true; tabChips.forEach { $0.cancelDrag() }; cancelTabDrag()
+        closing = true; palette?.dismiss(restoreFocus: false); tabChips.forEach { $0.cancelDrag() }; cancelTabDrag()
         if let sheet = paneLabelEditor?.prompt.window { sheet.sheetParent?.endSheet(sheet, returnCode: .abort) }
         closeConfirmation.cancel(); for pane in panes { pane.terminal.shutdown() }; app?.remove(self)
         // A locked display can leave one AppKit animation worker waiting per

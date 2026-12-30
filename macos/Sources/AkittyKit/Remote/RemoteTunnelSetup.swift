@@ -77,6 +77,7 @@ protocol RemoteCommandRunning: AnyObject {
     private var cleaning = false
     /// One in-flight child. The timeout and the exit callback both try to finish the step.
     private var awaitingStep = false
+    private var timeoutTask: Task<Void, Never>?
     /// A stopped child and what to do once it has exited. `tunnel delete` must not overtake a
     /// `tunnel create` that is still ending, or the new tunnel would stay in the account.
     private var stopping: (step: Int, then: () -> Void)?
@@ -105,6 +106,7 @@ protocol RemoteCommandRunning: AnyObject {
     }
 
     deinit {
+        timeoutTask?.cancel()
         handle?.terminate()
         if let directory {
             Self.release(directory)
@@ -217,6 +219,8 @@ protocol RemoteCommandRunning: AnyObject {
     func stopForTermination() {
         cancelled = true
         awaitingStep = false
+        timeoutTask?.cancel()
+        timeoutTask = nil
         generation &+= 1
         step &+= 1
         let running = handle
@@ -407,6 +411,8 @@ protocol RemoteCommandRunning: AnyObject {
                 }
                 guard step == self.step, self.awaitingStep else { return }
                 self.awaitingStep = false
+                self.timeoutTask?.cancel()
+                self.timeoutTask = nil
                 self.handle = nil
                 let result = StepResult(generation: generation, status: status,
                                         stdout: String(decoding: self.stdout, as: UTF8.self),
@@ -419,10 +425,12 @@ protocol RemoteCommandRunning: AnyObject {
         if step == self.step, awaitingStep {
             self.handle = handle
             if handle.processIdentifier > 0 { writePID(handle.processIdentifier) }
-        }
-        Task { [weak self] in
-            await self?.sleep(timeout)
-            self?.stepTimedOut(generation: generation, step: step, finished: finished)
+            timeoutTask?.cancel()
+            timeoutTask = Task { [weak self] in
+                await self?.sleep(timeout)
+                guard !Task.isCancelled else { return }
+                self?.stepTimedOut(generation: generation, step: step, finished: finished)
+            }
         }
     }
 
@@ -444,6 +452,8 @@ protocol RemoteCommandRunning: AnyObject {
         }
         let wasRunning = awaitingStep
         awaitingStep = false
+        timeoutTask?.cancel()
+        timeoutTask = nil
         handle = nil
         guard wasRunning, let running else {
             step &+= 1

@@ -112,7 +112,6 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     }
     /// Settings → Agents installs, repairs or removes each agent's hooks and shows what is connected.
     @objc private func showAgentIntegrations(_ sender: Any?) { showSettings(tab: .agents) }
-    @objc private func showSoundSettings(_ sender: Any?) { showSettings(tab: .sound) }
     @objc private func exportAgentEvents(_ sender: Any?) { agentRequests.exportEvents() }
     private lazy var quickTerminal: QuickTerminalController = {
         let controller = QuickTerminalController { [unowned self] in

@@ -167,13 +167,7 @@ final class RemoteTunnelProbe: RemoteTunnelReadiness, @unchecked Sendable {
         return true
     }
 
-    private static func intValue(_ value: Any?) -> Int? {
-        guard let value, let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
-        let double = number.doubleValue
-        guard double.isFinite, double.rounded(.towardZero) == double,
-              double >= -9_007_199_254_740_991, double <= 9_007_199_254_740_991 else { return nil }
-        return Int(double)
-    }
+    private static func intValue(_ value: Any?) -> Int? { RemoteShareSession.jsonInt(value) }
 
     // MARK: Default network dependencies
 

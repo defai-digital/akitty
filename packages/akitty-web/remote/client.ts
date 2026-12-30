@@ -1705,7 +1705,7 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     closePaneSheet();
   };
 
-  const endSession = (detail: string): void => {
+  const terminateSession = (show: () => void): void => {
     if (ended || disposed) return;
     ended = true;
     screenLock.dispose();
@@ -1715,23 +1715,12 @@ export function startRemoteClient(root: HTMLElement, deps: RemoteClientDeps = {}
     cleanupSessionUi();
     reader.clear();
     latestButton.hidden = true;
-    showEnded(detail);
+    show();
     detachSocket();
   };
 
-  const failSession = (message: string): void => {
-    if (ended || disposed) return;
-    ended = true;
-    screenLock.dispose();
-    reconnecting = false;
-    clearReconnectTimers();
-    clearResumeToken();
-    cleanupSessionUi();
-    reader.clear();
-    latestButton.hidden = true;
-    showError(message);
-    detachSocket();
-  };
+  const endSession = (detail: string): void => terminateSession(() => showEnded(detail));
+  const failSession = (message: string): void => terminateSession(() => showError(message));
 
   const retryUntil = (): number => Math.max(endsAt, lastTryUntil);
 

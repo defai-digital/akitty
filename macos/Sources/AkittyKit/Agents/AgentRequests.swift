@@ -169,8 +169,11 @@ import AgentIPC
     func startRecording() {
         guard timer == nil else { return }
         archive.start()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.collectAll() }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { timer.invalidate(); return }
+                self.collectAll()
+            }
         }
         for terminal in source() { register(terminal) }
     }
@@ -1060,7 +1063,14 @@ import AgentIPC
                     }
                     later("ssh_permission_sent", session: eventSession, provenance: "host", fields: ["request_id": id])
                 }
-                if answer == .alwaysAllow, let fingerprint { try savedApprovals.save(fingerprint) }
+                if answer == .alwaysAllow, let fingerprint {
+                    do { try savedApprovals.save(fingerprint) }
+                    catch {
+                        // The current request was already approved and logged; do not turn it into a failure.
+                        later("saved_approval_failed", session: eventSession, provenance: "host",
+                              fields: ["request_id": id, "error": error.localizedDescription])
+                    }
+                }
                 let fields: [String: Any] = ["decision": allowed ? "allow" : "deny", "request_id": id, "executor": request.agent, "akitty_sent_input": false]
                 return fields.merging(approvalFields) { _, new in new }
             } onCancel: {

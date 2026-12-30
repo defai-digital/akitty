@@ -42,10 +42,6 @@ private struct SSHReply<Content: Decodable>: Decodable {
     }
 }
 
-private func validReviewID(_ value: String) -> Bool {
-    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-}
-
 struct SSHReviewEvent: Decodable {
     struct Review: Decodable {
         let agent, command: String
@@ -57,7 +53,7 @@ struct SSHReviewEvent: Decodable {
     let review: Review
 
     @MainActor func validated() throws -> AgentRequests.PermissionRequest {
-        guard validReviewID(ticket), pid > 0, (1...45_000).contains(remaining_ms),
+        guard WorkspaceTarget.validID(ticket), pid > 0, (1...45_000).contains(remaining_ms),
               ["claude-code", "codex"].contains(review.agent),
               review.cwd.map({ $0.hasPrefix("/") && $0.utf8.count <= 512 }) ?? true,
               (review.reason?.utf8.count ?? 0) <= 1024 else {
@@ -194,7 +190,7 @@ struct SSHReviewEvent: Decodable {
         guard attached else { throw CancellationError() }
         let pane = pane, name = target.name
         let offer = try await background { try SSHReply<Offer>.read(writer.preparePermissionReview(pane: pane)) }
-        guard attached, validReviewID(offer.key), validReviewID(offer.attachment), validReviewID(offer.instance) else {
+        guard attached, WorkspaceTarget.validID(offer.key), WorkspaceTarget.validID(offer.attachment), WorkspaceTarget.validID(offer.instance) else {
             throw AkittyError.core("Invalid SSH workspace review offer.")
         }
         let link = try await background { try writer.openSSHControl() }

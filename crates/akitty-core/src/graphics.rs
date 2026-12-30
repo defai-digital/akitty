@@ -885,7 +885,7 @@ impl Graphics {
         }
         let mut outcome = Outcome { reply: reply(&command, None, id), advance: None };
         if command.action == b'T' {
-            let mut put = command.clone();
+            let mut put = command;
             put.id = id;
             let placed = self.put(put, context);
             outcome.advance = placed.advance;
@@ -2354,7 +2354,7 @@ mod tests {
             let mut encoder = png::Encoder::new(&mut indexed, 2, 1);
             encoder.set_color(png::ColorType::Indexed);
             encoder.set_depth(png::BitDepth::Eight);
-            encoder.set_palette(palette.clone());
+            encoder.set_palette(palette);
             encoder.write_header().unwrap().write_image_data(&[0, 1]).unwrap();
         }
         graphics.handle(format!("a=t,f=100,i=1,q=2;{}", encode(&indexed)).as_bytes(), &context());

@@ -183,7 +183,7 @@ pub(super) fn offer(owner: &Attachment<'_>, id: u32, writer: &Arc<UnixStream>) -
     let key = random_id()?;
     let attachment = random_id()?;
     let data = Arc::downgrade(writer);
-    let mut state = channel.state.lock().unwrap();
+    let mut state = channel.lock();
     state.clear();
     state.binding = Some(Binding {
         key: Some(key.clone()), deadline: Instant::now() + OFFER_LIFETIME,
@@ -194,14 +194,24 @@ pub(super) fn offer(owner: &Attachment<'_>, id: u32, writer: &Arc<UnixStream>) -
 }
 
 impl Channel {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wait_timeout<'a>(&self, state: std::sync::MutexGuard<'a, State>, duration: Duration)
+        -> (std::sync::MutexGuard<'a, State>, std::sync::WaitTimeoutResult)
+    {
+        self.changed.wait_timeout(state, duration).unwrap_or_else(|e| e.into_inner())
+    }
+
     pub(super) fn revoke(&self) {
-        self.state.lock().unwrap().clear();
+        self.lock().clear();
         self.changed.notify_all();
     }
 
     fn bind(&self, key: String, control: &UnixStream) -> Result<String, String> {
         if self.session.workspace_exited() { return Err(UNAVAILABLE.into()); }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         let binding = state.binding().filter(|slot| {
             slot.key.as_ref() == Some(&key) && slot.data.upgrade().is_some_and(|stream| live(&stream))
         }).ok_or(UNAVAILABLE)?;
@@ -231,7 +241,7 @@ impl Channel {
             ticket: ticket.clone(), review, origin, presented: false, expires: Instant::now() + REVIEW_LIFETIME,
             caller: caller.try_clone().map_err(|e| e.to_string())?,
         };
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.lock();
         // A fresh request can race the previous waiter's periodic check.
         self.withdraw_stale(&mut state, false);
         let binding = state.binding().filter(|b| b.connected() && b.pending.is_none()).ok_or(UNAVAILABLE)?;
@@ -249,9 +259,9 @@ impl Channel {
                 return Err(STALE.into());
             }
             // Never wait for the terminal model while holding the channel lock.
-            drop(self.changed.wait_timeout(state, Duration::from_millis(200)).unwrap());
+            drop(self.wait_timeout(state, Duration::from_millis(200)));
             exited = self.session.workspace_exited();
-            state = self.state.lock().unwrap();
+            state = self.lock();
         }
     }
 
@@ -259,7 +269,7 @@ impl Channel {
         let until = Instant::now() + Duration::from_secs(5);
         loop {
             let exited = self.session.workspace_exited();
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.lock();
             state.binding.as_ref()
                 .filter(|b| b.attachment == attachment && b.connected()).ok_or(UNAVAILABLE)?;
             self.withdraw_stale(&mut state, exited);
@@ -278,7 +288,7 @@ impl Channel {
                     }
                     let remaining = until.saturating_duration_since(Instant::now());
                     if remaining.is_zero() { return Ok(json!({"request":null})); }
-                    drop(self.changed.wait_timeout(state, remaining).unwrap());
+                    drop(self.wait_timeout(state, remaining));
                 }
                 Operation::Check { ticket } => {
                     let current = binding.pending.as_ref().is_some_and(|p|
@@ -333,9 +343,7 @@ fn decode(bytes: &[u8]) -> Result<Operation, String> {
 }
 
 pub(super) fn is_handshake(bytes: &[u8]) -> bool {
-    #[derive(Deserialize)]
-    struct Header { version: u32 }
-    serde_json::from_slice::<Header>(bytes).is_ok_and(|header| header.version == VERSION)
+    super::has_protocol_version(bytes, VERSION)
 }
 
 fn send(stream: &UnixStream, result: Result<Value, String>) -> io::Result<()> {
@@ -358,7 +366,7 @@ fn control(stream: &UnixStream, channel: &Channel, key: String) -> io::Result<()
         }
         Ok(())
     })();
-    let mut state = channel.state.lock().unwrap();
+    let mut state = channel.lock();
     if state.binding.as_ref().is_some_and(|slot| slot.attachment == attachment) {
         state.clear();
         channel.changed.notify_all();

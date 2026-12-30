@@ -146,7 +146,7 @@ import AppKit
         }
         let share = active.first
         let phaseTitle = share?.state.map {
-            Self.phaseText($0, problem: share?.waitProblem, hostname: share?.namedHost, now: now())
+            Self.phaseText($0, problem: share?.waitProblem, hostname: share?.namedHostname, now: now())
         } ?? "Remote Control"
         let phase = NSMenuItem(title: phaseTitle, action: nil, keyEquivalent: "")
         phase.isEnabled = false
@@ -170,7 +170,7 @@ import AppKit
     private func rebuildMultiShareMenu(_ menu: NSMenu, active: [RemoteShare]) {
         for share in active {
             let stateTitle = share.state.map {
-                Self.phaseText($0, problem: share.waitProblem, hostname: share.namedHost, now: now())
+                Self.phaseText($0, problem: share.waitProblem, hostname: share.namedHostname, now: now())
             } ?? "Remote Control"
             let row = NSMenuItem(title: "Phone \(share.number): \(stateTitle)", action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: row.title)

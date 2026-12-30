@@ -23,6 +23,22 @@ const unpack = (color: number): RGB => ({
   b: color & 0xff,
 });
 
+function blankRow(cols: number, fg: RGB, bg: RGB): TerminalCell[] {
+  const line: TerminalCell[] = new Array(cols);
+  for (let col = 0; col < cols; col++) {
+    line[col] = {
+      codepoint: 32,
+      fg_r: fg.r, fg_g: fg.g, fg_b: fg.b,
+      bg_r: bg.r, bg_g: bg.g, bg_b: bg.b,
+      flags: 0,
+      width: 1,
+      hyperlink_id: 0,
+      grapheme_len: 0,
+    };
+  }
+  return line;
+}
+
 function hashRow(cells: TerminalCell[], row: number, cols: number, graphemes: Map<number, string>): number {
   let hash = 2166136261;
   const mix = (value: number): void => { hash = Math.imul(hash ^ value, 16777619); };
@@ -75,21 +91,8 @@ export class RemoteScreenBuffer implements IRenderable {
     const redrawAll = !this.hasFrame || sizeChanged || colorChanged;
     const fg = unpack(screen.fg);
     const bg = unpack(screen.bg);
-    const blank = (): TerminalCell => ({
-      codepoint: 32,
-      fg_r: fg.r, fg_g: fg.g, fg_b: fg.b,
-      bg_r: bg.r, bg_g: bg.g, bg_b: bg.b,
-      flags: 0,
-      width: 1,
-      hyperlink_id: 0,
-      grapheme_len: 0,
-    });
     const lines: TerminalCell[][] = [];
-    for (let row = 0; row < rows; row++) {
-      const line: TerminalCell[] = new Array(cols);
-      for (let col = 0; col < cols; col++) line[col] = blank();
-      lines.push(line);
-    }
+    for (let row = 0; row < rows; row++) lines.push(blankRow(cols, fg, bg));
     const graphemes = new Map<number, string>();
     for (const entry of screen.cells) this.writeCell(entry, lines, graphemes, cols);
     const hashes: number[] = new Array(rows);
@@ -140,19 +143,8 @@ export class RemoteScreenBuffer implements IRenderable {
     }
     const fg = unpack(screen.fg);
     const bg = unpack(screen.bg);
-    const blank = (): TerminalCell => ({
-      codepoint: 32,
-      fg_r: fg.r, fg_g: fg.g, fg_b: fg.b,
-      bg_r: bg.r, bg_g: bg.g, bg_b: bg.b,
-      flags: 0,
-      width: 1,
-      hyperlink_id: 0,
-      grapheme_len: 0,
-    });
     for (const row of changed) {
-      const line: TerminalCell[] = new Array(cols);
-      for (let col = 0; col < cols; col++) line[col] = blank();
-      this.lines[row] = line;
+      this.lines[row] = blankRow(cols, fg, bg);
       for (let col = 0; col < cols; col++) this.graphemes.delete(row * cols + col);
     }
     for (const entry of screen.cells) this.writeCell(entry, this.lines, this.graphemes, cols);
@@ -270,10 +262,6 @@ export class RemoteScreenBuffer implements IRenderable {
 
   getForeground(): number {
     return this.defaultFg;
-  }
-
-  getCursorColor(): number {
-    return this.cursorColor;
   }
 
   isExited(): boolean {

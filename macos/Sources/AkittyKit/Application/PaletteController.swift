@@ -118,10 +118,14 @@ final class PalettePanel: NSPanel {
         refresh()
     }
     required init?(coder: NSCoder) { nil }
+    deinit {
+        if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver) }
+    }
 
     /// Shows the palette over `parent`: centred, just below its tab row, and attached so it moves with the window.
     func present(over parent: NSWindow) {
         guard let panel = window else { return }
+        if let sheetObserver { NotificationCenter.default.removeObserver(sheetObserver); self.sheetObserver = nil }
         parentWindow = parent
         panel.appearance = parent.appearance
         resize()

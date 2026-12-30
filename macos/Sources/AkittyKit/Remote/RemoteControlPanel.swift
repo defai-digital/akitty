@@ -103,8 +103,6 @@ struct RemotePaneItem {
     var publishElapsedText: String { publishingLabel.stringValue }
     var publishTimerActive: Bool { publishTimer?.isValid == true }
     var showsOwnAddressHint: Bool { !ownAddressHint.isHidden }
-    var showsSetUpOwnAddress: Bool { !setUpOwnAddressButton.isHidden }
-    var showsUseOwnAddress: Bool { !useOwnAddressButton.isHidden }
 
     /// The probe's last problem, or the session's not-connected report. The label updates in place.
     func apply(waitProblem: RemoteWaitProblem?) {
@@ -481,7 +479,7 @@ struct RemotePaneItem {
         case .denied: return "You denied the phone. Sharing ended."
         case .expired: return "The pairing or session expired. Sharing ended."
         case .closed: return "The phone disconnected. Sharing ended."
-        case .error, .replaced, .stopped: return "Sharing ended."
+        case .stopped: return "Sharing ended."
         }
     }
 

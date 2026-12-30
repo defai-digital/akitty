@@ -80,6 +80,13 @@ extension Notification.Name {
         }
     }
 
+    deinit {
+        let workspace = NSWorkspace.shared.notificationCenter
+        for token in observers { workspace.removeObserver(token) }
+        if let activity = awakeActivity { endAwake(activity) }
+        if let activity = keepAliveActivity { endAwake(activity) }
+    }
+
     var activeShares: [RemoteShare] { shares.filter(\.isActive) }
 
     /// True from the start of a share until it ends or fails.

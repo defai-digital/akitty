@@ -96,7 +96,6 @@ func loadRemoteAsset(_ name: String) -> Data? {
     /// The active share's state, or nil when nothing is shared.
     var state: RemoteShareSession.State? { hasActiveShare ? session?.state : nil }
     var waitProblem: RemoteWaitProblem? { session?.waitProblem }
-    var namedHost: String? { namedHostname }
     /// Whether this share outlives a lock: the user asked for it and approved the phone.
     var staysWhileLocked: Bool {
         guard let session, session.keepsConnected else { return false }
@@ -108,8 +107,6 @@ func loadRemoteAsset(_ name: String) -> Data? {
     func setViewOnly(_ viewOnly: Bool) { session?.viewOnly = viewOnly }
     var paneCount: Int { hasActiveShare ? session?.paneIDs.count ?? 0 : 0 }
     var isPanelVisible: Bool { panel?.isVisible == true }
-    /// Whether a session object exists, including a failed one whose panel explains it.
-    var hasSession: Bool { session != nil }
     var hasPanel: Bool { panel != nil }
     /// Whether the share failed and its panel is still open.
     var isFailed: Bool {
