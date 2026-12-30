@@ -12,7 +12,7 @@ protocol RemoteCommandHandle: AnyObject {
     func terminate()
 }
 
-/// Starts a child and streams both pipes until they close, so a full pipe cannot stall it.
+/// Drains both pipes while the child runs and delivers its output before the exit status.
 protocol RemoteCommandRunning: AnyObject {
     func run(_ spec: RemoteCommandSpec, stdout: @escaping (Data) -> Void, stderr: @escaping (Data) -> Void,
              exited: @escaping (Int32) -> Void) -> any RemoteCommandHandle
@@ -498,7 +498,7 @@ protocol RemoteCommandRunning: AnyObject {
 }
 
 /// cloudflared with the same throwaway HOME/TMPDIR and PATH the tunnel uses.
-/// Each pipe is read to EOF on its own queue. Output and exit are delivered together, on the main queue.
+/// Output and exit are delivered together, on the main queue.
 final class CloudflaredCommandRunner: RemoteCommandRunning, @unchecked Sendable {
     private final class Handle: RemoteCommandHandle, @unchecked Sendable {
         let process: Process
@@ -529,43 +529,63 @@ final class CloudflaredCommandRunner: RemoteCommandRunning, @unchecked Sendable 
         let done = DispatchGroup()
         let box = OutputBox()
         done.enter()
-        DispatchQueue.global().async {
-            box.out = out.fileHandleForReading.readDataToEndOfFile()
-            done.leave()
-        }
-        done.enter()
-        DispatchQueue.global().async {
-            box.err = err.fileHandleForReading.readDataToEndOfFile()
-            done.leave()
-        }
-        done.enter()
         process.terminationHandler = { finished in
             box.status = finished.terminationStatus
             CloudflaredOrphans.forget(pid: finished.processIdentifier)
             done.leave()
         }
-        done.notify(queue: .main) {
-            if !box.out.isEmpty { stdout(box.out) }
-            if !box.err.isEmpty { stderr(box.err) }
-            exited(box.status)
-        }
         do {
             try process.run()
             CloudflaredOrphans.record(pid: process.processIdentifier)
             if !process.isRunning { CloudflaredOrphans.forget(pid: process.processIdentifier) }
+            DispatchQueue.global().async(group: done) {
+                box.out = Self.readOutput(out.fileHandleForReading, from: process)
+            }
+            DispatchQueue.global().async(group: done) {
+                box.err = Self.readOutput(err.fileHandleForReading, from: process)
+            }
         } catch {
-            // Only a launched child closes these; without this both reads would wait forever.
             try? out.fileHandleForWriting.close()
             try? err.fileHandleForWriting.close()
             box.status = 1
             done.leave()
         }
+        done.notify(queue: .main) {
+            guard let out = box.out, let err = box.err else { exited(1); return }
+            if !out.isEmpty { stdout(out) }
+            if !err.isEmpty { stderr(err) }
+            exited(box.status)
+        }
         return Handle(process)
+    }
+
+    // Browser helpers can inherit a writer. After the command exits, drain queued bytes
+    // without waiting for EOF from a separate process that may outlive setup.
+    private static func readOutput(_ reader: FileHandle, from process: Process) -> Data? {
+        defer { try? reader.close() }
+        var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        var data = Data()
+        while true {
+            let running = process.isRunning
+            let available = poll(&descriptor, 1, running ? 100 : 0)
+            if available < 0, errno == EINTR { continue }
+            if available == 0, running { continue }
+            guard available >= 0 else { return nil }
+            if available == 0 { return data }
+            let count = read(descriptor.fd, &buffer, buffer.count)
+            if count < 0, errno == EINTR { continue }
+            guard count >= 0 else { return nil }
+            if count == 0 { return data }
+            // Fail the step instead of parsing a truncated token or hostname.
+            guard data.count + count <= 1_048_576 else { return nil }
+            data.append(contentsOf: buffer.prefix(count))
+        }
     }
 }
 
 private final class OutputBox: @unchecked Sendable {
-    var out = Data()
-    var err = Data()
+    var out: Data?
+    var err: Data?
     var status: Int32 = 1
 }

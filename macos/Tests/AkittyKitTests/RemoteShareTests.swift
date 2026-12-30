@@ -213,7 +213,7 @@ private final class FakeTunnel: RemoteTunnel {
     var stops = 0
     var terminationStops = 0
     var onStop: (() -> Void)?
-    private var exited: ((Int32) -> Void)?
+    private var exited: ((RemoteTunnelError) -> Void)?
     let url: URL
     private let startError: RemoteTunnelError?
 
@@ -222,7 +222,7 @@ private final class FakeTunnel: RemoteTunnel {
         self.startError = startError
     }
 
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         starts += 1
         self.port = port
         self.exited = exited
@@ -244,18 +244,18 @@ private final class FakeTunnel: RemoteTunnel {
     }
 
     func exit(_ status: Int32) {
-        exited?(status)
+        exited?(.exited(status))
     }
 }
 
 private final class RegisteringTunnel: RemoteTunnel {
     private var handler: (() -> Void)?
-    private var exited: ((Int32) -> Void)?
+    private var exited: ((RemoteTunnelError) -> Void)?
 
     func observeRegistration(_ handler: @escaping () -> Void) { self.handler = handler }
     func register() { handler?() }
 
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         self.exited = exited
         ready(.success(URL(string: "https://test-tunnel.trycloudflare.com")!))
     }

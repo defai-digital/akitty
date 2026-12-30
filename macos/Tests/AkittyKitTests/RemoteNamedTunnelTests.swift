@@ -838,6 +838,28 @@ final class RemoteNamedTunnelTests: XCTestCase {
         XCTAssertEqual(url.host, "brave-cat.trycloudflare.com")
     }
 
+    func testNamedTunnelReportsTokenRejectionAfterAddressFallback() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let binary = try writeCloudflaredScript("sleep 0.25; echo 'invalid token' >&2; exit 1", to: root)
+        let named = RemoteNamedTunnel(hostname: "terminal.example.com", readToken: { "token" })
+        let tunnel = CloudflaredTunnel(named: named, startupTimeout: 0.05,
+                                       locateBinary: { binary }, temporaryRoot: root)
+        defer { tunnel.stop() }
+        let ready = expectation(description: "the address is available for probing")
+        let exited = expectation(description: "the saved token was rejected")
+        let reason = ResultBox<RemoteTunnelError>()
+        tunnel.start(port: 47831, ready: { result in
+            if case .failure(let error) = result { XCTFail(error.localizedDescription) }
+            ready.fulfill()
+        }, exited: {
+            reason.store($0)
+            exited.fulfill()
+        })
+        await fulfillment(of: [ready, exited], timeout: 2, enforceOrder: true)
+        XCTAssertEqual(reason.current, .tokenRejected)
+    }
+
     func testNamedTimeoutKeepsAPartialRegistrationForLaterCompletion() async throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1013,7 +1035,7 @@ final class RemoteNamedTunnelTests: XCTestCase {
         }
         let ready = expectation(description: "named tunnel becomes ready")
         let exited = expectation(description: "exit is reported despite the inherited pipe")
-        let status = ResultBox<Int32>()
+        let status = ResultBox<RemoteTunnelError>()
         tunnel.start(port: 47831, ready: { _ in
             ready.fulfill()
         }, exited: {
@@ -1022,7 +1044,7 @@ final class RemoteNamedTunnelTests: XCTestCase {
         })
         await fulfillment(of: [ready], timeout: 2)
         await fulfillment(of: [exited], timeout: 2)
-        XCTAssertEqual(status.current, 1)
+        XCTAssertEqual(status.current, .exited(1))
     }
 
     func testTokenRejectionIsNotLostWhenCloudflaredExitsImmediately() async throws {

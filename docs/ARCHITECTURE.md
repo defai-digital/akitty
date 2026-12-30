@@ -666,6 +666,11 @@ requests. See [Siri and Shortcuts](SIRI.md).
 
 ## Remote Control
 
+Each command in the custom address setup drains stdout and stderr concurrently,
+with a 1 MiB limit per stream. Setup rejects incomplete output. After the command
+exits, the runner reads the queued bytes and closes both pipes so a browser
+helper that inherited them cannot delay cleanup.
+
 Choose **Shell → Share Pane to Remote Control…** or the palette's **Remote Control…** to
 share up to 16 panes with a phone. Local and SSH workspaces require a current
 screen and a connected writer whose host matches the target. For layouts,

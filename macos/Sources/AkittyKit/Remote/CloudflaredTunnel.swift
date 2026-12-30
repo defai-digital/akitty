@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 protocol RemoteTunnel: AnyObject {
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void)
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void)
     func stop()
     func stopForTermination()
     /// Called once, when cloudflared logs that the tunnel connection is registered. Output is not passed.
@@ -86,12 +86,11 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private var tokenFile: URL?
     private var lineBuffer: [UInt8] = []
     private var readyHandler: ((Result<URL, Error>) -> Void)?
-    private var exitedHandler: ((Int32) -> Void)?
+    private var exitedHandler: ((RemoteTunnelError) -> Void)?
     private var delivered = false
     private var reportedURL = false
     private var reportedRegistration = false
     private var registrationHandler: (() -> Void)?
-    private var tokenRejected = false
     private var exitedNotified = false
     private var stopped = false
     private var terminationStatus: Int32?
@@ -162,7 +161,7 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         queue.async { [weak self] in self?.removeTokenFile() }
     }
 
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         guard let named else {
             queue.async { [weak self] in
                 self?.startOnQueue(port: port, token: nil, ready: ready, exited: exited)
@@ -185,7 +184,7 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     }
 
     private func startOnQueue(port: UInt16, token: Result<String, Error>?,
-                              ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+                              ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         guard process == nil, !stopped else { return }
         readyHandler = ready
         exitedHandler = exited
@@ -396,6 +395,16 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
 
     private func consumeLine(_ text: String) {
         guard !stopped else { return }
+        // A named address can be handed to the probe before cloudflared authenticates.
+        if named != nil, !reportedRegistration, Self.isTokenRejected(text) {
+            if reportedURL {
+                notifyExited(.tokenRejected)
+            } else {
+                deliver(.failure(RemoteTunnelError.tokenRejected))
+            }
+            stopOnQueue()
+            return
+        }
         if !reportedRegistration, Self.isTunnelRegistered(text) {
             reportedRegistration = true
             // Also when it registers after the startup timeout already reported the address.
@@ -406,13 +415,7 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         }
         if !reportedURL {
             if let named {
-                if Self.isTokenRejected(text) {
-                    tokenRejected = true
-                    timeoutItem?.cancel()
-                    timeoutItem = nil
-                    deliver(.failure(RemoteTunnelError.tokenRejected))
-                    stopOnQueue()
-                } else if Self.isTunnelRegistered(text) {
+                if reportedRegistration {
                     reportedURL = true
                     timeoutItem?.cancel()
                     timeoutItem = nil
@@ -494,9 +497,9 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private func processTerminated(status: Int32) {
         if !stopped {
             if !reportedURL {
-                deliver(.failure(tokenRejected ? RemoteTunnelError.tokenRejected : RemoteTunnelError.exited(status)))
+                deliver(.failure(RemoteTunnelError.exited(status)))
             } else {
-                notifyExited(status)
+                notifyExited(.exited(status))
             }
         }
         timeoutItem?.cancel()
@@ -524,12 +527,12 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
         handler?(result)
     }
 
-    private func notifyExited(_ status: Int32) {
+    private func notifyExited(_ reason: RemoteTunnelError) {
         guard !exitedNotified else { return }
         exitedNotified = true
         let handler = exitedHandler
         exitedHandler = nil
-        handler?(status)
+        handler?(reason)
     }
 
     private func stopOnQueue() {

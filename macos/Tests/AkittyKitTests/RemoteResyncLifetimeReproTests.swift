@@ -205,7 +205,7 @@ private final class ReproTunnel: RemoteTunnel {
     var port: UInt16?
     let url = URL(string: "https://test-tunnel.trycloudflare.com")!
 
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         self.port = port
         ready(.success(url))
     }

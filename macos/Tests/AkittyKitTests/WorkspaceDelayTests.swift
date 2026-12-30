@@ -234,7 +234,7 @@ extension WorkspaceTests {
 }
 
 final class WorkspacePhoneTunnel: RemoteTunnel {
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {}
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {}
     func stop() {}
     func stopForTermination() {}
 }

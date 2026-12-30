@@ -4,7 +4,7 @@ import XCTest
 
 /// A tunnel that never becomes ready, so a share stays active without launching or contacting anything.
 private final class MenuFakeTunnel: RemoteTunnel {
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {}
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {}
     func stop() {}
     func stopForTermination() {}
 }

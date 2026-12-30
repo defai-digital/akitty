@@ -17,7 +17,7 @@ private final class FakeTunnel: RemoteTunnel {
         self.startError = startError
     }
 
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         starts += 1
         self.port = port
         if let startError { ready(.failure(startError)) }

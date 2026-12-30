@@ -4,7 +4,7 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 3.0.9 release notes](releases/3.0.9.md) · [3.0.8](releases/3.0.8.md)
+[AkiTTY 3.0.10 release notes](releases/3.0.10.md) · [3.0.9](releases/3.0.9.md)
 
 ## Remote Control
 

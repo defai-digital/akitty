@@ -9,7 +9,7 @@ private final class FakeTunnel: RemoteTunnel {
     var stops = 0
     private(set) var port: UInt16?
 
-    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (Int32) -> Void) {
+    func start(port: UInt16, ready: @escaping (Result<URL, Error>) -> Void, exited: @escaping (RemoteTunnelError) -> Void) {
         starts += 1
         self.port = port
     }

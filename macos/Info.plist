@@ -56,9 +56,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.0.9</string>
+	<string>3.0.10</string>
 	<key>CFBundleVersion</key>
-	<string>30009</string>
+	<string>30010</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>27.2</string>
 	<key>NSHighResolutionCapable</key>

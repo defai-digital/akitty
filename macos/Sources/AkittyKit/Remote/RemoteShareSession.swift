@@ -616,15 +616,15 @@ struct RemoteRoute: Equatable {
             startExpiryTimer()
             tunnel.start(port: port, ready: { [weak self] result in
                 remoteOnMain { [weak self] in self?.tunnelReady(result) }
-            }, exited: { [weak self] _ in
-                remoteOnMain { [weak self] in self?.tunnelExited() }
+            }, exited: { [weak self] reason in
+                remoteOnMain { [weak self] in self?.tunnelExited(reason) }
             })
         }
     }
 
-    private func tunnelExited() {
+    private func tunnelExited(_ reason: RemoteTunnelError) {
         guard !finished else { return }
-        fail("The Cloudflare tunnel stopped. Try again.")
+        fail(reason == .tokenRejected ? reason.localizedDescription : "The Cloudflare tunnel stopped. Try again.")
     }
 
     private func tunnelReady(_ result: Result<URL, Error>) {

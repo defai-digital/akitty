@@ -297,8 +297,37 @@ import XCTest
         XCTAssertEqual(large.out.count, 300_000)
         XCTAssertEqual(large.err.count, 300_000)
         XCTAssertEqual(large.status, 3)
+        let oversized = await run("/bin/sh", ["-c", "head -c 1048577 /dev/zero; exit 0"])
+        XCTAssertNotEqual(oversized.status, 0)
+        XCTAssertTrue(oversized.out.isEmpty)
         let missing = await run("/nonexistent/cloudflared", [])
         XCTAssertNotEqual(missing.status, 0)
+    }
+
+    func testRunnerFinishesWhenADescendantInheritsTheOutputPipes() async throws {
+        let root = temporaryRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pidFile = root.appendingPathComponent("child.pid")
+        defer {
+            if let text = try? String(contentsOf: pidFile, encoding: .utf8),
+               let pid = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 {
+                kill(pid, SIGKILL)
+            }
+        }
+        let script = "sleep 10 & echo $! > \"$HOME/child.pid\"; printf done; printf warning >&2; exit 3"
+        let spec = RemoteCommandSpec(executable: "/bin/sh", arguments: ["-c", script], home: root.path)
+        let finished = expectation(description: "exit and final output arrive without waiting for sleep")
+        let handle = CloudflaredCommandRunner().run(spec, stdout: { data in
+            XCTAssertEqual(String(decoding: data, as: UTF8.self), "done")
+        }, stderr: { data in
+            XCTAssertEqual(String(decoding: data, as: UTF8.self), "warning")
+        }, exited: { status in
+            XCTAssertEqual(status, 3)
+            finished.fulfill()
+        })
+        defer { handle.terminate() }
+        await fulfillment(of: [finished], timeout: 2)
     }
 
     func testArgumentsNeverIncludeOverwriteOrAToken() {
