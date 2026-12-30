@@ -44,15 +44,15 @@ display, [turn on adaptive refresh](docs/USER_GUIDE.md#display-setup).
 ## Remote Control
 
 Start at your Mac with your phone nearby. AkiTTY creates a temporary
-Cloudflare tunnel. The phone needs a browser and a camera. You can use the
-default address without a Cloudflare account.
+Cloudflare tunnel by default. You need a browser on the other device.
+You can pair without a camera or a Cloudflare account.
 
 **Before you share**, check the pane and its recent output. The phone can
 read up to 200 lines of History and send keystrokes and pasted text.
 The session is encrypted between the Mac and the phone, and Cloudflare carries
 it without the keys. [What encryption covers](docs/REMOTE_CONTROL.md#how-the-connection-is-protected)
 
-[![Share a pane on the Mac, scan the QR code, click Allow if the six digits match, use the pane from the phone, then stop sharing. The encrypted session travels from AkiTTY through cloudflared and Cloudflare to the phone browser.](docs/images/akitty-remote-control.svg)](docs/images/akitty-remote-control.svg)
+[![Share a pane on the Mac, scan the QR code or use Copy Link, click Allow if the six digits match, use the pane from the phone, then stop sharing. The encrypted session travels from AkiTTY through cloudflared and Cloudflare to the phone browser.](docs/images/akitty-remote-control.svg)](docs/images/akitty-remote-control.svg)
 
 The Mac starts and approves every share. `cloudflared` makes an outbound
 connection, so AkiTTY opens no port to your network. The phone sees nothing
@@ -60,20 +60,23 @@ until you click **Allow**, and stopping the share leaves the shell running.
 
 1. Click the pane on your Mac and choose **Shell → Share Pane to Remote Control…**.
    If prompted, click **Download cloudflared**.
-2. Scan the QR code within five minutes. Compare the six digits on both
-   screens. Click **Allow** on the Mac only if they match and you initiated
-   the connection. Otherwise click **Deny**.
-3. To follow a second shell, check it under **Shared panes**. Tap the title
+2. Scan the QR code or click **Copy Link** and open the link privately on
+   your other device. Both use the same one-time link, valid for five minutes.
+3. Compare the six digits on both screens. Click **Allow** on the Mac only
+   if they match and you started the connection. **Return** won’t approve it.
+   Click **Deny** for any unexpected request.
+4. To follow a second shell, check it under **Shared panes**. Tap the title
    on the phone and choose **Split**. With three or more panes, **Grid**
    shows up to four at once. Tap a tile to move the blue focus border.
    Typing, **Paste**, and **History** follow that border.
-4. Choose **Stop Sharing** from the phone icon in the Mac menu bar when
+5. Choose **Stop Sharing** from the phone icon in the Mac menu bar when
    you finish. Closing the panel leaves an approved share active. Locking
    the Mac, putting it to sleep, or quitting AkiTTY ends all shares. To watch
    a long job while the Mac is locked, check **Keep sharing for up to 72 hours**.
 
 | What you want to do | Where to start |
 | --- | --- |
+| Switch addresses | In **Settings → Remote Control → Phone Address**, choose your saved address or **Temporary address** for new shares. Switching keeps your setup. |
 | Read a wide log | Double-tap the tile to expand it. **Text** wraps long lines to fit your phone. Tap **Screen** for the Mac layout and pinch to zoom. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
 | Add a pane to an existing session | Focus an unshared pane and choose **Shell → Add Pane to Remote Control**. If several phones are connected, choose the phone by number. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
 | Control a detached workspace with its window closed | Choose **Shell → Share Detached Workspace to Remote Control…**. Leave the SSH host blank for this Mac or enter the host where the workspace runs. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |

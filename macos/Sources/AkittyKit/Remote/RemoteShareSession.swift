@@ -60,7 +60,7 @@ struct RemoteSharedPane {
 }
 
 /// How a share reaches the phone: a temporary Cloudflare address on any loopback port, or the
-/// user's own hostname on the fixed port that Cloudflare tunnel publishes it to.
+/// user's own hostname, on a fixed port when the tunnel's service URL is kept in the dashboard.
 struct RemoteRoute: Equatable {
     var port: UInt16?
     var readyTimeout: TimeInterval
@@ -86,11 +86,13 @@ struct RemoteRoute: Equatable {
         }
     }
 
-    static func named(_ hostname: String) -> RemoteRoute {
+    static func named(_ hostname: String, anyPort: Bool = false) -> RemoteRoute {
         RemoteRoute(
-            port: RemoteNamedTunnel.servicePort,
+            port: anyPort ? nil : RemoteNamedTunnel.servicePort,
             readyTimeout: 60,
-            unreachableMessage: "\(hostname) did not answer. In the Cloudflare dashboard, check that this tunnel publishes it with the service \(RemoteNamedTunnel.serviceURL).",
+            unreachableMessage: anyPort
+                ? "\(hostname) did not answer. Try again, or remove the address in Settings → Remote Control and set it up again."
+                : "\(hostname) did not answer. In the Cloudflare dashboard, check that this tunnel publishes it with the service \(RemoteNamedTunnel.serviceURL).",
             hostname: hostname
         )
     }

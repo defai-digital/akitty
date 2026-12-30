@@ -169,6 +169,16 @@ final class PreferencesTests: XCTestCase {
         XCTAssertFalse(fonts.contains(""))
     }
 
+    /// Settings must not offer, or even look up, a font that macOS downloads on demand: opening Settings after
+    /// an update downloaded STHeiti again.
+    @MainActor func testCJKChoicesNeverOfferAFontMacOSDownloadsOnDemand() {
+        for name in TerminalPreferences.availableCJKFonts() {
+            let font = CTFontCreateWithNameAndOptions(name as CFString, 12, nil, .preventAutoDownload)
+            let downloadable = CTFontDescriptorCopyAttribute(CTFontCopyFontDescriptor(font), kCTFontDownloadableAttribute) as? Bool
+            XCTAssertNotEqual(downloadable, true, name)
+        }
+    }
+
     func testValidatedAcceptsInstalledFontsAndRejectsUnknownNames() throws {
         var preferences = TerminalPreferences()
         XCTAssertNoThrow(try preferences.validated())

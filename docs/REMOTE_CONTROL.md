@@ -29,8 +29,10 @@ Check for sensitive output before you select a pane.
 1. On your Apple Silicon Mac running macOS 27.2 or later, open AkiTTY and
    choose the sharing command for your shell below. If prompted, click
    **Download cloudflared**. AkiTTY starts a temporary tunnel for you.
-2. Wait for the QR code and scan it with the phone camera. Open the link
-   in a current browser such as Safari on iPhone or Chrome on Android.
+2. Scan the QR code with your phone camera. If you can’t scan it, click
+   **Copy Link** on the Mac and transfer the full link privately to your
+   device. Open it in a browser within five minutes. The QR code and the
+   copied link share one pairing attempt. Keep both private.
 3. Compare the six digits on both screens. Click **Allow** on your Mac
    only for your own matching request. Choose **Deny** for a mismatch or
    unexpected request.
@@ -60,7 +62,8 @@ for one phone.
    Restarting the share restarts the wait. You can close the panel
    while you wait. It reopens when the code is ready.
 4. Check the panes listed under **Shared panes**. Scan the single-use QR
-   code within five minutes and compare the six digits as described in
+   code, or click **Copy Link** and open the link on the other device, within
+   five minutes and compare the six digits as described in
    [First connection](#first-connection).
 5. After approval, look for **Phone connected** on the Mac. The phone
    starts on the first pane you added. [Use the pane on your phone](#use-the-pane-on-your-phone).
@@ -69,10 +72,9 @@ for one phone.
 
 When several phones are shared, each panel is titled with its phone, for
 example **Remote Control — Phone 2**, and its buttons read **Allow Phone 2**
-and **Deny Phone 2**. **Return** does not approve while several panels are
-open, so a keypress cannot approve the wrong phone. With one phone the panel
-reads **Allow** and **Deny**, and Return still approves. Panels open slightly
-offset from each other so you can see them all.
+and **Deny Phone 2**. With one phone the panel reads **Allow** and **Deny**.
+Approving takes a click: **Return** never approves a phone. Panels open
+slightly offset from each other so you can see them all.
 
 If a share fails, its panel keeps **Retry** for the panes it still holds.
 Sharing its last pane elsewhere closes that panel. When all four phone
@@ -421,11 +423,13 @@ it at
 ```
 
 and then starts sharing. It checks the signature again before every launch.
-If the download fails, click **Retry download**.
+If the download fails, click **Retry download**. When an AkiTTY update needs a
+newer version than the copy you downloaded, your next share downloads it by
+itself. Remove the downloaded copy if you do not want that.
 
-To prepare before you share, open **Settings → Remote Control**. It shows which
-copy AkiTTY will use, with its source, path and version, and can download it.
-**Remove Downloaded Copy** deletes only AkiTTY's own copy, including older
+To prepare before you share, open **Settings → Remote Control**. Under
+**cloudflared** it shows the installed version and its source, or offers the
+download. **Details** has the path. **Remove Downloaded Copy** there deletes only AkiTTY's own copy, including older
 versions. It is unavailable while any share uses that copy.
 
 **Option B: install it with Homebrew.** A Homebrew copy is used before the
@@ -442,8 +446,8 @@ A temporary address needs no setup, but Cloudflare can still take many minutes
 to publish it. If you have a domain on Cloudflare, you can set up a tunnel once
 and use a fixed address that is ready at once.
 
-**Automatic setup.** In **Settings → Remote Control**, under **Your Own Address**,
-click **Set Up with Cloudflare…**. AkiTTY opens your browser so you can sign in
+**Automatic setup.** In **Settings → Remote Control**, under **Phone Address**,
+click **Set Up Your Own Address…**. AkiTTY opens your browser so you can sign in
 to Cloudflare and choose a domain. It then creates a tunnel and an address on
 that domain. The browser sign-in grants cloudflared a certificate, which AkiTTY
 deletes from this Mac when setup finishes, fails, or is cancelled. The matching
@@ -458,13 +462,17 @@ into **Tunnel token**. Click **Save**. In the dashboard, open the tunnel's
 **Routes** tab and add a **Published application** with that host name and the
 service URL `http://127.0.0.1:47831`. Do not put Cloudflare Access in front of
 it: it would block AkiTTY's own check and the phone. A tunnel AkiTTY created
-with **Set Up with Cloudflare…** needs no dashboard route.
+with **Set Up Your Own Address…** needs no dashboard route or fixed port when set up in 3.0.9 or later.
+When correcting a host name, leave the token blank to keep that setup.
+Pasting a token switches to the dashboard configuration.
 
-The next share uses this address. One phone at a time can use it. If it is
-taken, the other phones get temporary addresses, and so does **Retry** on a
-share that lost it to another phone. If the address does not
-answer, the panel offers **Retry** and **Use Temporary Address**. AkiTTY never
-switches by itself.
+The next share uses this address. To go back to temporary addresses without
+losing the setup, choose **Temporary address** under **Phone Address**. This keeps your saved address for later.
+
+Only one phone can use your own address at a time. Other phones get temporary
+addresses while it’s in use. If your address doesn’t answer, click **Retry**
+to try it again or **Use Temporary Address** to switch for this share.
+**Retry** then keeps using a temporary address.
 
 While a temporary share is still waiting, the panel can offer **Set Up Your Own
 Address…** or, if an address is already saved and no other share is using it,
@@ -521,8 +529,9 @@ Phone browser ──HTTPS──▶ Cloudflare edge ──tunnel──▶ cloudfl
 browser. Reading or logging the traffic does not reveal the session, but
 someone able to change that page on Cloudflare's servers could make it leak
 the secret. Cloudflare can also see the 6-digit code and pairing token, when
-data is sent, and how much. Anyone who photographs the QR code before you
-scan it can try to pair, which is why you compare the six digits. Do not
+data is sent, and how much. Anyone with the QR code or copied
+link can try to pair before you do. Avoid shared clipboards and public chats.
+If you suspect the link was exposed, stop sharing and start again. Do not
 share output you could not risk exposing.
 
 ## Limits
@@ -535,7 +544,7 @@ share output you could not risk exposing.
 | Phones per share | 1 |
 | Pane on more than one phone | Not allowed. A pane is on one phone at a time |
 | Session | Ends 2 hours after pairing, or 72 hours if you check **Keep sharing for up to 72 hours** |
-| QR code | One use, valid for 5 minutes, per phone share |
+| QR code or copied link | One use, valid for 5 minutes, per phone share |
 | Text | Live screen only, 10–24 px (14 px by default) |
 | Screen | Up to 4× zoom |
 | History | Up to 200 lines after joining wrapped rows, at most 16 KB, once every 2 seconds across that phone's panes |
@@ -561,11 +570,12 @@ In **Screen**, a wide pane can make the text small on the phone.
 | **Cloudflare did not publish the tunnel address within 30 minutes. Try again.** | Check the Mac's internet connection and click **Retry**, or try again later. Networks that block outbound connections to Cloudflare stop quick tunnels. |
 | **… did not answer. In the Cloudflare dashboard, check that this tunnel publishes it…** | Check the route's host name and service URL, and that Cloudflare Access is not in front of it. Click **Retry**, or **Use Temporary Address** to share now. |
 | **Cloudflare did not accept the tunnel token…** | The token is wrong, or its tunnel was deleted. Copy the token again from the Cloudflare dashboard and save it in **Settings → Remote Control**. |
-| **Port 47831 is in use by another app…** | Quit the app that uses the port, or click **Use Temporary Address**. |
+| **Port 47831 is in use by another app…** | Only a tunnel you set up in the Cloudflare dashboard, or with AkiTTY 3.0.8, needs this port. Quit the app that uses it, or click **Use Temporary Address**. To stop needing it, remove the address in Settings and click **Set Up Your Own Address…**. |
 | **The Cloudflare tunnel stopped. Try again.** | `cloudflared` exited, often because the network dropped. Click **Retry**. |
 | A workspace pane is missing | For a background share, check the selected panes and start a new share to change them. Otherwise attach on the Mac and wait for a live screen. If the SSH connection dropped, reconnect on the Mac and share the pane again. |
 | History is unavailable for a workspace | Older running helpers may lack History. You can keep using the live pane. Upgrade the workspace helper when you can safely restart it. |
-| The phone shows **Error: invalid or expired** | The QR code was already used or is older than 5 minutes. Stop that phone share and start again for a new code. |
+| You can’t scan the QR code | Click **Copy Link** next to the code. Open the complete link, including everything after `#`, in the other device’s browser. |
+| The phone shows **Error: invalid or expired** | The pairing link was already used or is older than 5 minutes. Stop that phone share and start again for a new code. |
 | The phone shows **Error: too many attempts** | Wait a moment, then stop that phone share and start a new one. |
 | The phone shows **Reconnecting…** | The phone slept, switched apps, changed networks, or reloaded the page. Keep the page open; it reconnects without a new QR code. If it takes more than 2 minutes, check that the Mac is awake, online and still sharing. |
 | The phone shows **Session ended** with **Scan a new QR code on the Mac to reconnect.** | The session reached its limit or ended while the phone was away. Choose **Remote Control…** on the Mac and scan a new code. |

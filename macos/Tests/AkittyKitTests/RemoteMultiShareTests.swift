@@ -129,7 +129,46 @@ final class RemoteMultiShareTests: XCTestCase {
     }
 
     private func namedTunnel(_ hostname: String = "terminal.example.com") -> RemoteNamedTunnel {
-        RemoteNamedTunnel(hostname: hostname, readToken: { "token" })
+        // Any port: an AkiTTY in use on this Mac can hold the fixed one.
+        RemoteNamedTunnel(hostname: hostname, readToken: { "token" }, usesAnyPort: true)
+    }
+
+    /// Whether another process, such as an AkiTTY that is sharing, holds the dashboard tunnel's port.
+    private func servicePortIsBusy() -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return true }
+        defer { Darwin.close(fd) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = RemoteNamedTunnel.servicePort.bigEndian
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        return withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0 }
+        }
+    }
+
+    @MainActor func testADashboardTunnelUsesTheFixedPortAndACreatedOneDoesNot() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminals = try makeTerminals(1)
+        defer { terminals.forEach { $0.shutdown() } }
+        var named = namedTunnel()
+        func port() async throws -> UInt16 {
+            let tunnel = FakeTunnel()
+            let controller = makeController(candidates: { terminals }, supply: TunnelSupply(), namedTunnel: { named },
+                                            makeNamedTunnel: { _ in tunnel })
+            defer { controller.stop() }
+            controller.start(for: terminals[0], anchor: nil)
+            await waitUntil { tunnel.starts == 1 }
+            return try XCTUnwrap(tunnel.port)
+        }
+        let created = try await port()
+        XCTAssertNotEqual(created, RemoteNamedTunnel.servicePort)
+        named.usesAnyPort = false
+        try XCTSkipIf(servicePortIsBusy(), "Port \(RemoteNamedTunnel.servicePort) is in use on this Mac.")
+        let dashboard = try await port()
+        XCTAssertEqual(dashboard, RemoteNamedTunnel.servicePort)
     }
 
     private func allSubviews(_ view: NSView) -> [NSView] {
@@ -518,7 +557,7 @@ final class RemoteMultiShareTests: XCTestCase {
 
     // MARK: Panel
 
-    @MainActor func testPanelTitlesAndAllowKeyEquivalentSwitchWithASecondShareAndReturn() throws {
+    @MainActor func testPanelTitlesSwitchWithASecondShareAndReturnNeverApproves() throws {
         _ = NSApplication.shared
         let terminals = try makeTerminals(2)
         let controller = makeController(candidates: { terminals }, supply: TunnelSupply())
@@ -527,7 +566,7 @@ final class RemoteMultiShareTests: XCTestCase {
         controller.start(for: terminals[0], anchor: nil)
         let firstPanel = try XCTUnwrap(visiblePanel(number: nil))
         XCTAssertEqual(firstPanel.title, "Remote Control")
-        XCTAssertEqual(try XCTUnwrap(button(titled: "Allow", in: firstPanel)).keyEquivalent, "\r")
+        XCTAssertEqual(try XCTUnwrap(button(titled: "Allow", in: firstPanel)).keyEquivalent, "", "Return never approves a phone")
         XCTAssertNotNil(button(titled: "Deny", in: firstPanel))
         XCTAssertEqual(qrLabel(in: firstPanel), "QR code for Remote Control")
 
@@ -547,7 +586,7 @@ final class RemoteMultiShareTests: XCTestCase {
         let remaining = try XCTUnwrap(visiblePanel(number: nil))
         XCTAssertTrue(remaining === panelOne)
         XCTAssertEqual(remaining.title, "Remote Control")
-        XCTAssertEqual(try XCTUnwrap(button(titled: "Allow", in: remaining)).keyEquivalent, "\r")
+        XCTAssertEqual(try XCTUnwrap(button(titled: "Allow", in: remaining)).keyEquivalent, "")
         XCTAssertNotNil(button(titled: "Deny", in: remaining))
         XCTAssertEqual(qrLabel(in: remaining), "QR code for Remote Control")
     }
@@ -586,7 +625,7 @@ final class RemoteMultiShareTests: XCTestCase {
                       panel.publishElapsedText)
         let fields = allSubviews(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSTextField }
         XCTAssertTrue(fields.contains {
-            $0.stringValue == "Cloudflare often needs several minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait."
+            $0.stringValue == RemoteControlPanel.publishingDetail && !$0.isHidden
         })
         XCTAssertNotNil(button(titled: "Stop Sharing", in: panel))
 
@@ -654,7 +693,6 @@ final class RemoteMultiShareTests: XCTestCase {
         XCTAssertEqual(first.namedHostname, named.hostname)
         XCTAssertTrue(first.tunnel === namedFake)
         await waitUntil { namedFake.starts == 1 }
-        XCTAssertEqual(namedFake.port, RemoteRoute.named(named.hostname).port)
 
         controller.startAnother(for: terminals[1], anchor: nil)
         let second = try XCTUnwrap(controller.shares.first { $0 !== first })
@@ -701,7 +739,6 @@ final class RemoteMultiShareTests: XCTestCase {
         XCTAssertEqual(third.namedHostname, named.hostname)
         XCTAssertTrue(third.tunnel === secondNamed)
         await waitUntil { secondNamed.starts == 1 }
-        XCTAssertEqual(secondNamed.port, RemoteRoute.named(named.hostname).port)
     }
 
     @MainActor func testFailedNamedShareOffersTemporaryAddressAndRestartsWithSamePanes() async throws {
@@ -741,6 +778,77 @@ final class RemoteMultiShareTests: XCTestCase {
         await waitUntil { temporary.starts == 1 }
     }
 
+    @MainActor func testChosenTemporaryAddressLastsThroughRetryAndSettingsChooseTheDefault() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let terminals = try makeTerminals(1)
+        var named = namedTunnel()
+        let failingTemporary = FakeTunnel(startError: .launchFailed("temporary failed"))
+        let supply = TunnelSupply([failingTemporary, FakeTunnel()])
+        var namedStarts = 0
+        let controller = makeController(candidates: { terminals }, supply: supply, namedTunnel: { named },
+                                        makeNamedTunnel: { _ in
+                                            namedStarts += 1
+                                            return FakeTunnel(startError: .launchFailed("named failed"))
+                                        })
+        defer { controller.stop(); terminals.forEach { $0.shutdown() } }
+
+        controller.start(for: terminals[0], anchor: nil)
+        let share = try XCTUnwrap(controller.shares.first)
+        await waitUntil { share.isFailed }
+        try XCTUnwrap(button(titled: "Use Temporary Address", in: XCTUnwrap(visiblePanel(number: nil)))).performClick(nil)
+        await waitUntil { share.isFailed }
+        try XCTUnwrap(button(titled: "Retry", in: XCTUnwrap(visiblePanel(number: nil)))).performClick(nil)
+        XCTAssertNil(share.namedHostname, "Retry keeps the address the user picked")
+        XCTAssertEqual(namedStarts, 1)
+        controller.stop()
+
+        named.isDefault = false
+        controller.start(for: terminals[0], anchor: nil)
+        XCTAssertNil(controller.shares.first?.namedHostname, "a saved address is not used while Settings says temporary")
+        XCTAssertEqual(namedStarts, 1)
+    }
+
+    @MainActor func testAnOutdatedDownloadedCloudflaredIsRenewedWithoutAsking() async throws {
+        try requireLoopbackBind()
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("akitty-renew-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("cloudflared/2024.1.0/cloudflared")
+        let current = root.appendingPathComponent("cloudflared/\(CloudflaredRelease.pinned.version)/cloudflared").path
+        var fetches = 0
+        func makeManager() -> CloudflaredManager {
+            CloudflaredManager(pathEnvironment: { nil }, managedPath: current, isExecutable: { _ in false },
+                               versionReader: { _, completion in completion(nil) },
+                               installerFactory: {
+                                   CloudflaredInstaller(managedPath: current, fetch: { _, completion in
+                                       DispatchQueue.main.async { fetches += 1 }
+                                       completion(.failure(CloudflaredInstallError.download("offline")))
+                                   })
+                               })
+        }
+        let terminals = try makeTerminals(1)
+        defer { terminals.forEach { $0.shutdown() } }
+        let fresh = makeController(candidates: { terminals }, supply: TunnelSupply([FakeTunnel(startError: .notInstalled)]),
+                                   cloudflared: makeManager())
+        fresh.start(for: terminals[0], anchor: nil)
+        await waitUntil { fresh.shares.first?.isFailed == true }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(fetches, 0, "the first download is always the user's choice")
+        fresh.stop()
+
+        try FileManager.default.createDirectory(at: old.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old".utf8).write(to: old)
+        let manager = makeManager()
+        let updated = makeController(candidates: { terminals }, supply: TunnelSupply([FakeTunnel(startError: .notInstalled)]),
+                                     cloudflared: manager)
+        defer { updated.stop() }
+        updated.start(for: terminals[0], anchor: nil)
+        await waitUntil { if case .failed = manager.download { return true } else { return false } }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(fetches, 1, "a failed renewal waits for the user instead of repeating")
+    }
+
     @MainActor func testRetryOfFailedNamedShareUsesNamedTunnelAgain() async throws {
         try requireLoopbackBind()
         _ = NSApplication.shared
@@ -772,7 +880,6 @@ final class RemoteMultiShareTests: XCTestCase {
         XCTAssertEqual(share.paneCount, 1)
         await waitUntil { retryNamed.starts == 1 }
         XCTAssertEqual(temporary.starts, 0)
-        XCTAssertEqual(retryNamed.port, RemoteRoute.named(named.hostname).port)
     }
 
     // MARK: Cloudflared managed copy

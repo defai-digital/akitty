@@ -28,7 +28,7 @@ enum HelpLinks {
     }
 }
 
-/// Settings → Remote Control: where cloudflared comes from, its version and the download controls.
+/// Settings → Remote Control: which address new shares use, then the cloudflared copy that serves it.
 /// Changes apply at once; they do not use Settings' Apply button.
 @MainActor struct RemoteControlSettingsView: View {
     @ObservedObject var manager: CloudflaredManager
@@ -51,25 +51,16 @@ enum HelpLinks {
 
     private var installation: CloudflaredManager.Installation? { manager.installation }
 
-    private var sourceText: String {
+    private var installedText: String {
         guard let installation else { return "Not installed" }
-        switch installation.source {
-        case .homebrew: return "Homebrew"
-        case .path: return "PATH"
-        case .managed: return "Downloaded by AkiTTY"
+        let source = switch installation.source {
+        case .homebrew: "Homebrew"
+        case .path: "PATH"
+        case .managed: "Downloaded by AkiTTY"
         }
+        return installation.version.map { "\($0) (\(source))" } ?? source
     }
 
-    private func sourceExplanation(_ source: CloudflaredManager.Installation.Source) -> String {
-        switch source {
-        case .homebrew: return "AkiTTY found cloudflared through Homebrew."
-        case .path: return "AkiTTY found cloudflared on PATH."
-        case .managed: return "AkiTTY downloaded and checked this copy from Cloudflare's GitHub release."
-        }
-    }
-
-    private var showsBrewCommand: Bool { installation?.source != .homebrew }
-    private var showsDownloadButton: Bool { !manager.hasCurrentManagedCopy }
     private var removeDisabled: Bool { manager.isDownloading || manager.isManagedCopyInUse }
     private var downloadMegabytes: Int { max(1, Int(CloudflaredRelease.pinned.size / 1_000_000)) }
 
@@ -83,78 +74,17 @@ enum HelpLinks {
 
     var body: some View {
         Form {
-            Section("cloudflared") {
-                LabeledContent("Source", value: sourceText)
-                    .accessibilityIdentifier("remote-control-source")
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Path")
-                    Spacer(minLength: 12)
-                    Text(installation?.path ?? "Not installed")
-                        .font(.caption.monospaced())
-                        .textSelection(.enabled)
-                        .multilineTextAlignment(.trailing)
-                        .accessibilityLabel(installation.map { "Path: \($0.path)" } ?? "Path: Not installed")
-                        .accessibilityIdentifier("remote-control-path")
-                }
-                LabeledContent("Version", value: installation == nil ? "Not installed" : installation?.version ?? "Unknown")
-                    .accessibilityIdentifier("remote-control-version")
-                if let installation {
-                    Text(sourceExplanation(installation.source))
+            addressSection
+            cloudflaredSection
+            Section {
+                HStack {
+                    Text("Your screen, History text and typing are encrypted between this Mac and the phone. Cloudflare delivers the phone page and can see when data is sent.")
                         .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("remote-control-privacy")
+                    Spacer()
+                    Button("Remote Control Guide") { NSWorkspace.shared.open(HelpLinks.remoteControl) }
+                        .accessibilityIdentifier("remote-control-guide")
                 }
-            }
-
-            downloadSection
-
-            if manager.hasManagedCopy {
-                Section("Downloaded Copy") {
-                    HStack {
-                        Button("Reveal in Finder") { reveal() }
-                            .accessibilityIdentifier("remote-control-reveal")
-                        Button("Remove Downloaded Copy") { confirmRemove = true }
-                            .accessibilityIdentifier("remote-control-remove")
-                            .disabled(removeDisabled)
-                    }
-                    if manager.isDownloading {
-                        Text("A download is running. Wait for it to finish before removing the downloaded copy.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if shareActive && manager.isManagedCopyInUse {
-                        Text("Stop Remote Control before removing the downloaded copy.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text("Removes AkiTTY's downloaded cloudflared copies, including older versions. Homebrew and PATH copies are left alone.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !removalError.isEmpty {
-                        Text(removalError).font(.caption).foregroundStyle(.red)
-                            .accessibilityIdentifier("remote-control-remove-error")
-                    }
-                }
-            }
-
-            if showsBrewCommand {
-                Section("Homebrew") {
-                    HStack {
-                        Text("brew install cloudflared")
-                            .font(.body.monospaced())
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("remote-control-brew-command")
-                        Spacer()
-                        Button("Copy") { copyBrewCommand() }
-                            .accessibilityIdentifier("remote-control-brew-copy")
-                    }
-                    Text("AkiTTY also uses a Homebrew cloudflared when it is available.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            }
-
-            namedSection
-
-            Section("Privacy") {
-                Text("Your screen, History text and typing are encrypted between this Mac and the phone. Cloudflare delivers the phone page and can see when data is sent.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("remote-control-privacy")
-                Button("Remote Control Guide") { NSWorkspace.shared.open(HelpLinks.remoteControl) }
-                    .accessibilityIdentifier("remote-control-guide")
             }
         }.formStyle(.grouped)
             .confirmationDialog("Remove downloaded cloudflared?", isPresented: $confirmRemove, titleVisibility: .visible) {
@@ -179,45 +109,94 @@ enum HelpLinks {
             }
     }
 
-    @ViewBuilder private var downloadSection: some View {
-        if manager.download != .idle || showsDownloadButton {
-            Section("Download") {
-                switch manager.download {
-                case .idle:
-                    if showsDownloadButton {
-                        Button("Download cloudflared") { startDownload() }
-                            .accessibilityIdentifier("remote-control-download")
+    private var cloudflaredSection: some View {
+        Section("cloudflared") {
+            LabeledContent("Installed", value: installedText)
+                .accessibilityIdentifier("remote-control-version")
+            downloadControls
+            if installation != nil || manager.hasManagedCopy {
+                DisclosureGroup("Details") {
+                    if let installation {
+                        LabeledContent("Path") {
+                            Text(installation.path)
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                                .accessibilityLabel("Path: \(installation.path)")
+                                .accessibilityIdentifier("remote-control-path")
+                        }
                     }
-                case .downloading(let progress):
-                    ProgressView(value: min(max(progress, 0), 1))
-                        .accessibilityLabel("Cloudflared download progress")
-                        .accessibilityIdentifier("remote-control-download-progress")
-                    Text("Downloading cloudflared…")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("remote-control-downloading")
-                case .failed(let message):
-                    Text(message)
-                        .font(.caption).foregroundStyle(.red)
-                        .accessibilityIdentifier("remote-control-download-error")
-                    Button("Retry") { startDownload() }
-                        .accessibilityIdentifier("remote-control-download-retry")
+                    if manager.hasManagedCopy { managedCopyControls }
                 }
-                Text("Downloads Cloudflare's signed cloudflared \(CloudflaredRelease.pinned.version) (about \(downloadMegabytes) MB) from GitHub and checks it before use.")
-                    .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("remote-control-details")
             }
+        }
+    }
+
+    @ViewBuilder private var downloadControls: some View {
+        switch manager.download {
+        case .idle:
+            if installation == nil {
+                Button("Download cloudflared") { startDownload() }
+                    .accessibilityIdentifier("remote-control-download")
+                Text("Remote Control needs Cloudflare's tunnel program: \(CloudflaredRelease.pinned.version), about \(downloadMegabytes) MB from GitHub, checked before use.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Or run \(Text("brew install cloudflared").monospaced())")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                        .accessibilityIdentifier("remote-control-brew-command")
+                    Spacer()
+                    Button("Copy") { copyBrewCommand() }
+                        .accessibilityLabel("Copy the Homebrew command")
+                        .accessibilityIdentifier("remote-control-brew-copy")
+                }
+            }
+        case .downloading(let progress):
+            ProgressView("Downloading cloudflared…", value: min(max(progress, 0), 1))
+                .accessibilityIdentifier("remote-control-download-progress")
+        case .failed(let message):
+            Text(message)
+                .font(.caption).foregroundStyle(.red)
+                .accessibilityIdentifier("remote-control-download-error")
+            Button("Retry") { startDownload() }
+                .accessibilityIdentifier("remote-control-download-retry")
+        }
+    }
+
+    @ViewBuilder private var managedCopyControls: some View {
+        HStack {
+            Button("Reveal in Finder") { reveal() }
+                .accessibilityIdentifier("remote-control-reveal")
+            Button("Remove Downloaded Copy") { confirmRemove = true }
+                .accessibilityIdentifier("remote-control-remove")
+                .disabled(removeDisabled)
+        }
+        if shareActive && manager.isManagedCopyInUse {
+            Text("Stop Remote Control before removing the downloaded copy.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        if !removalError.isEmpty {
+            Text(removalError).font(.caption).foregroundStyle(.red)
+                .accessibilityIdentifier("remote-control-remove-error")
         }
     }
 
     private var cloudflaredMissing: Bool { manager.locate() == nil }
 
-    private var namedSection: some View {
-        Section("Your Own Address (Optional)") {
-            Text("By default each share gets a temporary Cloudflare address, which can take several minutes to appear. If you have a domain on Cloudflare, one phone at a time can use a fixed address that is ready at once.")
-                .font(.caption).foregroundStyle(.secondary)
+    private static let temporaryDetail = "Each share gets a new address, no account needed. Cloudflare can take several minutes to publish it."
+
+    private var addressSection: some View {
+        Section("Phone Address") {
             if let hostname = named.hostname, !editingNamed {
-                LabeledContent("Address", value: hostname)
-                    .accessibilityIdentifier("remote-control-named-address")
-                namedServiceURL(dashboard: false)
+                Picker("New shares use", selection: $named.usesOwnAddress) {
+                    Text(hostname).tag(true)
+                    Text("Temporary address").tag(false)
+                }
+                .pickerStyle(.radioGroup)
+                .accessibilityIdentifier("remote-control-named-address")
+                Text(named.usesOwnAddress
+                     ? "Ready in seconds. One phone at a time; other phones get a temporary address."
+                     : Self.temporaryDetail)
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Change…") { beginChangeNamed() }
                         .accessibilityIdentifier("remote-control-named-change")
@@ -235,6 +214,9 @@ enum HelpLinks {
             } else if named.hostname != nil {
                 manualTunnelFields
             } else {
+                LabeledContent("New shares use", value: "Temporary address")
+                    .accessibilityIdentifier("remote-control-temporary-address")
+                Text(Self.temporaryDetail).font(.caption).foregroundStyle(.secondary)
                 setupControls
                 DisclosureGroup("Use an Existing Tunnel", isExpanded: $editingNamed) {
                     manualTunnelFields
@@ -245,8 +227,6 @@ enum HelpLinks {
                 Text(namedError).font(.caption).foregroundStyle(.red)
                     .accessibilityIdentifier("remote-control-named-error")
             }
-            Text("The token is stored in your keychain. Changes apply to the next share. Do not run the dashboard's install command: AkiTTY runs cloudflared only while you share.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -266,21 +246,17 @@ enum HelpLinks {
                 ProgressView().controlSize(.small)
                 Text("Cleaning up…")
                     .accessibilityIdentifier("remote-control-named-setup-status")
-                Button("Set Up with Cloudflare…") {}
+                Button("Set Up Your Own Address…") {}
                     .disabled(true)
                     .accessibilityIdentifier("remote-control-named-setup")
             }
         case .idle, .failed:
-            Button("Set Up with Cloudflare…") { setup.start() }
+            Button("Set Up Your Own Address…") { setup.start() }
                 .disabled(cloudflaredMissing)
                 .accessibilityIdentifier("remote-control-named-setup")
-                .help(cloudflaredMissing ? "Install cloudflared to set this up automatically." : "Set up a tunnel on a domain you choose in the browser.")
-            if cloudflaredMissing {
-                Text("Install cloudflared to set this up automatically.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("remote-control-named-setup-unavailable")
-            }
-            Text("Sign in to Cloudflare in your browser and choose a domain. AkiTTY creates the tunnel and address for you.")
+            Text(cloudflaredMissing
+                 ? "Install cloudflared below to set up an address on your own domain."
+                 : "Have a domain on Cloudflare? Sign in to Cloudflare in your browser and choose it. AkiTTY creates an address that is ready in seconds.")
                 .font(.caption).foregroundStyle(.secondary)
             if case .failed(let message) = setup.phase {
                 Text(message).font(.caption).foregroundStyle(.red)
@@ -303,7 +279,7 @@ enum HelpLinks {
                 .accessibilityIdentifier("remote-control-named-host")
             SecureField("Tunnel token", text: $namedToken, prompt: Text(namedTokenPrompt))
                 .accessibilityIdentifier("remote-control-named-token")
-            namedServiceURL(dashboard: true)
+            namedServiceURL
             HStack {
                 Button("Save") { saveNamed() }
                     .accessibilityIdentifier("remote-control-named-save")
@@ -316,7 +292,7 @@ enum HelpLinks {
         }
     }
 
-    private func namedServiceURL(dashboard: Bool) -> some View {
+    private var namedServiceURL: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Service URL")
@@ -326,11 +302,10 @@ enum HelpLinks {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("remote-control-named-service")
                 Button("Copy") { copyServiceURL() }
+                    .accessibilityLabel("Copy the service URL")
                     .accessibilityIdentifier("remote-control-named-service-copy")
             }
-            Text(dashboard
-                 ? "Enter this as the service URL in the Cloudflare dashboard."
-                 : "Only a tunnel you set up in the Cloudflare dashboard needs this.")
+            Text("Enter this as the service URL in the Cloudflare dashboard. Do not run the dashboard's install command: AkiTTY runs cloudflared only while you share. The token is stored in your keychain.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

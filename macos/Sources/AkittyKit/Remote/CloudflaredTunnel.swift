@@ -46,7 +46,28 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
     private static let sweptOrphans: Void = {
         CloudflaredOrphans.sweep()
         RemoteTunnelSetup.sweepStaleDirectories()
+        sweepStaleTokens()
     }()
+
+    /// Deletes token files left by a crash. cloudflared reads its file once at launch, so an old one
+    /// is never needed, even by a tunnel another copy of AkiTTY is still running.
+    static func sweepStaleTokens(in root: URL = FileManager.default.temporaryDirectory, now: Date = Date()) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        let prefix = "akitty-cloudflared-"
+        for name in names where name.hasPrefix(prefix) {
+            let directory = root.appendingPathComponent(name, isDirectory: true)
+            let file = directory.appendingPathComponent("token", isDirectory: false)
+            guard UUID(uuidString: String(name.dropFirst(prefix.count))) != nil,
+                  let parent = try? FileManager.default.attributesOfItem(atPath: directory.path),
+                  parent[.type] as? FileAttributeType == .typeDirectory,
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  let modified = attributes[.modificationDate] as? Date,
+                  now.timeIntervalSince(modified) > 300 else { continue }
+            // Never recursively remove a directory in place of the token.
+            _ = unlink(file.path)
+        }
+    }
 
     private let queue = DispatchQueue(label: "com.defai.akitty.remote.cloudflared")
     private let named: RemoteNamedTunnel?
@@ -291,6 +312,8 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
             let text = String(decoding: line, as: UTF8.self)
             if !reportedRegistration, Self.isTunnelRegistered(text) {
                 reportedRegistration = true
+                // Also when it registers after the startup timeout already reported the address.
+                removeTokenFile()
                 let handler = registrationHandler
                 registrationHandler = nil
                 handler?()
@@ -307,7 +330,6 @@ final class CloudflaredTunnel: RemoteTunnel, @unchecked Sendable {
                         reportedURL = true
                         timeoutItem?.cancel()
                         timeoutItem = nil
-                        removeTokenFile()
                         if let url = URL(string: "https://\(named.hostname)") {
                             deliver(.success(url))
                         } else {

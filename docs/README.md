@@ -4,11 +4,13 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 3.0.8 release notes](releases/3.0.8.md) · [3.0.7](releases/3.0.7.md)
+[AkiTTY 3.0.9 release notes](releases/3.0.9.md) · [3.0.8](releases/3.0.8.md)
 
 ## Remote Control
 
 On the Mac, open **Shell** and choose the command for your session.
+[Pair by QR code or Copy Link](REMOTE_CONTROL.md#first-connection), then compare
+the six digits and click **Allow** on the Mac if they match your request.
 
 - [Share Pane to Remote Control…](REMOTE_CONTROL.md#share-a-pane) pairs a phone with the focused pane.
 - [Add Pane to Remote Control](REMOTE_CONTROL.md#choose-panes-and-phones) shares another pane with a connected phone.

@@ -551,8 +551,8 @@ On a phone or tablet, **Text** wraps output to fit by default, and **Screen** sh
 ### Follow two running shells
 
 1. Focus the tests on the Mac. Choose **Shell → Share Pane to Remote Control…**.
-   Click **Download cloudflared** if prompted. Wait for the QR code, then
-   scan it with the phone camera.
+   Click **Download cloudflared** if prompted. Scan the QR code or click
+   **Copy Link** and open the link privately on your phone within five minutes.
 2. Check that the six digits match on both devices. Click **Allow** on
    the Mac for your own matching request. Deny unexpected requests.
 3. Focus the server log and choose **Shell → Add Pane to Remote Control**.

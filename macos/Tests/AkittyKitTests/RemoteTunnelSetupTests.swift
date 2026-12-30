@@ -46,6 +46,11 @@ import XCTest
         try await waitUntil { settings.hostname == self.host }
         XCTAssertEqual(setup.phase, .idle)
         XCTAssertEqual(store.token, token())
+        XCTAssertEqual(settings.tunnel?.usesAnyPort, true)
+        try settings.save(hostname: "phone.example.com", token: "")
+        XCTAssertEqual(settings.tunnel?.usesAnyPort, true, "the same tunnel under another name")
+        try settings.save(hostname: "phone.example.com", token: token())
+        XCTAssertEqual(settings.tunnel?.usesAnyPort, false, "a pasted token can belong to a dashboard route")
         let homes = runner.specs.map(\.home)
         XCTAssertEqual(Set(homes).count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: homes[0]))
@@ -142,6 +147,42 @@ import XCTest
                 XCTAssertTrue(runner.specs.contains { $0.arguments.contains("delete") && $0.arguments.contains("tun-9") })
             }
         }
+    }
+
+    func testCancelDeletesTheTunnelOnlyAfterCreateHasExited() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (settings, defaults, suite, _) = try makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runner = ScriptedCommands(scripts: [.init(writeCertificate: true), .init(hang: true, exitsLate: true)])
+        let setup = makeSetup(root: root, runner: runner, settings: settings)
+        setup.start()
+        try await waitUntil { runner.specs.count == 2 }
+        setup.cancel()
+        XCTAssertEqual(setup.phase, .cleaning)
+        XCTAssertEqual(runner.specs.count, 2, "delete must not overtake create")
+        try XCTUnwrap(runner.lateExit)()
+        try await waitUntil { setup.phase == .idle }
+        XCTAssertTrue(runner.specs.last?.arguments.contains("delete") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runner.specs[0].home))
+    }
+
+    func testCancelDuringTimeoutWaitsForCreateExit() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (settings, defaults, suite, _) = try makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let runner = ScriptedCommands(scripts: [.init(writeCertificate: true), .init(hang: true, exitsLate: true)])
+        let setup = makeSetup(root: root, runner: runner, settings: settings, sleep: { _ in await Task.yield() })
+        setup.start()
+        try await waitUntil { runner.lateExit != nil }
+        setup.cancel()
+        XCTAssertEqual(setup.phase, .cleaning)
+        XCTAssertEqual(runner.specs.count, 2, "delete must not overtake create")
+        try XCTUnwrap(runner.lateExit)()
+        try await waitUntil { setup.phase == .idle }
+        XCTAssertTrue(runner.specs.last?.arguments.contains("delete") == true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: runner.specs[0].home))
     }
 
     func testLoginTimeoutIsDistinct() async throws {
@@ -268,12 +309,15 @@ private final class ScriptedCommands: RemoteCommandRunning, @unchecked Sendable 
         var stdout = ""
         var stderr = ""
         var hang = false
+        var exitsLate = false
         var writeCertificate = false
     }
 
     private let lock = NSLock()
     private var scripts: [Script]
     private(set) var specs: [RemoteCommandSpec] = []
+    /// Ends a terminated `exitsLate` child when the test calls it.
+    private(set) var lateExit: (() -> Void)?
 
     init(scripts: [Script]) { self.scripts = scripts }
 
@@ -296,7 +340,9 @@ private final class ScriptedCommands: RemoteCommandRunning, @unchecked Sendable 
             FileManager.default.createFile(atPath: directory.appendingPathComponent("cert.pem").path, contents: Data("cert".utf8))
         }
         if script.hang {
-            handle.onTerminate = { exited(143) }
+            handle.onTerminate = { [weak self] in
+                if script.exitsLate { self?.lateExit = { exited(143) } } else { exited(143) }
+            }
         } else {
             if !script.stdout.isEmpty { stdout(Data(script.stdout.utf8)) }
             if !script.stderr.isEmpty { stderr(Data(script.stderr.utf8)) }

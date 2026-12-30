@@ -39,36 +39,36 @@ struct RemotePaneItem {
     private let spinner = NSProgressIndicator()
     private let startingLabel = NSTextField(labelWithString: "Starting a Cloudflare tunnel…")
     private let publishingLabel = NSTextField(labelWithString: "")
-    private let publishingDetailLabel = NSTextField(labelWithString: "Cloudflare often needs several minutes. AkiTTY waits up to 30. You can close this panel; it returns when the QR code is ready. Stopping and starting again gets a new address and restarts the wait.")
-    private let ownAddressHint = NSTextField(labelWithString: "Have a domain on Cloudflare? Use your own address and skip this wait.")
+    private let publishingDetailLabel = NSTextField(labelWithString: RemoteControlPanel.publishingDetail)
+    private let ownAddressHint = NSTextField(labelWithString: "Have a domain on Cloudflare? Your own address skips this wait.")
     private let setUpOwnAddressButton = NSButton(title: "Set Up Your Own Address…", target: nil, action: nil)
     private let useOwnAddressButton = NSButton(title: "Use Your Address Now", target: nil, action: nil)
     private let qrImageView = NSImageView()
-    private let scanLabel = NSTextField(labelWithString: "Scan with your phone's camera. The code works once and expires in 5 minutes.")
+    private let scanLabel = NSTextField(labelWithString: "Scan with your phone. Works once, for 5 minutes.")
+    private let copyLinkButton = NSButton(title: "Copy Link", target: nil, action: nil)
     private let codeLabel = NSTextField(labelWithString: "")
-    private let approvalLabel = NSTextField(labelWithString: "Check that your phone shows the same code. Allowing lets the phone see the checked panes and their last 200 lines, and type or paste into them.")
+    private let approvalLabel = NSTextField(labelWithString: "Allow only if your phone shows this code. It can then see the checked panes and their last 200 lines, and type into them.")
     private let allowButton = NSButton(title: "Allow", target: nil, action: nil)
     private let denyButton = NSButton(title: "Deny", target: nil, action: nil)
-    private let liveLabel = NSTextField(labelWithString: "Phone connected. It can see the checked panes and their last 200 lines, and type or paste into them.")
-    private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected or asleep. It reconnects by itself when the page is open again.")
+    private let liveLabel = NSTextField(labelWithString: "Phone connected. It can see the checked panes and type into them.")
+    private let reconnectingLabel = NSTextField(labelWithString: "Phone disconnected or asleep. It reconnects when the page is open again.")
     private let failureLabel = NSTextField(labelWithString: "")
     private let retryButton = NSButton(title: "Retry", target: nil, action: nil)
     private let useTemporaryButton = NSButton(title: "Use Temporary Address", target: nil, action: nil)
-    private let installLabel = NSTextField(labelWithString: "Remote Control uses cloudflared to create a Cloudflare tunnel. Install it with Homebrew or download it below, then try again.")
+    private let installLabel = NSTextField(labelWithString: "Remote Control needs cloudflared, Cloudflare's tunnel program. Download it here, or install it with Homebrew and click Retry.")
     private let installField = NSTextField(labelWithString: "brew install cloudflared")
     private let copyButton = NSButton(title: "Copy", target: nil, action: nil)
-    private let downloadExplanation = NSTextField(labelWithString: "Downloads Cloudflare's signed cloudflared 2026.12.2 (20 MB) from GitHub and checks it before use.")
+    private let downloadExplanation = NSTextField(labelWithString: "About \(max(1, CloudflaredRelease.pinned.size / 1_000_000)) MB from Cloudflare's GitHub release, checked before use.")
     private let downloadButton = NSButton(title: "Download cloudflared", target: nil, action: nil)
     private let downloadProgress = NSProgressIndicator()
     private let downloadingLabel = NSTextField(labelWithString: "Downloading cloudflared…")
     private let downloadErrorLabel = NSTextField(labelWithString: "")
     private let retryDownloadButton = NSButton(title: "Retry download", target: nil, action: nil)
-    private let footnote = NSTextField(labelWithString: "Your screen and typing are encrypted between this Mac and the phone. Cloudflare delivers the phone page and can see when data is sent.")
     private let stopButton = NSButton(title: "Stop Sharing", target: nil, action: nil)
     private let closeButton = NSButton(title: "Close", target: nil, action: nil)
     private let sharedPanesLabel = NSTextField(labelWithString: "Shared panes")
     private let keepButton = NSButton(checkboxWithTitle: "Keep sharing for up to 72 hours", target: nil, action: nil)
-    private let keepDetail = NSTextField(labelWithString: "Sharing also continues while this Mac is locked. The phone still sees new output but cannot type until you unlock. Otherwise sharing ends after 2 hours or when the Mac locks.")
+    private let keepDetail = NSTextField(labelWithString: "The phone can watch but not type while this Mac is locked. When off, sharing ends after 2 hours or when the Mac locks.")
     private let keepGroup = NSStackView()
     private let panesStack = NSStackView()
     private let panesGroup = NSStackView()
@@ -94,6 +94,10 @@ struct RemotePaneItem {
     private var waitProblem: RemoteWaitProblem?
     private var failedUnpublished = false
     private var ownAddressVisible = false
+    private var pairingLink: URL?
+
+    nonisolated static let publishingDetail = "This can take several minutes. You can close this panel; it returns when the QR code is ready."
+    nonisolated static let ownAddressBusyDetail = "Your own address is in use by another phone, so this one gets a temporary address. " + publishingDetail
 
     /// Tests observe the elapsed label and its timer without a window server.
     var publishElapsedText: String { publishingLabel.stringValue }
@@ -127,12 +131,15 @@ struct RemotePaneItem {
     }
 
     /// The share's phone number when several share objects exist, or nil for one share.
-    /// Setting it changes the texts and removes Return as Allow's key equivalent.
+    /// Setting it adds the number to the title and the approval buttons.
     var phoneNumber: Int? {
         didSet { applyPhoneNumber() }
     }
 
-    init() {
+    private let pairingPasteboard: NSPasteboard
+
+    init(pairingPasteboard: NSPasteboard = .general) {
+        self.pairingPasteboard = pairingPasteboard
         super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 460),
                    styleMask: [.titled, .utilityWindow, .closable], backing: .buffered, defer: false)
         title = "Remote Control"
@@ -156,6 +163,7 @@ struct RemotePaneItem {
         publishTimer = nil
         waitProblem = nil
         failedUnpublished = false
+        pairingLink = nil
         hideOwnAddressOffer()
         for group in [startingGroup, publishingGroup, qrGroup, approvalGroup, liveGroup, reconnectingGroup,
                       failureGroup, installGroup, panesGroup, keepGroup] {
@@ -179,6 +187,7 @@ struct RemotePaneItem {
             publishingGroup.isHidden = false
             placeSpinner(in: publishingHeader)
             publishSince = since
+            publishingDetailLabel.stringValue = ownAddress().blocked ? Self.ownAddressBusyDetail : Self.publishingDetail
             publishingLabel.stringValue = Self.publishingText(since: since, now: Date(), hostname: namedHostname, problem: waitProblem)
             publishingDetailLabel.isHidden = namedHostname != nil || (waitProblem != nil && waitProblem != .unpublished)
             spinner.startAnimation(nil)
@@ -186,6 +195,7 @@ struct RemotePaneItem {
             qrGroup.isHidden = false
             keepGroup.isHidden = false
             qrImageView.image = Self.qrImage(for: url)
+            pairingLink = url
         case .awaitingApproval(let code):
             approvalGroup.isHidden = false
             keepGroup.isHidden = false
@@ -423,20 +433,16 @@ struct RemotePaneItem {
             allowButton.title = "Allow Phone \(phoneNumber)"
             denyButton.title = "Deny Phone \(phoneNumber)"
             qrImageView.setAccessibilityLabel("QR code for Remote Control, Phone \(phoneNumber)")
-            allowButton.keyEquivalent = ""
         } else {
             title = "Remote Control"
             allowButton.title = "Allow"
             denyButton.title = "Deny"
             qrImageView.setAccessibilityLabel("QR code for Remote Control")
-            // Leave the install state's default button alone; otherwise Return approves.
-            allowButton.keyEquivalent = isNotInstalled ? "" : "\r"
         }
     }
 
     private func applyDownloadState(_ state: CloudflaredManager.DownloadState) {
         guard isNotInstalled else { return }
-        allowButton.keyEquivalent = ""
         switch state {
         case .idle:
             downloadExplanation.isHidden = false
@@ -504,7 +510,7 @@ struct RemotePaneItem {
         }
         for field in [startingLabel, publishingLabel, publishingDetailLabel, ownAddressHint, scanLabel, approvalLabel, liveLabel,
                       reconnectingLabel, failureLabel, installLabel, downloadExplanation, downloadingLabel,
-                      downloadErrorLabel, footnote, sharedPanesLabel, keepDetail] {
+                      downloadErrorLabel, sharedPanesLabel, keepDetail] {
             configure(field)
         }
         // Monospaced digits keep the elapsed time from shifting the sentence as it counts up.
@@ -549,18 +555,20 @@ struct RemotePaneItem {
         qrImageView.setAccessibilityLabel("QR code for Remote Control")
 
         for button in [openOnMac, allowButton, denyButton, stopButton, closeButton, copyButton, retryButton,
-                       useTemporaryButton, setUpOwnAddressButton, useOwnAddressButton, downloadButton, retryDownloadButton] {
+                       useTemporaryButton, setUpOwnAddressButton, useOwnAddressButton, downloadButton, retryDownloadButton, copyLinkButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.bezelStyle = .rounded
             button.target = self
         }
         openOnMac.action = #selector(openOnMacClicked)
         allowButton.action = #selector(allowClicked)
-        allowButton.keyEquivalent = "\r"
+        // No key equivalent: letting a phone type here takes a click, never a stray Return.
         denyButton.action = #selector(denyClicked)
         stopButton.action = #selector(stopClicked)
         closeButton.action = #selector(closeClicked)
         copyButton.action = #selector(copyClicked)
+        copyLinkButton.action = #selector(copyLinkClicked)
+        copyLinkButton.toolTip = "Open the link on the phone or another computer instead of scanning. You still approve it here."
         retryButton.action = #selector(retryClicked)
         useTemporaryButton.action = #selector(useTemporaryClicked)
         setUpOwnAddressButton.action = #selector(setUpOwnAddressClicked)
@@ -599,6 +607,7 @@ struct RemotePaneItem {
         qrGroup.spacing = 10
         qrGroup.addArrangedSubview(qrImageView)
         qrGroup.addArrangedSubview(scanLabel)
+        qrGroup.addArrangedSubview(copyLinkButton)
 
         let approvalButtons = NSStackView(views: [denyButton, allowButton])
         approvalButtons.orientation = .horizontal
@@ -650,12 +659,12 @@ struct RemotePaneItem {
         installGroup.alignment = .centerX
         installGroup.spacing = 10
         installGroup.addArrangedSubview(installLabel)
-        installGroup.addArrangedSubview(installRow)
-        installGroup.addArrangedSubview(downloadExplanation)
         installGroup.addArrangedSubview(downloadButton)
+        installGroup.addArrangedSubview(downloadExplanation)
         installGroup.addArrangedSubview(downloadProgressRow)
         installGroup.addArrangedSubview(downloadErrorLabel)
         installGroup.addArrangedSubview(retryDownloadButton)
+        installGroup.addArrangedSubview(installRow)
         downloadProgressRow.isHidden = true
         downloadErrorLabel.isHidden = true
         retryDownloadButton.isHidden = true
@@ -666,7 +675,7 @@ struct RemotePaneItem {
         failureButtons.spacing = 10
         let root = NSStackView(views: [backgroundLabel, startingGroup, publishingGroup, ownAddressGroup, qrGroup, approvalGroup, liveGroup,
                                        reconnectingGroup, panesGroup, keepGroup, failureGroup, installGroup, failureButtons,
-                                       footnote, openOnMac, stopButton, closeButton])
+                                       openOnMac, stopButton, closeButton])
         root.orientation = .vertical
         root.alignment = .centerX
         root.spacing = 14
@@ -698,7 +707,6 @@ struct RemotePaneItem {
             downloadExplanation.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadErrorLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             downloadProgress.widthAnchor.constraint(equalToConstant: 120),
-            footnote.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             keepDetail.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             panesGroup.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
             panesStack.widthAnchor.constraint(lessThanOrEqualToConstant: 320)
@@ -749,6 +757,15 @@ struct RemotePaneItem {
         guard sender.tag >= 0, sender.tag < paneItems.count else { return }
         let item = paneItems[sender.tag]
         onTogglePane?(item.identifier, sender.state == .on)
+    }
+    /// The link holds the one-time pairing secret, so clipboard managers are asked not to keep it.
+    @objc private func copyLinkClicked() {
+        guard let pairingLink else { return }
+        let item = NSPasteboardItem()
+        item.setString(pairingLink.absoluteString, forType: .string)
+        item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+        pairingPasteboard.clearContents()
+        pairingPasteboard.writeObjects([item])
     }
     @objc private func copyClicked() {
         NSPasteboard.general.clearContents()

@@ -734,8 +734,8 @@ share fails or ends. While reconnecting, **Stop Sharing** and the list stay
 available. Every open panel's list is rebuilt when any share changes.
 
 When more than one panel exists, titles and buttons name the phone, as in
-**Allow Phone 2**, panels open 40 points apart, and Allow loses its Return key
-equivalent so a key press cannot approve the wrong phone. Closing a panel hides
+**Allow Phone 2**, and panels open 40 points apart. Allow never has a Return key
+equivalent, so a stray key press cannot approve a phone. Closing a panel hides
 it and keeps the share. It returns by itself, without taking the keyboard, when
 its phone waits for approval or its share fails. `RemoteControlController` posts
 `remoteControlChanged` when a phase, a share or a shared pane changes; the menu
@@ -1041,21 +1041,26 @@ the QR code is ready.
 `RemoteNamedTunnelSettings` holds an optional tunnel on the user's own domain:
 the host name in preferences, the token in the keychain. The first active share
 uses it and any other share uses a quick tunnel. `cloudflared tunnel
---no-autoupdate --grace-period 1s --url http://127.0.0.1:47831 run --token-file`
+--no-autoupdate --grace-period 1s --url http://127.0.0.1:<port> run --token-file`
 reads the token from a 0600 file in the throwaway folder, which
-AkiTTY deletes once the connection registers; the token is never an argument or
+AkiTTY deletes once the connection registers. The first tunnel of a launch deletes
+token files over 5 minutes old that a crash left. The token is never an argument or
 environment variable. `--url` is what lets a tunnel created with `tunnel create`
 serve the Mac without a dashboard route. A route that is already in the dashboard
-still wins over that flag. This share listens
-on the fixed loopback port 47831 and fails if another process holds it. The
+still wins over that flag. A tunnel AkiTTY created therefore uses any free
+loopback port, like a quick tunnel. A tunnel whose token was entered by hand
+can have a dashboard route, which names a port, so its share listens on the
+fixed port 47831 (below macOS's ephemeral range) and fails if another process
+holds it. Addresses set up with 3.0.8 also keep the fixed port. The
 same `/ready` probe must succeed within 60 seconds. A failure never changes
 provider by itself: the panel offers **Use Temporary Address**. A token that
 Cloudflare rejects is reported at once from fixed patterns in the output, which
 is still never logged or shown.
 
-**Set Up with Cloudflare…** runs `cloudflared tunnel login` (the browser sign-in
+**Set Up Your Own Address…** runs `cloudflared tunnel login` (the browser sign-in
 writes a certificate under a throwaway HOME), `tunnel create`, `route dns`, and
 `token`, then saves the host name and token. It never passes `--overwrite-dns`.
+After a cancel or timeout, `tunnel delete` waits until the stopped child has exited.
 The certificate is deleted when setup succeeds, fails, is cancelled, or the app
 quits. The API token that the sign-in created remains in the Cloudflare account
 until the user deletes it there. A crash leaves the throwaway directory; the next
@@ -1075,8 +1080,9 @@ visible screens of shared panes, the selected pane’s last 200 lines of recent 
 shared pane titles and flags, and typed or pasted input: clipboard, older
 scrollback, approvals, image transfer and pane resize are unavailable remotely.
 
-The installer never runs on its own: only a click on **Download cloudflared**
-starts it. It fetches the pinned 2026.12.2 asset for the app's architecture
+Only a click on **Download cloudflared** starts the first download. A share that
+finds an older downloaded copy but no current one renews it once without asking;
+a failed renewal waits for the user. The installer fetches the pinned 2026.12.2 asset for the app's architecture
 (`cloudflared-darwin-arm64.tgz`, 20,120,113 bytes, SHA-256
 `9a01239dc2fbdb1af4b7ea7230db612069ae2e6a2ca4466ee70e18b04b7156e3`;
 `cloudflared-darwin-amd64.tgz`, 22,082,726 bytes, SHA-256
@@ -1250,7 +1256,9 @@ curated conformance suite.
 
 ## macOS app surface
 
-Settings covers appearance (font, a separate CJK font, theme and cursor), named
+Font lookups never start a download: macOS fetches some of its own fonts, such as
+STHeiti, when an app creates them by name, so `GlyphFonts.installedFamily` rules that
+out. Settings covers appearance (font, a separate CJK font, theme and cursor), named
 profiles, sessions (paste and OSC 52 confirmation, shell integration,
 zsh command history, shell, starting directory and scrollback), sound (bell and error sounds, both off
 by default), keyboard behavior

@@ -45,14 +45,14 @@ struct TerminalPreferences: Codable, Equatable {
     @MainActor static func availableFonts() -> [String] {
         var families = Set<String>()
         for name in NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? [] {
-            if let family = NSFont(name: name, size: 12)?.familyName { families.insert(family) }
+            if let family = GlyphFonts.installedFamily(name) { families.insert(family) }
         }
-        for name in ["Menlo", "Monaco", "Courier"] where NSFont(name: name, size: 12) != nil { families.insert(name) }
+        for name in ["Menlo", "Monaco", "Courier"] where GlyphFonts.installed(name) { families.insert(name) }
         return ["System Monospaced"] + families.sorted()
     }
     /// CJK candidates for the picker; only the faces actually installed on this Mac.
     @MainActor static func availableCJKFonts() -> [String] {
-        ["PingFang SC", "PingFang TC", "PingFang HK", "Hiragino Sans", "Apple SD Gothic Neo", "Songti SC", "STHeiti", "Sarasa Mono SC", "Noto Sans Mono CJK SC"].filter { NSFont(name: $0, size: 12) != nil }
+        ["PingFang SC", "PingFang TC", "PingFang HK", "Hiragino Sans", "Apple SD Gothic Neo", "Songti SC", "Sarasa Mono SC", "Noto Sans Mono CJK SC"].filter(GlyphFonts.installed)
     }
     /// The file the zsh integration keeps; it defaults to the same place under the home directory.
     static var folderHistoryFile: URL {
@@ -100,7 +100,7 @@ struct TerminalPreferences: Codable, Equatable {
         // Open after locking so a shell's compaction cannot leave us truncating an old inode.
         guard ftruncate(descriptor, 0) == 0 else { throw AkittyError.core("Cannot clear command history.") }
     }
-    private static func installed(_ name: String) -> Bool { name == "System Monospaced" || NSFont(name: name, size: 12) != nil }
+    private static func installed(_ name: String) -> Bool { name == "System Monospaced" || GlyphFonts.installed(name) }
     private static func validShell(_ path: String) -> Bool {
         if path.isEmpty { return true }
         var isDirectory: ObjCBool = false
@@ -117,7 +117,7 @@ struct TerminalPreferences: Codable, Equatable {
         guard TerminalTheme.all.contains(where: { $0.id == theme }) else { throw AkittyError.core("Choose one of the listed colour themes.") }
         guard (0...2).contains(quickShortcut) else { throw AkittyError.core("Choose a valid quick terminal shortcut.") }
         guard Self.installed(fontName), fontSize.isFinite, (9...36).contains(fontSize), (0...20000).contains(scrollback) else { throw AkittyError.core("Choose a supported font, size 9–36, and scrollback 0–20,000.") }
-        guard cjkFont.isEmpty || NSFont(name: cjkFont, size: 12) != nil else { throw AkittyError.core("Choose an installed CJK font, or Automatic.") }
+        guard cjkFont.isEmpty || GlyphFonts.installed(cjkFont) else { throw AkittyError.core("Choose an installed CJK font, or Automatic.") }
         guard Self.validShell(shell) else { throw AkittyError.core("Shell must be an absolute path to an executable, without arguments.") }
         if !directory.isEmpty {
             var isDirectory: ObjCBool = false
@@ -157,7 +157,7 @@ struct TerminalPreferences: Codable, Equatable {
         if !TerminalTheme.all.contains(where: { $0.id == value.theme }) { value.theme = fallback.theme }
         if !(0...2).contains(value.quickShortcut) { value.quickShortcut = fallback.quickShortcut }
         if !Self.installed(value.fontName) { value.fontName = fallback.fontName }
-        if !value.cjkFont.isEmpty, NSFont(name: value.cjkFont, size: 12) == nil { value.cjkFont = fallback.cjkFont }
+        if !value.cjkFont.isEmpty, !GlyphFonts.installed(value.cjkFont) { value.cjkFont = fallback.cjkFont }
         if !value.fontSize.isFinite || !(9...36).contains(value.fontSize) { value.fontSize = fallback.fontSize }
         if !(0...20000).contains(value.scrollback) { value.scrollback = fallback.scrollback }
         if !Self.validShell(value.shell) { value.shell = fallback.shell }

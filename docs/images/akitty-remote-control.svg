@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 494" width="960" height="494" role="img" aria-labelledby="title desc">
   <title id="title">Remote Control workflow</title>
-  <desc id="desc">You share a pane on the Mac, scan a one-use QR code with the phone, compare six digits and click Allow on the Mac, use the pane from the phone, and stop sharing. During the session, AkiTTY connects through cloudflared on the Mac and the Cloudflare edge to the phone browser. The session is encrypted between AkiTTY and the phone. Cloudflare carries it without the keys.</desc>
+  <desc id="desc">You share a pane on the Mac, scan the QR code or use Copy Link, compare six digits and click Allow on the Mac, use the pane from the phone, and stop sharing. During the session, AkiTTY connects through cloudflared on the Mac and the Cloudflare edge to the phone browser. The session is encrypted between AkiTTY and the phone. Cloudflare carries it without the keys.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M1 1 L9 5 L1 9 Z" fill="#70869c"/>
@@ -26,9 +26,9 @@
   <text class="body" x="54" y="174">pane. A tunnel</text>
   <text class="body" x="54" y="194">starts.</text>
   <rect x="221" y="98" width="156" height="112" rx="10" fill="#e8f1fb" stroke="#c5d4ea"/>
-  <text class="subhead" x="235" y="128">2  Scan</text>
-  <text class="body" x="235" y="154">Phone: scan the</text>
-  <text class="body" x="235" y="174">one-use QR code</text>
+  <text class="subhead" x="235" y="128">2  Pair</text>
+  <text class="body" x="235" y="154">Scan the QR code</text>
+  <text class="body" x="235" y="174">or use Copy Link</text>
   <text class="body" x="235" y="194">within 5 minutes.</text>
   <rect x="402" y="98" width="156" height="112" rx="10" fill="#fbf4e8" stroke="#e2c89a"/>
   <text class="subhead" x="416" y="128">3  Allow</text>
@@ -71,5 +71,5 @@
   <path class="secure" d="M141 380 V418 H835 V380"/>
   <rect x="316" y="406" width="344" height="24" fill="#f5f8fc"/>
   <text class="securetext" x="488" y="423" text-anchor="middle">Session encrypted between Mac and phone</text>
-  <text class="body" x="40" y="464">The QR code carries the secret for the keys. Locking the Mac ends the share unless you extend it to 72 hours.</text>
+  <text class="body" x="40" y="464">Keep the one-time link private. Locking the Mac ends the share unless you extend it to 72 hours.</text>
 </svg>

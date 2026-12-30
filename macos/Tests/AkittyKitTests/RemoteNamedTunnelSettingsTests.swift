@@ -94,10 +94,10 @@ private enum NamedTunnelAX {
         return (try XCTUnwrap(UserDefaults(suiteName: suite)), suite)
     }
 
-    private func makeManager() -> CloudflaredManager {
+    private func makeManager(installed: Bool = false) -> CloudflaredManager {
         CloudflaredManager(pathEnvironment: { nil },
                            managedPath: "/tmp/akitty-named-tunnel-\(UUID().uuidString)/cloudflared/1/cloudflared",
-                           isExecutable: { _ in false },
+                           isExecutable: { installed && $0 == "/opt/homebrew/bin/cloudflared" },
                            versionReader: { _, completion in completion(nil) },
                            pathsInUse: { [] })
     }
@@ -147,10 +147,25 @@ private enum NamedTunnelAX {
         let tree = spoken(nodes)
         XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-setup" }, tree)
         XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-manual" }, tree)
-        XCTAssertTrue(tree.contains("Sign in to Cloudflare in your browser"), tree)
+        XCTAssertTrue(tree.contains("Install cloudflared below"), tree)
+        XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-download" }, tree)
         XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-named-change" }, tree)
         XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-named-remove" }, tree)
         XCTAssertEqual(store.readCount, 0, "the view never reads the token")
+    }
+
+    @MainActor func testAnInstalledCloudflaredNeedsNoDownloadButton() async throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let named = RemoteNamedTunnelSettings(defaults: defaults, store: InMemoryTunnelTokenStore())
+        let nodes = try await hostedNodes(RemoteControlSettingsView(manager: makeManager(installed: true), named: named)) { nodes in
+            nodes.contains { $0.identifier == "remote-control-details" }
+        }
+        let tree = spoken(nodes)
+        XCTAssertTrue(tree.contains("Homebrew"), tree)
+        XCTAssertTrue(tree.contains("Sign in to Cloudflare in your browser"), tree)
+        XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-download" }, tree)
+        XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-brew-command" }, tree)
     }
 
     @MainActor func testSetUpShowsSavedAddressAndChangeControls() async throws {
@@ -169,9 +184,28 @@ private enum NamedTunnelAX {
         XCTAssertTrue(tree.contains("terminal.example.com"), tree)
         XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-change" }, tree)
         XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-remove" }, tree)
-        XCTAssertTrue(nodes.contains { $0.identifier == "remote-control-named-service" }, tree)
+        XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-named-service" }, tree)
+        XCTAssertTrue(tree.contains("Temporary address"), "the default address stays one click away: \(tree)")
         XCTAssertFalse(nodes.contains { $0.identifier == "remote-control-named-host" }, tree)
         XCTAssertEqual(store.readCount, 0, "the view never reads the token")
+    }
+
+    @MainActor func testChoosingTheTemporaryAddressKeepsTheSavedOne() throws {
+        let (defaults, suite) = try makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = InMemoryTunnelTokenStore()
+        let named = RemoteNamedTunnelSettings(defaults: defaults, store: store)
+        try named.save(hostname: "terminal.example.com", token: token)
+        XCTAssertEqual(named.tunnel?.isDefault, true)
+        named.usesOwnAddress = false
+        let reloaded = RemoteNamedTunnelSettings(defaults: defaults, store: store)
+        XCTAssertEqual(reloaded.hostname, "terminal.example.com")
+        XCTAssertEqual(reloaded.tunnel?.isDefault, false)
+        try reloaded.save(hostname: "phone.example.com", token: "")
+        XCTAssertFalse(reloaded.usesOwnAddress, "correcting the host name keeps the choice")
+        try reloaded.remove()
+        try reloaded.save(hostname: "phone.example.com", token: token)
+        XCTAssertTrue(reloaded.usesOwnAddress, "setting up an address uses it")
     }
 
     @MainActor func testSavedTokenNeverAppearsInAccessibilityTree() async throws {

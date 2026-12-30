@@ -41,12 +41,19 @@ enum GlyphFonts {
 
     /// CoreText silently substitutes the system font for unknown names, so the request has to be
     /// compared with what was actually resolved. Spaces are ignored so `PingFangSC-Regular` still counts.
-    static func installed(_ name: String) -> Bool {
-        guard !name.isEmpty else { return false }
-        let font = CTFontCreateWithName(name as CFString, 12, nil)
-        let resolved = [CTFontCopyFamilyName(font), CTFontCopyFullName(font), CTFontCopyPostScriptName(font)]
+    ///
+    /// macOS can download some of its own fonts on demand (STHeiti, Osaka), and merely creating one by name
+    /// asks for that download. A question about what is installed must never start one, so it is ruled out here.
+    static func installed(_ name: String) -> Bool { installedFamily(name) != nil }
+
+    /// The family of an installed face or family name, or nil when macOS would have substituted or downloaded it.
+    static func installedFamily(_ name: String) -> String? {
+        guard !name.isEmpty else { return nil }
+        let font = CTFontCreateWithNameAndOptions(name as CFString, 12, nil, .preventAutoDownload)
+        let family = CTFontCopyFamilyName(font)
         let squash = { (value: String) in value.lowercased().replacingOccurrences(of: " ", with: "") }
-        return resolved.map { squash($0 as String) }.contains(squash(name))
+        let resolved = [family, CTFontCopyFullName(font), CTFontCopyPostScriptName(font)].map { squash($0 as String) }
+        return resolved.contains(squash(name)) ? family as String : nil
     }
 
     /// `base` with a CJK-first cascade list, same size and traits. The rasterizer caches one font per

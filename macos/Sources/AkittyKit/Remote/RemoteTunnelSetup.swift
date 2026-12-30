@@ -77,6 +77,9 @@ protocol RemoteCommandRunning: AnyObject {
     private var cleaning = false
     /// One in-flight child. The timeout and the exit callback both try to finish the step.
     private var awaitingStep = false
+    /// A stopped child and what to do once it has exited. `tunnel delete` must not overtake a
+    /// `tunnel create` that is still ending, or the new tunnel would stay in the account.
+    private var stopping: (step: Int, then: () -> Void)?
 
     nonisolated private static let liveLock = NSLock()
     nonisolated(unsafe) private static var liveDirectories = Set<String>()
@@ -193,16 +196,12 @@ protocol RemoteCommandRunning: AnyObject {
     func cancel() {
         guard case .running = phase else { return }
         cancelled = true
-        awaitingStep = false
         generation &+= 1
-        step &+= 1
-        handle?.terminate()
-        handle = nil
         if let host = routedHost {
             pendingMessage = Self.deleteHint(host)
         }
         phase = .cleaning
-        cleanupAfterStop()
+        stopChild { [weak self] in self?.cleanupAfterStop() }
     }
 
     /// App termination. Removes the certificate directory without waiting for a tunnel delete.
@@ -213,6 +212,7 @@ protocol RemoteCommandRunning: AnyObject {
         step &+= 1
         let running = handle
         handle = nil
+        stopping = nil
         phase = .idle
         if let running, running.processIdentifier > 0 {
             kill(running.processIdentifier, SIGTERM)
@@ -286,7 +286,7 @@ protocol RemoteCommandRunning: AnyObject {
             return
         }
         do {
-            try settings.save(hostname: host, token: token)
+            try settings.save(hostname: host, token: token, createdByAkitty: true)
         } catch {
             fail(Self.saveFailed, hostToDelete: host)
             return
@@ -385,7 +385,13 @@ protocol RemoteCommandRunning: AnyObject {
             MainActor.assumeIsolated { self?.stderr.append(data) }
         }, exited: { [weak self] status in
             MainActor.assumeIsolated {
-                guard let self, step == self.step, self.awaitingStep else { return }
+                guard let self else { return }
+                if let stopping = self.stopping, stopping.step == step {
+                    self.stopping = nil
+                    stopping.then()
+                    return
+                }
+                guard step == self.step, self.awaitingStep else { return }
                 self.awaitingStep = false
                 self.handle = nil
                 let result = StepResult(generation: generation, status: status,
@@ -395,9 +401,10 @@ protocol RemoteCommandRunning: AnyObject {
                 finished(result)
             }
         })
-        self.handle = handle
-        if handle.processIdentifier > 0 {
-            writePID(handle.processIdentifier)
+        // A child that has already exited may have started the next step.
+        if step == self.step, awaitingStep {
+            self.handle = handle
+            if handle.processIdentifier > 0 { writePID(handle.processIdentifier) }
         }
         Task { [weak self] in
             await self?.sleep(timeout)
@@ -405,12 +412,33 @@ protocol RemoteCommandRunning: AnyObject {
         }
     }
 
-    private func stepTimedOut(generation: Int, step: Int, finished: (StepResult) -> Void) {
+    private func stepTimedOut(generation: Int, step: Int, finished: @escaping (StepResult) -> Void) {
         guard step == self.step, awaitingStep else { return }
+        stopChild {
+            finished(StepResult(generation: generation, status: -1, stdout: "", stderr: "", timedOut: true))
+        }
+    }
+
+    /// Ends the running child, then continues. The runner kills one that ignores SIGTERM, so the exit always arrives.
+    private func stopChild(then: @escaping () -> Void) {
+        let running = handle
+        // Cancel can arrive after a timeout sent SIGTERM but before the child exited.
+        // Replace the timeout completion and keep waiting for that same exit.
+        if let stopping {
+            self.stopping = (stopping.step, then)
+            return
+        }
+        let wasRunning = awaitingStep
         awaitingStep = false
-        handle?.terminate()
         handle = nil
-        finished(StepResult(generation: generation, status: -1, stdout: "", stderr: "", timedOut: true))
+        guard wasRunning, let running else {
+            step &+= 1
+            then()
+            return
+        }
+        stopping = (step, then)
+        step &+= 1
+        running.terminate()
     }
 
     private func writePID(_ pid: Int32) {

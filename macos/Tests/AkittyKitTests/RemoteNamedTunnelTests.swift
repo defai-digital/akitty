@@ -672,6 +672,10 @@ final class RemoteNamedTunnelTests: XCTestCase {
         XCTAssertEqual(named.portInUseMessage,
                        "Port 47831 is in use by another app. Remote Control needs it for terminal.example.com.")
         XCTAssertNil(temporary.portInUseMessage)
+        let created = RemoteRoute.named("terminal.example.com", anyPort: true)
+        XCTAssertNil(created.port, "a tunnel AkiTTY created takes any free port")
+        XCTAssertNil(created.portInUseMessage)
+        XCTAssertFalse(created.unreachableMessage.contains("47831"), created.unreachableMessage)
     }
 
     // MARK: Settings
@@ -827,7 +831,7 @@ final class RemoteNamedTunnelTests: XCTestCase {
         XCTAssertTrue(panel.publishElapsedText.hasPrefix("Waiting for terminal.example.com to answer… 1:05"),
                       panel.publishElapsedText)
         let detail = allSubviews(try XCTUnwrap(panel.contentView)).compactMap { $0 as? NSTextField }.first {
-            $0.stringValue.hasPrefix("Cloudflare often needs several minutes")
+            $0.stringValue == RemoteControlPanel.publishingDetail
         }
         XCTAssertEqual(detail?.isHidden, true)
         let plain = RemoteControlPanel.publishingText(since: since, now: Date())
@@ -856,6 +860,37 @@ final class RemoteNamedTunnelTests: XCTestCase {
         panel.namedHostname = nil
         panel.render(.failed("something else"), download: .idle)
         XCTAssertTrue(buttons(in: panel).first { $0.title == "Use Temporary Address" }?.isHidden ?? true)
+    }
+
+    func testStaleTokenFilesAreRemovedAndNewOnesKept() throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = root.appendingPathComponent("akitty-cloudflared-\(UUID().uuidString)/token")
+        let new = root.appendingPathComponent("akitty-cloudflared-\(UUID().uuidString)/token")
+        let other = root.appendingPathComponent("akitty-cloudflared-other/token")
+        for file in [old, new, other] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("secret".utf8).write(to: file)
+        }
+        for file in [old, other] {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-600)], ofItemAtPath: file.path)
+        }
+        CloudflaredTunnel.sweepStaleTokens(in: root)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: new.path), "a tunnel that is starting still needs its token")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path))
+    }
+
+    func testCopyLinkCopiesThePairingLinkAsConcealed() throws {
+        _ = NSApplication.shared
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let panel = RemoteControlPanel(pairingPasteboard: pasteboard)
+        defer { panel.close() }
+        panel.render(.waitingForScan(qrURL: URL(string: "https://tunnel.example/#pair")!))
+        try XCTUnwrap(buttons(in: panel).first { $0.title == "Copy Link" }).performClick(nil)
+        XCTAssertEqual(pasteboard.string(forType: .string), "https://tunnel.example/#pair")
+        XCTAssertEqual(pasteboard.types?.contains(NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")), true)
     }
 
     func testOwnAddressHintWaitsThirtySecondsAndSkipsABackgroundShare() throws {
@@ -894,6 +929,9 @@ final class RemoteNamedTunnelTests: XCTestCase {
         panel.render(.publishingAddress(since: quiet))
         XCTAssertFalse(panel.showsOwnAddressHint)
         XCTAssertTrue(buttons(in: panel).first { $0.title == "Use mine.example.com Now" }?.isHidden ?? true)
+        XCTAssertTrue(allSubviews(try XCTUnwrap(panel.contentView)).contains {
+            ($0 as? NSTextField)?.stringValue == RemoteControlPanel.ownAddressBusyDetail
+        }, "the panel says why this phone waits for a temporary address")
 
         panel.ownAddress = { (nil, false) }
         panel.render(.failed(RemoteRoute.temporary.unreachableMessage))

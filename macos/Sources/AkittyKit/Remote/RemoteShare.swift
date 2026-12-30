@@ -60,6 +60,8 @@ func loadRemoteAsset(_ name: String) -> Data? {
     /// Controller: the panel's phone number, or nil when only one share exists.
     private let panelNumber: (RemoteShare) -> Int?
     private var isRestarting = false
+    /// The address the user picked in this share's panel. It lasts through every Retry; nil follows Settings.
+    private var usesOwnAddress: Bool?
 
     init(number: Int = 1,
          candidates: @escaping () -> [TerminalView] = { [] },
@@ -226,7 +228,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
         }
     }
 
-    private func restart(with terminals: [TerminalView], anchor window: NSWindow?, temporary: Bool = false,
+    private func restart(with terminals: [TerminalView], anchor window: NSWindow?,
                          lease: RemoteWorkspaceLease? = nil, mount: ((WorkspaceOpening) throws -> Void)? = nil) {
         isRestarting = true
         defer {
@@ -253,8 +255,8 @@ func loadRemoteAsset(_ name: String) -> Data? {
         }
         let route: RemoteRoute
         let tunnel: any RemoteTunnel
-        if !temporary, let named = namedTunnel(), !otherShareUsesNamedTunnel(self) {
-            route = .named(named.hostname)
+        if let named = namedTunnel(), usesOwnAddress ?? named.isDefault, !otherShareUsesNamedTunnel(self) {
+            route = .named(named.hostname, anyPort: named.usesAnyPort)
             tunnel = makeNamedTunnel(named)
             namedHostname = named.hostname
         } else {
@@ -292,9 +294,9 @@ func loadRemoteAsset(_ name: String) -> Data? {
         panel.onDeny = { [weak self] in self?.session?.deny() }
         panel.onStop = { [weak self] in self?.stop() }
         panel.onRetry = { [weak self] in self?.retry() }
-        panel.onUseTemporaryAddress = { [weak self] in self?.useTemporaryAddress() }
+        panel.onUseTemporaryAddress = { [weak self] in self?.retry(usingOwnAddress: false) }
         panel.onSetUpOwnAddress = { [weak self] in self?.openRemoteSettings() }
-        panel.onUseOwnAddress = { [weak self] in self?.retry() }
+        panel.onUseOwnAddress = { [weak self] in self?.retry(usingOwnAddress: true) }
         panel.ownAddress = { [weak self] in
             guard let self else { return (nil, false) }
             guard let host = self.namedTunnel()?.hostname else { return (nil, false) }
@@ -365,16 +367,12 @@ func loadRemoteAsset(_ name: String) -> Data? {
         }
     }
 
+    private func retry(usingOwnAddress choice: Bool) {
+        usesOwnAddress = choice
+        retry()
+    }
+
     private func retry() {
-        retry(temporary: false)
-    }
-
-    /// Restarts once with the temporary tunnel; a later Retry still prefers the named tunnel.
-    private func useTemporaryAddress() {
-        retry(temporary: true)
-    }
-
-    private func retry(temporary: Bool) {
         let terminals = paneTerminals
             .compactMap { id, box -> (id: String, terminal: TerminalView)? in
                 guard let terminal = box.value, !terminal.isShutdown else { return nil }
@@ -383,7 +381,7 @@ func loadRemoteAsset(_ name: String) -> Data? {
             .sorted { RemoteControlController.paneIDComesBefore($0.id, $1.id) }
             .map { $0.terminal }
         guard !terminals.isEmpty else { return }
-        restart(with: terminals, anchor: anchoredWindow, temporary: temporary)
+        restart(with: terminals, anchor: anchoredWindow)
     }
 
     private func openRemoteSettings() {
@@ -409,9 +407,14 @@ func loadRemoteAsset(_ name: String) -> Data? {
         case .waitingForScan, .awaitingApproval, .failed:
             // All need the user, who may have closed the panel after scanning or during a long
             // tunnel wait. The QR expires in 5 minutes, so a hidden panel must come back for it.
-            // Never take the keyboard here: Return is the panel's Allow button, and a Return typed
-            // into a terminal just as a phone connects must not approve it.
+            // Never take the keyboard here: keys typed into a terminal just as a phone connects
+            // must not reach the panel's buttons.
             if !isPanelVisible { showPanel(anchor: anchoredWindow, takingKeyboard: false) }
+            // An AkiTTY update can need a newer cloudflared than the copy it downloaded before.
+            // The user already chose that download, so renew it instead of asking again.
+            if state == .failed(RemoteTunnelError.notInstalledMessage), cloudflared.hasManagedCopy, cloudflared.download == .idle {
+                cloudflared.install { _ in }
+            }
             notifyChange()
         default:
             notifyChange()

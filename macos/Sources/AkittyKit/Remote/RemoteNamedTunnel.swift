@@ -5,14 +5,19 @@ import Security
 /// A Cloudflare tunnel on the user's own domain. Its address already exists in DNS, so a share
 /// does not wait for Cloudflare to publish a new name.
 struct RemoteNamedTunnel: Sendable {
-    /// The loopback port the tunnel's service URL must name. Cloudflare keeps that URL in the
-    /// user's account, so unlike a quick tunnel the port cannot change with every share.
+    /// The loopback port for a tunnel set up in the Cloudflare dashboard, which keeps the service URL
+    /// in the user's account. It is below macOS's ephemeral range, so no outgoing connection takes it.
+    /// Tunnels AkiTTY created have no route there and use any free port, like a temporary address.
     static let servicePort: UInt16 = 47831
     static let serviceURL = "http://127.0.0.1:\(servicePort)"
 
     let hostname: String
     /// Reads the token when the tunnel starts, off the main thread: the keychain may ask the user.
     let readToken: @Sendable () throws -> String
+    /// False when Settings keeps this address saved but new shares use a temporary one.
+    var isDefault = true
+    /// True for a tunnel AkiTTY created: cloudflared follows `--url`, so the port need not be fixed.
+    var usesAnyPort = false
 
     /// Accepts a bare host or a pasted `https://` address. Returns nil for anything else, and for
     /// trycloudflare.com names, which cannot belong to a named tunnel.
@@ -110,8 +115,14 @@ struct RemoteTunnelKeychain: RemoteTunnelTokenStore {
 
     static let shared = RemoteNamedTunnelSettings()
     private static let hostnameKey = "remoteControlTunnelHostname"
+    private static let temporaryKey = "remoteControlUsesTemporaryAddress"
+    private static let anyPortKey = "remoteControlTunnelUsesAnyPort"
 
     @Published private(set) var hostname: String?
+    /// Which address new shares use while a host name is saved.
+    @Published var usesOwnAddress: Bool {
+        didSet { defaults.set(!usesOwnAddress, forKey: Self.temporaryKey) }
+    }
     private let defaults: UserDefaults
     private let store: any RemoteTunnelTokenStore
 
@@ -119,27 +130,36 @@ struct RemoteTunnelKeychain: RemoteTunnelTokenStore {
         self.defaults = defaults
         self.store = store
         hostname = defaults.string(forKey: Self.hostnameKey).flatMap(RemoteNamedTunnel.normalizedHostname)
+        usesOwnAddress = !defaults.bool(forKey: Self.temporaryKey)
     }
 
     var tunnel: RemoteNamedTunnel? {
-        hostname.map { [store] in RemoteNamedTunnel(hostname: $0, readToken: { try store.read() }) }
+        hostname.map { [store, usesOwnAddress, defaults] in
+            RemoteNamedTunnel(hostname: $0, readToken: { try store.read() }, isDefault: usesOwnAddress,
+                              usesAnyPort: defaults.bool(forKey: Self.anyPortKey)) }
     }
 
     /// An empty token keeps the saved one, so the host name can be corrected without it.
-    func save(hostname input: String, token tokenInput: String) throws {
+    /// `createdByAkitty` is only for a new token; a corrected host name still has the same tunnel.
+    func save(hostname input: String, token tokenInput: String, createdByAkitty: Bool = false) throws {
         guard let name = RemoteNamedTunnel.normalizedHostname(input) else { throw InputError.hostname }
         let blank = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if !blank || hostname == nil {
             guard let token = RemoteNamedTunnel.token(in: tokenInput) else { throw InputError.token }
             try store.write(token)
+            defaults.set(createdByAkitty, forKey: Self.anyPortKey)
         }
         defaults.set(name, forKey: Self.hostnameKey)
+        // Setting up an address is a request to use it; correcting a saved one keeps the choice.
+        if hostname == nil { usesOwnAddress = true }
         hostname = name
     }
 
     func remove() throws {
         try store.remove()
         defaults.removeObject(forKey: Self.hostnameKey)
+        defaults.removeObject(forKey: Self.temporaryKey)
+        defaults.removeObject(forKey: Self.anyPortKey)
         hostname = nil
     }
 }
