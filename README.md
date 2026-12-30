@@ -55,8 +55,23 @@ it without the keys. [What encryption covers](docs/REMOTE_CONTROL.md#how-the-con
 [![Share a pane on the Mac, scan the QR code or use Copy Link, click Allow if the six digits match, use the pane from the phone, then stop sharing. The encrypted session travels from AkiTTY through cloudflared and Cloudflare to the phone browser.](docs/images/akitty-remote-control.svg)](docs/images/akitty-remote-control.svg)
 
 The Mac starts and approves every share. `cloudflared` makes an outbound
-connection, so AkiTTY opens no port to your network. The phone sees nothing
-until you click **Allow**, and stopping the share leaves the shell running.
+connection, so AkiTTY opens no port to your network. The other device sees
+nothing until you click **Allow**, and stopping the share leaves the shell running.
+
+Each share uses one of two addresses.
+
+**Temporary address** is the default. AkiTTY asks Cloudflare for a new
+`*.trycloudflare.com` name. You do not need a Cloudflare account. That name
+works only for this share, and publishing it can take several minutes.
+
+**Your own domain** is optional. If the domain is already on Cloudflare, set
+it up once in **Settings → Remote Control → Phone Address → Set Up Your Own
+Address…**. Later shares use that hostname and are ready at once. Nothing
+answers there while you are not sharing. Only one device uses that address at
+a time; another device gets a temporary address. Choose **Temporary address**
+to switch back without removing the setup.
+
+[![Remote Control addresses. The default is a new trycloudflare.com name for each share, with no Cloudflare account. Your own domain is set up once and reused. Both go from AkiTTY through an outbound cloudflared tunnel and Cloudflare to the browser, and you still click Allow.](docs/images/akitty-remote-addresses.svg)](docs/images/akitty-remote-addresses.svg)
 
 1. Click the pane on your Mac and choose **Shell → Share Pane to Remote Control…**.
    If prompted, click **Download cloudflared**.
@@ -77,14 +92,14 @@ until you click **Allow**, and stopping the share leaves the shell running.
 | What you want to do | Where to start |
 | --- | --- |
 | Switch addresses | In **Settings → Remote Control → Phone Address**, choose your saved address or **Temporary address** for new shares. Switching keeps your setup. |
-| Read a wide log | Double-tap the tile to expand it. **Text** wraps long lines to fit your phone. Tap **Screen** for the Mac layout and pinch to zoom. [Phone controls](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
+| Read a wide log | Double-tap the tile to expand it. **Text** wraps long lines to fit your phone. Tap **Screen** for the Mac layout and pinch to zoom. [Remote Control](docs/REMOTE_CONTROL.md#use-the-pane-on-your-phone) |
 | Add a pane to an existing session | Focus an unshared pane and choose **Shell → Add Pane to Remote Control**. If several phones are connected, choose the phone by number. [Choose panes](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
 | Control a detached workspace with its window closed | Choose **Shell → Share Detached Workspace to Remote Control…**. Leave the SSH host blank for this Mac or enter the host where the workspace runs. **Open on Mac** ends phone access and restores the full layout. [Background sharing](docs/REMOTE_CONTROL.md#share-a-detached-workspace) |
 | Connect another phone | Focus an unshared pane and choose **Shell → Share Pane to New Remote Control Session…**. Each of up to four phones gets its own approval and up to 16 panes. [Choose phones](docs/REMOTE_CONTROL.md#choose-panes-and-phones) |
 | Come back after the phone sleeps | Open the page again. An approved phone reconnects by itself until the share ends. [Reconnect](docs/REMOTE_CONTROL.md#reconnect-after-a-drop) |
 
 [Remote Control manual](docs/REMOTE_CONTROL.md) ·
-[Use a fixed address](docs/REMOTE_CONTROL.md#use-your-own-address-optional) ·
+[Use your own domain](docs/REMOTE_CONTROL.md#use-your-own-address-optional) ·
 [Session limits](docs/REMOTE_CONTROL.md#limits)
 
 ## Persistent workspaces

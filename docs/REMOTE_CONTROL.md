@@ -40,17 +40,28 @@ Check for sensitive output before you select a pane.
    earlier output, tap **History**. Choose **Stop Sharing** from the
    Mac menu bar’s phone icon when you finish.
 
-[Phone controls](#use-the-pane-on-your-phone) ·
+[Remote Control on the other device](#use-the-pane-on-your-phone) ·
 [Reconnect](#reconnect-after-a-drop) · [Stop sharing](#stop-sharing) ·
 [Limits](#limits) · [Troubleshooting](#troubleshooting)
 
 ## What you need
 
-The default tunnel needs no Cloudflare account. AkiTTY can download the
-tunnel program when you first share. To prepare it in advance, see
-[Install cloudflared](#install-cloudflared). If you already have a domain
-on Cloudflare, you can [use your own address](#use-your-own-address-optional)
-for one phone.
+Each share uses one of two addresses. AkiTTY can download the tunnel program
+when you first share. To prepare it in advance, see
+[Install cloudflared](#install-cloudflared).
+
+**Temporary address** is the default. AkiTTY asks Cloudflare for a new
+`*.trycloudflare.com` name. You do not need a Cloudflare account. That name
+works only for this share, and publishing it can take several minutes, up to
+30 minutes. Restarting the share starts the wait again.
+
+**Your own domain** is optional. If the domain is already on Cloudflare, set
+it up once and later shares use that hostname and are ready at once. Nothing
+answers there while you are not sharing. Only one phone uses that address at
+a time; another phone gets a temporary address. See
+[Use your own address](#use-your-own-address-optional).
+
+[![Remote Control addresses. The default is a new trycloudflare.com name for each share, with no Cloudflare account. Your own domain is set up once and reused. Both go from AkiTTY through an outbound cloudflared tunnel and Cloudflare to the browser, and you still click Allow.](images/akitty-remote-addresses.svg)](images/akitty-remote-addresses.svg)
 
 ## Share a pane
 
