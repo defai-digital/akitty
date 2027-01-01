@@ -27,7 +27,7 @@ import AppIntents
         for entry in entries where entry.title.key != metadata.actions[entry.id]?.title.key {
             throw AkittyError.core("The Shortcuts guide has an incorrect action title for \(entry.id).")
         }
-        for entry in ShortcutGuideEntry.terminals {
+        for entry in ShortcutGuideEntry.terminals + [ShortcutGuideEntry.alternateList] {
             let shortcut = metadata.autoShortcuts.first { $0.actionIdentifier == entry.id }
             guard shortcut?.phraseTemplates.contains(where: {
                 $0.key.replacingOccurrences(of: "${applicationName}", with: "AkiTTY") == entry.example

@@ -648,6 +648,11 @@ pane's receipt after a new opt-in without repeating the decision.
 
 ### Swift App Intents
 
+The Siri settings counter belongs to the running app. Only
+`ListTerminalsIntent.perform()` increments it after collecting the list, even
+if empty. Entity queries leave it unchanged. It stores only a count in memory
+and has no information about the caller or delivery of the reply.
+
 Ordinary terminals use `TerminalEntity` for the ten default App Shortcuts.
 The host derives `paneLocation` from the current AppKit window, tab and
 split order. Quick terminals have a separate label. Lookups and approval

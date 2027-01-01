@@ -29,6 +29,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
 @MainActor public final class AkittyApplication: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var windows: [TerminalWindow] = []
     let intentInstance = UUID().uuidString
+    let terminalListRuns = TerminalListRuns()
     let workspaceClient: WorkspaceClient
     var workspacePaneLabels = WorkspacePaneLabels()
     var paneLabelStorage: PaneLabelStorage?

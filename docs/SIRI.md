@@ -42,8 +42,10 @@ terminals and approval settings unchanged.
    result per terminal pane, including splits. Attached workspaces use a separate action.
 3. Return to **Settings → Siri**, choose **Open Siri in System Settings…**,
    and turn on Siri. Search for **Siri** in the System Settings sidebar if needed.
-   Say or type “List terminals in AkiTTY” in English. AkiTTY supplies the pane
-   count and up to three names when Siri runs the action.
+   In AkiTTY’s Siri settings, choose **Reset Count** if the count is nonzero.
+   Say or type “List terminals in AkiTTY” in English. Check the count again.
+   If it stays at zero, try “List AkiTTY terminals” in a fresh request.
+   AkiTTY supplies the pane count and up to three names when the action runs.
 4. Try “Request a command in AkiTTY,” choose a current terminal, and enter `pwd`.
    Review the target and exact command in AkiTTY's approval sheet. Deny first,
    then make a new request and explicitly approve it to check dispatch.
@@ -51,6 +53,22 @@ terminals and approval settings unchanged.
 Siri and Shortcuts requests do not require **Enable Local Agent Requests**.
 That setting controls the local socket interface used by clients such as
 `akitty-agent`. Command approval still applies to every Siri or Shortcuts request.
+
+### Check whether the action ran
+
+**Settings → Siri** counts runs of **List AkiTTY Terminals** in this copy
+since launch or the last reset. Run **Desk Check** once in Shortcuts.
+The count should increase by one, even with no ordinary panes. Reset it
+before each Siri test and avoid running other shortcuts during the test.
+Siri, Shortcuts and automations all use the same action. The counter
+cannot identify the caller or tell whether Siri displayed the result.
+It keeps no pane names or history and clears when AkiTTY quits.
+
+A screen description, search result or keyboard advice can sound plausible
+even when the count stays at zero. In that case this copy did not complete
+the list action. For **Show agents in AkiTTY** or **Open a new terminal in
+AkiTTY**, check for the overview or a new window directly. Those actions
+leave the list count unchanged.
 
 ### If Siri doesn't respond
 
@@ -81,7 +99,7 @@ That setting controls the local socket interface used by clients such as
 | Split Pane | Split AkiTTY Terminal Pane | “Split the terminal in AkiTTY” | Adds a pane to the chosen tab and returns the new pane. Each tab holds up to eight. |
 | Show Quick Terminal | Show AkiTTY Quick Terminal | “Show the quick terminal in AkiTTY” | Shows the quick terminal. Repeating the request keeps it visible. |
 | Agent Overview | Show AkiTTY Agent Overview | “Show agents in AkiTTY” | Shows reported activity and input ownership across windows and panes. |
-| List Terminals | List AkiTTY Terminals | “List terminals in AkiTTY” | Returns ordinary panes and speaks the count and up to three names in the background. |
+| List Terminals | List AkiTTY Terminals | “List terminals in AkiTTY” or “List AkiTTY terminals” | Returns ordinary panes and speaks the count and up to three names in the background. |
 | Terminal Status | Get AkiTTY Terminal Status | “Get terminal status in AkiTTY” | Reads current reported activity, input ownership and shell readiness in the background. |
 | Focus Terminal | Focus AkiTTY Terminal | “Focus a terminal in AkiTTY” | Brings the selected pane's window and tab forward. |
 | Request Command | Request AkiTTY Command | “Request a command in AkiTTY” | Asks for a pane and exact command, then opens AkiTTY's approval sheet. |
@@ -380,7 +398,7 @@ python3 scripts/build-siri-metadata.py --check-bundle build/Akitty.app
 The second command reads the packaged plist, action definitions, English
 training file and Swift type and conformance symbols. It does not start
 the app or change the Shortcuts library. The current source expects 16
-actions, two entity queries, ten defaults and twelve English phrases.
+actions, two entity queries, ten defaults and thirteen English phrases.
 An older release such as 2.7.3 has ten actions and will fail this source
 comparison even when its own shortcuts work. Use the device checks below
 to verify system discovery and spoken recognition.

@@ -338,7 +338,9 @@ public struct ListTerminalsIntent: AppIntent {
     public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
     @MainActor public func perform() async throws -> some IntentResult & ReturnsValue<[TerminalEntity]> & ProvidesDialog {
         try Task.checkCancellation()
-        let entities = try AkittyApplication.intentApplication().terminalEntities()
+        let app = try AkittyApplication.intentApplication()
+        let entities = try app.terminalEntities()
+        app.terminalListRuns.record()
         return .result(value: entities, dialog: "\(TerminalSpeech.list(entities))")
     }
 }

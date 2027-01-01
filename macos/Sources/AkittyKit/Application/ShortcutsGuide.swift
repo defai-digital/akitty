@@ -16,6 +16,7 @@ struct ShortcutGuideEntry: Identifiable {
 
     static let newTerminal = ShortcutGuideEntry(NewTerminalIntent.self, "Open a new terminal in AkiTTY")
     static let listTerminals = ShortcutGuideEntry(ListTerminalsIntent.self, "List terminals in AkiTTY")
+    static let alternateList = ShortcutGuideEntry(ListTerminalsIntent.self, "List AkiTTY terminals")
     static let terminalStatus = ShortcutGuideEntry(GetTerminalStatusIntent.self, "Get terminal status in AkiTTY")
     // The context menu offers only read-only queries. Neither phrase includes terminal data.
     static let paneQueries = [listTerminals, terminalStatus]
@@ -76,6 +77,28 @@ struct ShortcutGuideEntry: Identifiable {
     }
 }
 
+/// Count only completed list requests in this process. Siri and Shortcuts
+/// share the same intent, so a run cannot identify which caller sent it.
+@MainActor final class TerminalListRuns: ObservableObject {
+    @Published private(set) var count = 0
+    func record() { if count < Int.max { count += 1 } }
+    func reset() { count = 0 }
+}
+
+@MainActor private struct TerminalListCheck: View {
+    @ObservedObject var runs: TerminalListRuns
+    var body: some View {
+        HStack {
+            Text("Runs of **List AkiTTY Terminals** in this app — \(runs.count)")
+                .accessibilityIdentifier("terminal-list-runs")
+            Spacer()
+            Button("Reset Count") { runs.reset() }.disabled(runs.count == 0)
+        }
+        Text("Reset the count before each test. A change means this copy handled the action, whether from Siri, Shortcuts or another automation.")
+            .foregroundStyle(.secondary)
+    }
+}
+
 @MainActor struct SiriSettingsView: View {
     private var app: AkittyApplication? { NSApp.delegate as? AkittyApplication }
     @State private var otherCopies: [URL] = []
@@ -97,18 +120,18 @@ struct ShortcutGuideEntry: Identifiable {
             Spacer()
             Button {
                 if entry.copyPhrase(to: .general) {
-                    copiedPhrase = entry.id
+                    copiedPhrase = entry.example
                     copySequence &+= 1
                 } else {
                     copiedPhrase = nil
                     copyFailed = true
                 }
             } label: {
-                Label(copiedPhrase == entry.id ? "Copied" : "Copy", systemImage: copiedPhrase == entry.id ? "checkmark" : "doc.on.doc")
+                Label(copiedPhrase == entry.example ? "Copied" : "Copy", systemImage: copiedPhrase == entry.example ? "checkmark" : "doc.on.doc")
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Copy “\(entry.example)”")
-            .accessibilityValue(copiedPhrase == entry.id ? "Copied" : "")
+            .accessibilityValue(copiedPhrase == entry.example ? "Copied" : "")
             .help("Copy phrase")
         }
     }
@@ -116,6 +139,7 @@ struct ShortcutGuideEntry: Identifiable {
     var body: some View {
         Form {
             Section("1. Check Shortcuts") {
+                if let app { TerminalListCheck(runs: app.terminalListRuns) }
                 Text("In Shortcuts, create a shortcut named **Desk Check**. Add **\(String(localized: ShortcutGuideEntry.listTerminals.title))** and click Run. Look for one result per open terminal pane, including splits.")
                 Button("Open Shortcuts") { app?.openShortcuts(nil) }
             }
@@ -124,7 +148,8 @@ struct ShortcutGuideEntry: Identifiable {
                     .accessibilityIdentifier("open-siri-settings")
                 Text("Turn on Siri. For these phrases, use English. If the Siri pane is missing, search for “Siri” in the System Settings sidebar.")
                 phrase(ShortcutGuideEntry.listTerminals)
-                Text("Try this phrase in a new Siri request. With one pane, AkiTTY replies “One AkiTTY terminal pane is open” followed by its name.")
+                phrase(ShortcutGuideEntry.alternateList)
+                Text("Try one phrase per new Siri request. If Siri describes your screen or searches the web and the count stays at zero, try the other phrase or say the saved shortcut name **Desk Check**.")
                     .foregroundStyle(.secondary)
                 if !otherCopies.isEmpty {
                     HStack {

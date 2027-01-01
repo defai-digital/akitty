@@ -107,6 +107,27 @@ final class SiriIntentTests: XCTestCase {
         XCTFail("Condition did not become true")
     }
 
+    @MainActor func testListCheckCountsOnlyListActionsInThisAppEvenWithNoPanes() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication()
+        NSApp.delegate = app
+        defer { NSApp.delegate = previous }
+        let runs = app.terminalListRuns
+        _ = try await TerminalEntityQuery().allEntities()
+        XCTAssertEqual(runs.count, 0)
+        let result = try await ListTerminalsIntent().perform()
+        XCTAssertEqual(result.value?.count, 0)
+        XCTAssertEqual(runs.count, 1)
+        _ = try await ListTerminalsIntent().perform()
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertEqual(AkittyApplication().terminalListRuns.count, 0)
+        runs.reset()
+        XCTAssertEqual(runs.count, 0)
+        XCTAssertEqual(ShortcutGuideEntry.alternateList.id, ShortcutGuideEntry.listTerminals.id)
+        XCTAssertEqual(ShortcutGuideEntry.alternateList.example, "List AkiTTY terminals")
+    }
+
     @MainActor func testEntityQueriesFocusBackgroundTabsAndRejectOldInstances() async throws {
         _ = NSApplication.shared
         let previous = NSApp.delegate
@@ -134,6 +155,7 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertTrue(window.tabs.selectedTabViewItem?.view?.subviews.contains(where: { ($0 as? TerminalPane)?.terminal === first }) == true)
         let listing = try await ListTerminalsIntent().perform()
         XCTAssertEqual(listing.value?.count, 2)
+        XCTAssertEqual(app.terminalListRuns.count, 1, "Count actions, not panes or entity queries")
         let stale = AkittyApplication().intentID(for: first)
         XCTAssertThrowsError(try app.resolveIntentTerminal(stale))
         let unresolved = try await TerminalEntityQuery().entities(for: [stale, entity.id])

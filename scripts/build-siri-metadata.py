@@ -23,7 +23,7 @@ DEFAULT_PHRASES = {
     "SplitTerminalPaneIntent": ["Split the terminal in ${applicationName}"],
     "ShowQuickTerminalIntent": ["Show the quick terminal in ${applicationName}"],
     "ShowAgentOverviewIntent": ["Show agent overview in ${applicationName}", "Show agents in ${applicationName}"],
-    "ListTerminalsIntent": ["List terminals in ${applicationName}"],
+    "ListTerminalsIntent": ["List terminals in ${applicationName}", "List ${applicationName} terminals"],
     "GetTerminalStatusIntent": ["Get terminal status in ${applicationName}"],
     "FocusTerminalIntent": ["Focus a terminal in ${applicationName}"],
     "RequestCommandIntent": ["Request a command in ${applicationName}"],
