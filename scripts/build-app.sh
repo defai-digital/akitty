@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin ]] || { echo 'Akitty builds only on macOS.' >&2; exit 1; }
 config=${1:-debug}
 [[ $config == debug || $config == release ]] || exit 2
+unset AKITTY_TEST_HOST_MACOS
 export MACOSX_DEPLOYMENT_TARGET=27.3
 source scripts/rust-toolchain.sh
 commit=$(git rev-parse --verify HEAD 2>/dev/null || true)

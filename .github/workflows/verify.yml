@@ -24,9 +24,16 @@ jobs:
         run: |
           test -d "$DEVELOPER_DIR"
           xcodebuild -version
-          xcodebuild -version | grep -Fx 'Xcode 27.3'
+          xcodebuild -version | grep -E '^Xcode 27\.3(\.|$)'
           xcrun --sdk macosx --show-sdk-path
           xcrun --sdk macosx --show-sdk-version | grep -E '^27\.3(\.|$)'
+          # The SDK can be newer than the runner's AppIntents framework.
+          # Keep the release build at 27.3 and weak-link newer APIs in test hosts.
+          host=$(sw_vers -productVersion)
+          echo "Runner macOS $host"
+          case "$host" in
+            27.[012]|27.[012].*) echo 'AKITTY_TEST_HOST_MACOS=27.0' >> "$GITHUB_ENV" ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The public audit checks every reachable commit message, not just the tip.

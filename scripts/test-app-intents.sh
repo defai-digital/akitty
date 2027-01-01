@@ -94,7 +94,7 @@ if [[ $memory != 0 && ( $memory != 1 || -z $remount ) ]]; then
 fi
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
-export MACOSX_DEPLOYMENT_TARGET=27.3
+export MACOSX_DEPLOYMENT_TARGET=${AKITTY_TEST_HOST_MACOS:-27.3}
 source scripts/rust-toolchain.sh
 
 # Use a short, private path for the daemon socket. Keep Xcode output under
@@ -187,11 +187,11 @@ build_intent_fixture() {
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>LSMinimumSystemVersion</key><string>27.3</string>
+<key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST
-    swiftc "$optimization" -module-name Akitty -target arm64-apple-macos27.3 -swift-version 5 \
+    swiftc "$optimization" -module-name Akitty -target "arm64-apple-macos$MACOSX_DEPLOYMENT_TARGET" -swift-version 5 \
         -I "$bin" -I macos/Bridge -F "$bin" -L "$AKITTY_RUST_LIB_DIR" -lakitty_core \
         -framework Sparkle -framework AppKit -framework MetalKit -framework CoreText -framework Carbon -framework AppIntents \
         -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' \

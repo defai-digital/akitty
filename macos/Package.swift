@@ -4,7 +4,9 @@ import Foundation
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
 let rustLibrary = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"] ?? root + "/target/debug"
 let package = Package(
-    name: "Akitty", platforms: [.macOS("27.3")],
+    name: "Akitty", platforms: [
+        ProcessInfo.processInfo.environment["AKITTY_TEST_HOST_MACOS"] == "27.0" ? .macOS("27.0") : .macOS("27.3")
+    ],
     products: [.executable(name: "Akitty", targets: ["Akitty"]), .executable(name: "akitty-agent", targets: ["AkittyAgent"])],
     dependencies: [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
                    .package(url: "https://github.com/modelcontextprotocol/swift-sdk", exact: "0.12.1"),

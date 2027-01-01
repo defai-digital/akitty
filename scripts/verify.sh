@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin ]] || { echo 'macOS is required.' >&2; exit 1; }
 source scripts/rust-toolchain.sh
-export MACOSX_DEPLOYMENT_TARGET=27.3
+export MACOSX_DEPLOYMENT_TARGET=${AKITTY_TEST_HOST_MACOS:-27.3}
 python3 scripts/test_rust_toolchain.py
 cargo build --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
