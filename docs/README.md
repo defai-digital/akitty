@@ -4,7 +4,7 @@ Start with the [project README](../README.md) for installation and an overview.
 Read the [latest published release notes](https://github.com/defai-digital/akitty/releases/latest) or see
 [unreleased changes](releases/unreleased.md) for other work on `main`.
 
-[AkiTTY 3.1.0 release notes](releases/3.1.0.md) · [3.0.10](releases/3.0.10.md)
+[AkiTTY 3.1.1 release notes](releases/3.1.1.md) · [3.1.0](releases/3.1.0.md) · [3.0.10](releases/3.0.10.md)
 
 ## Remote Control
 
@@ -30,7 +30,7 @@ the six digits and click **Allow** on the Mac if they match your request.
 | [Agent workflows](AGENT_NATIVE.md) | Agent setup, approvals, [Request History and receipts](USER_GUIDE.md#find-a-request-and-check-its-receipt), Agent Overview filters, conversation resume, worktree tasks and the event timeline. |
 | [Local MCP bridge](MCP.md) | Connecting any stdio MCP client to AkiTTY's approval queue. |
 | [Approval demo](AGENT_DEMO.md) | A reproducible request, denial, and approval with the bundled companion. |
-| [Siri and Shortcuts](SIRI.md) | The ten default App Shortcuts, two automation actions, four workspace actions, Siri tools, setup and troubleshooting. |
+| [Siri and Shortcuts](SIRI.md) | The ten default App Shortcuts, two automation actions, four workspace actions, setup and troubleshooting. |
 | [Accessibility](ACCESSIBILITY.md) | Keyboard and VoiceOver use, and current validation status. |
 
 ## Integrate with AkiTTY

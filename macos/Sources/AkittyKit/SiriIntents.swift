@@ -445,19 +445,3 @@ public struct WaitForTerminalIdleIntent: AppIntent {
         }
     }
 }
-
-// Siri in macOS 27.3 can choose these actions as tools. Every tool still requires local
-// device authentication, and Request Command still needs the person's approval in AkiTTY.
-// Reclaiming is left out: it has no confirmation, and a wrong choice would revoke an
-// agent's lease in the background. The app requires 27.3; the annotations keep scripts/check-macos-target.sh buildable.
-@available(macOS 27.3, *) extension NewTerminalIntent: ToolIntent {}
-@available(macOS 27.3, *) extension OpenFolderInTerminalIntent: ToolIntent {}
-@available(macOS 27.3, *) extension NewTerminalTabIntent: ToolIntent {}
-@available(macOS 27.3, *) extension SplitTerminalPaneIntent: ToolIntent {}
-@available(macOS 27.3, *) extension ShowQuickTerminalIntent: ToolIntent {}
-@available(macOS 27.3, *) extension ShowAgentOverviewIntent: ToolIntent {}
-@available(macOS 27.3, *) extension ListTerminalsIntent: ToolIntent {}
-@available(macOS 27.3, *) extension GetTerminalStatusIntent: ToolIntent {}
-@available(macOS 27.3, *) extension FocusTerminalIntent: ToolIntent {}
-@available(macOS 27.3, *) extension RequestCommandIntent: ToolIntent {}
-@available(macOS 27.3, *) extension WaitForTerminalIdleIntent: ToolIntent {}

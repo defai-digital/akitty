@@ -16,6 +16,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/src"
 git archive "$revision" | tar -x -C "$work/src"
 cd "$work/src"
+unset AKITTY_SIRI_PREVIEW
 export MACOSX_DEPLOYMENT_TARGET="$1" CARGO_INCREMENTAL=0
 export CARGO_TARGET_DIR="$PWD/target" AKITTY_RUST_LIB_DIR="$PWD/target/debug"
 source scripts/rust-toolchain.sh

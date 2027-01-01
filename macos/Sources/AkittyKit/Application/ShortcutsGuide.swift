@@ -14,15 +14,19 @@ struct ShortcutGuideEntry: Identifiable {
         self.example = example
     }
 
+    private static let newTerminal = ShortcutGuideEntry(NewTerminalIntent.self, "Open a new terminal in AkiTTY")
+    private static let listTerminals = ShortcutGuideEntry(ListTerminalsIntent.self, "List terminals in AkiTTY")
+    private static let terminalStatus = ShortcutGuideEntry(GetTerminalStatusIntent.self, "Get terminal status in AkiTTY")
+    static let examples = [newTerminal, listTerminals, terminalStatus]
     static let terminals = [
-        ShortcutGuideEntry(NewTerminalIntent.self, "Open a new terminal in AkiTTY"),
+        newTerminal,
         ShortcutGuideEntry(OpenFolderInTerminalIntent.self, "Open a folder in AkiTTY"),
         ShortcutGuideEntry(NewTerminalTabIntent.self, "New tab in AkiTTY"),
         ShortcutGuideEntry(SplitTerminalPaneIntent.self, "Split the terminal in AkiTTY"),
         ShortcutGuideEntry(ShowQuickTerminalIntent.self, "Show the quick terminal in AkiTTY"),
         ShortcutGuideEntry(ShowAgentOverviewIntent.self, "Show agents in AkiTTY"),
-        ShortcutGuideEntry(ListTerminalsIntent.self, "List terminals in AkiTTY"),
-        ShortcutGuideEntry(GetTerminalStatusIntent.self, "Get terminal status in AkiTTY"),
+        listTerminals,
+        terminalStatus,
         ShortcutGuideEntry(FocusTerminalIntent.self, "Focus a terminal in AkiTTY"),
         ShortcutGuideEntry(RequestCommandIntent.self, "Request a command in AkiTTY"),
     ]
@@ -56,6 +60,72 @@ struct ShortcutGuideEntry: Identifiable {
         defer { opening = false }
         do { try await launch() }
         catch { openFailed = true }
+    }
+}
+
+@MainActor struct SiriSettingsView: View {
+    private var app: AkittyApplication? { NSApp.delegate as? AkittyApplication }
+    @State private var otherCopies: [URL] = []
+
+    /// macOS registers every copy it finds, and Siri may run a different one. Nil identifiers cover unbundled test hosts.
+    static func otherCopies(identifier: String? = Bundle.main.bundleIdentifier, current: URL = Bundle.main.bundleURL,
+                            registered: (String) -> [URL] = { NSWorkspace.shared.urlsForApplications(withBundleIdentifier: $0) }) -> [URL] {
+        guard let identifier else { return [] }
+        let own = current.resolvingSymlinksInPath().standardizedFileURL.path
+        return registered(identifier).filter { $0.resolvingSymlinksInPath().standardizedFileURL.path != own }
+    }
+    var body: some View {
+        Form {
+            Section("Siri on this Mac") {
+                Text("Turn on Siri in System Settings. You can also search for “Siri” in the System Settings sidebar.")
+                Button("Open Siri in System Settings…") { app?.openSiriSettings(nil) }
+                    .accessibilityIdentifier("open-siri-settings")
+                Text("AkiTTY can’t check whether Siri is on or which language it uses.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if !otherCopies.isEmpty {
+                    HStack {
+                        Label(otherCopies.count == 1 ? "macOS found another copy of AkiTTY. Siri may use that copy instead of this one."
+                              : "macOS found \(otherCopies.count) other copies of AkiTTY. Siri may use one of them instead of this one.",
+                              systemImage: "exclamationmark.triangle")
+                        Spacer()
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(otherCopies) }
+                            .accessibilityIdentifier("show-other-copies")
+                    }
+                }
+            }
+            Section("Say or type to Siri in English") {
+                ForEach(ShortcutGuideEntry.examples) { entry in
+                    HStack {
+                        Text(entry.example).textSelection(.enabled)
+                        Spacer()
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(entry.example, forType: .string)
+                        } label: { Image(systemName: "doc.on.doc") }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Copy “\(entry.example)”")
+                        .help("Copy phrase")
+                    }
+                }
+                Text("Use these words and include “AkiTTY”. Requests in your own words are not supported.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("If Siri doesn’t respond") {
+                Text("1. In Shortcuts, run List AkiTTY Terminals. If it works, AkiTTY’s actions are available.")
+                Text("2. In System Settings, check that Siri is on and its language is English.")
+                Text("3. Type the phrase to Siri. If that works, Siri may not recognize the name “AkiTTY” when you say it.")
+            }
+            Section("Shortcuts") {
+                Text("Create a shortcut and search for AkiTTY to find terminal and workspace actions.")
+                HStack {
+                    Button("Open Shortcuts") { app?.openShortcuts(nil) }
+                    Button("Siri and Shortcuts Guide…") { app?.showShortcutsGuide(nil) }
+                }
+                Text("When Siri or Shortcuts requests a command, AkiTTY shows you the exact command and terminal for approval.")
+                    .foregroundStyle(.secondary)
+            }
+        }.formStyle(.grouped)
+            .onAppear { otherCopies = Self.otherCopies() }
     }
 }
 

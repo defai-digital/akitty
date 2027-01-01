@@ -94,6 +94,7 @@ if [[ $memory != 0 && ( $memory != 1 || -z $remount ) ]]; then
 fi
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
+unset AKITTY_SIRI_PREVIEW
 export MACOSX_DEPLOYMENT_TARGET=${AKITTY_TEST_HOST_MACOS:-27.3}
 source scripts/rust-toolchain.sh
 

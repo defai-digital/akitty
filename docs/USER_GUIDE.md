@@ -9,6 +9,7 @@ macOS 27.3 or later. Open the app and use your usual shell.
 | Keep a job running after closing a window | [Create a persistent workspace](#keep-a-workspace-running) |
 | Work in several shells | Press **⌘T** for a tab or **⌘D** for a split. [Organize a project](#organize-a-project) |
 | Review a coding agent’s request | [Work with an agent](#work-with-an-agent) |
+| Set up Siri or find example phrases | Choose **Siri → Siri and Shortcuts…**. [Use Siri and Shortcuts](SIRI.md) |
 | Change fonts, colours, or shortcuts | Press **⌘,** for Settings. [Customize AkiTTY](#make-the-terminal-work-the-way-you-want) |
 
 ## Open folders and programs

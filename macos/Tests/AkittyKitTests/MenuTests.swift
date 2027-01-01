@@ -97,6 +97,10 @@ final class MenuTests: XCTestCase {
                 item("Reset Font Size", "0", [.command]), sep,
                 item("Enter Full Screen", "f", [.control, .command])
             ]),
+            submenu("Siri", [
+                item("Siri and Shortcuts…"), item("Open Shortcuts"), sep,
+                item("Open Siri in System Settings…"), item("Siri and Shortcuts Guide…")
+            ]),
             submenu("Agent", [
                 item("Agent Overview", "a", [.command, .option]),
                 item("Next Agent Needing Attention", "a", [.command, .option, .shift]), sep,
@@ -122,7 +126,7 @@ final class MenuTests: XCTestCase {
                 item("Show Last Tab", "9", [.command], hidden: true)
             ]),
             submenu("Help", [
-                item("AkiTTY User Guide"), item("Remote Control Guide"), sep, item("Siri and Shortcuts…")
+                item("AkiTTY User Guide"), item("Remote Control Guide"), sep, item("Siri and Shortcuts Guide…")
             ])
         ]
         XCTAssertEqual(tree(try XCTUnwrap(NSApp.mainMenu)), expected)

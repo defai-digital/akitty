@@ -15,13 +15,13 @@ spec.loader.exec_module(metadata)
 
 
 class SiriMetadataTests(unittest.TestCase):
-    def fixture(self):
+    def fixture(self, siri_preview=False):
         actions = {name: {
             "identifier": name, "fullyQualifiedTypeName": "AkittyKit." + name,
             "title": {"key": "Title for " + name},
             "supportedModes": metadata.BACKGROUND if name in metadata.BACKGROUND_INTENTS else metadata.FOREGROUND_IMMEDIATE,
             "authenticationPolicy": 2, "isAuthPolExplicit": True, "isDiscoverable": True, "mangledTypeName": name,
-            "systemProtocols": [metadata.TOOL_PROTOCOL] if name in metadata.TOOL_INTENTS else [],
+            "systemProtocols": [metadata.TOOL_PROTOCOL] if siri_preview and name in metadata.TOOL_INTENTS else [],
         } for name in metadata.INTENTS}
         for name, action in actions.items():
             workspace = name in metadata.WORKSPACE_ACTIONS
@@ -85,11 +85,11 @@ class SiriMetadataTests(unittest.TestCase):
         change(skills)
         return plistlib.dumps({"_HEADER": b"SLKS", "SKILLS": skills}, fmt=plistlib.FMT_BINARY)
 
-    def validate(self, value):
+    def validate(self, value, siri_preview=False):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "extract.actionsdata"
             path.write_text(json.dumps(value))
-            return metadata.validate_metadata(path)
+            return metadata.validate_metadata(path, siri_preview)
 
     def test_actions_without_library_shortcuts_fail_packaging(self):
         data = self.fixture()
@@ -234,25 +234,28 @@ class SiriMetadataTests(unittest.TestCase):
             self.validate(data)
 
     @staticmethod
-    def conformances(data):
+    def conformances(data, siri_preview=False):
         descriptors = {"protocol conformance descriptor for Akitty.AkittyShortcuts : AppIntents.AppShortcutsProvider in Akitty"}
         for category, protocol in [("actions", "AppIntent"), ("entities", "AppEntity"),
                                    ("queries", "EntityStringQuery"), ("queries", "EnumerableEntityQuery")]:
             for name in data[category]:
                 descriptors.add(f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.{protocol} in AkittyKit")
-        names = [(name, "ToolIntent") for name in metadata.TOOL_INTENTS] + [(name, "AppEnum") for name in metadata.ENUMS]
+        names = [(name, "AppEnum") for name in metadata.ENUMS]
+        if siri_preview:
+            names += [(name, "ToolIntent") for name in metadata.TOOL_INTENTS]
         for name, protocol in names:
             descriptors.add(f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.{protocol} in AkittyKit")
         return descriptors
 
     def test_shortcuts_require_linked_swift_protocol_conformances(self):
-        data = self.fixture()
-        descriptors = self.conformances(data)
-        metadata.validate_conformances(data, descriptors)
-        for missing in descriptors:
-            with self.subTest(missing=missing):
-                with self.assertRaisesRegex(ValueError, "Missing linked Swift conformance"):
-                    metadata.validate_conformances(data, descriptors - {missing})
+        for preview in (False, True):
+            data = self.fixture(preview)
+            descriptors = self.conformances(data, preview)
+            metadata.validate_conformances(data, descriptors, preview)
+            for missing in descriptors:
+                with self.subTest(missing=missing, preview=preview):
+                    with self.assertRaisesRegex(ValueError, "Missing linked Swift conformance"):
+                        metadata.validate_conformances(data, descriptors - {missing}, preview)
 
     def test_no_extra_query_entity_or_ordinary_pane_property_is_exposed(self):
         for name in ["entities", "queries"]:
@@ -400,7 +403,6 @@ class SiriMetadataTests(unittest.TestCase):
         (folder / "version.json").write_text(json.dumps(version))
         (folder / "extract.actionsdata").write_text(json.dumps(data))
         (folder / "root.ssu.yaml").write_text(self.training(data))
-        (folder / "Skills.skillsc").write_bytes(self.compiled_skills())
         return folder, info
 
     def test_xcode_27_2_metadata_requires_matching_generator_and_macos_executable(self):
@@ -648,14 +650,6 @@ class SiriMetadataTests(unittest.TestCase):
             change(data["enums"])
             with self.assertRaisesRegex(ValueError, "enumerations"):
                 self.validate(data)
-        # Siri may choose a tool on its own, so the set is exact in both directions.
-        for name in ["ListTerminalsIntent", "RequestCommandIntent", "WaitForTerminalIdleIntent", "AttachWorkspaceIntent",
-                     "ReclaimTerminalControlIntent"]:
-            data = self.fixture()
-            tool = name in metadata.TOOL_INTENTS
-            data["actions"][name]["systemProtocols"] = [] if tool else [metadata.TOOL_PROTOCOL]
-            with self.subTest(action=name), self.assertRaisesRegex(ValueError, "tool registration"):
-                self.validate(data)
         for index in range(1, 2 * len(metadata.WAIT_SECONDS), 2):
             data = self.fixture()
             data["actions"]["WaitForTerminalIdleIntent"]["parameters"][1]["typeSpecificMetadata"][index] = {"double": {"wrapper": 600}}
@@ -666,6 +660,50 @@ class SiriMetadataTests(unittest.TestCase):
             data["actions"][name]["supportedModes"] = metadata.FOREGROUND_IMMEDIATE
             with self.subTest(action=name), self.assertRaisesRegex(ValueError, "background"):
                 self.validate(data)
+
+    def test_one_siri_tool_or_skill_fails_every_distributed_bundle(self):
+        # Apple takes every App Shortcut phrase away from Siri once an app has a single tool.
+        self.validate(self.fixture())
+        for name in metadata.INTENTS:
+            data = self.fixture()
+            data["actions"][name]["systemProtocols"] = [metadata.TOOL_PROTOCOL]
+            with self.subTest(action=name), self.assertRaisesRegex(ValueError, "tool registration"):
+                self.validate(data)
+            tool = f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.ToolIntent in AkittyKit"
+            with self.subTest(linked=name), self.assertRaisesRegex(ValueError, "preview build"):
+                metadata.validate_conformances(data, self.conformances(data) | {tool})
+        with tempfile.TemporaryDirectory() as root:
+            skills = Path(root) / "Skills.skillsc"
+            metadata.validate_no_skills(Path(root))
+            skills.symlink_to("missing")
+            with self.assertRaisesRegex(ValueError, "preview build"):
+                metadata.validate_no_skills(Path(root))
+
+    def test_bundle_check_rejects_a_preview_app(self):
+        for preview, skills, message in [(False, False, None), (True, False, "tool registration"), (False, True, "preview build")]:
+            with self.subTest(tools=preview, skills=skills), tempfile.TemporaryDirectory() as root, \
+                    mock.patch.object(metadata, "validate_executable"), \
+                    mock.patch.object(metadata, "tool_output", return_value="platform MACOS"):
+                app = Path(root) / "Akitty.app"
+                data = self.fixture(preview)
+                data["generator"] = {"name": "xcode-tools", "version": "27C47"}
+                folder, _ = self.write_bundle(app, data)
+                if skills:
+                    (folder / "Skills.skillsc").write_bytes(self.compiled_skills())
+                if message is None:
+                    metadata.validate_bundle(app)
+                else:
+                    with self.assertRaisesRegex(ValueError, message):
+                        metadata.validate_bundle(app)
+
+    def test_preview_registers_exactly_the_reviewed_tools(self):
+        self.validate(self.fixture(True), True)
+        for name in metadata.INTENTS:
+            data = self.fixture(True)
+            tool = name in metadata.TOOL_INTENTS
+            data["actions"][name]["systemProtocols"] = [] if tool else [metadata.TOOL_PROTOCOL]
+            with self.subTest(action=name), self.assertRaisesRegex(ValueError, "tool registration"):
+                self.validate(data, True)
 
     def test_compiled_skills_must_match_the_reviewed_sources(self):
         with tempfile.TemporaryDirectory() as root:

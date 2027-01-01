@@ -3,6 +3,8 @@ import PackageDescription
 import Foundation
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().path
 let rustLibrary = ProcessInfo.processInfo.environment["AKITTY_RUST_LIB_DIR"] ?? root + "/target/debug"
+// Siri tools and app skills are an opt-in developer preview. Distributed builds never define this.
+let siriPreview: [SwiftSetting] = ProcessInfo.processInfo.environment["AKITTY_SIRI_PREVIEW"] == "1" ? [.define("AKITTY_SIRI_PREVIEW", .when(configuration: .debug))] : []
 let package = Package(
     name: "Akitty", platforms: [
         ProcessInfo.processInfo.environment["AKITTY_TEST_HOST_MACOS"] == "27.0" ? .macOS("27.0") : .macOS("27.3")
@@ -17,11 +19,13 @@ let package = Package(
         .target(name: "AkittyMCP", dependencies: ["AgentIPC", .product(name: "MCP", package: "swift-sdk"), .product(name: "Logging", package: "swift-log")]),
         .executableTarget(name: "AkittyAgent", dependencies: ["AgentIPC", "AkittyMCP"]),
         .target(name: "AkittyKit", dependencies: ["AkittyCore", "AgentIPC", .product(name: "Sparkle", package: "Sparkle")], exclude: ["Resources"],
+                swiftSettings: siriPreview,
                 linkerSettings: [.unsafeFlags(["-L", rustLibrary, "-lakitty_core", "-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
                                  .linkedFramework("AppKit"), .linkedFramework("MetalKit"),
                                  .linkedFramework("Carbon"), .linkedFramework("CoreText"), .linkedFramework("AppIntents")]),
         .executableTarget(name: "Akitty", dependencies: ["AkittyKit"]),
         .testTarget(name: "AkittyMCPTests", dependencies: ["AkittyMCP", "AgentIPC", .product(name: "MCP", package: "swift-sdk")]),
-        .testTarget(name: "AkittyKitTests", dependencies: ["AkittyKit", "AgentIPC", .product(name: "MCP", package: "swift-sdk")])
+        .testTarget(name: "AkittyKitTests", dependencies: ["AkittyKit", "AgentIPC", .product(name: "MCP", package: "swift-sdk")],
+                    swiftSettings: siriPreview)
     ], swiftLanguageModes: [.v5]
 )

@@ -83,7 +83,7 @@ The `xcode-27` image can provide the 27.3 SDK on macOS 27.0–27.2. On those
 hosts CI targets 27.0 for XCTest and the private App Intents fixture so Swift
 can check API availability at runtime. Packaging always targets 27.3.
 Run the full gate and both intent checks on macOS 27.3 or later before release
-to exercise the Siri tool conformances on a supported system.
+on a supported system.
 
 The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
 This uses the private test app's own windows and a temporary shell to call

@@ -31,19 +31,26 @@ enum HelpLinks {
 /// Settings → Remote Control: which address new shares use, then the cloudflared copy that serves it.
 /// Changes apply at once; they do not use Settings' Apply button.
 @MainActor struct RemoteControlSettingsView: View {
+    @Observable final class TunnelDraft {
+        var editing = false
+        var hostname = ""
+        var token = ""
+        var error = ""
+        var savedHostname: String?
+    }
+
+    @Bindable var draft: TunnelDraft
     @ObservedObject var manager: CloudflaredManager
     @ObservedObject var named: RemoteNamedTunnelSettings
     @ObservedObject var setup: RemoteTunnelSetup
     @State private var confirmRemove = false
     @State private var removalError = ""
     @State private var shareActive = false
-    @State private var editingNamed = false
-    @State private var namedHostname = ""
-    @State private var namedToken = ""
-    @State private var namedError = ""
     @State private var confirmRemoveNamed = false
 
-    init(manager: CloudflaredManager? = nil, named: RemoteNamedTunnelSettings? = nil, setup: RemoteTunnelSetup? = nil) {
+    init(manager: CloudflaredManager? = nil, named: RemoteNamedTunnelSettings? = nil, setup: RemoteTunnelSetup? = nil,
+         draft: TunnelDraft = TunnelDraft()) {
+        self.draft = draft
         _manager = ObservedObject(wrappedValue: manager ?? .shared)
         _named = ObservedObject(wrappedValue: named ?? .shared)
         _setup = ObservedObject(wrappedValue: setup ?? .shared)
@@ -65,8 +72,8 @@ enum HelpLinks {
     private var downloadMegabytes: Int { max(1, Int(CloudflaredRelease.pinned.size / 1_000_000)) }
 
     private var namedSaveDisabled: Bool {
-        namedHostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || (named.hostname == nil && namedToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        draft.hostname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || (named.hostname == nil && draft.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
     private var namedTokenPrompt: String {
         named.hostname == nil ? "Paste the token or the install command" : "Leave empty to keep the saved token"
@@ -104,8 +111,12 @@ enum HelpLinks {
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
                 if (note.object as? NSWindow)?.windowController is PreferencesWindow { reload() }
             }
-            .onChange(of: named.hostname) { _, _ in
-                editingNamed = false
+            // A different window may have changed the saved tunnel while this page was closed.
+            .onChange(of: named.hostname, initial: true) { _, hostname in
+                if hostname != draft.savedHostname {
+                    cancelNamed()
+                    draft.savedHostname = hostname
+                }
             }
     }
 
@@ -186,7 +197,7 @@ enum HelpLinks {
 
     private var addressSection: some View {
         Section("Phone Address") {
-            if let hostname = named.hostname, !editingNamed {
+            if let hostname = named.hostname, !draft.editing {
                 Picker("New shares use", selection: $named.usesOwnAddress) {
                     Text(hostname).tag(true)
                     Text("Temporary address").tag(false)
@@ -218,13 +229,13 @@ enum HelpLinks {
                     .accessibilityIdentifier("remote-control-temporary-address")
                 Text(Self.temporaryDetail).font(.caption).foregroundStyle(.secondary)
                 setupControls
-                DisclosureGroup("Use an Existing Tunnel", isExpanded: $editingNamed) {
+                DisclosureGroup("Use an Existing Tunnel", isExpanded: $draft.editing) {
                     manualTunnelFields
                 }
                 .accessibilityIdentifier("remote-control-named-manual")
             }
-            if !namedError.isEmpty {
-                Text(namedError).font(.caption).foregroundStyle(.red)
+            if !draft.error.isEmpty {
+                Text(draft.error).font(.caption).foregroundStyle(.red)
                     .accessibilityIdentifier("remote-control-named-error")
             }
         }
@@ -275,9 +286,9 @@ enum HelpLinks {
 
     private var manualTunnelFields: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Host name", text: $namedHostname, prompt: Text("terminal.example.com"))
+            TextField("Host name", text: $draft.hostname, prompt: Text("terminal.example.com"))
                 .accessibilityIdentifier("remote-control-named-host")
-            SecureField("Tunnel token", text: $namedToken, prompt: Text(namedTokenPrompt))
+            SecureField("Tunnel token", text: $draft.token, prompt: Text(namedTokenPrompt))
                 .accessibilityIdentifier("remote-control-named-token")
             namedServiceURL
             HStack {
@@ -347,38 +358,38 @@ enum HelpLinks {
 
     private func saveNamed() {
         do {
-            try named.save(hostname: namedHostname, token: namedToken)
-            namedToken = ""
-            editingNamed = false
-            namedError = ""
+            try named.save(hostname: draft.hostname, token: draft.token)
+            draft.token = ""
+            draft.editing = false
+            draft.error = ""
         } catch {
-            namedError = error.localizedDescription
+            draft.error = error.localizedDescription
         }
     }
 
     private func beginChangeNamed() {
-        namedHostname = named.hostname ?? ""
-        namedToken = ""
-        namedError = ""
-        editingNamed = true
+        draft.hostname = named.hostname ?? ""
+        draft.token = ""
+        draft.error = ""
+        draft.editing = true
     }
 
     private func cancelNamed() {
-        editingNamed = false
-        namedHostname = named.hostname ?? ""
-        namedToken = ""
-        namedError = ""
+        draft.editing = false
+        draft.hostname = named.hostname ?? ""
+        draft.token = ""
+        draft.error = ""
     }
 
     private func removeNamed() {
         do {
             try named.remove()
-            namedHostname = ""
-            namedToken = ""
-            namedError = ""
-            editingNamed = false
+            draft.hostname = ""
+            draft.token = ""
+            draft.error = ""
+            draft.editing = false
         } catch {
-            namedError = error.localizedDescription
+            draft.error = error.localizedDescription
         }
     }
 }

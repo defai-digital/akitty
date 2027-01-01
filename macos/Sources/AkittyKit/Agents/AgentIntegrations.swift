@@ -196,19 +196,24 @@ enum AgentRequestsLaunchSetting {
         var hooksPath: String?
         var lastReport: String?
     }
+    // The sidebar rebuilds this form on each visit. Keep edits in the Settings window.
+    @Observable final class Draft {
+        var trustedName = ""
+        var selectedCLI = "claude-code"
+        var quickStartMessage = ""
+    }
+
     let defaults: UserDefaults
+    @Bindable var draft = Draft()
     @State private var rows: [String: Row] = [:]
     @State private var message = ""
     @State private var requestsAtLaunch = false
     @State private var requestsOn = false
-    @State private var trustedName = ""
     @State private var trustedClients: [TrustedAgents.Client] = []
     @State private var confirmTrust = false
     @State private var trustNotice = ""
     @State private var savedApprovalCount = 0
     @State private var confirmClearApprovals = false
-    @State private var selectedCLI = "claude-code"
-    @State private var quickStartMessage = ""
 
     private var app: AkittyApplication? { NSApp.delegate as? AkittyApplication }
     private var companion: String? { AgentCLI.bundledCompanion }
@@ -246,9 +251,9 @@ enum AgentRequestsLaunchSetting {
                     }
                 }
                 HStack {
-                    TextField("Client name", text: $trustedName)
+                    TextField("Client name", text: $draft.trustedName)
                     Button("Trust Client…") { confirmTrust = true }
-                        .disabled(trustedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app == nil)
+                        .disabled(draft.trustedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || app == nil)
                 }
                 .alert("Trust this client?", isPresented: $confirmTrust) {
                     Button("Cancel", role: .cancel) {}
@@ -299,14 +304,14 @@ enum AgentRequestsLaunchSetting {
     }
 
     private var quickStart: some View {
-        let cli = AgentCLI.all.first { $0.id == selectedCLI } ?? AgentCLI.all[0]
+        let cli = AgentCLI.all.first { $0.id == draft.selectedCLI } ?? AgentCLI.all[0]
         let row = rows[cli.id] ?? Row()
         return Section("Quick Start") {
-            Picker("Agent", selection: $selectedCLI) {
+            Picker("Agent", selection: $draft.selectedCLI) {
                 ForEach(AgentCLI.all) { agent in Text(agent.name).tag(agent.id) }
             }
             .accessibilityLabel("Agent")
-            .onChange(of: selectedCLI) { _, _ in quickStartMessage = "" }
+            .onChange(of: draft.selectedCLI) { _, _ in draft.quickStartMessage = "" }
             if let path = row.installation?.path {
                 let ready = row.hooks == .installed && requestsOn
                 LabeledContent("Integration", value: describe(row.hooks))
@@ -330,7 +335,7 @@ enum AgentRequestsLaunchSetting {
                 Button("Install \(cli.name)…") { NSWorkspace.shared.open(cli.installURL) }
                 Button("Check Again") { refresh() }
             }
-            if !quickStartMessage.isEmpty { Text(quickStartMessage).font(.caption).foregroundStyle(.secondary) }
+            if !draft.quickStartMessage.isEmpty { Text(draft.quickStartMessage).font(.caption).foregroundStyle(.secondary) }
         }
     }
 
@@ -344,8 +349,8 @@ enum AgentRequestsLaunchSetting {
             let window = try app.createTerminalWindow(directory: directory, profile: source?.profileID)
             guard let terminal = window.active else { throw AkittyError.core("The agent terminal could not be opened.") }
             try app.launchAgentCLI(path, in: terminal)
-            quickStartMessage = "Complete any sign-in or setup prompts in the new terminal."
-        } catch { quickStartMessage = error.localizedDescription }
+            draft.quickStartMessage = "Complete any sign-in or setup prompts in the new terminal."
+        } catch { draft.quickStartMessage = error.localizedDescription }
     }
 
     private func refreshTrustedClients() { trustedClients = app?.agentRequests.trustedClients ?? [] }
@@ -354,7 +359,7 @@ enum AgentRequestsLaunchSetting {
     private func trustClient() {
         guard let service = app?.agentRequests else { return }
         do {
-            let enrollment = try service.enrollTrustedClient(name: trustedName)
+            let enrollment = try service.enrollTrustedClient(name: draft.trustedName)
             let pasteboard = NSPasteboard.general
             let item = NSPasteboardItem()
             item.setString(enrollment.token, forType: .string)
@@ -372,7 +377,7 @@ enum AgentRequestsLaunchSetting {
                 if pasteboard.changeCount == change { pasteboard.clearContents() }
             }
             trustNotice = "Token copied. AkiTTY clears it from the clipboard after one minute."
-            trustedName = ""
+            draft.trustedName = ""
             message = ""
         } catch {
             trustNotice = ""

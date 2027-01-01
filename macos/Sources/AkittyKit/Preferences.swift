@@ -258,8 +258,26 @@ struct PreferencesDraft {
     }
 }
 
-enum SettingsTab: Hashable { case appearance, profiles, sessions, sound, keyboard, agents, remoteControl, updates }
-/// Lets the app open Settings on a given tab (Edit Profiles… in the profile menus).
+enum SettingsTab: String, CaseIterable {
+    case appearance = "Appearance", profiles = "Profiles", sessions = "Sessions"
+    case sound = "Sound", keyboard = "Keyboard", siri = "Siri", agents = "Agents"
+    case remoteControl = "Remote Control", updates = "Updates"
+
+    var symbol: String {
+        switch self {
+        case .appearance: "paintpalette"
+        case .profiles: "person.crop.rectangle"
+        case .sessions: "terminal"
+        case .sound: "speaker.wave.2"
+        case .keyboard: "keyboard"
+        case .siri: "waveform"
+        case .agents: "person.2"
+        case .remoteControl: "iphone"
+        case .updates: "arrow.triangle.2.circlepath"
+        }
+    }
+}
+
 @MainActor final class SettingsNavigation: ObservableObject { @Published var tab = SettingsTab.appearance }
 
 struct SettingsFontChoices {
@@ -271,6 +289,8 @@ struct SettingsFontChoices {
     @State private var state: PreferencesDraft
     @State private var error = ""
     @State private var selectedProfile: UUID?
+    @State private var agentDraft = AgentIntegrationsView.Draft()
+    @State private var tunnelDraft = RemoteControlSettingsView.TunnelDraft()
     @ObservedObject var navigation: SettingsNavigation
     let updater: UpdateController
     let defaults: UserDefaults
@@ -319,7 +339,7 @@ struct SettingsFontChoices {
                 Button("Choose…") {
                     let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
                     if panel.runModal() == .OK { profile.wrappedValue.directory = panel.url?.path ?? "" }
-                }
+                }.accessibilityLabel("Choose profile starting directory")
             }
             Stepper("Scrollback: \(profile.wrappedValue.scrollback) lines", value: profile.scrollback, in: 0...20000, step: 1000)
         }.formStyle(.grouped)
@@ -350,7 +370,7 @@ struct SettingsFontChoices {
                     Text(state.draft.profiles.isEmpty ? "No profiles yet. Add one to keep different fonts, colours and shells for different projects." : "Select a profile to edit it.")
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                Text("Open one with Shell → New Window/Tab with Profile. Tabs and splits keep the profile of the pane they open from. Settings not listed here follow the other tabs.")
+                Text("Open one with Shell → New Window/Tab with Profile. Tabs and splits keep the profile of the pane they open from. Other options use your defaults.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }.padding()
@@ -383,144 +403,175 @@ struct SettingsFontChoices {
         } else { profile = TerminalProfile(name: state.draft.unusedProfileName(), from: state.draft) }
         state.draft.profiles.append(profile); selectedProfile = profile.id
     }
+    @ViewBuilder private var detail: some View {
+        switch navigation.tab {
+        case .appearance:
+            Form {
+                Section("Text and Colours") {
+                    Picker("Font", selection: $state.draft.fontName) { ForEach(fontChoices, id: \.self) { Text($0) } }
+                    Picker("CJK font", selection: $state.draft.cjkFont) {
+                        Text("Automatic").tag("")
+                        ForEach(cjkChoices, id: \.self) { Text($0).tag($0) }
+                    }
+                    Text("Chinese, Japanese and Korean text. Automatic follows your system language.").font(.caption).foregroundStyle(.secondary)
+                    Stepper("Font size: \(Int(draft.fontSize)) pt", value: $state.draft.fontSize, in: 9...36)
+                    Text("Applies to open terminals. ⌘+ and ⌘− adjust an individual pane.").font(.caption).foregroundStyle(.secondary)
+                    Picker("Colours", selection: $state.draft.theme) { ForEach(TerminalTheme.all) { Text($0.name).tag($0.id) } }
+                        .accessibilityIdentifier("default-theme")
+                    Picker("Cursor", selection: $state.draft.cursorStyle) { ForEach(CursorStyle.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    Text("Programs can still change colours while they run. Panes opened with a profile use the profile's choices.").font(.caption).foregroundStyle(.secondary)
+                }
+            }.formStyle(.grouped)
+        case .profiles:
+            profilesTab
+        case .sessions:
+            Form {
+                Section("Clipboard") {
+                    Toggle("Confirm multiline and control-character pastes", isOn: $state.draft.confirmPaste)
+                        .accessibilityIdentifier("confirm-paste")
+                    Text("Applies to open terminals. Turn this on to restore confirmation after choosing Don't ask again.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Ask before programs copy to the clipboard", isOn: $state.draft.confirmClipboardWrite)
+                        .accessibilityIdentifier("confirm-clipboard-write")
+                    Text("Programs copy with OSC 52. When off, copies happen silently and the status bar notes them. Programs can never read the clipboard.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("New Terminals") {
+                    Toggle("Shell integration (bash and zsh)", isOn: $state.draft.shellIntegration)
+                    Text("Records command boundaries, exit status and working directories in new terminals. Does not modify startup files. Other shells start normally.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Command history on Tab and Up/Down (zsh)", isOn: $state.draft.folderHistory)
+                        .disabled(!draft.shellIntegration)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Type the start of a command, then Tab lists the five most recent matches, this folder's first. Commands starting with a space are not saved.").font(.caption).foregroundStyle(.secondary)
+                        Button("Clear History") {
+                            do { try TerminalPreferences.clearFolderHistory(); error = "" }
+                            catch { self.error = error.localizedDescription }
+                        }
+                            .help("Delete the saved command history")
+                            .accessibilityIdentifier("clear-folder-history")
+                    }
+                    TextField("Shell", text: $state.draft.shell, prompt: Text("Default login shell"))
+                    HStack {
+                        TextField("Starting directory", text: $state.draft.directory, prompt: Text("Home directory"))
+                            .accessibilityIdentifier("starting-directory")
+                        Button("Clear") { draft.directory = "" }
+                            .disabled(draft.directory.isEmpty)
+                            .help("Use your home directory for new terminals")
+                            .accessibilityLabel("Clear starting directory")
+                            .accessibilityIdentifier("clear-starting-directory")
+                        Button("Choose…") {
+                            let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+                            if panel.runModal() == .OK { draft.directory = panel.url?.path ?? "" }
+                        }.accessibilityLabel("Choose starting directory")
+                    }
+                    Stepper("Scrollback: \(draft.scrollback) lines", value: $state.draft.scrollback, in: 0...20000, step: 1000)
+                    Text("Shell, directory and scrollback changes apply to new tabs and splits.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Performance") {
+                    Picker("Terminal throughput", selection: $state.draft.throughput) {
+                        ForEach(TerminalThroughput.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }.pickerStyle(.segmented)
+                        .accessibilityIdentifier("terminal-throughput")
+                    Text("Ultra finishes heavy output sooner and with less CPU when three or more panes print at once. Other panes may redraw a few milliseconds later meanwhile. One or two busy panes run no faster. Applies to open terminals, but not to persistent workspaces.").font(.caption).foregroundStyle(.secondary)
+                }
+            }.formStyle(.grouped)
+        case .sound:
+            soundTab
+        case .keyboard:
+            Form {
+                Section("Quick Terminal") {
+                    Toggle("Enable global quick terminal", isOn: $state.draft.quickTerminal)
+                    Picker("Shortcut", selection: $state.draft.quickShortcut) {
+                        ForEach(0..<GlobalShortcut.names.count, id: \.self) { Text(GlobalShortcut.names[$0]).tag($0) }
+                    }.disabled(!draft.quickTerminal)
+                    Text("Enable Quick Terminal to choose a shortcut. It opens on the display under the pointer and keeps running when hidden.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Terminal Behaviour") {
+                    Toggle("Use Option as Alt", isOn: $state.draft.optionAsAlt)
+                    Text("Sends Escape-prefixed keys to terminal apps. Leave off to type accented characters using Option.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Allow programs to set the status bar", isOn: $state.draft.programChrome)
+                    Text("Programs can show a status line, progress, and a small mark on their tab while they work. Turning this off ignores their updates.").font(.caption).foregroundStyle(.secondary)
+                }
+            }.formStyle(.grouped)
+        case .siri:
+            SiriSettingsView()
+        case .agents:
+            AgentIntegrationsView(defaults: defaults, draft: agentDraft)
+        case .remoteControl:
+            RemoteControlSettingsView(draft: tunnelDraft)
+        case .updates:
+            Form {
+                Section("Software Updates") {
+                    Toggle("Check for updates automatically", isOn: $state.automaticChecks)
+                    Text("Available updates appear in the title bar. Downloads and restarts require your action.").font(.caption).foregroundStyle(.secondary)
+                    Button("Check for Updates…") { updater.checkForUpdates(nil) }
+                }
+            }.formStyle(.grouped)
+        }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            TabView(selection: $navigation.tab) {
-                Form {
-                    Section("Appearance") {
-                        Picker("Font", selection: $state.draft.fontName) { ForEach(fontChoices, id: \.self) { Text($0) } }
-                        Picker("CJK font", selection: $state.draft.cjkFont) {
-                            Text("Automatic").tag("")
-                            ForEach(cjkChoices, id: \.self) { Text($0).tag($0) }
-                        }
-                        Text("Chinese, Japanese and Korean text. Automatic follows your system language.").font(.caption).foregroundStyle(.secondary)
-                        Stepper("Font size: \(Int(draft.fontSize)) pt", value: $state.draft.fontSize, in: 9...36)
-                        Text("Applies to open terminals. ⌘+ and ⌘− adjust an individual pane.").font(.caption).foregroundStyle(.secondary)
-                        Picker("Colours", selection: $state.draft.theme) { ForEach(TerminalTheme.all) { Text($0.name).tag($0.id) } }
-                            .accessibilityIdentifier("default-theme")
-                        Picker("Cursor", selection: $state.draft.cursorStyle) { ForEach(CursorStyle.allCases, id: \.self) { Text($0.title).tag($0) } }
-                        Text("Programs can still change colours while they run. Panes opened with a profile use the profile's choices.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.formStyle(.grouped)
-                    .tabItem { Text("Appearance") }.tag(SettingsTab.appearance)
-                profilesTab
-                    .tabItem { Text("Profiles") }.tag(SettingsTab.profiles)
-                Form {
-                    Section("Clipboard") {
-                        Toggle("Confirm multiline and control-character pastes", isOn: $state.draft.confirmPaste)
-                            .accessibilityIdentifier("confirm-paste")
-                        Text("Applies to open terminals. Turn this on to restore confirmation after choosing Don't ask again.").font(.caption).foregroundStyle(.secondary)
-                        Toggle("Ask before programs copy to the clipboard", isOn: $state.draft.confirmClipboardWrite)
-                            .accessibilityIdentifier("confirm-clipboard-write")
-                        Text("Programs copy with OSC 52. When off, copies happen silently and the status bar notes them. Programs can never read the clipboard.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Section("New Terminals") {
-                        Toggle("Shell integration (bash and zsh)", isOn: $state.draft.shellIntegration)
-                        Text("Records command boundaries, exit status and working directories in new terminals. Does not modify startup files. Other shells start normally.").font(.caption).foregroundStyle(.secondary)
-                        Toggle("Command history on Tab and Up/Down (zsh)", isOn: $state.draft.folderHistory)
-                            .disabled(!draft.shellIntegration)
-                        HStack {
-                            Text("Type the start of a command, then Tab lists the five most recent matches, this folder's first. Commands starting with a space are not saved.").font(.caption).foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Clear History") {
-                                do { try TerminalPreferences.clearFolderHistory(); error = "" }
-                                catch { self.error = error.localizedDescription }
-                            }
-                                .help("Delete the saved command history")
-                                .accessibilityIdentifier("clear-folder-history")
-                        }
-                        TextField("Shell", text: $state.draft.shell, prompt: Text("Default login shell"))
-                        HStack {
-                            TextField("Starting directory", text: $state.draft.directory, prompt: Text("Home directory"))
-                                .accessibilityIdentifier("starting-directory")
-                            Button("Clear") { draft.directory = "" }
-                                .disabled(draft.directory.isEmpty)
-                                .help("Use your home directory for new terminals")
-                                .accessibilityIdentifier("clear-starting-directory")
-                            Button("Choose…") {
-                                let panel = NSOpenPanel(); panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
-                                if panel.runModal() == .OK { draft.directory = panel.url?.path ?? "" }
-                            }
-                        }
-                        Stepper("Scrollback: \(draft.scrollback) lines", value: $state.draft.scrollback, in: 0...20000, step: 1000)
-                        Text("Shell, directory and scrollback changes apply to new tabs and splits.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Section("Performance") {
-                        Picker("Terminal throughput", selection: $state.draft.throughput) {
-                            ForEach(TerminalThroughput.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }.pickerStyle(.segmented)
-                            .accessibilityIdentifier("terminal-throughput")
-                        Text("Ultra finishes heavy output sooner and with less CPU when three or more panes print at once. Other panes may redraw a few milliseconds later meanwhile. One or two busy panes run no faster. Applies to open terminals, but not to persistent workspaces.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.formStyle(.grouped)
-                    .tabItem { Text("Sessions") }.tag(SettingsTab.sessions)
-                soundTab
-                    .tabItem { Text("Sound") }.tag(SettingsTab.sound)
-                Form {
-                    Section("Quick Terminal") {
-                        Toggle("Enable global quick terminal", isOn: $state.draft.quickTerminal)
-                        Picker("Shortcut", selection: $state.draft.quickShortcut) {
-                            ForEach(0..<GlobalShortcut.names.count, id: \.self) { Text(GlobalShortcut.names[$0]).tag($0) }
-                        }.disabled(!draft.quickTerminal)
-                        Text("Toggle a persistent terminal on the pointer’s display. Hiding keeps its processes running.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Section("Keyboard") {
-                        Toggle("Use Option as Alt", isOn: $state.draft.optionAsAlt)
-                        Text("Sends Escape-prefixed keys to terminal apps. Leave off to type accented characters using Option.").font(.caption).foregroundStyle(.secondary)
-                        Toggle("Allow programs to set the status bar", isOn: $state.draft.programChrome)
-                        Text("Programs can show a status line, progress, and a small mark on their tab while they work. Turning this off ignores their updates.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.formStyle(.grouped)
-                    .tabItem { Text("Keyboard") }.tag(SettingsTab.keyboard)
-                AgentIntegrationsView(defaults: defaults)
-                    .tabItem { Text("Agents") }.tag(SettingsTab.agents)
-                RemoteControlSettingsView()
-                    .tabItem { Text("Remote Control") }.tag(SettingsTab.remoteControl)
-                Form {
-                    Section("Updates") {
-                        Toggle("Check for updates automatically", isOn: $state.automaticChecks)
-                        Text("Available updates appear in the title bar. Downloads and restarts require your action.").font(.caption).foregroundStyle(.secondary)
-                        Button("Check for Updates…") { updater.checkForUpdates(nil) }
-                    }
-                }.formStyle(.grouped)
-                    .tabItem { Text("Updates") }.tag(SettingsTab.updates)
+        HStack(spacing: 0) {
+            List(selection: Binding<SettingsTab?>(
+                get: { navigation.tab },
+                set: { if let tab = $0 { navigation.tab = tab } }
+            )) {
+                ForEach(SettingsTab.allCases, id: \.self) { tab in
+                    Label(tab.rawValue, systemImage: tab.symbol).tag(tab)
+                }
             }
-                // The default style puts equal-width tabs in the title bar, which collapses all of them
-                // into an overflow button at this window's usual size. Grouped tabs stay visible.
-                .tabViewStyle(.grouped)
-                .padding([.top, .horizontal])
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack {
-                Text(error).foregroundStyle(.red).font(.caption).accessibilityIdentifier("settings-error")
-                Spacer()
-                Button("Apply") {
-                    do {
-                        _ = try draft.validated()
-                        try (NSApp.delegate as? AkittyApplication)?.configureQuickTerminal(draft)
-                        try draft.throughput.apply()
-                        try draft.save(to: defaults); updater.automaticChecks = automaticChecks
-                        state.markSaved(); error = ""
-                    } catch { self.error = error.localizedDescription }
-                }.keyboardShortcut(.defaultAction)
-                    .disabled(!hasChanges)
-                    .accessibilityIdentifier("apply-preferences")
-            }.padding()
-        }.frame(minWidth: 740, minHeight: 420) // Eight tab titles fit in 740 points.
-            .onReceive(NotificationCenter.default.publisher(for: .terminalPreferencesChanged)) { _ in
-                let current = TerminalPreferences.load(from: defaults)
-                state.mergePasteConfirmation(current.confirmPaste)
-                state.mergeClipboardWriteConfirmation(current.confirmClipboardWrite)
+            .listStyle(.sidebar)
+            .accessibilityLabel("Settings categories")
+            .frame(width: 176)
+            Divider()
+            VStack(spacing: 0) {
+                Text(navigation.tab == .siri ? "Siri and Shortcuts" : navigation.tab.rawValue)
+                    .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 16)
+                detail.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if hasChanges || !error.isEmpty {
+                    Divider()
+                    HStack {
+                        if !error.isEmpty {
+                            Text(error).foregroundStyle(.red).font(.caption).accessibilityIdentifier("settings-error")
+                            Button("Dismiss") { error = "" }.accessibilityLabel("Dismiss settings error")
+                        } else if hasChanges {
+                            Text("Unsaved changes").foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Apply") {
+                            do {
+                                _ = try draft.validated()
+                                try (NSApp.delegate as? AkittyApplication)?.configureQuickTerminal(draft)
+                                try draft.throughput.apply()
+                                try draft.save(to: defaults); updater.automaticChecks = automaticChecks
+                                state.markSaved(); error = ""
+                            } catch { self.error = error.localizedDescription }
+                        }.keyboardShortcut(.defaultAction)
+                            .disabled(!hasChanges)
+                            .accessibilityIdentifier("apply-preferences")
+                    }.padding(12)
+                }
             }
+        }
+        .frame(minWidth: PreferencesWindow.minimumSize.width, minHeight: PreferencesWindow.minimumSize.height)
+        .background(.background)
+        .onReceive(NotificationCenter.default.publisher(for: .terminalPreferencesChanged)) { _ in
+            let current = TerminalPreferences.load(from: defaults)
+            state.mergePasteConfirmation(current.confirmPaste)
+            state.mergeClipboardWriteConfirmation(current.confirmClipboardWrite)
+        }
     }
 }
 
 @MainActor final class PreferencesWindow: NSWindowController {
+    static let minimumSize = NSSize(width: 740, height: 420)
     private let navigation = SettingsNavigation()
+    var selectedTab: SettingsTab { navigation.tab }
     func select(_ tab: SettingsTab) { navigation.tab = tab }
     init(updater: UpdateController, defaults: UserDefaults = .standard, fonts: SettingsFontChoices? = nil) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 560), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 620), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Settings"; window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 740, height: 420)
+        window.contentMinSize = Self.minimumSize
         let host = NSHostingController(rootView: PreferencesView(updater: updater, defaults: defaults, navigation: navigation, fonts: fonts))
         // Prefer the window's content size so Forms receive a bounded height and scroll, instead of
         // growing to their ideal size and clipping in the window.

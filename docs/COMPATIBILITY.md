@@ -220,8 +220,8 @@ scripts/check-macos-target.sh 27.2
 scripts/check-macos-target.sh 27.3
 ```
 
-Version 3.1.0 raised the minimum from 27.2 to 27.3 for Siri tools. The results
-below predate that change.
+Version 3.1.0 raised the minimum from 27.2 to 27.3. The results below
+predate that change.
 
 On 2026-12-17 UTC at `85e7c47`, targets 26.0, 27.0 and 27.2 built on Apple Silicon
 with Xcode 27.3 and macOS 27.2.1. Each produced the requested minimum for

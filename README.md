@@ -230,13 +230,16 @@ use for the agents and the workspace daemon.
 
 ## Siri and Shortcuts
 
+Choose **Siri → Open Siri in System Settings…** to turn on Siri.
+Open **Settings → Siri** for example phrases you can copy.
+
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**
 The Mac app includes ten default App Shortcuts for opening folders, managing
 ordinary terminals and requesting a command for review. Two more actions wait
-for a shell's idle prompt and take input back from an agent. On macOS 27.3,
-all of these except taking input back are also marked as tools for Siri. Four more Swift App
+for a shell's idle prompt and take input back from an agent. Say the
+listed English phrases to Siri. Requests in your own words are not supported. Four more Swift App
 Intents work with local and SSH workspaces. Choose
-**Help → Siri and Shortcuts…** to see all 16 actions, try
+**Siri → Siri and Shortcuts Guide…** to see all 16 actions, try
 English phrases and open the Shortcuts app. If two terminals have the same
 title, search for the full **Pane Location**, such as
 **Window 1, Tab 2, Pane 1**. Pass the selected pane to the next action.

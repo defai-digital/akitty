@@ -6,6 +6,43 @@ import XCTest
 @testable import AkittyKit
 
 final class SiriIntentTests: XCTestCase {
+    @MainActor func testSiriMenuOpensTheSiriPageInTheExistingSettingsWindow() throws {
+        _ = NSApplication.shared
+        let previous = NSApp.mainMenu, previousHelp = NSApp.helpMenu
+        let app = AkittyApplication()
+        defer {
+            app.settingsWindow?.close()
+            NSApp.mainMenu = previous
+            NSApp.helpMenu = previousHelp
+        }
+        app.makeMenu()
+        let menu = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Siri" })
+        let item = try XCTUnwrap(menu.item(withTitle: "Siri and Shortcuts…"))
+        XCTAssertTrue(item.target === app)
+        app.showSettings(tab: .sound)
+        let settings = try XCTUnwrap(app.settingsWindow)
+        XCTAssertEqual(settings.selectedTab, .sound)
+        XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
+        XCTAssertTrue(app.settingsWindow === settings)
+        XCTAssertEqual(settings.selectedTab, .siri)
+        XCTAssertEqual(menu.item(withTitle: "Open Shortcuts")?.action, #selector(AkittyApplication.openShortcuts(_:)))
+        XCTAssertEqual(menu.item(withTitle: "Open Siri in System Settings…")?.action, #selector(AkittyApplication.openSiriSettings(_:)))
+        XCTAssertNotNil(NSWorkspace.shared.urlForApplication(toOpen: AkittyApplication.siriSettingsURL))
+        XCTAssertTrue(app.windows.isEmpty)
+    }
+
+    @MainActor func testSiriSettingsReportsOnlyOtherRegisteredCopies() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appendingPathComponent("Akitty.app"), other = root.appendingPathComponent("old/Akitty.app")
+        for url in [current, other] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        let link = root.appendingPathComponent("Link.app")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: current)
+        XCTAssertEqual(SiriSettingsView.otherCopies(identifier: "test", current: current) { _ in [current, link, other] }, [other])
+        XCTAssertEqual(SiriSettingsView.otherCopies(identifier: "test", current: current) { _ in [current] }, [])
+        XCTAssertEqual(SiriSettingsView.otherCopies(identifier: nil, current: current) { _ in [other] }, [])
+    }
+
     @MainActor func testHelpGuideReusesOneWindowWithoutOpeningAnyTerminals() throws {
         _ = NSApplication.shared
         let previous = NSApp.mainMenu, previousHelp = NSApp.helpMenu
@@ -18,7 +55,11 @@ final class SiriIntentTests: XCTestCase {
         app.makeMenu()
         let help = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Help" })
         XCTAssertTrue(help === NSApp.helpMenu)
-        let item = try XCTUnwrap(help.item(withTitle: "Siri and Shortcuts…"))
+        let item = try XCTUnwrap(help.item(withTitle: "Siri and Shortcuts Guide…"))
+        let siri = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Siri" })
+        let guideItem = try XCTUnwrap(siri.item(withTitle: "Siri and Shortcuts Guide…"))
+        XCTAssertTrue(guideItem.target === app)
+        XCTAssertEqual(guideItem.action, item.action)
         XCTAssertTrue(item.target === app)
         XCTAssertNil(app.shortcutsGuide)
         let action = try XCTUnwrap(item.action)
@@ -30,11 +71,15 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertGreaterThan(window.contentView?.bounds.height ?? 0, window.contentMinSize.height)
         guide.close()
         XCTAssertFalse(window.isVisible)
-        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
+        XCTAssertTrue(NSApp.sendAction(action, to: guideItem.target, from: guideItem))
         XCTAssertTrue(app.shortcutsGuide?.window === window)
         XCTAssertTrue(window.isVisible)
         XCTAssertTrue(app.windows.isEmpty)
         let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.automation + ShortcutGuideEntry.workspaces
+        XCTAssertEqual(ShortcutGuideEntry.examples.count, 3)
+        XCTAssertTrue(ShortcutGuideEntry.examples.allSatisfy { entry in
+            ShortcutGuideEntry.terminals.contains { $0.id == entry.id && $0.example == entry.example }
+        })
         XCTAssertEqual(ShortcutGuideEntry.terminals.count, 10)
         XCTAssertEqual(ShortcutGuideEntry.automation.count, 2)
         XCTAssertEqual(ShortcutGuideEntry.workspaces.count, 4)
@@ -730,7 +775,8 @@ final class SiriIntentTests: XCTestCase {
         catch { XCTAssertTrue(error.localizedDescription.contains("no longer open")) }
     }
 
-    @MainActor func testSiriToolsExcludeWorkspacesAndUnconfirmedReclaim() {
+    /// One tool is enough for Apple to take all ten App Shortcut phrases away from Siri.
+    @MainActor func testOnlyAPreviewBuildOffersSiriToolsAndNeverForWorkspacesOrReclaim() {
         let tools: [any AppIntent.Type] = [
             NewTerminalIntent.self, OpenFolderInTerminalIntent.self, NewTerminalTabIntent.self, SplitTerminalPaneIntent.self,
             ShowQuickTerminalIntent.self, ShowAgentOverviewIntent.self, ListTerminalsIntent.self, GetTerminalStatusIntent.self,
@@ -738,8 +784,13 @@ final class SiriIntentTests: XCTestCase {
         ]
         // The guard keeps the lower-target build check compiling. The app itself requires 27.3.
         guard #available(macOS 27.3, *) else { return }
+        #if AKITTY_SIRI_PREVIEW
+        let preview = true
+        #else
+        let preview = false
+        #endif
         for tool in tools {
-            XCTAssertTrue(tool is any ToolIntent.Type, "\(tool)")
+            XCTAssertEqual(tool is any ToolIntent.Type, preview, "\(tool)")
             XCTAssertEqual(tool.authenticationPolicy, .requiresLocalDeviceAuthentication, "\(tool)")
         }
         let excluded: [any AppIntent.Type] = [ReclaimTerminalControlIntent.self, AttachWorkspaceIntent.self, ListWorkspacePanesIntent.self,

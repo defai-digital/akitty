@@ -430,7 +430,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     @objc func stopRemoteControl(_ sender: Any?) { remoteControl.stopActive() }
     @objc func stopAllSharing(_ sender: Any?) { remoteControl.stop() }
     @objc func stopRemoteControlFromDock(_ sender: Any?) { remoteControl.stop() }
-    private var settingsWindow: PreferencesWindow?
+    private(set) var settingsWindow: PreferencesWindow?
     private(set) var shortcutsGuide: ShortcutsGuideWindow?
     /// Reads the current handler for a type. Tests replace this; the menu action still changes the real handler.
     var defaultTerminalApplication: (UTType) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }
@@ -986,6 +986,29 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         (NSApp.keyWindow?.windowController as? TerminalWindow)?.showPalette()
     }
     @objc private func settings(_ sender: Any?) { showSettings() }
+    @objc func showSiriSettings(_ sender: Any?) { showSettings(tab: .siri) }
+    @objc func openSiriSettings(_ sender: Any?) {
+        if !NSWorkspace.shared.open(Self.siriSettingsURL) {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t open Siri settings"
+            alert.informativeText = "Open System Settings and search for “Siri” in the sidebar."
+            alert.runModal()
+        }
+    }
+    static let siriSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Siri-Settings.extension")!
+
+    private let shortcutsLauncher = ShortcutsLauncher()
+    @objc func openShortcuts(_ sender: Any?) {
+        Task {
+            await shortcutsLauncher.open()
+            if shortcutsLauncher.openFailed {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t open Shortcuts"
+                alert.informativeText = "Open Shortcuts from the Applications folder and search for AkiTTY."
+                alert.runModal()
+            }
+        }
+    }
     @objc func showShortcutsGuide(_ sender: Any?) {
         let guide = shortcutsGuide ?? ShortcutsGuideWindow()
         shortcutsGuide = guide
@@ -1032,6 +1055,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
     func showSettings(tab: SettingsTab? = nil) {
         if settingsWindow == nil { settingsWindow = PreferencesWindow(updater: updates) }
         if let tab { settingsWindow?.select(tab) }
+        settingsWindow?.window?.deminiaturize(nil)
         settingsWindow?.showWindow(nil); settingsWindow?.window?.makeKeyAndOrderFront(nil)
     }
     private var alertHost: NSWindow? { NSApp.keyWindow ?? windows.first?.window }
@@ -1236,6 +1260,13 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let fullScreen = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.control, .command]
 
+        let siri = menu("Siri")
+        siri.addItem(withTitle: "Siri and Shortcuts…", action: #selector(showSiriSettings(_:)), keyEquivalent: "").target = self
+        siri.addItem(withTitle: "Open Shortcuts", action: #selector(openShortcuts(_:)), keyEquivalent: "").target = self
+        siri.addItem(.separator())
+        siri.addItem(withTitle: "Open Siri in System Settings…", action: #selector(openSiriSettings(_:)), keyEquivalent: "").target = self
+        siri.addItem(withTitle: "Siri and Shortcuts Guide…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
+
         let agent = menu("Agent")
         add(.agentOverview, key: "a", modifiers: [.command, .option], to: agent)
         let nextAgent = agent.addItem(withTitle: "Next Agent Needing Attention", action: #selector(showNextAgentAttention(_:)), keyEquivalent: "a")
@@ -1285,7 +1316,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let userGuide = help.addItem(withTitle: "AkiTTY User Guide", action: #selector(openUserGuide(_:)), keyEquivalent: ""); userGuide.target = self
         let remoteGuide = help.addItem(withTitle: "Remote Control Guide", action: #selector(openRemoteControlGuide(_:)), keyEquivalent: ""); remoteGuide.target = self
         help.addItem(.separator())
-        help.addItem(withTitle: "Siri and Shortcuts…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
+        help.addItem(withTitle: "Siri and Shortcuts Guide…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
         updateRemoteControlItems()
     }

@@ -2,6 +2,7 @@
 """Extract and verify App Intents metadata for the manually assembled app."""
 import argparse
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -41,8 +42,9 @@ ENUMS = {
     "TerminalInputOwner": ["human", "agent", "unknown"],
 }
 ENUM_PROPERTIES = {"readiness": "TerminalReadiness", "inputOwner": "TerminalInputOwner"}
-# macOS 27.3 offers these actions to Siri as tools. Workspace actions and reclaiming input, which
-# revokes an agent's lease without confirmation, stay in Shortcuts.
+# Siri tools are an Apple developer preview that distributed builds cannot use, and adding one makes the
+# App Shortcuts above unavailable to Siri. Only an explicit preview build may register these actions.
+# Workspace actions and reclaiming input, which revokes an agent's lease without confirmation, never do.
 TOOL_PROTOCOL = "com.apple.link.systemProtocol.ToolIntent"
 TOOL_INTENTS = SHORTCUTS | {"WaitForTerminalIdleIntent"}
 SKILLS = {"inspect-terminal-activity", "request-terminal-command"}
@@ -134,7 +136,7 @@ def metadata_bytes(path):
     return data
 
 
-def validate_metadata(path):
+def validate_metadata(path, siri_preview=False):
     data = json.loads(metadata_bytes(path))
     actions = data.get("actions", {})
     # Exact match: an unlisted action would otherwise skip the foreground check below.
@@ -202,9 +204,9 @@ def validate_metadata(path):
         if (action.get("authenticationPolicy") != LOCAL_DEVICE_AUTHENTICATION
                 or action.get("isAuthPolExplicit") is not True or action.get("isDiscoverable") is not True):
             raise ValueError(name + " must be discoverable and require local device authentication")
-        # A workspace action offered as a tool could be chosen without the person building a shortcut.
-        if action.get("systemProtocols", []) != ([TOOL_PROTOCOL] if name in TOOL_INTENTS else []):
-            raise ValueError(name + " has the wrong Siri tool registration. Build with the macOS 27.3 SDK.")
+        # One tool is enough to take every App Shortcut phrase away from Siri.
+        if action.get("systemProtocols", []) != ([TOOL_PROTOCOL] if siri_preview and name in TOOL_INTENTS else []):
+            raise ValueError(name + " has the wrong Siri tool registration for this build")
     if actions["AttachWorkspaceIntent"].get("parameters"):
         raise ValueError("AttachWorkspaceIntent must require the interactive workspace picker")
     validate_parameters(actions)
@@ -238,7 +240,7 @@ def validate_linked_types(data, symbols):
     return types
 
 
-def validate_conformances(data, descriptors):
+def validate_conformances(data, descriptors, siri_preview=False):
     # A linked type alone cannot serve a system request. Check the conformance
     # descriptors too, including the two ways Shortcuts can query each entity.
     def require(module, name, protocol):
@@ -249,8 +251,10 @@ def validate_conformances(data, descriptors):
     require("Akitty", "AkittyShortcuts", "AppShortcutsProvider")
     for name in data["actions"]:
         require("AkittyKit", name, "AppIntent")
-        if name in TOOL_INTENTS:
+        if siri_preview and name in TOOL_INTENTS:
             require("AkittyKit", name, "ToolIntent")
+    if not siri_preview and any(" : AppIntents.ToolIntent in " in item for item in descriptors):
+        raise ValueError("Siri tools are only allowed in a preview build")
     for item in data["enums"]:
         require("AkittyKit", item["identifier"], "AppEnum")
     for name in data["entities"]:
@@ -260,7 +264,7 @@ def validate_conformances(data, descriptors):
         require("AkittyKit", name, "EnumerableEntityQuery")
 
 
-def validate_executable(data, binary):
+def validate_executable(data, binary, siri_preview=False):
     symbols = set(tool_output("xcrun", "nm", "-j", str(binary)).splitlines())
     types = validate_linked_types(data, symbols)
     # A pair of swapped action bindings still has every required descriptor
@@ -272,7 +276,7 @@ def validate_executable(data, binary):
     for index, (qualified, _) in enumerate(types):
         if index >= len(decoded) or decoded[index] != "nominal type descriptor for " + qualified:
             raise ValueError("Unexpected linked Swift type for " + qualified)
-    validate_conformances(data, set(decoded[len(types):]))
+    validate_conformances(data, set(decoded[len(types):]), siri_preview)
 
 
 def tool_output(*args):
@@ -402,8 +406,8 @@ def validate_version(path, generator, binary):
         print("Verified macOS target for Xcode 27.2 App Intents using the linked executable.", file=sys.stderr)
 
 
-def validate_action_files(folder, binary):
-    data = validate_metadata(folder / "extract.actionsdata")
+def validate_action_files(folder, binary, siri_preview=False):
+    data = validate_metadata(folder / "extract.actionsdata", siri_preview)
     validate_version(folder / "version.json", data.get("generator"), binary)
     return data
 
@@ -424,6 +428,11 @@ def validate_skills(path):
             raise ValueError("Compiled Siri skill differs from its source: " + name)
 
 
+def validate_no_skills(folder):
+    if os.path.lexists(folder / "Skills.skillsc"):
+        raise ValueError("Siri app skills are only allowed in a preview build")
+
+
 def compile_skills(folder):
     checker = Path(__file__).with_name("check-siri-skills.py")
     subprocess.run([sys.executable, str(checker), "--bundle", str(SKILLS_BUNDLE)], check=True)
@@ -433,7 +442,7 @@ def compile_skills(folder):
 
 
 def validate_bundle(app):
-    """Recheck a finished bundle without rebuilding, launching or registering it."""
+    """Recheck a finished bundle without rebuilding, launching or registering it. Preview builds always fail."""
     contents = app / "Contents"
     info = plistlib.loads(metadata_bytes(contents / "Info.plist"))
     for key, value in [("CFBundleIdentifier", BUNDLE_ID), ("CFBundleExecutable", "Akitty"),
@@ -444,7 +453,7 @@ def validate_bundle(app):
     binary = contents / "MacOS/Akitty"
     data = validate_action_files(folder, binary)
     validate_training(data, folder / "root.ssu.yaml")
-    validate_skills(folder / "Skills.skillsc")
+    validate_no_skills(folder)
     validate_executable(data, binary)
     return data
 
@@ -479,7 +488,7 @@ def module_sources(directory):
     )
 
 
-def extract(build_dir, configuration, resources, binary):
+def extract(build_dir, configuration, resources, binary, siri_preview=False):
     root = Path(__file__).resolve().parents[1]
     # Swift's build engine emits constants as a supplemental compile output.
     # Restrict discovery to the selected configuration, never another build's
@@ -517,8 +526,8 @@ def extract(build_dir, configuration, resources, binary):
                 command += ["--static-metadata-file-list", str(dependencies)]
             subprocess.run(command, check=True)
             outputs.append(output / "Metadata.appintents/extract.actionsdata")
-        data = validate_action_files(outputs[-1].parent, binary)
-        validate_executable(data, binary)
+        data = validate_action_files(outputs[-1].parent, binary, siri_preview)
+        validate_executable(data, binary, siri_preview)
         # Train/validate Siri phrases against the real bundle identity, just as
         # Xcode does for an app target. Failure must stop packaging before signing.
         subprocess.run([
@@ -527,7 +536,10 @@ def extract(build_dir, configuration, resources, binary):
             "--product-path", str(resources), "--temp-dir-path", str(work / "training"),
         ], check=True)
         validate_training(data, resources / "Metadata.appintents/root.ssu.yaml")
-        compile_skills(resources / "Metadata.appintents")
+        if siri_preview:
+            compile_skills(resources / "Metadata.appintents")
+        else:
+            validate_no_skills(resources / "Metadata.appintents")
 
 
 if __name__ == "__main__":
@@ -537,8 +549,12 @@ if __name__ == "__main__":
     parser.add_argument("--configuration", choices=["debug", "release"])
     parser.add_argument("--resources", type=Path)
     parser.add_argument("--binary", type=Path)
+    parser.add_argument("--siri-preview", action="store_true",
+                        help="Require the Siri tools and app skills of a debug build made with AKITTY_SIRI_PREVIEW=1")
     args = parser.parse_args()
     inputs = (args.build_dir, args.configuration, args.resources, args.binary)
+    if args.siri_preview and args.configuration != "debug":
+        parser.error("--siri-preview is only for debug builds")
     if args.check_bundle:
         if any(inputs):
             parser.error("--check-bundle cannot be combined with build options")
@@ -554,4 +570,4 @@ if __name__ == "__main__":
     elif not all(inputs):
         parser.error("Supply --check-bundle or all four build options")
     else:
-        extract(*inputs)
+        extract(*inputs, siri_preview=args.siri_preview)

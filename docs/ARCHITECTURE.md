@@ -655,10 +655,12 @@ targets use the app instance and session ID even after a tab moves.
 `TerminalReadiness` and `TerminalInputOwner` repeat two of its text properties as
 fixed cases that a shortcut can compare. Two more actions wait for an idle prompt
 and reclaim input. They run in the background and have no App Shortcut because an
-app can declare only ten. All of these except reclaiming adopt `ToolIntent`, so Siri
-in macOS 27.3 can choose them. Reclaiming has no confirmation and could revoke
-an agent's lease by mistake. Two compiled app skills guide that choice. They grant no permission:
-the native approval sheet still decides every command.
+app can declare only ten. Released builds adopt no `ToolIntent`: Apple offers
+tools only to development and internal TestFlight builds, and a single tool makes
+the App Shortcuts unavailable to Siri. `SiriPreviewTools.swift` adds them, with two
+app skills, only when `AKITTY_SIRI_PREVIEW=1`. Reclaiming is never a tool because it has
+no confirmation and could revoke an agent's lease by mistake. Tools and skills grant no
+permission: the native approval sheet still decides every command.
 Four additional App Intents expose workspace panes through
 `WorkspacePaneEntity`. The two types have separate queries and identifier
 namespaces. Only an ordinary terminal can be a **Request Command** target.

@@ -4,9 +4,9 @@ The native Apple Silicon app requires macOS 27.3 or later. Siri integration is
 built and tested with stable Xcode 27.3 and macOS 27.3. Spoken Siri
 qualification is a separate device check described below.
 
-AkiTTY 3.1.0 raised the minimum from macOS 27.2 because
-[Siri tools](#siri-tools-and-app-skills) need 27.3. There are no preview
-build flags. AkiTTY 3.0.10 is the last version for macOS 27.2.
+AkiTTY 3.1.0 raised the minimum from macOS 27.2. AkiTTY 3.0.10 is the last
+version for macOS 27.2. AkiTTY gives Siri the fixed English phrases below.
+It does not support [requests in your own words](#siri-tools-and-app-skills).
 
 AkiTTY 3.1.0 includes 16 actions for Shortcuts, including two
 [automation actions](#wait-for-a-terminal-and-reclaim-input) and four
@@ -14,7 +14,12 @@ AkiTTY 3.1.0 includes 16 actions for Shortcuts, including two
 default App Shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
 
-Open **Help → Siri and Shortcuts…**. The
+Choose **Siri → Siri and Shortcuts…** or press **⌘,** and select **Siri**
+in the Settings sidebar. You can copy an English phrase, open macOS Siri
+settings or launch Shortcuts directly from this page.
+
+Choose **Siri → Siri and Shortcuts Guide…** or **Help → Siri and Shortcuts Guide…**
+to see all 16 actions. The
 **Terminals** tab pairs the ten action names with example phrases and
 explains the two automation actions. The
 **Workspaces** tab shows how to create a shortcut for switching panes.
@@ -28,7 +33,9 @@ terminals and approval settings unchanged.
    When building from source, use `bash scripts/build-app.sh debug` and open
    `build/Akitty.app`. The packaging script includes the required metadata;
    launching a standalone executable from `swift build` is not the setup path.
-2. Enable Siri in macOS. Open Shortcuts and look for AkiTTY's ten default
+2. Choose **Siri → Open Siri in System Settings…** and turn on Siri.
+   If the pane is missing, search for **Siri** in System Settings.
+   Choose **Siri → Open Shortcuts** and look for AkiTTY's ten default
    shortcuts. To compose your own workflow, create a shortcut and search
    the action picker for AkiTTY.
 3. Try “List terminals in AkiTTY” or “Open a new terminal in AkiTTY.” Use the
@@ -40,6 +47,17 @@ terminals and approval settings unchanged.
 Siri and Shortcuts requests do not require **Enable Local Agent Requests**.
 That setting controls the local socket interface used by clients such as
 `akitty-agent`. Command approval still applies to every Siri or Shortcuts request.
+
+### If Siri doesn't respond
+
+1. In Shortcuts, run **List AkiTTY Terminals**. If it works, AkiTTY's actions
+   are available and the problem is with Siri.
+2. Check that Siri is on and its language is English. If the Siri pane is
+   missing on a work or school Mac, ask the administrator whether Siri is restricted.
+3. Type the phrase to Siri. If typing works, Siri may not recognize the name
+   when you say it.
+4. Open **Settings → Siri** in AkiTTY. If it reports other copies of the app,
+   remove the ones you do not need and open AkiTTY again.
 
 ## Default App Shortcuts
 
@@ -87,9 +105,28 @@ sentences, which remain for existing shortcuts.
 
 ## Siri tools and app skills
 
-On macOS 27.3, Siri can choose an app action that is marked as a tool without
-a fixed phrase. AkiTTY marks the ten default actions and **Wait for
-AkiTTY Terminal**. Workspace actions are not tools. Neither is **Reclaim AkiTTY
+Released versions of AkiTTY support only the fixed phrases. Siri tools, which
+let Siri choose an action from a request in your own words, are an Apple
+developer preview. Apple offers the preview only in apps
+[signed with a development profile or sent to internal TestFlight testers](https://developer.apple.com/documentation/appintents/siri-ai-developer-preview).
+AkiTTY is distributed with a Developer ID, which Apple's list does not include.
+
+Apple also says that
+[adding any tool makes an app's App Shortcuts unavailable to Siri](https://developer.apple.com/documentation/appintents/bringing-custom-actions-and-content-to-siri).
+AkiTTY 3.1.0 shipped with tools. Apple describes them as ignored in App Store
+builds but does not say what happens in a Developer ID app, so 3.1.0 may not
+answer the phrases. Later versions leave the tools out. Packaging and the
+finished bundle check fail if an app contains a tool or an app skill.
+
+### Build the developer preview
+
+`AKITTY_SIRI_PREVIEW=1 bash scripts/build-app.sh debug` adds the tools and app
+skills. The script signs the app for local use only. Sign it with your own
+development profile before testing it with Siri AI. In this build the ten
+phrases are unavailable to Siri. Release builds refuse the setting.
+
+The preview marks the ten default actions and **Wait for
+AkiTTY Terminal** as tools. Workspace actions are not tools. Neither is **Reclaim AkiTTY
 Terminal Control**, because it runs without a confirmation and a wrong choice
 would revoke an agent's input lease.
 
@@ -250,7 +287,7 @@ The other ten actions use
 launch for a background request does not activate the app when no window
 exists; a default launch, a folder opened before launch, or a foreground action
 still does. The native package, Rust build, app plist, installer, and
-metadata extractor all target macOS 27.3. There is one build mode for Siri.
+metadata extractor all target macOS 27.3.
 No terminal-specific system schema models these operations, so AkiTTY uses
 custom entities and actions.
 
@@ -285,10 +322,11 @@ that field. For both versions, `xcrun vtool -show-build` must also report
 a single macOS target for the executable. An explicit platform other
 than macOS always fails.
 
-It requires the exact set of `ToolIntent` registrations, the cases of both
-typed properties and the wait limits. `appintentsskillsprocessor` then compiles
-the two app skills into `Skills.skillsc`. Packaging and the finished bundle
-check compare its text with the sources in this checkout.
+It requires the cases of both typed properties and the wait limits, and rejects
+any `ToolIntent` registration, linked `ToolIntent` conformance or
+`Skills.skillsc`. Only a debug build with `AKITTY_SIRI_PREVIEW=1` requires the
+exact set of tools instead. `appintentsskillsprocessor` then compiles the two
+app skills, and packaging compares their text with the sources in this checkout.
 
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
@@ -538,9 +576,10 @@ recognition or system discovery:
 - Confirm all ten defaults in Shortcuts and Spotlight. Check all 16 actions
   in the Shortcuts editor and verify that the six background actions answer
   without activating AkiTTY.
-- Ask Siri for a tool without a listed phrase, such as waiting for a named
-  terminal. Confirm it picks the intended pane and that a command request still
-  stops at the approval sheet.
+- Use the notarized app that people download, and remove other copies of
+  AkiTTY first. macOS can register each copy it finds, including builds in this checkout.
+  Type each phrase to Siri before speaking it. If only typing works, Siri is
+  not recognizing the name.
 - Run the workspace workflow with local and SSH panes. Cancel at each dialog.
   Detach and use Attach AkiTTY Workspace, confirm the old reference fails
   and choose the new one. Verify that local agent requests remain off for

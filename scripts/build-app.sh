@@ -5,6 +5,13 @@ cd "$(dirname "$0")/.."
 config=${1:-debug}
 [[ $config == debug || $config == release ]] || exit 2
 unset AKITTY_TEST_HOST_MACOS
+# Siri tools and app skills are an Apple developer preview. macOS offers them only after this debug app is
+# signed with a development profile, and they take the App Shortcut phrases away from Siri. Never ship them.
+siri_preview=()
+if [[ ${AKITTY_SIRI_PREVIEW:-} == 1 ]]; then
+    [[ $config == debug ]] || { echo 'AKITTY_SIRI_PREVIEW is only for debug builds.' >&2; exit 2; }
+    siri_preview=(--siri-preview)
+fi
 export MACOSX_DEPLOYMENT_TARGET=27.3
 source scripts/rust-toolchain.sh
 commit=$(git rev-parse --verify HEAD 2>/dev/null || true)
@@ -118,7 +125,7 @@ bash scripts/build-remote-client.sh "$app/Contents/Resources/remote/remote.js"
 swift scripts/build-icons.swift
 iconutil -c icns build/Akitty.iconset -o "$app/Contents/Resources/Akitty.icns"
 cp macos/Info.plist "$app/Contents/Info.plist"
-python3 scripts/build-siri-metadata.py --build-dir "$PWD/macos/.build" --configuration "$config" --resources "$app/Contents/Resources" --binary "$app/Contents/MacOS/Akitty"
+python3 scripts/build-siri-metadata.py --build-dir "$PWD/macos/.build" --configuration "$config" --resources "$app/Contents/Resources" --binary "$app/Contents/MacOS/Akitty" ${siri_preview[@]+"${siri_preview[@]}"}
 cp LICENSE "$app/Contents/Resources/LICENSE"
 cp third_party/unicode/LICENSE "$app/Contents/Resources/UNICODE_LICENSE"
 cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"

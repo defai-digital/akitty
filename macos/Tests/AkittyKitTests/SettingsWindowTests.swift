@@ -10,6 +10,37 @@ final class SettingsWindowTests: XCTestCase {
         [view].compactMap { $0 as? NSScrollView } + view.subviews.flatMap(scrollViews(in:))
     }
 
+    @MainActor func testVisitingSiriKeepsTheClientNameBeingEditedInAgents() throws {
+        _ = NSApplication.shared
+        let suite = "SettingsDraft-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults, fonts: fonts)
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 920, height: 1150))
+        let content = try XCTUnwrap(window.contentView)
+        func visit(_ tab: SettingsTab) {
+            controller.select(tab)
+            window.layoutIfNeeded()
+            content.layoutSubtreeIfNeeded()
+        }
+        func clientField(in view: NSView) -> NSTextField? {
+            if let field = view as? NSTextField, field.isEditable { return field }
+            return view.subviews.lazy.compactMap(clientField(in:)).first
+        }
+        visit(.agents)
+        let field = try XCTUnwrap(clientField(in: content))
+        XCTAssertTrue(window.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+        editor.insertText("Test client", replacementRange: NSRange(location: 0, length: 0))
+        window.makeFirstResponder(nil)
+        XCTAssertEqual(field.stringValue, "Test client")
+        visit(.siri)
+        visit(.agents)
+        XCTAssertEqual(try XCTUnwrap(clientField(in: content)).stringValue, "Test client")
+    }
+
     /// At the Settings window's minimum size, Sessions is taller than the viewport and must scroll.
     /// Making the window taller must enlarge that viewport. The window itself is resizable.
     @MainActor func testSessionsTabScrollsWhenContentExceedsTheWindowAndTheWindowCanGrow() throws {
@@ -28,7 +59,7 @@ final class SettingsWindowTests: XCTestCase {
         window.layoutIfNeeded()
 
         let scroll = try XCTUnwrap(
-            window.contentView.flatMap { view in scrollViews(in: view).max { $0.bounds.height < $1.bounds.height } },
+            window.contentView.flatMap { view in scrollViews(in: view).max { $0.bounds.width < $1.bounds.width } },
             "Sessions should host a scroll view for the form"
         )
         let document = try XCTUnwrap(scroll.documentView)
@@ -55,15 +86,15 @@ final class SettingsWindowTests: XCTestCase {
         window.setContentSize(NSSize(width: window.contentMinSize.width, height: 900))
         window.layoutIfNeeded()
         let grown = try XCTUnwrap(
-            window.contentView.flatMap { view in scrollViews(in: view).max { $0.bounds.height < $1.bounds.height } }
+            window.contentView.flatMap { view in scrollViews(in: view).max { $0.bounds.width < $1.bounds.width } }
         )
         XCTAssertGreaterThan(grown.contentView.bounds.height, before, "resizing Settings taller must enlarge the Sessions viewport")
     }
 
     /// At its usual size the window once hid every tab behind the title bar's overflow button.
-    @MainActor func testEveryTabIsVisibleAtTheMinimumSize() throws {
+    @MainActor func testEverySidebarItemIsVisibleAtTheMinimumSize() throws {
         _ = NSApplication.shared
-        let suite = "SettingsTabs-\(UUID().uuidString)"
+        let suite = "SettingsSidebar-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let controller = PreferencesWindow(updater: UpdateController(), defaults: defaults, fonts: fonts)
@@ -71,15 +102,19 @@ final class SettingsWindowTests: XCTestCase {
         defer { window.close() }
         window.setContentSize(window.contentMinSize)
         window.layoutIfNeeded()
-        func find(_ view: NSView) -> NSSegmentedControl? {
-            if let control = view as? NSSegmentedControl, control.segmentCount == 8 { return control }
-            return view.subviews.lazy.compactMap(find).first
-        }
+        XCTAssertGreaterThanOrEqual(window.contentMinSize.width, 740)
+        XCTAssertGreaterThanOrEqual(window.contentMinSize.height, 420)
         let content = try XCTUnwrap(window.contentView)
-        let tabs = try XCTUnwrap(find(content), "the tabs are in the window, not in its title bar")
-        XCTAssertEqual((0..<tabs.segmentCount).map { tabs.label(forSegment: $0) },
-                       ["Appearance", "Profiles", "Sessions", "Sound", "Keyboard", "Agents", "Remote Control", "Updates"])
-        XCTAssertLessThanOrEqual(tabs.fittingSize.width, content.bounds.width, "every label fits")
-        XCTAssertTrue(content.bounds.contains(tabs.convert(tabs.bounds, to: content)))
+        let sidebar = try XCTUnwrap(scrollViews(in: content).compactMap { $0.documentView as? NSTableView }
+            .first { $0.numberOfRows == SettingsTab.allCases.count })
+        XCTAssertEqual(SettingsTab.allCases.map(\.rawValue),
+                       ["Appearance", "Profiles", "Sessions", "Sound", "Keyboard", "Siri", "Agents", "Remote Control", "Updates"])
+        XCTAssertEqual(sidebar.rows(in: sidebar.visibleRect).length, SettingsTab.allCases.count)
+        XCTAssertTrue(sidebar.visibleRect.contains(sidebar.rect(ofRow: sidebar.numberOfRows - 1)))
+        for tab in SettingsTab.allCases {
+            controller.select(tab)
+            window.layoutIfNeeded()
+            XCTAssertEqual(sidebar.selectedRow, SettingsTab.allCases.firstIndex(of: tab))
+        }
     }
 }
