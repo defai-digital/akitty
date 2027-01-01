@@ -20,6 +20,13 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
+      - name: Verify Xcode 27.3 and macOS SDK on the runner
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Xcode 27.3'
+          xcrun --sdk macosx --show-sdk-path
+          xcrun --sdk macosx --show-sdk-version | grep -E '^27\.3(\.|$)'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The public audit checks every reachable commit message, not just the tip.
