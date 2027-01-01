@@ -1,0 +1,60 @@
+name: AkiTTY portable tests
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: akitty-trusted-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: >-
+      github.repository == 'defai-digital/akitty' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    name: AkiTTY portable tests (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: Linux-x64, worker: defai-linux-x64-02 }
+          - { platform: Linux-arm64, worker: defai-linux-arm64-02 }
+          - { platform: macOS-arm64, worker: defai-macos-arm64 }
+    runs-on:
+      group: defai-private
+      labels: ${{ matrix.worker }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the checked-out revision
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Exercise the shipped terminal engine and shared native fixtures
+        run: node scripts/test-vt-wasm.ts packages/akitty-web/akitty-vt.wasm
+      - name: Verify the SDK and its TypeScript contracts
+        working-directory: packages/akitty-sdk
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+      - name: Check the Web terminal and standalone distribution
+        working-directory: packages/akitty-web
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run type-check
+          npm test -- --maxWorkers=2
+          npm run test:standalone
