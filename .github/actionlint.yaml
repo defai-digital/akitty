@@ -2,3 +2,6 @@ self-hosted-runner:
   labels:
     # GitHub-hosted label added after this version of actionlint's runner list.
     - xcode-27
+    - defai-linux-x64-02
+    - defai-linux-arm64-02
+    - defai-macos-arm64
