@@ -1014,6 +1014,15 @@ final class WorkspaceTests: XCTestCase {
         let target = try XCTUnwrap(first.workspace)
         XCTAssertEqual(pane.appEntityIdentifier, EntityIdentifier(for: try XCTUnwrap(app.workspaceEntities().first)))
         XCTAssertNil(app.intentWindow(), "a named workspace cannot receive a local Siri or Agent action")
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: .zero,
+            modifierFlags: .option, timestamp: 0, windowNumber: try XCTUnwrap(window.window).windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        XCTAssertNil(pane.menu(for: click)?.item(withTitle: "Copy Siri Phrase"))
+        pane.selectCells(from: (0, 0), to: (0, 5))
+        for _ in 0..<100 where pane.accessibilitySelectedText()?.isEmpty != false {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(pane.menu(for: click)?.items.map(\.title), ["Copy Selection"])
         XCTAssertTrue(try app.terminalEntities().isEmpty)
         XCTAssertTrue(try XCTUnwrap(window.window).delegate?.windowShouldClose?(try XCTUnwrap(window.window)) ?? false)
         window.window?.close()

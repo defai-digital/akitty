@@ -1548,8 +1548,10 @@ struct RenderReuse: Equatable {
         let menu = NSMenu()
         if !selectedText.isEmpty {
             menu.addItem(withTitle: "Copy Selection", action: #selector(copy(_:)), keyEquivalent: "").target = self
-            menu.addItem(.separator())
         }
+        // The fixed Siri phrases resolve ordinary terminals only.
+        guard session.workspace == nil else { return menu.items.isEmpty ? nil : menu }
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
         let phrases = NSMenu(title: "Copy Siri Phrase")
         for entry in ShortcutGuideEntry.paneQueries {
             let item = phrases.addItem(withTitle: entry.example, action: #selector(copySiriPhrase(_:)), keyEquivalent: "")
@@ -1565,9 +1567,9 @@ struct RenderReuse: Equatable {
     }
 
     @objc private func copySiriPhrase(_ item: NSMenuItem) {
-        guard acceptsTransfer, let id = item.representedObject as? String,
+        guard acceptsTransfer, session.workspace == nil, let id = item.representedObject as? String,
               let entry = ShortcutGuideEntry.paneQueries.first(where: { $0.id == id }) else { return }
-        if !entry.copyPhrase(to: transferPasteboard) { NSSound.beep() }
+        if !entry.copyPhrase(to: transferPasteboard) { show(AkittyError.core("Couldn’t copy the Siri phrase.")) }
     }
 
     public override func rightMouseDragged(with event: NSEvent) { _ = continueMouseReporting(event, button: 2) }

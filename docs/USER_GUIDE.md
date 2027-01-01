@@ -93,7 +93,7 @@ a line. Hold **Option** when pressing the mouse button to select locally
 while a terminal program handles mouse clicks. Use **⌘C** to copy and **⌘V**
 to paste. **Command-click** a supported hyperlink to open it.
 
-Right-click a pane and choose **Copy Siri Phrase** to copy a phrase for
+Right-click an ordinary terminal pane and choose **Copy Siri Phrase** to copy a phrase for
 listing terminals or checking status. Hold **Option** as you right-click if the
 running program handles mouse events. Choose a pane if Siri asks for one.
 

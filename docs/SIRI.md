@@ -17,9 +17,10 @@ region, device support and Siri settings affect discovery and speech recognition
 Press **⌘,** and select **Siri** in Settings, or choose **Help → Set Up Siri…**.
 The page walks you through a read-only test and links to Shortcuts and macOS Siri settings.
 
-Right-click a connected terminal pane and choose **Copy Siri Phrase** to copy
+Right-click an ordinary terminal pane and choose **Copy Siri Phrase** to copy
 **List terminals in AkiTTY** or **Get terminal status in AkiTTY**.
 Hold **Option** as you right-click when a terminal program handles mouse events.
+For attached workspaces, use **List AkiTTY Workspace Panes** in Shortcuts instead.
 The clipboard receives only the English phrase. The click leaves your selection
 intact. If Siri asks which pane to inspect, choose it when prompted.
 

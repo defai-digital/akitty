@@ -234,7 +234,7 @@ Open **Settings → Siri** or **Help → Set Up Siri…**. Run **List AkiTTY Ter
 in Shortcuts, then try **“List terminals in AkiTTY”** with Siri. You should hear
 the number of open panes and up to three names.
 
-Right-click a pane and choose **Copy Siri Phrase** to copy the list or status
+Right-click an ordinary terminal pane and choose **Copy Siri Phrase** to copy the list or status
 phrase. Hold **Option** while right-clicking if a program handles mouse events.
 Siri may ask you which pane to check.
 

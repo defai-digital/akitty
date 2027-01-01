@@ -171,7 +171,7 @@ struct ShortcutGuideEntry: Identifiable {
                 }
             }
             Section("More phrases") {
-                Text("Right-click a pane for **Copy Siri Phrase**. Hold Option as you click if a program handles mouse input.")
+                Text("Right-click an ordinary terminal pane for **Copy Siri Phrase**. Hold Option as you click if a program handles mouse input.")
                 phrase(ShortcutGuideEntry.terminalStatus)
                 Text("Siri may ask which pane to check. Choose it by name or location.")
                     .font(.callout).foregroundStyle(.secondary)

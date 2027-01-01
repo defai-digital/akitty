@@ -4,10 +4,10 @@
   "abi": 1,
   "rust": "1.101.0",
   "artifact": "akitty-vt.wasm",
-  "sha256": "d19489916e146e9b1f38e54b9274e2239ae8bce1e8622557573bc259a2577250",
+  "sha256": "1f474e4378ac70bec060ae4413aa45a7d57339ad1eef5b61048f7610d3cefbef",
   "inputs": {
-    "Cargo.lock": "0446989009f71c7f6e0f74652ee8390e3d826ce0829339d5473fe1d9db28d717",
-    "Cargo.toml": "c54e617724737edf3cbc858f272c827eda695bcaf54d3a20a472c2c19c575eba",
+    "Cargo.lock": "5730cb06aaffedc6c98789f86d5b6e4db467f541ea787b05356800e687534753",
+    "Cargo.toml": "2c4ee3e076488b9043d5776029250b74e40d7941210378d13eb47b3299a259e2",
     "crates/akitty-vt/Cargo.toml": "16c6833e8fed57d9a291ad2be1160a67754841960ece98b89ba5605f059012ad",
     "crates/akitty-vt/examples/benchmark.rs": "1eb1881470b3ef4455a35da9ef79585bce236955ba130da9ed5afc437cc71676",
     "crates/akitty-vt/src/cell.rs": "99577eb8660f530dc0cf21305f31beedb390eb35a8114cc8226646b096e6acb1",
