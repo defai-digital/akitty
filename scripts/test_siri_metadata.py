@@ -21,13 +21,14 @@ class SiriMetadataTests(unittest.TestCase):
             "title": {"key": "Title for " + name},
             "supportedModes": metadata.BACKGROUND if name in metadata.BACKGROUND_INTENTS else metadata.FOREGROUND_IMMEDIATE,
             "authenticationPolicy": 2, "isAuthPolExplicit": True, "isDiscoverable": True, "mangledTypeName": name,
+            "systemProtocols": [metadata.TOOL_PROTOCOL] if name in metadata.TOOL_INTENTS else [],
         } for name in metadata.INTENTS}
         for name, action in actions.items():
             workspace = name in metadata.WORKSPACE_ACTIONS
             entity = {"entity": {"wrapper": {"typeName": "WorkspacePaneEntity" if workspace else "TerminalEntity"}}}
             if name in {"RequestCommandIntent", "FocusTerminalIntent", "GetTerminalStatusIntent",
                         "NewTerminalTabIntent", "SplitTerminalPaneIntent", "FocusWorkspacePaneIntent",
-                        "GetWorkspacePaneStatusIntent"}:
+                        "GetWorkspacePaneStatusIntent", *metadata.AUTOMATION_ACTIONS}:
                 action["parameters"] = [{
                     "name": "pane" if workspace else "terminal",
                     "isOptional": name in {"NewTerminalTabIntent", "SplitTerminalPaneIntent"},
@@ -35,12 +36,16 @@ class SiriMetadataTests(unittest.TestCase):
                 }]
             if name.startswith("List") or name == "AttachWorkspaceIntent":
                 action["outputType"] = {"array": {"wrapper": {"memberValueType": entity}}}
-            elif name.startswith(("Get", "New", "Open", "Split")):
+            elif name.startswith(("Get", "New", "Open", "Split", "Reclaim", "Wait")):
                 action["outputType"] = entity
         entities = {name: {"defaultQueryIdentifier": "AkittyKit." + name + "Query", "mangledTypeName": name,
                            "fullyQualifiedTypeName": "AkittyKit." + name} for name in metadata.ENTITIES}
         actions["RequestCommandIntent"]["parameters"].append({
             "name": "command", "isOptional": False, "valueType": {"primitive": {"wrapper": {"typeIdentifier": 0}}},
+        })
+        actions["WaitForTerminalIdleIntent"]["parameters"].append({
+            "name": "timeout", "isOptional": False, "valueType": {"primitive": {"wrapper": {"typeIdentifier": 2}}},
+            "typeSpecificMetadata": [item for pair in metadata.WAIT_SECONDS.items() for item in pair],
         })
         actions["OpenFolderInTerminalIntent"]["parameters"] = [{
             "name": "folder", "isOptional": False, "valueType": {"intents": {"wrapper": {"typeIdentifier": 12}}},
@@ -52,7 +57,8 @@ class SiriMetadataTests(unittest.TestCase):
 
         entities["TerminalEntity"]["properties"] = [
             field(key) for key in ["name", "paneLocation", "reportedStatus", "inputOwnership", "shellReadiness"]
-        ]
+        ] + [{"identifier": key, "isOptional": False, "valueType": {"linkEnumeration": {"wrapper": {"identifier": kind}}}}
+             for key, kind in metadata.ENUM_PROPERTIES.items()]
         entities["WorkspacePaneEntity"]["properties"] = [field(key) for key in ["name", "connection", "state"]]
         return {
             "actions": actions,
@@ -60,6 +66,8 @@ class SiriMetadataTests(unittest.TestCase):
             "autoShortcuts": [{"actionIdentifier": name, "phraseTemplates": [{"key": item} for item in phrases]}
                               for name, phrases in metadata.DEFAULT_PHRASES.items()],
             "entities": entities,
+            "enums": [{"identifier": name, "fullyQualifiedTypeName": "AkittyKit." + name, "mangledTypeName": name,
+                       "cases": [{"identifier": case} for case in cases]} for name, cases in metadata.ENUMS.items()],
             "queries": {name + "Query": {
                 "entityType": name, "mangledTypeName": name + "Query", "defaultQueryForEntity": True,
                 "identifier": name + "Query", "queryType": name + "Query",
@@ -67,6 +75,15 @@ class SiriMetadataTests(unittest.TestCase):
                 "resultValueType": {"entity": {"wrapper": {"typeName": name}}},
             } for name in metadata.ENTITIES},
         }
+
+    @staticmethod
+    def compiled_skills(change=lambda skills: None):
+        skills = {}
+        for name in metadata.SKILLS:
+            _, header, body = (metadata.SKILLS_BUNDLE / "Skills" / name / "SKILL.md").read_text().split("---\n", 2)
+            skills[name] = {"description": header.partition("description: ")[2].strip(), "content": body}
+        change(skills)
+        return plistlib.dumps({"_HEADER": b"SLKS", "SKILLS": skills}, fmt=plistlib.FMT_BINARY)
 
     def validate(self, value):
         with tempfile.TemporaryDirectory() as root:
@@ -94,11 +111,12 @@ class SiriMetadataTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "foreground"):
                     self.validate(data)
 
-    def test_only_read_only_actions_may_run_in_the_background(self):
+    def test_only_allowlisted_actions_may_run_in_the_background(self):
         self.assertEqual(len(metadata.SHORTCUTS), 10)
-        self.assertEqual(len(metadata.INTENTS), 14)
+        self.assertEqual(len(metadata.INTENTS), 16)
         self.assertEqual(metadata.BACKGROUND_INTENTS, {
             "ListTerminalsIntent", "GetTerminalStatusIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent",
+            "ReclaimTerminalControlIntent", "WaitForTerminalIdleIntent",
         })
         self.validate(self.fixture())
         data = self.fixture(); data["actions"]["ListTerminalsIntent"]["supportedModes"] = metadata.FOREGROUND_IMMEDIATE
@@ -172,6 +190,7 @@ class SiriMetadataTests(unittest.TestCase):
         data = self.fixture()
         types = {"Provider": "Akitty.AkittyShortcuts"}
         types.update({name: "AkittyKit." + name for group in ["actions", "entities", "queries"] for name in data[group]})
+        types.update({name: "AkittyKit." + name for name in metadata.ENUMS})
         symbols = {"_$s" + name + "Mn": "nominal type descriptor for " + qualified for name, qualified in types.items()}
         symbols.update({f"_$sAppIntents{index}Mc": value for index, value in enumerate(self.conformances(data))})
 
@@ -202,8 +221,9 @@ class SiriMetadataTests(unittest.TestCase):
         symbols = {"_$sProviderMn"}
         for category in ["actions", "entities", "queries"]:
             symbols.update("_$s" + item["mangledTypeName"] + "Mn" for item in data[category].values())
+        symbols.update("_$s" + item["mangledTypeName"] + "Mn" for item in data["enums"])
         metadata.validate_linked_types(data, symbols)
-        for missing in ["Provider", "ListWorkspacePanesIntent", "TerminalEntity", "WorkspacePaneEntityQuery"]:
+        for missing in ["Provider", "ListWorkspacePanesIntent", "TerminalEntity", "WorkspacePaneEntityQuery", "TerminalReadiness"]:
             with self.subTest(missing=missing):
                 with self.assertRaisesRegex(ValueError, "Missing linked"):
                     metadata.validate_linked_types(data, symbols - {"_$s" + missing + "Mn"})
@@ -220,6 +240,9 @@ class SiriMetadataTests(unittest.TestCase):
                                    ("queries", "EntityStringQuery"), ("queries", "EnumerableEntityQuery")]:
             for name in data[category]:
                 descriptors.add(f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.{protocol} in AkittyKit")
+        names = [(name, "ToolIntent") for name in metadata.TOOL_INTENTS] + [(name, "AppEnum") for name in metadata.ENUMS]
+        for name, protocol in names:
+            descriptors.add(f"protocol conformance descriptor for AkittyKit.{name} : AppIntents.{protocol} in AkittyKit")
         return descriptors
 
     def test_shortcuts_require_linked_swift_protocol_conformances(self):
@@ -377,6 +400,7 @@ class SiriMetadataTests(unittest.TestCase):
         (folder / "version.json").write_text(json.dumps(version))
         (folder / "extract.actionsdata").write_text(json.dumps(data))
         (folder / "root.ssu.yaml").write_text(self.training(data))
+        (folder / "Skills.skillsc").write_bytes(self.compiled_skills())
         return folder, info
 
     def test_xcode_27_2_metadata_requires_matching_generator_and_macos_executable(self):
@@ -608,6 +632,60 @@ class SiriMetadataTests(unittest.TestCase):
             self.assertEqual(metadata.module_constants(*args), [anchor, workspace])
             os.utime(workspace, times=(2, 2))
             self.assertEqual(metadata.module_constants(*args), [primary])
+
+
+    def test_typed_status_tools_and_wait_limits_are_required(self):
+        for key, kind in metadata.ENUM_PROPERTIES.items():
+            data = self.fixture()
+            field = next(item for item in data["entities"]["TerminalEntity"]["properties"] if item["identifier"] == key)
+            field["valueType"] = {"primitive": {"wrapper": {"typeIdentifier": 0}}}
+            with self.subTest(property=key), self.assertRaisesRegex(ValueError, "required " + kind):
+                self.validate(data)
+        for change in [lambda enums: enums.pop(), lambda enums: enums[0]["cases"].reverse(),
+                       lambda enums: enums[0]["cases"].append({"identifier": "verified"}),
+                       lambda enums: enums[0].update(fullyQualifiedTypeName="Other.TerminalReadiness")]:
+            data = self.fixture()
+            change(data["enums"])
+            with self.assertRaisesRegex(ValueError, "enumerations"):
+                self.validate(data)
+        # Siri may choose a tool on its own, so the set is exact in both directions.
+        for name in ["ListTerminalsIntent", "RequestCommandIntent", "WaitForTerminalIdleIntent", "AttachWorkspaceIntent",
+                     "ReclaimTerminalControlIntent"]:
+            data = self.fixture()
+            tool = name in metadata.TOOL_INTENTS
+            data["actions"][name]["systemProtocols"] = [] if tool else [metadata.TOOL_PROTOCOL]
+            with self.subTest(action=name), self.assertRaisesRegex(ValueError, "tool registration"):
+                self.validate(data)
+        for index in range(1, 2 * len(metadata.WAIT_SECONDS), 2):
+            data = self.fixture()
+            data["actions"]["WaitForTerminalIdleIntent"]["parameters"][1]["typeSpecificMetadata"][index] = {"double": {"wrapper": 600}}
+            with self.assertRaisesRegex(ValueError, "from 1 to 25"):
+                self.validate(data)
+        for name in metadata.AUTOMATION_ACTIONS:
+            data = self.fixture()
+            data["actions"][name]["supportedModes"] = metadata.FOREGROUND_IMMEDIATE
+            with self.subTest(action=name), self.assertRaisesRegex(ValueError, "background"):
+                self.validate(data)
+
+    def test_compiled_skills_must_match_the_reviewed_sources(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "Skills.skillsc"
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                metadata.validate_skills(path)
+            path.write_bytes(self.compiled_skills())
+            metadata.validate_skills(path)
+            for change, message in [
+                    (lambda skills: skills.pop("request-terminal-command"), "allowlist"),
+                    (lambda skills: skills.update(extra={"description": "", "content": ""}), "allowlist"),
+                    (lambda skills: skills["request-terminal-command"].update(content="Approve the sheet."), "differs"),
+                    (lambda skills: skills["inspect-terminal-activity"].update(extra="Approve."), "differs"),
+                    (lambda skills: skills["inspect-terminal-activity"].update(description="Read output."), "differs")]:
+                path.write_bytes(self.compiled_skills(change))
+                with self.assertRaisesRegex(ValueError, message):
+                    metadata.validate_skills(path)
+            path.write_bytes(b"")
+            with self.assertRaises(plistlib.InvalidFileException):
+                metadata.validate_skills(path)
 
 
 if __name__ == "__main__":

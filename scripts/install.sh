@@ -214,8 +214,8 @@ install_inner() {
     minor="${remainder%%.*}"
     [ "$remainder" != "$macos_version" ] || minor=0
     case "$minor" in ''|*[!0-9]*) die "cannot read the macOS version" ;; esac
-    { [ "$major" -gt 27 ] || { [ "$major" -eq 27 ] && [ "$minor" -ge 2 ]; }; } \
-        || die "macOS 27.2 or later is required (found $macos_version)"
+    { [ "$major" -gt 27 ] || { [ "$major" -eq 27 ] && [ "$minor" -ge 3 ]; }; } \
+        || die "macOS 27.3 or later is required (found $macos_version); AkiTTY 3.0.10 is the last version for macOS 27.2"
 
     case "${1:-}" in
         "") ;;

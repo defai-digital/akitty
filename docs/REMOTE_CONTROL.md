@@ -26,7 +26,7 @@ Check for sensitive output before you select a pane.
 
 ## First connection
 
-1. On your Apple Silicon Mac running macOS 27.2 or later, open AkiTTY and
+1. On your Apple Silicon Mac running macOS 27.3 or later, open AkiTTY and
    choose the sharing command for your shell below. If prompted, click
    **Download cloudflared**. AkiTTY starts a temporary tunnel for you.
 2. Scan the QR code with your phone camera. If you can’t scan it, click

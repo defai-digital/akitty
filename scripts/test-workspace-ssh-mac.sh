@@ -30,7 +30,7 @@ elif [[ $# != 0 ]]; then
     exit 2
 fi
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
-export MACOSX_DEPLOYMENT_TARGET=27.2
+export MACOSX_DEPLOYMENT_TARGET=27.3
 source scripts/rust-toolchain.sh
 cargo build --workspace --locked
 id=akitty-native-ssh-$(uuidgen | tr '[:upper:]' '[:lower:]')

@@ -26,6 +26,11 @@ struct ShortcutGuideEntry: Identifiable {
         ShortcutGuideEntry(FocusTerminalIntent.self, "Focus a terminal in AkiTTY"),
         ShortcutGuideEntry(RequestCommandIntent.self, "Request a command in AkiTTY"),
     ]
+    /// Without a fixed Siri phrase: an app can declare at most ten App Shortcuts.
+    static let automation = [
+        ShortcutGuideEntry(WaitForTerminalIdleIntent.self, "Wait up to 25 seconds for an idle prompt, then check Readiness."),
+        ShortcutGuideEntry(ReclaimTerminalControlIntent.self, "Take input back from an agent without stopping its process."),
+    ]
     static let workspaces = [
         ShortcutGuideEntry(AttachWorkspaceIntent.self, "Choose a Mac or SSH workspace in AkiTTY and get its panes."),
         ShortcutGuideEntry(ListWorkspacePanesIntent.self, "Get panes from all connected workspaces."),
@@ -92,6 +97,20 @@ struct ShortcutGuideEntry: Identifiable {
                                     Text(entry.title)
                                     Text(entry.example)
                                 }.accessibilityElement(children: .combine)
+                            }
+                            if !workspaces {
+                                Divider().gridCellUnsizedAxes(.horizontal)
+                                GridRow {
+                                    Text("For shortcuts")
+                                    Text("How to use it").frame(maxWidth: .infinity, alignment: .leading)
+                                }.font(.headline)
+                                ForEach(ShortcutGuideEntry.automation) { entry in
+                                    Divider().gridCellUnsizedAxes(.horizontal)
+                                    GridRow {
+                                        Text(entry.title)
+                                        Text(entry.example)
+                                    }.accessibilityElement(children: .combine)
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

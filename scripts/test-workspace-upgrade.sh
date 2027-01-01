@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 previous=62e5da181d362ba43582e6447f139e97dedae13e
 git cat-file -e "$previous^{commit}" || { echo 'Fetch the v2.7.3 commit first.' >&2; exit 1; }
 source scripts/rust-toolchain.sh
-export MACOSX_DEPLOYMENT_TARGET=27.2
+export MACOSX_DEPLOYMENT_TARGET=27.3
 cargo build --workspace --locked
 mkdir -p build
 snapshot=$(mktemp -d "$PWD/build/review-upgrade.XXXXXXXX")

@@ -35,7 +35,7 @@ def appcast(
     signature=SIGNATURE,
     url=ARCHIVE_URL,
     length=len(ARCHIVE_BYTES),
-    minimum="27.2",
+    minimum="27.3",
 ):
     minimum_element = (
         ""
@@ -73,7 +73,7 @@ def workspace(root):
                 "CFBundleIdentifier": "com.defai.akitty",
                 "CFBundleShortVersionString": VERSION,
                 "CFBundleVersion": BUILD,
-                "LSMinimumSystemVersion": "27.2",
+                "LSMinimumSystemVersion": "27.3",
                 "SUPublicEDKey": PUBLIC_KEY,
             }
         )
@@ -163,7 +163,7 @@ def verifier(plist=None, build_stamp=None):
         "CFBundleIdentifier": "com.defai.akitty",
         "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": BUILD,
-        "LSMinimumSystemVersion": "27.2",
+        "LSMinimumSystemVersion": "27.3",
     }
     if plist:
         row.update(plist)
@@ -226,7 +226,7 @@ class PrepareReleaseTests(unittest.TestCase):
         self.assertEqual(manifest["commit"], HEAD)
         self.assertEqual(manifest["version"], VERSION)
         self.assertEqual(manifest["build"], BUILD)
-        self.assertEqual(manifest["minimum_macos"], "27.2")
+        self.assertEqual(manifest["minimum_macos"], "27.3")
         archive = (destination / ARCHIVE).read_bytes()
         self.assertEqual(manifest["sha256"], hashlib.sha256(archive).hexdigest())
         self.assertEqual(manifest["size"], len(archive))

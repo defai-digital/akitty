@@ -34,11 +34,12 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertTrue(app.shortcutsGuide?.window === window)
         XCTAssertTrue(window.isVisible)
         XCTAssertTrue(app.windows.isEmpty)
-        let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.workspaces
+        let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.automation + ShortcutGuideEntry.workspaces
         XCTAssertEqual(ShortcutGuideEntry.terminals.count, 10)
+        XCTAssertEqual(ShortcutGuideEntry.automation.count, 2)
         XCTAssertEqual(ShortcutGuideEntry.workspaces.count, 4)
-        XCTAssertEqual(Set(entries.map(\.id)).count, 14)
-        XCTAssertEqual(Set(entries.map(\.title.key)).count, 14)
+        XCTAssertEqual(Set(entries.map(\.id)).count, 16)
+        XCTAssertEqual(Set(entries.map(\.title.key)).count, 16)
         XCTAssertTrue(entries.allSatisfy { !$0.title.key.isEmpty && !$0.example.isEmpty })
     }
 
@@ -276,6 +277,8 @@ final class SiriIntentTests: XCTestCase {
             XCTAssertEqual(ready.shortcutReadiness, "Shell reports an idle prompt")
         }
         XCTAssertEqual(state(false, edited: true).shortcutReadiness, "Shell does not report an idle prompt")
+        XCTAssertEqual(state(false, edited: true).readiness, .unknown)
+        XCTAssertEqual(edited.readiness, .edited)
         XCTAssertEqual(state(nil, edited: false).shortcutReadiness, "Integrated shell state unavailable")
         XCTAssertEqual(state(nil, edited: nil, exited: true).shortcutReadiness, "Shell exited")
         for edited in [true, false] {
@@ -304,6 +307,8 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertEqual(entity.reportedStatus, "Program reports blocked; result not verified")
         XCTAssertEqual(entity.inputOwnership, "Agent-controlled input")
         XCTAssertEqual(entity.shellReadiness, "Shell reports an idle prompt")
+        XCTAssertEqual(entity.readiness, .idle)
+        XCTAssertEqual(entity.inputOwner, .agent)
         let data = try await entity.exported(as: .utf8PlainText)
         let exported = try await String(importing: data, contentType: .utf8PlainText)
         XCTAssertEqual(exported, entity.summary)
@@ -323,6 +328,8 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertEqual(refreshed.value?.name, "Fresh Pane")
         XCTAssertEqual(refreshed.value?.inputOwnership, "Human-controlled input")
         XCTAssertEqual(refreshed.value?.shellReadiness, "Shell does not report an idle prompt")
+        XCTAssertEqual(refreshed.value?.readiness, .busy)
+        XCTAssertEqual(refreshed.value?.inputOwner, .human)
         terminal.shutdown()
         do { _ = try await action.perform(); XCTFail("Closed pane must not resolve") }
         catch { XCTAssertTrue(error.localizedDescription.contains("no longer open")) }
@@ -655,9 +662,96 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertEqual(window.panes.count, 8)
     }
 
-    func testReadOnlyIntentsRunInBackgroundAndOthersForeground() {
+    @MainActor func testReclaimReturnsInputWithoutEndingTheShellOrTrustingAnOldReference() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication(); NSApp.delegate = app
+        let window = try app.createTerminalWindow(headless: true)
+        let terminal = try XCTUnwrap(window.active)
+        defer { terminal.shutdown(); window.window?.close(); NSApp.delegate = previous }
+        _ = try terminal.session.call("feed", ["text": "\u{1b}]133;A\u{7}"])
+        _ = try terminal.session.acquireControl(actor: "reclaim-test")
+        let action = ReclaimTerminalControlIntent()
+        action.terminal = try app.intentEntity(for: terminal)
+        XCTAssertEqual(action.terminal.inputOwner, .agent)
+        for _ in 0..<2 { // Repeating it for a human-owned pane changes nothing.
+            let result = try await action.perform()
+            XCTAssertEqual(result.value?.inputOwner, .human)
+            XCTAssertEqual(result.value?.id, action.terminal.id)
+            XCTAssertEqual(result.value?.readiness, .idle)
+        }
+        XCTAssertEqual(window.panes.count, 1)
+        let lease = try terminal.session.acquireControl(actor: "stale-test")
+        action.terminal = TerminalEntity(id: "old-instance/1", name: "Old", paneLocation: "Window 1, Tab 1, Pane 1", reportedStatus: "")
+        do { _ = try await action.perform(); XCTFail("An old reference must not reclaim a current pane") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("no longer open")) }
+        XCTAssertEqual(try app.intentEntity(for: terminal).inputOwner, .agent)
+        _ = lease
+    }
+
+    @MainActor func testWaitReturnsOnIdleTimesOutCancelsAndFailsForAClosedPane() async throws {
+        _ = NSApplication.shared
+        let previous = NSApp.delegate
+        let app = AkittyApplication(); NSApp.delegate = app
+        let window = try app.createTerminalWindow(headless: true)
+        let terminal = try XCTUnwrap(window.active)
+        defer { terminal.shutdown(); window.window?.close(); NSApp.delegate = previous }
+        // Read the real core: it sends a summary even when no shell integration has reported.
+        XCTAssertNotNil(try terminal.session.shellState().shell)
+        XCTAssertEqual(try app.intentEntity(for: terminal).readiness, .unknown)
+        _ = try terminal.session.call("feed", ["text": "\u{1b}]133;A\u{7}\u{1b}]133;C\u{7}"])
+        let entity = try app.intentEntity(for: terminal)
+        XCTAssertEqual(entity.readiness, .busy)
+        func wait(_ seconds: Int) -> Task<TerminalEntity?, Error> {
+            let action = WaitForTerminalIdleIntent()
+            action.terminal = entity; action.timeout = seconds
+            return Task { @MainActor in try await action.perform().value }
+        }
+        // A timeout is an ordinary result: the shortcut reads the typed state and decides.
+        let started = ContinuousClock.now
+        let timedOut = try await wait(1).value
+        XCTAssertEqual(timedOut?.readiness, .busy)
+        XCTAssertGreaterThanOrEqual(ContinuousClock.now - started, .seconds(1))
+        let idle = wait(25)
+        try await Task.sleep(for: .milliseconds(300))
+        _ = try terminal.session.call("feed", ["text": "\u{1b}]133;A\u{7}"])
+        let ready = try await idle.value
+        XCTAssertEqual(ready?.readiness, .idle)
+        _ = try terminal.session.call("feed", ["text": "\u{1b}]133;C\u{7}"])
+        let cancelled = wait(25)
+        try await Task.sleep(for: .milliseconds(100))
+        cancelled.cancel()
+        do { _ = try await cancelled.value; XCTFail("Cancellation must end the wait") }
+        catch { XCTAssertTrue(error is CancellationError) }
+        let closed = wait(25)
+        try await Task.sleep(for: .milliseconds(100))
+        terminal.shutdown()
+        do { _ = try await closed.value; XCTFail("A closed pane must end the wait") }
+        catch { XCTAssertTrue(error.localizedDescription.contains("no longer open")) }
+    }
+
+    @MainActor func testSiriToolsExcludeWorkspacesAndUnconfirmedReclaim() {
+        let tools: [any AppIntent.Type] = [
+            NewTerminalIntent.self, OpenFolderInTerminalIntent.self, NewTerminalTabIntent.self, SplitTerminalPaneIntent.self,
+            ShowQuickTerminalIntent.self, ShowAgentOverviewIntent.self, ListTerminalsIntent.self, GetTerminalStatusIntent.self,
+            FocusTerminalIntent.self, RequestCommandIntent.self, WaitForTerminalIdleIntent.self,
+        ]
+        // The guard keeps the lower-target build check compiling. The app itself requires 27.3.
+        guard #available(macOS 27.3, *) else { return }
+        for tool in tools {
+            XCTAssertTrue(tool is any ToolIntent.Type, "\(tool)")
+            XCTAssertEqual(tool.authenticationPolicy, .requiresLocalDeviceAuthentication, "\(tool)")
+        }
+        let excluded: [any AppIntent.Type] = [ReclaimTerminalControlIntent.self, AttachWorkspaceIntent.self, ListWorkspacePanesIntent.self,
+                                                GetWorkspacePaneStatusIntent.self, FocusWorkspacePaneIntent.self]
+        for action in excluded { XCTAssertFalse(action is any ToolIntent.Type, "\(action)") }
+    }
+
+    func testOnlyStatusWaitAndReclaimIntentsRunInBackground() {
         XCTAssertEqual(ListTerminalsIntent.supportedModes, .background)
         XCTAssertEqual(GetTerminalStatusIntent.supportedModes, .background)
+        XCTAssertEqual(ReclaimTerminalControlIntent.supportedModes, .background)
+        XCTAssertEqual(WaitForTerminalIdleIntent.supportedModes, .background)
         for modes in [NewTerminalIntent.supportedModes, OpenFolderInTerminalIntent.supportedModes,
                       NewTerminalTabIntent.supportedModes, SplitTerminalPaneIntent.supportedModes,
                       ShowQuickTerminalIntent.supportedModes, ShowAgentOverviewIntent.supportedModes,

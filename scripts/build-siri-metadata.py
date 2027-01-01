@@ -5,11 +5,13 @@ import json
 from pathlib import Path
 import plistlib
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
 
 BUNDLE_ID = "com.defai.akitty"
+SKILLS_BUNDLE = Path(__file__).resolve().parents[1] / "macos/Siri/Skills.skillsbundle"
 MAX_METADATA_BYTES = 1024 * 1024
 # Keep the shipped phrases independent of both compiler outputs. Changing
 # an existing voice trigger is a user-visible compatibility decision.
@@ -29,17 +31,36 @@ SHORTCUTS = set(DEFAULT_PHRASES)
 WORKSPACE_ACTIONS = {
     "AttachWorkspaceIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent", "FocusWorkspacePaneIntent",
 }
-INTENTS = SHORTCUTS | WORKSPACE_ACTIONS
+# Listed in the Shortcuts action picker only: an app may declare at most ten App Shortcuts.
+AUTOMATION_ACTIONS = {"ReclaimTerminalControlIntent", "WaitForTerminalIdleIntent"}
+INTENTS = SHORTCUTS | WORKSPACE_ACTIONS | AUTOMATION_ACTIONS
 ENTITIES = {"TerminalEntity", "WorkspacePaneEntity"}
+# Typed copies of two TerminalEntity text properties, with the cases a saved shortcut compares against.
+ENUMS = {
+    "TerminalReadiness": ["idle", "busy", "edited", "exited", "unknown"],
+    "TerminalInputOwner": ["human", "agent", "unknown"],
+}
+ENUM_PROPERTIES = {"readiness": "TerminalReadiness", "inputOwner": "TerminalInputOwner"}
+# macOS 27.3 offers these actions to Siri as tools. Workspace actions and reclaiming input, which
+# revokes an agent's lease without confirmation, stay in Shortcuts.
+TOOL_PROTOCOL = "com.apple.link.systemProtocol.ToolIntent"
+TOOL_INTENTS = SHORTCUTS | {"WaitForTerminalIdleIntent"}
+SKILLS = {"inspect-terminal-activity", "request-terminal-command"}
 LOCAL_DEVICE_AUTHENTICATION = 2
 # Read-only actions read bounded metadata and never show a window or approval UI, so they may answer
-# without activating the app. Encodings verified from the stable SDK's extract.actionsdata.
+# without activating the app. Reclaiming control only returns input to the person.
+# Encodings verified from the stable SDK's extract.actionsdata.
 BACKGROUND_INTENTS = {
     "ListTerminalsIntent", "GetTerminalStatusIntent", "ListWorkspacePanesIntent", "GetWorkspacePaneStatusIntent",
-}
+} | AUTOMATION_ACTIONS
 BACKGROUND, FOREGROUND_IMMEDIATE = 1, 2
-# Encodings of @Parameter String and IntentFile in the supported SDK.
-STRING_TYPE, FILE_TYPE = 0, 12
+# Encodings of @Parameter String, Int and IntentFile in the supported SDK.
+STRING_TYPE, INT_TYPE, FILE_TYPE = 0, 2, 12
+# The longest wait must end before the system stops a background action.
+WAIT_SECONDS = {"LNValueTypeMetadataKeyNumberRangeType": {"int": {"wrapper": 0}},
+                "LNValueTypeMetadataKeyNumberLowerBound": {"double": {"wrapper": 1}},
+                "LNValueTypeMetadataKeyNumberUpperBound": {"double": {"wrapper": 25}},
+                "LNValueTypeSpecificMetadataKeyDefaultValue": {"int": {"wrapper": 20}}}
 TARGETS = {
     "RequestCommandIntent": ("terminal", "TerminalEntity", False),
     "FocusTerminalIntent": ("terminal", "TerminalEntity", False),
@@ -48,12 +69,14 @@ TARGETS = {
     "SplitTerminalPaneIntent": ("terminal", "TerminalEntity", True),
     "FocusWorkspacePaneIntent": ("pane", "WorkspacePaneEntity", False),
     "GetWorkspacePaneStatusIntent": ("pane", "WorkspacePaneEntity", False),
+    "ReclaimTerminalControlIntent": ("terminal", "TerminalEntity", False),
+    "WaitForTerminalIdleIntent": ("terminal", "TerminalEntity", False),
 }
 VALUE_ACTIONS = {
     "AttachWorkspaceIntent", "ListTerminalsIntent", "ListWorkspacePanesIntent", "GetTerminalStatusIntent",
     "GetWorkspacePaneStatusIntent", "NewTerminalIntent", "NewTerminalTabIntent",
     "OpenFolderInTerminalIntent", "SplitTerminalPaneIntent",
-}
+} | AUTOMATION_ACTIONS
 
 
 def validate_parameters(actions):
@@ -63,6 +86,8 @@ def validate_parameters(actions):
             expected.add("command")
         if name == "OpenFolderInTerminalIntent":
             expected.add("folder")
+        if name == "WaitForTerminalIdleIntent":
+            expected.add("timeout")
         parameters = action.get("parameters", [])
         if len(parameters) != len(expected) or {field.get("name") for field in parameters} != expected:
             raise ValueError(name + " has unexpected or missing parameters")
@@ -78,6 +103,14 @@ def validate_parameters(actions):
             if (command.get("isOptional") is not False or
                     command.get("valueType", {}).get("primitive", {}).get("wrapper", {}).get("typeIdentifier") != STRING_TYPE):
                 raise ValueError(name + " requires a text command")
+        if "timeout" in fields:
+            timeout = fields["timeout"]
+            metadata = timeout.get("typeSpecificMetadata", [])
+            limits = dict(zip(metadata[::2], metadata[1::2]))
+            if (timeout.get("isOptional") is not False
+                    or timeout.get("valueType", {}).get("primitive", {}).get("wrapper", {}).get("typeIdentifier") != INT_TYPE
+                    or len(metadata) != 2 * len(WAIT_SECONDS) or limits != WAIT_SECONDS):
+                raise ValueError(name + " requires a whole number of seconds from 1 to 25")
         if "folder" in fields:
             folder = fields["folder"]
             if (folder.get("isOptional") is not False or
@@ -132,20 +165,31 @@ def validate_metadata(path):
                 or entities[entity].get("defaultQueryIdentifier") != "AkittyKit." + query):
             raise ValueError("Siri metadata is missing terminal entities or their queries")
     properties = entities["TerminalEntity"].get("properties", [])
-    if len(properties) != 5 or {field.get("identifier") for field in properties} != {
-        "name", "paneLocation", "reportedStatus", "inputOwnership", "shellReadiness",
+    if len(properties) != 7 or {field.get("identifier") for field in properties} != {
+        "name", "paneLocation", "reportedStatus", "inputOwnership", "shellReadiness", *ENUM_PROPERTIES,
     }:
         raise ValueError("Unexpected TerminalEntity properties")
+    enums = data.get("enums", [])
+    if (len(enums) != len(ENUMS) or any(
+            ENUMS.get(item.get("identifier")) != [case.get("identifier") for case in item.get("cases", [])]
+            or item.get("fullyQualifiedTypeName") != "AkittyKit." + item["identifier"] for item in enums)
+            or {item["identifier"] for item in enums} != set(ENUMS)):
+        raise ValueError("Siri enumerations and their cases must match the AkiTTY allowlist")
     properties = entities["WorkspacePaneEntity"].get("properties", [])
     if len(properties) != 3 or {field.get("identifier") for field in properties} != {"name", "connection", "state"}:
         raise ValueError("Workspace shortcuts must expose only the name, connection kind and observed state")
-    for entity in entities.values():
+    for name, entity in entities.items():
         for field in entity["properties"]:
-            if (field.get("isOptional") is not False
+            kind = ENUM_PROPERTIES.get(field.get("identifier")) if name == "TerminalEntity" else None
+            if kind:
+                if (field.get("isOptional") is not False
+                        or field.get("valueType", {}).get("linkEnumeration", {}).get("wrapper", {}).get("identifier") != kind):
+                    raise ValueError("TerminalEntity " + field["identifier"] + " must be a required " + kind)
+            elif (field.get("isOptional") is not False
                     or field.get("valueType", {}).get("primitive", {}).get("wrapper", {}).get("typeIdentifier") != STRING_TYPE):
                 raise ValueError("App Intents entity properties must be required text")
     # Every action that opens a window or needs approval must foreground before it runs; only the
-    # read-only allowlist runs in the background.
+    # status, wait and reclaim allowlist runs in the background.
     for name in sorted(BACKGROUND_INTENTS):
         if actions[name].get("supportedModes") != BACKGROUND:
             raise ValueError(name + " must run in the background")
@@ -158,6 +202,9 @@ def validate_metadata(path):
         if (action.get("authenticationPolicy") != LOCAL_DEVICE_AUTHENTICATION
                 or action.get("isAuthPolExplicit") is not True or action.get("isDiscoverable") is not True):
             raise ValueError(name + " must be discoverable and require local device authentication")
+        # A workspace action offered as a tool could be chosen without the person building a shortcut.
+        if action.get("systemProtocols", []) != ([TOOL_PROTOCOL] if name in TOOL_INTENTS else []):
+            raise ValueError(name + " has the wrong Siri tool registration. Build with the macOS 27.3 SDK.")
     if actions["AttachWorkspaceIntent"].get("parameters"):
         raise ValueError("AttachWorkspaceIntent must require the interactive workspace picker")
     validate_parameters(actions)
@@ -183,6 +230,7 @@ def validate_linked_types(data, symbols):
     types = [("Akitty.AkittyShortcuts", data.get("autoShortcutProviderMangledName"))]
     for category in ["actions", "entities", "queries"]:
         types.extend(("AkittyKit." + name, item.get("mangledTypeName")) for name, item in data[category].items())
+    types.extend(("AkittyKit." + item["identifier"], item.get("mangledTypeName")) for item in data["enums"])
     # Swift type context descriptors use the Mn suffix.
     for qualified, name in types:
         if not name or "_$s" + name + "Mn" not in symbols:
@@ -201,6 +249,10 @@ def validate_conformances(data, descriptors):
     require("Akitty", "AkittyShortcuts", "AppShortcutsProvider")
     for name in data["actions"]:
         require("AkittyKit", name, "AppIntent")
+        if name in TOOL_INTENTS:
+            require("AkittyKit", name, "ToolIntent")
+    for item in data["enums"]:
+        require("AkittyKit", item["identifier"], "AppEnum")
     for name in data["entities"]:
         require("AkittyKit", name, "AppEntity")
     for name in data["queries"]:
@@ -356,6 +408,30 @@ def validate_action_files(folder, binary):
     return data
 
 
+def validate_skills(path):
+    """Check that Apple's compiler kept both skills and the text that was reviewed in this checkout."""
+    checker = runpy.run_path(str(Path(__file__).with_name("check-siri-skills.py")))
+    compiled = plistlib.loads(metadata_bytes(path))
+    skills = compiled.get("SKILLS") if isinstance(compiled, dict) else None
+    if not isinstance(skills, dict) or set(skills) != SKILLS:
+        raise ValueError("Compiled Siri skills must match the AkiTTY allowlist")
+    for name, skill in skills.items():
+        source = SKILLS_BUNDLE / "Skills" / name / "SKILL.md"
+        description = checker["validate_skill"](source)["description"]
+        body = source.read_text(encoding="utf-8").split("---\n", 2)[2]
+        if (not isinstance(skill, dict) or set(skill) != {"content", "description"} or skill.get("description") != description
+                or not isinstance(skill.get("content"), str) or skill["content"].strip() != body.strip()):
+            raise ValueError("Compiled Siri skill differs from its source: " + name)
+
+
+def compile_skills(folder):
+    checker = Path(__file__).with_name("check-siri-skills.py")
+    subprocess.run([sys.executable, str(checker), "--bundle", str(SKILLS_BUNDLE)], check=True)
+    subprocess.run(["xcrun", "appintentsskillsprocessor", "--skillsbundle", str(SKILLS_BUNDLE), "--output", str(folder),
+                    "--metadata-file", str(folder / "extract.actionsdata")], check=True)
+    validate_skills(folder / "Skills.skillsc")
+
+
 def validate_bundle(app):
     """Recheck a finished bundle without rebuilding, launching or registering it."""
     contents = app / "Contents"
@@ -368,6 +444,7 @@ def validate_bundle(app):
     binary = contents / "MacOS/Akitty"
     data = validate_action_files(folder, binary)
     validate_training(data, folder / "root.ssu.yaml")
+    validate_skills(folder / "Skills.skillsc")
     validate_executable(data, binary)
     return data
 
@@ -390,7 +467,7 @@ def module_constants(intermediates, module, anchor, architecture, source_stems=N
             if files:
                 groups.append(files)
     if not groups:
-        raise ValueError("Missing Swift intent constants. Build with Xcode 27.2+ and the Swift build engine before packaging.")
+        raise ValueError("Missing Swift intent constants. Build with Xcode 27.3+ and the Swift build engine before packaging.")
     # Prefer the complete whole-module file on an exact timestamp tie.
     return max(groups, key=lambda files: (max(p.stat().st_mtime_ns for p in files), files[0].name == primary))
 
@@ -414,7 +491,7 @@ def extract(build_dir, configuration, resources, binary):
     architectures = tool_output("lipo", "-archs", str(binary)).split()
     if len(architectures) != 1:
         raise ValueError("Extract Siri metadata before assembling a universal app")
-    deployment = "27.2"
+    deployment = "27.3"
     with tempfile.TemporaryDirectory(prefix="akitty-intents-") as temporary:
         work = Path(temporary)
         outputs = []
@@ -450,6 +527,7 @@ def extract(build_dir, configuration, resources, binary):
             "--product-path", str(resources), "--temp-dir-path", str(work / "training"),
         ], check=True)
         validate_training(data, resources / "Metadata.appintents/root.ssu.yaml")
+        compile_skills(resources / "Metadata.appintents")
 
 
 if __name__ == "__main__":

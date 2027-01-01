@@ -2,7 +2,7 @@
 
 # AkiTTY
 
-AkiTTY is a native terminal for Apple Silicon Macs running macOS 27.2 or later.
+AkiTTY is a native terminal for Apple Silicon Macs running macOS 27.3 or later.
 Run a build in one pane, watch logs in another, and check both from your
 phone. **Remote Control** opens the panes you choose in a phone browser.
 You can type in the same shells over Wi-Fi or cellular.
@@ -22,7 +22,9 @@ Claude Code, and Codex into one window. You review approvals on the Mac.
 ## Install
 
 Download the macOS arm64 ZIP from the [latest AkiTTY release](https://github.com/defai-digital/akitty/releases/latest),
-unzip it, and move **Akitty.app** to Applications.
+unzip it, and move **Akitty.app** to Applications. AkiTTY 3.1.0 and later need
+macOS 27.3. On macOS 27.2, use
+[AkiTTY 3.0.10](https://github.com/defai-digital/akitty/releases/tag/v3.0.10) from its ZIP.
 
 Or use the installer. It verifies the checksum, code signature, and
 notarization before installing the app in **~/Applications**. Add `--system`
@@ -230,9 +232,11 @@ use for the agents and the workspace daemon.
 
 Try **“Show agents in AkiTTY”** or **“Show the quick terminal in AkiTTY.”**
 The Mac app includes ten default App Shortcuts for opening folders, managing
-ordinary terminals and requesting a command for review. Four more Swift App
+ordinary terminals and requesting a command for review. Two more actions wait
+for a shell's idle prompt and take input back from an agent. On macOS 27.3,
+all of these except taking input back are also marked as tools for Siri. Four more Swift App
 Intents work with local and SSH workspaces. Choose
-**Help → Siri and Shortcuts…** to see all 14 actions, try
+**Help → Siri and Shortcuts…** to see all 16 actions, try
 English phrases and open the Shortcuts app. If two terminals have the same
 title, search for the full **Pane Location**, such as
 **Window 1, Tab 2, Pane 1**. Pass the selected pane to the next action.
@@ -240,10 +244,10 @@ title, search for the full **Pane Location**, such as
 In Shortcuts, start with **Attach AkiTTY Workspace** to choose a workspace,
 or **List AkiTTY Workspace Panes** for open windows. Add **Choose from List**, then
 **Focus AkiTTY Workspace Pane** or **Get AkiTTY Workspace Pane Status**.
-All 14 actions require local device authentication. **Request Command** works
+All 16 actions require local device authentication. **Request Command** works
 only with ordinary terminals and asks you to approve each command.
 [Siri and Shortcuts guide](docs/SIRI.md) ·
-[Test all 14 actions in a private app](docs/SIRI.md#test-app-intents-in-a-private-app)
+[Test all 16 actions in a private app](docs/SIRI.md#test-app-intents-in-a-private-app)
 
 <a id="macos-pty-throughput"></a>
 
@@ -335,7 +339,7 @@ and try it on a static site. The host supplies the shell and PTY.
 
 ## Build from source
 
-Requires Apple Silicon, macOS 27.2+, Xcode 27.2, Rust 1.101.0 (pinned in
+Requires Apple Silicon, macOS 27.3+, Xcode 27.3, Rust 1.101.0 (pinned in
 `rust-toolchain.toml`) and Node 22.18+.
 
 ```sh

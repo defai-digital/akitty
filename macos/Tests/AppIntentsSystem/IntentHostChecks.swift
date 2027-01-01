@@ -19,7 +19,7 @@ import AppIntents
     private static func checkGuide() throws {
         let file = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources/Metadata.appintents/extract.actionsdata")
         let metadata = try JSONDecoder().decode(GuideMetadata.self, from: Data(contentsOf: file))
-        let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.workspaces
+        let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.automation + ShortcutGuideEntry.workspaces
         guard Set(entries.map(\.id)) == Set(metadata.actions.keys),
               Set(ShortcutGuideEntry.terminals.map(\.id)) == Set(metadata.autoShortcuts.map(\.actionIdentifier)) else {
             throw AkittyError.core("The Shortcuts guide does not match the packaged action groups.")
@@ -381,6 +381,16 @@ import AppIntents
         }
         guard try await status.perform().value?.shellReadiness == "Shell reports an idle prompt" else {
             throw AkittyError.core("Shortcuts did not report the new prompt.")
+        }
+        // The old prompt mark stays current until the shell starts the line. Waiting must
+        // not accept it, even when the wait begins right after Return.
+        let finished = root.appendingPathComponent("wait-check")
+        try view.session.input("sleep 1; printf x > '\(finished.path)'\r")
+        let pause = WaitForTerminalIdleIntent()
+        pause.terminal = fresh; pause.timeout = 20
+        guard try await pause.perform().value?.readiness == .idle,
+              FileManager.default.fileExists(atPath: finished.path) else {
+            throw AkittyError.core("The wait ended before the typed command finished.")
         }
     }
 

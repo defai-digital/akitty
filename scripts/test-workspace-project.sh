@@ -22,7 +22,7 @@ socket=$(docker context inspect --format '{{(index .Endpoints "docker").Host}}')
 [[ $socket == unix:///* && -z ${DOCKER_HOST:-} ]] || {
     echo "Use a local Docker context with a Unix socket and no DOCKER_HOST override." >&2; exit 1
 }
-export MACOSX_DEPLOYMENT_TARGET=27.2
+export MACOSX_DEPLOYMENT_TARGET=27.3
 source scripts/rust-toolchain.sh
 cargo build --workspace --locked
 root=$(mktemp -d /private/tmp/ak-project.XXXXXXXX)

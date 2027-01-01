@@ -1,28 +1,28 @@
-# Siri and Shortcuts on macOS 27.2
+# Siri and Shortcuts on macOS 27.3
 
-The native Apple Silicon app requires macOS 27.2 or later. Siri integration is
-built and tested with stable Xcode 27.2 and macOS 27.2. Spoken Siri
+The native Apple Silicon app requires macOS 27.3 or later. Siri integration is
+built and tested with stable Xcode 27.3 and macOS 27.3. Spoken Siri
 qualification is a separate device check described below.
 
-The macOS 27.3 Siri AI preview implementation has been removed. There are no
-preview build flags, custom tool annotations, or app skills. Later OS versions
-can meet the minimum deployment requirement, but 27.3-specific integration and
-behavior are outside the current qualification scope. Installing a beta SDK or
-upgrading the OS is not part of the macOS 27.2 setup.
+AkiTTY 3.1.0 raised the minimum from macOS 27.2 because
+[Siri tools](#siri-tools-and-app-skills) need 27.3. There are no preview
+build flags. AkiTTY 3.0.10 is the last version for macOS 27.2.
 
-AkiTTY 2.8.0 includes 14 actions for Shortcuts, including four
+AkiTTY 3.1.0 includes 16 actions for Shortcuts, including two
+[automation actions](#wait-for-a-terminal-and-reclaim-input) and four
 [workspace actions](#use-an-attached-workspace-in-shortcuts). The ten
 default App Shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
 
 Open **Help → Siri and Shortcuts…**. The
-**Terminals** tab pairs the ten action names with example phrases. The
+**Terminals** tab pairs the ten action names with example phrases and
+explains the two automation actions. The
 **Workspaces** tab shows how to create a shortcut for switching panes.
 Choose **Open Shortcuts** to launch the Mac app, then create a shortcut
 and search for **AkiTTY**. Opening the guide or the Shortcuts app leaves
 terminals and approval settings unchanged.
 
-## Get started on macOS 27.2
+## Get started on macOS 27.3
 
 1. Install AkiTTY and open **Akitty.app** once.
    When building from source, use `bash scripts/build-app.sh debug` and open
@@ -61,6 +61,46 @@ values. Complex shell quoting and punctuation are best entered in Shortcuts
 or reviewed carefully in the approval sheet. The App Shortcuts phrases include
 the app name. A terminal reference is valid only while that pane remains open
 in the same app instance; saved shortcuts must query or select current panes.
+
+## Wait for a terminal and reclaim input
+
+These two actions are in the Shortcuts editor from AkiTTY 3.1.0. They have no
+fixed Siri phrase because an app can declare only ten App Shortcuts. Both run
+without bringing AkiTTY forward and return the same pane with fresh status.
+
+| Action in the Shortcuts editor | What it does |
+| --- | --- |
+| **Wait for AkiTTY Terminal** | Waits 1 to 25 seconds (20 by default) for the integrated shell to report an idle prompt or exit. |
+| **Reclaim AkiTTY Terminal Control** | Returns the pane's input to you and revokes an agent's input lease. It does not stop a running process. |
+
+A wait that reaches its timeout is not an error. Check the returned
+**Readiness** in an **If** action: **Idle Prompt**, **Busy**, **Input Entered**,
+**Shell Exited** or **Unknown**. Use **Repeat** for a longer wait. Text you
+type at the prompt keeps the pane at **Input Entered**, and a shell without
+integration stays **Unknown**, so both run to the timeout. An idle prompt does
+not show whether the last command succeeded. Closing the pane ends the wait
+with an error.
+
+**Input Owner** is **Human**, **Agent** or **Unknown**. Prefer these two
+properties to matching the **Shell Readiness** and **Input Ownership**
+sentences, which remain for existing shortcuts.
+
+## Siri tools and app skills
+
+On macOS 27.3, Siri can choose an app action that is marked as a tool without
+a fixed phrase. AkiTTY marks the ten default actions and **Wait for
+AkiTTY Terminal**. Workspace actions are not tools. Neither is **Reclaim AkiTTY
+Terminal Control**, because it runs without a confirmation and a wrong choice
+would revoke an agent's input lease.
+
+Two app skills in `macos/Siri/Skills.skillsbundle` tell Siri how to choose a
+pane, read its status and request an exact command. They are guidance, not a
+security boundary. Every tool requires local device authentication, and
+**Request Command** always waits for your decision in AkiTTY's approval sheet.
+
+Packaging confirms the tool registrations and compiled skills. Whether Siri
+selects a tool for a particular request is a separate
+[device check](#check-the-installed-app) and has not been qualified.
 
 ## Use an attached workspace in Shortcuts
 
@@ -201,28 +241,27 @@ for text export. Tests export a live result as UTF-8 plain text and import
 it as a string, entirely in memory. The string contains the displayed
 summary without a pane identifier. Neither entity accepts a text import.
 
-All 14 actions require local device authentication. Both list actions and
-both status actions declare `supportedModes = .background`. Each reads only
-bounded metadata and can answer without bringing AkiTTY forward.
+All 16 actions require local device authentication. Both list actions, both
+status actions and both automation actions declare `supportedModes = .background`.
+The list, status and wait actions read only bounded metadata. Reclaiming only
+returns input to the person. None of the six brings AkiTTY forward.
 The other ten actions use
 `.foreground(.immediate)`, bringing AkiTTY forward before they run. A cold
 launch for a background request does not activate the app when no window
 exists; a default launch, a folder opened before launch, or a foreground action
 still does. The native package, Rust build, app plist, installer, and
-metadata extractor all target macOS 27.2. There is one build mode for Siri;
-experimental tool annotations, app skills, and preview packaging are removed.
+metadata extractor all target macOS 27.3. There is one build mode for Siri.
 No terminal-specific system schema models these operations, so AkiTTY uses
 custom entities and actions.
 
 AkiTTY does not include an agent that can independently complete an open-ended
 request such as "fix this project." Request Command submits an exact shell
-command for approval. This integration exposes the listed App Shortcuts;
-arbitrary conversational tool selection and multi-action orchestration are
-outside the qualified scope.
+command for approval. Conversational tool selection and multi-action
+orchestration by Siri are outside the qualified scope.
 
 ## Build and verification
 
-App packaging uses stable Xcode 27.2 with the Swift build engine, which produces
+App packaging uses stable Xcode 27.3 with the Swift build engine, which produces
 the compiler's `.swiftconstvalues` files. `build-siri-metadata.py` invokes Apple's
 metadata extractor for the library and app and the phrase training processor.
 The provider lives in the executable target because merging static library
@@ -246,6 +285,11 @@ that field. For both versions, `xcrun vtool -show-build` must also report
 a single macOS target for the executable. An explicit platform other
 than macOS always fails.
 
+It requires the exact set of `ToolIntent` registrations, the cases of both
+typed properties and the wait limits. `appintentsskillsprocessor` then compiles
+the two app skills into `Skills.skillsc`. Packaging and the finished bundle
+check compare its text with the sources in this checkout.
+
 `Contents/Resources/Metadata.appintents` is created before code signing.
 The bundle declares English as its development language. The packaging check
 also verifies the training bundle identifier, vocabulary, English title and
@@ -258,7 +302,7 @@ Automated checks:
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
-# Confirm this is the stable Xcode 27.2 installation.
+# Confirm this is the stable Xcode 27.3 installation.
 xcodebuild -version
 bash scripts/verify.sh
 bash scripts/build-app.sh debug
@@ -268,8 +312,8 @@ The full gate covers native intent behavior, real PTY dispatch, installer OS
 boundaries, release metadata, and the Web/Rust suites. It also builds the
 private host and its Xcode UI test runner without launching either. This
 catches missing Swift symbols, broken project settings and metadata extraction
-failures without requiring UI Automation privileges. Packaging checks all 14
-actions, ten default shortcuts, the read-only background allowlist and nonempty
+failures without requiring UI Automation privileges. Packaging checks all 16
+actions, ten default shortcuts, the background allowlist and nonempty
 phrase training. Debug and optimized Swift builds must produce equivalent
 intent metadata.
 
@@ -285,7 +329,7 @@ python3 scripts/build-siri-metadata.py --check-bundle build/Akitty.app
 
 The second command reads the packaged plist, action definitions, English
 training file and Swift type and conformance symbols. It does not start
-the app or change the Shortcuts library. The current source expects 14
+the app or change the Shortcuts library. The current source expects 16
 actions, two entity queries, ten defaults and twelve English phrases.
 An older release such as 2.7.3 has ten actions and will fail this source
 comparison even when its own shortcuts work. Use the device checks below
@@ -293,9 +337,8 @@ to verify system discovery and spoken recognition.
 
 If your Xcode includes `sirimetadataanalyzer`, you can also run
 `xcrun sirimetadataanalyzer build/Akitty.app --format json`. Compare
-`summary.actionCount` and `summary.entityCount` with 14 and 2, and
-`metadataDigest` with the SHA-256 of `extract.actionsdata`. The separate
-`toolCount` is zero because this app declares no preview Siri tools.
+`summary.actionCount` and `summary.entityCount` with 16 and 2, and
+`metadataDigest` with the SHA-256 of `extract.actionsdata`.
 The analyzer can exit successfully even when it reports findings.
 
 ### Compare the v2.7.3 actions with a source build
@@ -334,13 +377,13 @@ running `/bin/sh`. It leaves installed copies of AkiTTY alone.
 | Command | What it checks |
 | --- | --- |
 | `scripts/test-app-intents.sh --build-only` | Builds the test host and the Xcode UI runner without launching either. |
-| `scripts/test-app-intents.sh --check-host` | Calls all 14 actions, checks saved summaries and fresh approval across launches, then recovers three live shells after an abrupt exit. |
+| `scripts/test-app-intents.sh --check-host` | Calls all 16 actions, checks saved summaries and fresh approval across launches, then recovers three live shells after an abrupt exit. |
 | `scripts/test-app-intents.sh --check-release` | Runs the same checks with optimized Swift code and the helper and shell integration from the local release build. |
 | `scripts/test-app-intents.sh --check-interruptions 3 2` | Interrupts a disposable host three times and checks all eight shells across two workspaces. See the [recovery checks](../CONTRIBUTING.md#workspace-interruptions) for limits and the release variant. |
 | `scripts/test-app-intents.sh --check-upgrade /path/to/Akitty.app` | Checks a single shell with the [v2.7.3 helper](https://github.com/defai-digital/akitty/releases/tag/v2.7.3) and the current client. |
 | `scripts/test-app-intents.sh --check-archive-upgrade` | Builds the earlier multi-pane development host, then upgrades the host and relay while the same daemon keeps running. |
 | `scripts/test-app-intents.sh --soak-muse 60 "$(command -v muse)"` | Reads both lists and checks four workspace references and their live CLI output for one minute. |
-| `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions. |
+| `scripts/test-app-intents.sh --run` | Uses the system to run both list actions, query both entity types and pass the returned references to both status actions, the wait and the reclaim. |
 
 The [macOS CI job](../.github/workflows/verify.yml) runs `--check-host`
 after the normal gate and `--check-release` after packaging. The
@@ -489,12 +532,15 @@ gate builds the runner and fixture without requesting that permission.
 ### Check the installed app
 
 Device qualification still needs the following checks on the installed macOS
-27.2 bundle; calling `perform()` in a unit test does not establish spoken Siri
+27.3 bundle; calling `perform()` in a unit test does not establish spoken Siri
 recognition or system discovery:
 
-- Confirm all ten defaults in Shortcuts and Spotlight. Check all 14 actions
-  in the Shortcuts editor and verify that the four background actions answer
+- Confirm all ten defaults in Shortcuts and Spotlight. Check all 16 actions
+  in the Shortcuts editor and verify that the six background actions answer
   without activating AkiTTY.
+- Ask Siri for a tool without a listed phrase, such as waiting for a named
+  terminal. Confirm it picks the intended pane and that a command request still
+  stops at the approval sheet.
 - Run the workspace workflow with local and SSH panes. Cancel at each dialog.
   Detach and use Attach AkiTTY Workspace, confirm the old reference fails
   and choose the new one. Verify that local agent requests remain off for

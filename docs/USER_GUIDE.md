@@ -1,7 +1,7 @@
 # AkiTTY user guide
 
 [Install AkiTTY](../README.md#install) on an Apple Silicon Mac running
-macOS 27.2 or later. Open the app and use your usual shell.
+macOS 27.3 or later. Open the app and use your usual shell.
 
 | I want to… | Start here |
 | --- | --- |

@@ -11,14 +11,14 @@ concurrency:
 jobs:
   required:
     name: Required macOS verification
-    # The app targets macOS 27.2 and needs the 27.2 SDK (App Intents metadata, NSView entity identifiers);
+    # The app targets macOS 27.3 and needs the 27.3 SDK (Siri tools, App Intents metadata, NSView entity identifiers);
     # macos-latest is still the macOS 26 image with Xcode 26.
     runs-on: xcode-27
     # App Intents runs in both a debug host and a separate optimized
     # Swift build. Allow for both on a cold runner, including packaging.
     timeout-minutes: 40
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

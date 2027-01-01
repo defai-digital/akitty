@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin ]] || { echo 'Akitty builds only on macOS.' >&2; exit 1; }
 config=${1:-debug}
 [[ $config == debug || $config == release ]] || exit 2
-export MACOSX_DEPLOYMENT_TARGET=27.2
+export MACOSX_DEPLOYMENT_TARGET=27.3
 source scripts/rust-toolchain.sh
 commit=$(git rev-parse --verify HEAD 2>/dev/null || true)
 dirty=false
@@ -23,7 +23,7 @@ if [[ $AKITTY_RUST_DISTRIBUTION == true ]]; then
     # Distribution std archives can target the build machine's newer macOS.
     # Rebuild matching sources at our deployment target instead of shipping them.
     test -f "$("$RUSTC" --print sysroot)/lib/rustlib/src/rust/library/Cargo.toml" || {
-        echo 'Distribution Rust requires matching sources to build the macOS 27.2 standard library.' >&2; exit 1;
+        echo 'Distribution Rust requires matching sources to build the macOS 27.3 standard library.' >&2; exit 1;
     }
     native_host_target="$("$RUSTC" -vV | sed -n 's/^host: //p')"
     export RUSTC_BOOTSTRAP=1

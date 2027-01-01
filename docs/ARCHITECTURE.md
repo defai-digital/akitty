@@ -652,6 +652,13 @@ Ordinary terminals use `TerminalEntity` for the ten default App Shortcuts.
 The host derives `paneLocation` from the current AppKit window, tab and
 split order. Quick terminals have a separate label. Lookups and approval
 targets use the app instance and session ID even after a tab moves.
+`TerminalReadiness` and `TerminalInputOwner` repeat two of its text properties as
+fixed cases that a shortcut can compare. Two more actions wait for an idle prompt
+and reclaim input. They run in the background and have no App Shortcut because an
+app can declare only ten. All of these except reclaiming adopt `ToolIntent`, so Siri
+in macOS 27.3 can choose them. Reclaiming has no confirmation and could revoke
+an agent's lease by mistake. Two compiled app skills guide that choice. They grant no permission:
+the native approval sheet still decides every command.
 Four additional App Intents expose workspace panes through
 `WorkspacePaneEntity`. The two types have separate queries and identifier
 namespaces. Only an ordinary terminal can be a **Request Command** target.
@@ -1318,7 +1325,7 @@ cross-platform release policy are not imported. See RELEASING.md for publication
 ## AkiTTY Web
 
 `packages/akitty-web` is how AkiTTY supports Windows and Linux. AX Code Desktop embeds this terminal in its web UI.
-The installable app stays Apple Silicon and macOS 27.2 or later. Web uses the same
+The installable app stays Apple Silicon and macOS 27.3 or later. Web uses the same
 Rust VT engine as native through its owned WASM ABI; the native C ABI and Swift
 app are separate. A reauthored DOM/Canvas frontend provides an xterm.js-style API.
 It runs in browsers on Windows, Linux and macOS. Version 0.6 changes the old

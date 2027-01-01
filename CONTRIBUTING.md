@@ -3,7 +3,7 @@
 Start with the [architecture](docs/ARCHITECTURE.md), [native ABI](docs/ABI.md), and
 [Web provenance](packages/akitty-web/PROVENANCE.md). They define component
 ownership and compatibility requirements. The native app requires Apple Silicon
-and macOS 27.2 or later; the Web terminal has its own browser and host boundaries.
+and macOS 27.3 or later; the Web terminal has its own browser and host boundaries.
 
 ## Repository map
 
@@ -58,7 +58,7 @@ Preserve these locks and use the repository scripts to select the toolchain.
 
 ## Build and test
 
-Use Node 22.18 or later and the Xcode 27.2 toolchain for the native app. From the
+Use Node 22.18 or later and the Xcode 27.3 toolchain for the native app. From the
 repository root, the complete required gate is:
 
 ```sh
@@ -81,7 +81,7 @@ If the API cannot find a window, the gate runs the remaining audits and
 reports the missing window as a failure.
 The macOS CI job also runs `scripts/test-app-intents.sh --check-host`.
 This uses the private test app's own windows and a temporary shell to call
-all 14 Swift App Intents. It also checks history after relaunch and
+all 16 Swift App Intents. It also checks history after relaunch and
 recovers three live shells after abrupt exit. After packaging, CI runs
 `scripts/test-app-intents.sh --check-release` in the same checkout to
 compare the packaged metadata with an optimized test host and exercise

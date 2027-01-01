@@ -3,8 +3,8 @@
 # This does not produce an installable application or test a different operating system.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ $# -ne 1 || ( $1 != 26.0 && $1 != 27.0 && $1 != 27.2 ) ]]; then
-    echo 'Usage: scripts/check-macos-target.sh 26.0|27.0|27.2' >&2
+if [[ $# -ne 1 || ( $1 != 26.0 && $1 != 27.0 && $1 != 27.2 && $1 != 27.3 ) ]]; then
+    echo 'Usage: scripts/check-macos-target.sh 26.0|27.0|27.2|27.3' >&2
     exit 2
 fi
 [[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Apple Silicon macOS is required.' >&2; exit 1; }
@@ -24,13 +24,13 @@ python3 - "$1" <<'PY'
 from pathlib import Path
 import sys
 
-for name, pattern in [("macos/Package.swift", '.macOS("27.2")'),
-                      ("scripts/build-siri-metadata.py", 'deployment = "27.2"')]:
+for name, pattern in [("macos/Package.swift", '.macOS("27.3")'),
+                      ("scripts/build-siri-metadata.py", 'deployment = "27.3"')]:
     path = Path(name)
     text = path.read_text()
     if text.count(pattern) != 1:
         sys.exit("Recheck the production target in " + name)
-    path.write_text(text.replace(pattern, pattern.replace("27.2", sys.argv[1])))
+    path.write_text(text.replace(pattern, pattern.replace("27.3", sys.argv[1])))
 PY
 cargo build --workspace --locked
 swift build --package-path macos --disable-automatic-resolution

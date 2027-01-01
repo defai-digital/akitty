@@ -86,12 +86,12 @@ class Buffer(ctypes.Structure):
 
 def core(work: Path):
     """Link the existing C ABI for this run only. Keep all terminal I/O inside the core."""
-    environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET="27.2")
+    environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET="27.3")
     subprocess.run(["/bin/bash", "-ec", "source scripts/rust-toolchain.sh; "
                     "cargo build --locked --lib -p akitty-core --target-dir target"], cwd=ROOT,
                    check=True, env=environment, timeout=600)
     library = work / "native.dylib"
-    subprocess.run(["xcrun", "clang", "-dynamiclib", "-mmacosx-version-min=27.2",
+    subprocess.run(["xcrun", "clang", "-dynamiclib", "-mmacosx-version-min=27.3",
                     "-Wl,-u,_akitty_request_v1", "-Wl,-u,_akitty_buffer_free_v1", "-Wl,-u,_akitty_abi_version",
                     "-L", "target/debug", "-lakitty_core", "-framework", "Security", "-framework", "Foundation",
                     "-o", library], cwd=ROOT, check=True, env=environment, timeout=60)
@@ -126,7 +126,7 @@ def git(root: Path, *args: str) -> str:
 
 def grid_driver() -> Path:
     """Only this test executable answers rectangle queries for its own fresh VT."""
-    environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET="27.2")
+    environment = dict(os.environ, MACOSX_DEPLOYMENT_TARGET="27.3")
     subprocess.run(["/bin/bash", "-ec", "source scripts/rust-toolchain.sh; "
                     "cargo build --locked -p akitty-core --example esctest_grid --target-dir target"],
                    cwd=ROOT, check=True, env=environment, timeout=600)

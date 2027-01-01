@@ -22,7 +22,7 @@ if [[ $output != /* ]]; then output="$PWD/$output"; fi
 [[ ! -e $output ]] || { echo 'Output already exists.' >&2; exit 1; }
 mkdir -p "$(dirname "$output")"
 source scripts/rust-toolchain.sh
-export MACOSX_DEPLOYMENT_TARGET=27.2
+export MACOSX_DEPLOYMENT_TARGET=27.3
 probe_sources=(benchmarks/native-pipeline.swift benchmarks/native-input-trace.swift)
 if [[ -n $workspace ]]; then
   probe_sources+=(-D PROBE_WORKSPACE benchmarks/workspace-trace.swift benchmarks/workspace-pipeline.swift)
@@ -74,10 +74,10 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleExecutable</key><string>NativePipelineProbe</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>LSMinimumSystemVersion</key><string>27.2</string>
+<key>LSMinimumSystemVersion</key><string>27.3</string>
 </dict></plist>
 PLIST
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macosx27.2 -I "$native_bin" -I macos/Bridge -F "$native_bin" \
+swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macosx27.3 -I "$native_bin" -I macos/Bridge -F "$native_bin" \
   "${probe_sources[@]}" "$native_bin/AkittyKit.o" "$native_bin/AgentIPC.o" \
   -L "$AKITTY_RUST_LIB_DIR" -lakitty_core -framework Sparkle -framework AppKit -framework MetalKit \
   -framework Carbon -framework CoreText -framework AppIntents \

@@ -63,5 +63,13 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(resultTitle, title)
         XCTAssertEqual(resultLocation, location)
         XCTAssertEqual(ownership, "Human-controlled input")
+        let waited = try await definitions.intents["WaitForTerminalIdleIntent"].makeIntent(terminal: terminal, timeout: 1).run()
+        let reclaimed = try await definitions.intents["ReclaimTerminalControlIntent"].makeIntent(terminal: terminal).run()
+        for returned in [waited, reclaimed] {
+            let same: AnyAppEntity = try returned.value
+            XCTAssertEqual(same.identifier, terminal.identifier)
+            let owner: String = try same.inputOwnership
+            XCTAssertEqual(owner, "Human-controlled input")
+        }
     }
 }

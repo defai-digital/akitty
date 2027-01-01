@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin ]] || { echo 'macOS is required.' >&2; exit 1; }
 source scripts/rust-toolchain.sh
-export MACOSX_DEPLOYMENT_TARGET=27.2
+export MACOSX_DEPLOYMENT_TARGET=27.3
 python3 scripts/test_rust_toolchain.py
 cargo build --workspace --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -91,6 +91,8 @@ python3 scripts/test_public.py
 python3 scripts/test_r2_release.py
 python3 scripts/test_prepare_release.py
 python3 scripts/test_siri_metadata.py
+python3 scripts/test_siri_skills.py
+python3 scripts/check-siri-skills.py
 python3 scripts/test_workspace_reports.py
 python3 -B scripts/test_web_source.py
 python3 scripts/test_workspace_benchmarks.py

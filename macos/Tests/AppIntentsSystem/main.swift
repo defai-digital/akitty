@@ -101,6 +101,12 @@ import Darwin
                 }
                 let localStatus = GetTerminalStatusIntent()
                 localStatus.terminal = terminal
+                let wait = WaitForTerminalIdleIntent(); wait.terminal = terminal; wait.timeout = 1
+                let reclaim = ReclaimTerminalControlIntent(); reclaim.terminal = terminal
+                guard try await wait.perform().value?.readiness == .unknown,
+                      try await reclaim.perform().value?.inputOwner == .human else {
+                    throw AkittyError.core("Waiting without shell integration must report Unknown, and reclaiming must leave human control.")
+                }
                 guard try await localStatus.perform().value?.inputOwnership == "Human-controlled input",
                       try await TerminalEntityQuery().entities(matching: terminal.name).map(\.id) == [terminal.id],
                       try await WorkspacePaneEntityQuery().entities(matching: "intent-test").map(\.id) == [pane.id] else {
@@ -114,7 +120,7 @@ import Darwin
                 if checking {
                     try await IntentHostChecks.run(app, root: root, workspace: workspace, original: pane, initial: terminal)
                     try IntentHostChecks.checkPreferences()
-                    print("App Intents fixture passed all 14 actions in process.")
+                    print("App Intents fixture passed all 16 actions in process.")
                     exit(0)
                 }
                 try Data(id.utf8).write(to: root.appendingPathComponent("ready"), options: .atomic)

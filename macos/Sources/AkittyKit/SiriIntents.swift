@@ -5,6 +5,24 @@ import UniformTypeIdentifiers
 
 public struct AkittyIntents: AppIntentsPackage {}
 
+/// Typed copies of the spoken readiness and ownership text, so a shortcut can filter
+/// or branch on a fixed case instead of matching a sentence.
+public enum TerminalReadiness: String, AppEnum {
+    case idle, busy, edited, exited, unknown
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "AkiTTY Shell Readiness"
+    public static let caseDisplayRepresentations: [TerminalReadiness: DisplayRepresentation] = [
+        .idle: "Idle Prompt", .busy: "Busy", .edited: "Input Entered", .exited: "Shell Exited", .unknown: "Unknown",
+    ]
+}
+
+public enum TerminalInputOwner: String, AppEnum {
+    case human, agent, unknown
+    public static let typeDisplayRepresentation: TypeDisplayRepresentation = "AkiTTY Input Owner"
+    public static let caseDisplayRepresentations: [TerminalInputOwner: DisplayRepresentation] = [
+        .human: "Human", .agent: "Agent", .unknown: "Unknown",
+    ]
+}
+
 /// Session identifiers include the app instance: a saved shortcut must never
 /// resolve an old pane identifier to a different shell after an app restart.
 public struct TerminalEntity: AppEntity, Transferable {
@@ -16,6 +34,8 @@ public struct TerminalEntity: AppEntity, Transferable {
     @Property(title: "Reported Status") var reportedStatus: String
     @Property(title: "Input Ownership") var inputOwnership: String
     @Property(title: "Shell Readiness") var shellReadiness: String
+    @Property(title: "Readiness") var readiness: TerminalReadiness
+    @Property(title: "Input Owner") var inputOwner: TerminalInputOwner
     public var displayRepresentation: DisplayRepresentation {
         DisplayRepresentation(title: "\(name)", subtitle: "\(paneLocation) · \(reportedStatus)")
     }
@@ -24,9 +44,11 @@ public struct TerminalEntity: AppEntity, Transferable {
         ProxyRepresentation(exporting: \.summary)
     }
     init(id: String, name: String, paneLocation: String, reportedStatus: String,
-         inputOwnership: String = "Input ownership unavailable", shellReadiness: String = "Integrated shell state unavailable") {
+         inputOwnership: String = "Input ownership unavailable", shellReadiness: String = "Integrated shell state unavailable",
+         readiness: TerminalReadiness = .unknown, inputOwner: TerminalInputOwner = .unknown) {
         self.id = id; self.name = name; self.paneLocation = paneLocation; self.reportedStatus = reportedStatus
         self.inputOwnership = inputOwnership; self.shellReadiness = shellReadiness
+        self.readiness = readiness; self.inputOwner = inputOwner
     }
 }
 
@@ -90,14 +112,23 @@ public struct TerminalEntityQuery: EntityStringQuery, EnumerableEntityQuery {
 }
 
 extension ShellState {
+    var readiness: TerminalReadiness {
+        if exited == true { return .exited }
+        guard let shell else { return .unknown }
+        // The core always sends a shell summary. Before the first prompt or command mark, for
+        // example without shell integration, it cannot tell a busy shell from a silent one.
+        guard shell.ready else { return shell.last_command_id == 0 ? .unknown : .busy }
+        // The shell's last prompt mark can outlive the user's first keystroke.
+        return control?.prompt_edited == true ? .edited : .idle
+    }
     var shortcutReadiness: String {
+        // Saved shortcuts match these sentences, so keep their wording and cases.
         if exited == true { return "Shell exited" }
         guard let shell else { return "Integrated shell state unavailable" }
         guard shell.ready else { return "Shell does not report an idle prompt" }
-        // The shell's last prompt mark can outlive the user's first keystroke.
-        if control?.prompt_edited == true { return "Input entered since the last prompt" }
-        return "Shell reports an idle prompt"
+        return readiness == .edited ? "Input entered since the last prompt" : "Shell reports an idle prompt"
     }
+    var inputOwner: TerminalInputOwner { control.map { $0.agent ? .agent : .human } ?? .unknown }
 }
 
 extension AkittyApplication {
@@ -144,7 +175,8 @@ extension AkittyApplication {
         let ownership = state.control.map { $0.agent ? "Agent-controlled input" : "Human-controlled input" }
             ?? "Input ownership unavailable"
         return TerminalEntity(id: intentID(for: terminal), name: title.isEmpty ? "Terminal" : title, paneLocation: location,
-                              reportedStatus: status, inputOwnership: ownership, shellReadiness: state.shortcutReadiness)
+                              reportedStatus: status, inputOwnership: ownership, shellReadiness: state.shortcutReadiness,
+                              readiness: state.readiness, inputOwner: state.inputOwner)
     }
     func resolveIntentTerminal(_ id: String) throws -> (TerminalWindow, TerminalView) {
         try Task.checkCancellation()
@@ -366,3 +398,66 @@ public struct RequestCommandIntent: AppIntent {
     }
 }
 
+
+public struct ReclaimTerminalControlIntent: AppIntent {
+    public init() {}
+    public static let title: LocalizedStringResource = "Reclaim AkiTTY Terminal Control"
+    public static let description = IntentDescription("Return a terminal pane's input to the person, revoking an agent's input lease and any unused command authorization. Use only when the person asks. Does not stop a running process, send input, or undo changes. Runs without bringing AkiTTY forward.")
+    // Only ever lowers what an agent may do, and shows no window or approval UI.
+    public static var supportedModes: IntentModes { .background }
+    public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @Parameter(title: "Terminal", description: "The currently open terminal pane whose input should return to the person.") var terminal: TerminalEntity
+    public static var parameterSummary: some ParameterSummary { Summary("Reclaim control of \(\.$terminal)") }
+    @MainActor public func perform() async throws -> some IntentResult & ReturnsValue<TerminalEntity> & ProvidesDialog {
+        try Task.checkCancellation()
+        let app = try AkittyApplication.intentApplication()
+        let (_, view) = try app.resolveIntentTerminal(terminal.id)
+        try view.session.reclaimControl()
+        view.poll()
+        let entity = try app.intentEntity(for: view)
+        return .result(value: entity, dialog: "\(entity.inputOwnership). Running processes were not stopped.")
+    }
+}
+
+public struct WaitForTerminalIdleIntent: AppIntent {
+    public init() {}
+    /// Below the time the system allows a background action, so a longer wait repeats the action.
+    static let timeoutRange = 1...25
+    static let interval: Duration = .milliseconds(200)
+    public static let title: LocalizedStringResource = "Wait for AkiTTY Terminal"
+    public static let description = IntentDescription("Wait up to 25 seconds for a terminal pane's integrated shell to report an idle prompt or exit, then return its current status. Repeat the action for a longer wait. An idle prompt does not verify that a command succeeded. Does not read terminal output or send input. Runs without bringing AkiTTY forward.")
+    public static var supportedModes: IntentModes { .background }
+    public static let authenticationPolicy: IntentAuthenticationPolicy = .requiresLocalDeviceAuthentication
+    @Parameter(title: "Terminal", description: "The currently open terminal pane to wait for.") var terminal: TerminalEntity
+    @Parameter(title: "Timeout", description: "How many seconds to wait, from 1 to 25.", default: 20, inclusiveRange: (1, 25)) var timeout: Int
+    public static var parameterSummary: some ParameterSummary { Summary("Wait up to \(\.$timeout) seconds for \(\.$terminal)") }
+    @MainActor public func perform() async throws -> some IntentResult & ReturnsValue<TerminalEntity> & ProvidesDialog {
+        let app = try AkittyApplication.intentApplication()
+        let seconds = min(max(timeout, Self.timeoutRange.lowerBound), Self.timeoutRange.upperBound)
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        while true {
+            // Resolve again each time: a closed pane must end the wait instead of matching a reused position.
+            let entity = try app.intentEntity(for: try app.resolveIntentTerminal(terminal.id).1)
+            if entity.readiness == .idle || entity.readiness == .exited || ContinuousClock.now >= deadline {
+                return .result(value: entity, dialog: "\(entity.shellReadiness). Completion has not been verified.")
+            }
+            try await Task.sleep(for: Self.interval)
+        }
+    }
+}
+
+// Siri in macOS 27.3 can choose these actions as tools. Every tool still requires local
+// device authentication, and Request Command still needs the person's approval in AkiTTY.
+// Reclaiming is left out: it has no confirmation, and a wrong choice would revoke an
+// agent's lease in the background. The app requires 27.3; the annotations keep scripts/check-macos-target.sh buildable.
+@available(macOS 27.3, *) extension NewTerminalIntent: ToolIntent {}
+@available(macOS 27.3, *) extension OpenFolderInTerminalIntent: ToolIntent {}
+@available(macOS 27.3, *) extension NewTerminalTabIntent: ToolIntent {}
+@available(macOS 27.3, *) extension SplitTerminalPaneIntent: ToolIntent {}
+@available(macOS 27.3, *) extension ShowQuickTerminalIntent: ToolIntent {}
+@available(macOS 27.3, *) extension ShowAgentOverviewIntent: ToolIntent {}
+@available(macOS 27.3, *) extension ListTerminalsIntent: ToolIntent {}
+@available(macOS 27.3, *) extension GetTerminalStatusIntent: ToolIntent {}
+@available(macOS 27.3, *) extension FocusTerminalIntent: ToolIntent {}
+@available(macOS 27.3, *) extension RequestCommandIntent: ToolIntent {}
+@available(macOS 27.3, *) extension WaitForTerminalIdleIntent: ToolIntent {}
