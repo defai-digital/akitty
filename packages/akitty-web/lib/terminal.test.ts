@@ -4213,6 +4213,35 @@ describe('Write Behavior', () => {
     term.dispose();
   });
 
+  test('reset preserves ordered callbacks for writes already parsed', async () => {
+    if (!container) return;
+    const term = await createIsolatedTerminal();
+    term.open(container);
+    try {
+      const completed: string[] = [];
+      term.write('before', () => completed.push('before'));
+      term.reset();
+      term.writeln('after', () => completed.push('after'));
+      expect(completed).toEqual([]);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(completed).toEqual(['before', 'after']);
+    } finally {
+      term.dispose();
+    }
+  });
+
+  test('dispose cancels callbacks still pending after reset', async () => {
+    if (!container) return;
+    const term = await createIsolatedTerminal();
+    term.open(container);
+    const completed = vi.fn();
+    term.write('before', completed);
+    term.reset();
+    term.dispose();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(completed).not.toHaveBeenCalled();
+  });
+
   test('write callbacks are delivered when animation frames never run', async () => {
     if (!container) return;
 

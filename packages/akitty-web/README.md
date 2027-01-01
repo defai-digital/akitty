@@ -275,7 +275,9 @@ backpressure to the host transport. Accepted byte arrays are copied, so the host
 Completion means the bytes were parsed, not that they were painted. Parsing uses 8 KiB chunks with a 4 ms
 cooperative turn budget; one parser call can exceed that budget on slow hardware or expensive input.
 
-`write()` remains synchronous. While asynchronous output is pending, `write()`/`writeln()` reject attempts
+`write()` remains synchronous. Its optional completion callback runs asynchronously, even if you reset
+the terminal after parsing. Disposing the terminal cancels pending callbacks.
+While asynchronous output is pending, `write()`/`writeln()` reject attempts
 to overtake it; use `writeAsync()` consistently or await all queued output first. Reset, disposal or a parsing
 error rejects outstanding asynchronous writes. Reset permits a new output generation afterward.
 After a parsing failure, reset or resynchronize the terminal before retrying; a prefix may already have been parsed.

@@ -413,8 +413,7 @@ export class Terminal implements ITerminalCore {
     this.inputHandler?.reset();
     this.mouseButtons.clear(); this.dragging = undefined; this.alternateWheelRemainder = 0;
     this.cancelScrolling(); clearTimeout(this.syncTimer); this.syncTimer = undefined;
-    for (const timer of this.writeTimers) clearTimeout(timer);
-    this.writeTimers.clear();
+    // Parsed writes still owe the host a completion callback across a reset.
     this.viewportY = this.targetViewportY = 0; this.scrollbarOpacity = 0; this.scrollbarVisible = false;
     this.linkDetector?.invalidateCache(); this.renderer?.clear(); this.revision++;
     this.selectionManager?.setTerminal(replacement);
