@@ -14,12 +14,16 @@ AkiTTY 3.1.0 includes 16 actions for Shortcuts, including two
 default App Shortcuts ship with English trigger phrases. System language,
 region, device support and Siri settings affect discovery and speech recognition.
 
-Choose **Siri → Siri and Shortcuts…** or press **⌘,** and select **Siri**
-in the Settings sidebar. You can copy an English phrase, open macOS Siri
-settings or launch Shortcuts directly from this page.
+Press **⌘,** and select **Siri** in Settings, or choose **Help → Set Up Siri…**.
+The page walks you through a read-only test and links to Shortcuts and macOS Siri settings.
 
-Choose **Siri → Siri and Shortcuts Guide…** or **Help → Siri and Shortcuts Guide…**
-to see all 16 actions. The
+Right-click a connected terminal pane and choose **Copy Siri Phrase** to copy
+**List terminals in AkiTTY** or **Get terminal status in AkiTTY**.
+Hold **Option** as you right-click when a terminal program handles mouse events.
+The clipboard receives only the English phrase. The click leaves your selection
+intact. If Siri asks which pane to inspect, choose it when prompted.
+
+Choose **Help → Siri and Shortcuts Guide…** to see all 16 actions. The
 **Terminals** tab pairs the ten action names with example phrases and
 explains the two automation actions. The
 **Workspaces** tab shows how to create a shortcut for switching panes.
@@ -33,13 +37,13 @@ terminals and approval settings unchanged.
    When building from source, use `bash scripts/build-app.sh debug` and open
    `build/Akitty.app`. The packaging script includes the required metadata;
    launching a standalone executable from `swift build` is not the setup path.
-2. Choose **Siri → Open Siri in System Settings…** and turn on Siri.
-   If the pane is missing, search for **Siri** in System Settings.
-   Choose **Siri → Open Shortcuts** and look for AkiTTY's ten default
-   shortcuts. To compose your own workflow, create a shortcut and search
-   the action picker for AkiTTY.
-3. Try “List terminals in AkiTTY” or “Open a new terminal in AkiTTY.” Use the
-   English phrases below; recognition depends on your Siri configuration.
+2. In **Settings → Siri**, choose **Open Shortcuts**. Create a shortcut named
+   **Desk Check**. Add **List AkiTTY Terminals** and click **Run**. Look for one
+   result per terminal pane, including splits. Attached workspaces use a separate action.
+3. Return to **Settings → Siri**, choose **Open Siri in System Settings…**,
+   and turn on Siri. Search for **Siri** in the System Settings sidebar if needed.
+   Say or type “List terminals in AkiTTY” in English. AkiTTY supplies the pane
+   count and up to three names when Siri runs the action.
 4. Try “Request a command in AkiTTY,” choose a current terminal, and enter `pwd`.
    Review the target and exact command in AkiTTY's approval sheet. Deny first,
    then make a new request and explicitly approve it to check dispatch.
@@ -50,14 +54,22 @@ That setting controls the local socket interface used by clients such as
 
 ### If Siri doesn't respond
 
-1. In Shortcuts, run **List AkiTTY Terminals**. If it works, AkiTTY's actions
-   are available and the problem is with Siri.
-2. Check that Siri is on and its language is English. If the Siri pane is
-   missing on a work or school Mac, ask the administrator whether Siri is restricted.
-3. Type the phrase to Siri. If typing works, Siri may not recognize the name
-   when you say it.
-4. Open **Settings → Siri** in AkiTTY. If it reports other copies of the app,
-   remove the ones you do not need and open AkiTTY again.
+1. Leave one ordinary terminal open. Run **Desk Check** in Shortcuts. If it
+   returns one pane, start a fresh Siri request and say just **Desk Check**.
+   [Siri can run a saved shortcut by name](https://support.apple.com/guide/shortcuts-mac/run-shortcuts-with-siri-apd07c25bb38/mac).
+   Compare the result with the one you got by clicking **Run**.
+2. If Shortcuts returns an empty list, check **Settings → Siri** for other
+   copies of AkiTTY. Use **Show in Finder** to locate the other copies.
+   For an attached workspace, try **List AkiTTY Workspace Panes**.
+3. Check that Siri is on and its language is English. Try typing the phrase
+   in a new request. If that works, choose a shortcut name that's easy to say.
+4. If **SystemIntents** reports a permission error opening **“(null)”**, open
+   AkiTTY from Applications. Run **New AkiTTY Terminal** on its own in Shortcuts.
+   If a window opens, try “Open a new terminal in AkiTTY” separately in Siri.
+   If Shortcuts shows the same alert, record which action failed and the macOS
+   version. On a managed Mac, ask the administrator about app launch restrictions.
+5. To start a CLI, use “Request a command in AkiTTY” separately. Select an idle
+   integrated pane, enter the command and review it in AkiTTY before approving.
 
 ## Default App Shortcuts
 

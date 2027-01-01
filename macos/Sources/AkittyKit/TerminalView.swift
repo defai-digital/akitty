@@ -1538,7 +1538,38 @@ struct RenderReuse: Equatable {
         tracking = area; addTrackingArea(area)
     }
     public override func mouseUp(with event: NSEvent) { endMouseReporting(event, button: 0) }
-    public override func rightMouseDown(with event: NSEvent) { _ = beginMouseReporting(event, button: 2) }
+    public override func rightMouseDown(with event: NSEvent) {
+        guard !beginMouseReporting(event, button: 2), let menu = menu(for: event) else { return }
+        NSMenu.popUpContextMenu(menu, with: event, for: self)
+    }
+
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        guard acceptsTransfer, snapshot?.mouse_mode != true || event.modifierFlags.contains(.option) else { return nil }
+        let menu = NSMenu()
+        if !selectedText.isEmpty {
+            menu.addItem(withTitle: "Copy Selection", action: #selector(copy(_:)), keyEquivalent: "").target = self
+            menu.addItem(.separator())
+        }
+        let phrases = NSMenu(title: "Copy Siri Phrase")
+        for entry in ShortcutGuideEntry.paneQueries {
+            let item = phrases.addItem(withTitle: entry.example, action: #selector(copySiriPhrase(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = entry.id
+            if entry.id == ShortcutGuideEntry.terminalStatus.id {
+                item.subtitle = "Choose a pane if Siri asks."
+                item.setAccessibilityHelp("Siri may ask which pane to check. Right-clicking doesn’t pick a pane for Siri.")
+            }
+        }
+        menu.addItem(withTitle: phrases.title, action: nil, keyEquivalent: "").submenu = phrases
+        return menu
+    }
+
+    @objc private func copySiriPhrase(_ item: NSMenuItem) {
+        guard acceptsTransfer, let id = item.representedObject as? String,
+              let entry = ShortcutGuideEntry.paneQueries.first(where: { $0.id == id }) else { return }
+        if !entry.copyPhrase(to: transferPasteboard) { NSSound.beep() }
+    }
+
     public override func rightMouseDragged(with event: NSEvent) { _ = continueMouseReporting(event, button: 2) }
     public override func rightMouseUp(with event: NSEvent) { endMouseReporting(event, button: 2) }
     public override func otherMouseDown(with event: NSEvent) { _ = beginMouseReporting(event, button: 1) }

@@ -1260,13 +1260,6 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let fullScreen = view.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
         fullScreen.keyEquivalentModifierMask = [.control, .command]
 
-        let siri = menu("Siri")
-        siri.addItem(withTitle: "Siri and Shortcuts…", action: #selector(showSiriSettings(_:)), keyEquivalent: "").target = self
-        siri.addItem(withTitle: "Open Shortcuts", action: #selector(openShortcuts(_:)), keyEquivalent: "").target = self
-        siri.addItem(.separator())
-        siri.addItem(withTitle: "Open Siri in System Settings…", action: #selector(openSiriSettings(_:)), keyEquivalent: "").target = self
-        siri.addItem(withTitle: "Siri and Shortcuts Guide…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
-
         let agent = menu("Agent")
         add(.agentOverview, key: "a", modifiers: [.command, .option], to: agent)
         let nextAgent = agent.addItem(withTitle: "Next Agent Needing Attention", action: #selector(showNextAgentAttention(_:)), keyEquivalent: "a")
@@ -1316,6 +1309,7 @@ func folderOpenRequest(from urls: [URL], limit: Int = 8) -> FolderOpenRequest {
         let userGuide = help.addItem(withTitle: "AkiTTY User Guide", action: #selector(openUserGuide(_:)), keyEquivalent: ""); userGuide.target = self
         let remoteGuide = help.addItem(withTitle: "Remote Control Guide", action: #selector(openRemoteControlGuide(_:)), keyEquivalent: ""); remoteGuide.target = self
         help.addItem(.separator())
+        help.addItem(withTitle: "Set Up Siri…", action: #selector(showSiriSettings(_:)), keyEquivalent: "").target = self
         help.addItem(withTitle: "Siri and Shortcuts Guide…", action: #selector(showShortcutsGuide(_:)), keyEquivalent: "").target = self
         NSApp.helpMenu = help
         updateRemoteControlItems()

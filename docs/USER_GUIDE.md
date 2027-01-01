@@ -9,7 +9,7 @@ macOS 27.3 or later. Open the app and use your usual shell.
 | Keep a job running after closing a window | [Create a persistent workspace](#keep-a-workspace-running) |
 | Work in several shells | Press **⌘T** for a tab or **⌘D** for a split. [Organize a project](#organize-a-project) |
 | Review a coding agent’s request | [Work with an agent](#work-with-an-agent) |
-| Set up Siri or find example phrases | Choose **Siri → Siri and Shortcuts…**. [Use Siri and Shortcuts](SIRI.md) |
+| Set up Siri or find example phrases | Choose **Help → Set Up Siri…**. [Use Siri and Shortcuts](SIRI.md) |
 | Change fonts, colours, or shortcuts | Press **⌘,** for Settings. [Customize AkiTTY](#make-the-terminal-work-the-way-you-want) |
 
 ## Open folders and programs
@@ -92,6 +92,10 @@ Drag to select text, double-click to select a word, or triple-click to select
 a line. Hold **Option** when pressing the mouse button to select locally
 while a terminal program handles mouse clicks. Use **⌘C** to copy and **⌘V**
 to paste. **Command-click** a supported hyperlink to open it.
+
+Right-click a pane and choose **Copy Siri Phrase** to copy a phrase for
+listing terminals or checking status. Hold **Option** as you right-click if the
+running program handles mouse events. Choose a pane if Siri asks for one.
 
 Drop local files or folders into a pane to insert shell-quoted paths at
 the prompt. Review the command line and press **Return** when ready.

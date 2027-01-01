@@ -14,10 +14,22 @@ struct ShortcutGuideEntry: Identifiable {
         self.example = example
     }
 
-    private static let newTerminal = ShortcutGuideEntry(NewTerminalIntent.self, "Open a new terminal in AkiTTY")
-    private static let listTerminals = ShortcutGuideEntry(ListTerminalsIntent.self, "List terminals in AkiTTY")
-    private static let terminalStatus = ShortcutGuideEntry(GetTerminalStatusIntent.self, "Get terminal status in AkiTTY")
-    static let examples = [newTerminal, listTerminals, terminalStatus]
+    static let newTerminal = ShortcutGuideEntry(NewTerminalIntent.self, "Open a new terminal in AkiTTY")
+    static let listTerminals = ShortcutGuideEntry(ListTerminalsIntent.self, "List terminals in AkiTTY")
+    static let terminalStatus = ShortcutGuideEntry(GetTerminalStatusIntent.self, "Get terminal status in AkiTTY")
+    // The context menu offers only read-only queries. Neither phrase includes terminal data.
+    static let paneQueries = [listTerminals, terminalStatus]
+
+    @MainActor func copyPhrase(to board: NSPasteboard) -> Bool {
+        board.clearContents()
+        let copied = board.setString(example, forType: .string)
+        NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [
+            .announcement: copied ? "Siri phrase copied" : "Couldn’t copy the Siri phrase",
+            .priority: NSAccessibilityPriorityLevel.medium.rawValue
+        ])
+        return copied
+    }
+
     static let terminals = [
         newTerminal,
         ShortcutGuideEntry(OpenFolderInTerminalIntent.self, "Open a folder in AkiTTY"),
@@ -35,9 +47,10 @@ struct ShortcutGuideEntry: Identifiable {
         ShortcutGuideEntry(WaitForTerminalIdleIntent.self, "Wait up to 25 seconds for an idle prompt, then check Readiness."),
         ShortcutGuideEntry(ReclaimTerminalControlIntent.self, "Take input back from an agent without stopping its process."),
     ]
+    static let listWorkspacePanes = ShortcutGuideEntry(ListWorkspacePanesIntent.self, "Get panes from all connected workspaces.")
     static let workspaces = [
         ShortcutGuideEntry(AttachWorkspaceIntent.self, "Choose a Mac or SSH workspace in AkiTTY and get its panes."),
-        ShortcutGuideEntry(ListWorkspacePanesIntent.self, "Get panes from all connected workspaces."),
+        listWorkspacePanes,
         ShortcutGuideEntry(GetWorkspacePaneStatusIntent.self, "Read the last state AkiTTY observed for a pane."),
         ShortcutGuideEntry(FocusWorkspacePaneIntent.self, "Bring the selected pane and its tab forward."),
     ]
@@ -66,6 +79,9 @@ struct ShortcutGuideEntry: Identifiable {
 @MainActor struct SiriSettingsView: View {
     private var app: AkittyApplication? { NSApp.delegate as? AkittyApplication }
     @State private var otherCopies: [URL] = []
+    @State private var copiedPhrase: String?
+    @State private var copySequence = 0
+    @State private var copyFailed = false
 
     /// macOS registers every copy it finds, and Siri may run a different one. Nil identifiers cover unbundled test hosts.
     static func otherCopies(identifier: String? = Bundle.main.bundleIdentifier, current: URL = Bundle.main.bundleURL,
@@ -74,14 +90,42 @@ struct ShortcutGuideEntry: Identifiable {
         let own = current.resolvingSymlinksInPath().standardizedFileURL.path
         return registered(identifier).filter { $0.resolvingSymlinksInPath().standardizedFileURL.path != own }
     }
+
+    private func phrase(_ entry: ShortcutGuideEntry) -> some View {
+        HStack {
+            Text(entry.example).textSelection(.enabled)
+            Spacer()
+            Button {
+                if entry.copyPhrase(to: .general) {
+                    copiedPhrase = entry.id
+                    copySequence &+= 1
+                } else {
+                    copiedPhrase = nil
+                    copyFailed = true
+                }
+            } label: {
+                Label(copiedPhrase == entry.id ? "Copied" : "Copy", systemImage: copiedPhrase == entry.id ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Copy “\(entry.example)”")
+            .accessibilityValue(copiedPhrase == entry.id ? "Copied" : "")
+            .help("Copy phrase")
+        }
+    }
+
     var body: some View {
         Form {
-            Section("Siri on this Mac") {
-                Text("Turn on Siri in System Settings. You can also search for “Siri” in the System Settings sidebar.")
+            Section("1. Check Shortcuts") {
+                Text("In Shortcuts, create a shortcut named **Desk Check**. Add **\(String(localized: ShortcutGuideEntry.listTerminals.title))** and click Run. Look for one result per open terminal pane, including splits.")
+                Button("Open Shortcuts") { app?.openShortcuts(nil) }
+            }
+            Section("2. Try Siri") {
                 Button("Open Siri in System Settings…") { app?.openSiriSettings(nil) }
                     .accessibilityIdentifier("open-siri-settings")
-                Text("AkiTTY can’t check whether Siri is on or which language it uses.")
-                    .font(.callout).foregroundStyle(.secondary)
+                Text("Turn on Siri. For these phrases, use English. If the Siri pane is missing, search for “Siri” in the System Settings sidebar.")
+                phrase(ShortcutGuideEntry.listTerminals)
+                Text("Try this phrase in a new Siri request. With one pane, AkiTTY replies “One AkiTTY terminal pane is open” followed by its name.")
+                    .foregroundStyle(.secondary)
                 if !otherCopies.isEmpty {
                     HStack {
                         Label(otherCopies.count == 1 ? "macOS found another copy of AkiTTY. Siri may use that copy instead of this one."
@@ -92,40 +136,35 @@ struct ShortcutGuideEntry: Identifiable {
                             .accessibilityIdentifier("show-other-copies")
                     }
                 }
-            }
-            Section("Say or type to Siri in English") {
-                ForEach(ShortcutGuideEntry.examples) { entry in
-                    HStack {
-                        Text(entry.example).textSelection(.enabled)
-                        Spacer()
-                        Button {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(entry.example, forType: .string)
-                        } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Copy “\(entry.example)”")
-                        .help("Copy phrase")
-                    }
+                DisclosureGroup("If Siri can’t find an open terminal") {
+                    Text("If Run showed your pane, start a new Siri request and say just **Desk Check**. You can also type the shortcut name.")
+                    Text("For attached workspaces, run **\(String(localized: ShortcutGuideEntry.listWorkspacePanes.title))** in Shortcuts.")
                 }
-                Text("Use these words and include “AkiTTY”. Requests in your own words are not supported.")
+                DisclosureGroup("If SystemIntents can’t open “(null)”") {
+                    Text("Open AkiTTY from Applications. In Shortcuts, try **\(String(localized: ShortcutGuideEntry.newTerminal.title))** by itself. If a window opens, try “\(ShortcutGuideEntry.newTerminal.example)” as a separate Siri request.")
+                    Text("If Shortcuts shows the same alert, note the action and macOS version. On a managed Mac, ask your administrator whether app launches are restricted.")
+                }
+            }
+            Section("More phrases") {
+                Text("Right-click a pane for **Copy Siri Phrase**. Hold Option as you click if a program handles mouse input.")
+                phrase(ShortcutGuideEntry.terminalStatus)
+                Text("Siri may ask which pane to check. Choose it by name or location.")
                     .font(.callout).foregroundStyle(.secondary)
-            }
-            Section("If Siri doesn’t respond") {
-                Text("1. In Shortcuts, run List AkiTTY Terminals. If it works, AkiTTY’s actions are available.")
-                Text("2. In System Settings, check that Siri is on and its language is English.")
-                Text("3. Type the phrase to Siri. If that works, Siri may not recognize the name “AkiTTY” when you say it.")
-            }
-            Section("Shortcuts") {
-                Text("Create a shortcut and search for AkiTTY to find terminal and workspace actions.")
-                HStack {
-                    Button("Open Shortcuts") { app?.openShortcuts(nil) }
-                    Button("Siri and Shortcuts Guide…") { app?.showShortcutsGuide(nil) }
-                }
-                Text("When Siri or Shortcuts requests a command, AkiTTY shows you the exact command and terminal for approval.")
+                phrase(ShortcutGuideEntry.newTerminal)
+                Button("Siri and Shortcuts Guide…") { app?.showShortcutsGuide(nil) }
+                Text("For command requests, AkiTTY asks you to approve the command and the target pane before sending it.")
                     .foregroundStyle(.secondary)
             }
         }.formStyle(.grouped)
             .onAppear { otherCopies = Self.otherCopies() }
+            .task(id: copySequence) {
+                guard copiedPhrase != nil else { return }
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                copiedPhrase = nil
+            }
+            .alert("Couldn’t copy the phrase", isPresented: $copyFailed) {
+                Button("OK", role: .cancel) {}
+            } message: { Text("Select the phrase and press ⌘C to try again.") }
     }
 }
 

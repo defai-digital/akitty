@@ -11,6 +11,59 @@ final class PointerInteractionTests: XCTestCase {
         }
         XCTFail("terminal snapshot did not update")
     }
+    @MainActor func testPaneMenuCopiesOnlyFixedPhrasesAndRespectsMouseTracking() async throws {
+        _ = NSApplication.shared
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let terminal = try TerminalView(headless: true, forceSoftware: true, forceShaderFailure: false,
+                                        initial: TerminalPreferences(), pasteboard: board)
+        let window = NSWindow(contentRect: terminal.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = terminal
+        defer { terminal.shutdown(); window.close() }
+        func click(_ modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: 16, y: 16),
+                modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        _ = try terminal.session.call("feed", ["text": "\u{1b}]2;PRIVATE_TITLE\u{7}SECRET"])
+        try await wait(terminal) { $0.text.contains("SECRET") }
+        board.setString("original", forType: .string)
+        let menu = try XCTUnwrap(terminal.menu(for: click()))
+        let phrases = try XCTUnwrap(menu.item(withTitle: "Copy Siri Phrase")?.submenu)
+        let expected = ["List terminals in AkiTTY", "Get terminal status in AkiTTY"]
+        XCTAssertEqual(phrases.items.map(\.title), expected)
+        XCTAssertEqual(phrases.items.last?.subtitle, "Choose a pane if Siri asks.")
+        XCTAssertEqual(board.string(forType: .string), "original")
+        for (index, item) in phrases.items.enumerated() {
+            XCTAssertTrue(item.target === terminal)
+            phrases.performActionForItem(at: index)
+            XCTAssertEqual(board.string(forType: .string), expected[index])
+        }
+        terminal.selectCells(from: (0, 0), to: (0, 5))
+        try await wait(terminal) { _ in terminal.accessibilitySelectedText() == "SECRET" }
+        let selection = try XCTUnwrap(terminal.menu(for: click()))
+        XCTAssertEqual(selection.items.first?.title, "Copy Selection")
+        selection.performActionForItem(at: 0)
+        XCTAssertEqual(board.string(forType: .string), "SECRET")
+        phrases.performActionForItem(at: 0)
+        XCTAssertEqual(board.string(forType: .string), expected.first)
+        XCTAssertEqual(terminal.accessibilitySelectedText(), "SECRET")
+
+        _ = try terminal.session.call("feed", ["text": "\u{1b}[?1000h"])
+        try await wait(terminal) { $0.mouse_mode }
+        XCTAssertNil(try terminal.menu(for: click()))
+        XCTAssertNotNil(try terminal.menu(for: click(.option)))
+        phrases.items[1].representedObject = "SECRET"
+        phrases.performActionForItem(at: 1)
+        XCTAssertEqual(board.string(forType: .string), expected.first)
+        phrases.items[1].representedObject = ShortcutGuideEntry.terminalStatus.id
+        terminal.shutdown()
+        XCTAssertNil(try terminal.menu(for: click(.option)))
+        phrases.performActionForItem(at: 1)
+        XCTAssertEqual(board.string(forType: .string), expected.first)
+    }
+
     @MainActor func testMultipleClicksSelectWordsLinesAndWideCombiningText() async throws {
         _ = NSApplication.shared
         let terminal = try TerminalView(headless: true, forceSoftware: true)

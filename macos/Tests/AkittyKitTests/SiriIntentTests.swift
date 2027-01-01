@@ -6,7 +6,7 @@ import XCTest
 @testable import AkittyKit
 
 final class SiriIntentTests: XCTestCase {
-    @MainActor func testSiriMenuOpensTheSiriPageInTheExistingSettingsWindow() throws {
+    @MainActor func testHelpSetupOpensTheSiriPageInTheExistingSettingsWindow() throws {
         _ = NSApplication.shared
         let previous = NSApp.mainMenu, previousHelp = NSApp.helpMenu
         let app = AkittyApplication()
@@ -16,8 +16,8 @@ final class SiriIntentTests: XCTestCase {
             NSApp.helpMenu = previousHelp
         }
         app.makeMenu()
-        let menu = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Siri" })
-        let item = try XCTUnwrap(menu.item(withTitle: "Siri and Shortcuts…"))
+        XCTAssertNil(NSApp.mainMenu?.items.first { $0.submenu?.title == "Siri" })
+        let item = try XCTUnwrap(NSApp.helpMenu?.item(withTitle: "Set Up Siri…"))
         XCTAssertTrue(item.target === app)
         app.showSettings(tab: .sound)
         let settings = try XCTUnwrap(app.settingsWindow)
@@ -25,8 +25,6 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: item.target, from: item))
         XCTAssertTrue(app.settingsWindow === settings)
         XCTAssertEqual(settings.selectedTab, .siri)
-        XCTAssertEqual(menu.item(withTitle: "Open Shortcuts")?.action, #selector(AkittyApplication.openShortcuts(_:)))
-        XCTAssertEqual(menu.item(withTitle: "Open Siri in System Settings…")?.action, #selector(AkittyApplication.openSiriSettings(_:)))
         XCTAssertNotNil(NSWorkspace.shared.urlForApplication(toOpen: AkittyApplication.siriSettingsURL))
         XCTAssertTrue(app.windows.isEmpty)
     }
@@ -56,10 +54,6 @@ final class SiriIntentTests: XCTestCase {
         let help = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Help" })
         XCTAssertTrue(help === NSApp.helpMenu)
         let item = try XCTUnwrap(help.item(withTitle: "Siri and Shortcuts Guide…"))
-        let siri = try XCTUnwrap(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.title == "Siri" })
-        let guideItem = try XCTUnwrap(siri.item(withTitle: "Siri and Shortcuts Guide…"))
-        XCTAssertTrue(guideItem.target === app)
-        XCTAssertEqual(guideItem.action, item.action)
         XCTAssertTrue(item.target === app)
         XCTAssertNil(app.shortcutsGuide)
         let action = try XCTUnwrap(item.action)
@@ -71,13 +65,14 @@ final class SiriIntentTests: XCTestCase {
         XCTAssertGreaterThan(window.contentView?.bounds.height ?? 0, window.contentMinSize.height)
         guide.close()
         XCTAssertFalse(window.isVisible)
-        XCTAssertTrue(NSApp.sendAction(action, to: guideItem.target, from: guideItem))
+        XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
         XCTAssertTrue(app.shortcutsGuide?.window === window)
         XCTAssertTrue(window.isVisible)
         XCTAssertTrue(app.windows.isEmpty)
         let entries = ShortcutGuideEntry.terminals + ShortcutGuideEntry.automation + ShortcutGuideEntry.workspaces
-        XCTAssertEqual(ShortcutGuideEntry.examples.count, 3)
-        XCTAssertTrue(ShortcutGuideEntry.examples.allSatisfy { entry in
+        let phrases = ShortcutGuideEntry.paneQueries + [ShortcutGuideEntry.newTerminal]
+        XCTAssertEqual(phrases.count, 3)
+        XCTAssertTrue(phrases.allSatisfy { entry in
             ShortcutGuideEntry.terminals.contains { $0.id == entry.id && $0.example == entry.example }
         })
         XCTAssertEqual(ShortcutGuideEntry.terminals.count, 10)

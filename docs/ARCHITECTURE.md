@@ -1495,6 +1495,12 @@ removed marks from its snapshot, it requests a full frame on the next selection.
 could otherwise omit unchanged highlights. Grid and screen changes invalidate pending drag replies
 and the text held for Copy.
 
+The native pane menu defers to terminal mouse reporting unless Option is held
+at the time of the press. **Copy Siri Phrase** resolves a menu item against the two
+fixed read-only phrases from the Shortcuts guide. It copies the phrase directly to
+the Mac clipboard without reading terminal output, changing focus, or dispatching an intent.
+The separate **Copy Selection** action uses the existing terminal selection.
+
 The shared keyboard encoder handles functional-key repeat/release events, keypad identities, lock modifiers
 and alternate keys according to the requested progressive flags. Legacy mouse releases retain modifier bits,
 UTF-8 mouse coordinates respect their encoding limit, and horizontal or stationary wheel events do not emit

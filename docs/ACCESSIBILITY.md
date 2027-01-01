@@ -6,6 +6,10 @@ through AppKit accessibility. Tabs have accessible labels and selection actions.
 Agent Overview lists panes across windows, tabs, splits and the quick terminal,
 including when hidden. **VoiceOver user validation remains in progress.**
 
+To copy a Siri phrase using the keyboard, choose **Help → Set Up Siri…**.
+In **Settings → Siri**, each Copy button names its phrase and reports “Copied”
+after a successful copy. **Help → Siri and Shortcuts Guide…** lists all 16 actions.
+
 ## Agent Overview
 
 Open **Agent → Agent Overview (⌥⌘A)**. Focus starts in the table. Use arrow keys
